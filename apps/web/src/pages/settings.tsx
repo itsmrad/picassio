@@ -1,39 +1,62 @@
-import { type ComponentType, type FormEvent, useState } from "react";
+import { type ComponentType, type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, Redirect } from "wouter";
 import { auth } from "../lib/api.ts";
 import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
+import { ApiKeys } from "../settings/api-keys.tsx";
+import { Connect } from "../settings/connect.tsx";
+import { SETTINGS, type SettingsId } from "../settings/names.ts";
+import { ProviderKeys } from "../settings/provider-keys.tsx";
+import { Spending } from "../settings/spending.tsx";
+import { Webhooks } from "../settings/webhooks.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { toast } from "../ui/toast.tsx";
+import { usePageTitle } from "../ui/use-page-title.ts";
 import { Page, signOut } from "./page.tsx";
 
-/** `id` is the last part of the address, such as /settings/account. */
-const SECTIONS: { id: string; label: string; Section: ComponentType }[] = [
-  { id: "account", label: "Account", Section: Account },
-  { id: "appearance", label: "Appearance", Section: Appearance },
-];
+const SECTIONS: Record<SettingsId, ComponentType> = {
+  account: Account,
+  appearance: Appearance,
+  "your-keys": ProviderKeys,
+  spending: Spending,
+  "api-keys": ApiKeys,
+  webhooks: Webhooks,
+  connect: Connect,
+};
 
 export function SettingsPage({ section }: { section?: string }) {
-  const chosen = SECTIONS.find(({ id }) => id === (section ?? SECTIONS[0]!.id));
+  const chosen = SETTINGS.find(({ id }) => id === (section ?? "account"));
+  const nav = useRef<HTMLElement>(null);
+  // On a phone the list is wider than the screen.
+  useEffect(() => {
+    nav.current
+      ?.querySelector(`[href="/settings/${chosen?.id}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [chosen?.id]);
+  usePageTitle(chosen ? `${chosen.label}, Settings` : "Settings");
   if (!chosen) return <Redirect to="/settings" replace />;
+  const Section = SECTIONS[chosen.id];
   return (
     <Page>
-      <h1 className="mb-6 font-semibold text-xl">Settings</h1>
+      <h1 tabIndex={-1} className="mb-6 font-semibold text-xl">
+        Settings
+      </h1>
       <div className="flex gap-x-10 gap-y-6 max-md:flex-col">
         <nav
+          ref={nav}
           aria-label="Settings"
           className="flex shrink-0 gap-0.5 overflow-x-auto md:w-44 md:flex-col"
         >
-          {SECTIONS.map(({ id, label }) => (
+          {SETTINGS.map(({ id, label }) => (
             <Link
               key={id}
               href={`/settings/${id}`}
               aria-current={id === chosen.id ? "page" : undefined}
               className={cx(
-                "whitespace-nowrap rounded-control px-3 py-1.5 font-medium text-text-2 hover:text-text-1",
+                "flex items-center whitespace-nowrap rounded-control px-3 py-1.5 touch:h-11 font-medium text-text-2 hover:text-text-1",
                 "aria-[current=page]:bg-bg-3 aria-[current=page]:text-text-1",
               )}
             >
@@ -42,7 +65,7 @@ export function SettingsPage({ section }: { section?: string }) {
           ))}
         </nav>
         <div className="grid min-w-0 flex-1 content-start gap-8">
-          <chosen.Section />
+          <Section />
         </div>
       </div>
     </Page>
@@ -60,7 +83,8 @@ function Appearance() {
         value={theme}
         onChange={setTheme}
         options={THEMES}
-        className="max-w-90"
+        // Wider for longer words, so each has the same room around it.
+        className="max-w-90 *:flex-auto"
       />
     </section>
   );

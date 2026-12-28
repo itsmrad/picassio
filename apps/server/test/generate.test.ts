@@ -1,11 +1,14 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
+import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
-import { testServer, until } from "./helpers.ts";
+import type { Listener } from "../src/speech/types.ts";
+import { localWhisper } from "../src/speech/whisper.ts";
+import { saveKey, testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -408,6 +411,24 @@ test("when looking for a result has to stop, it is counted, and retry finds it w
   expect((await booked(found))!.units).toEqual({ count: 1 });
 });
 
+test("trying again is a new wish, so the budget of the message before does not refuse it", async () => {
+  const { generate: service } = server.services;
+  // It may have been charged, so it goes on counting for the message.
+  answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 504);
+  const message = { runId: "run_message-media", runLimitUsd: 0.006 };
+  const context = { ownerId: ana.userId, purpose: "image", ...message };
+  const { id } = await service.start(context, { kind: "image", prompt: "x" });
+  expect(await booked(await settled(id))).toMatchObject({ status: "unknown", costUsd: 0.006 });
+
+  answers = falPicture();
+  expect((await ana("POST", `/api/generate/${id}/retry`)).status).toBe(200);
+  const made = await settled(id);
+  expect(made.status).toBe("ready");
+  expect(await booked(made)).toMatchObject({ status: "spent", runId: null });
+  // The chat still finds what it started.
+  expect(made.generation.context).toMatchObject(message);
+});
+
 test("two retries at once start one try and set money aside once", async () => {
   const refused = () => json({ detail: "no" }, 422);
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = refused;
@@ -672,6 +693,83 @@ test("this server's ElevenLabs key speaks only with the voices we list", async (
   expect(calls).toHaveLength(0);
 });
 
+describe("a voice that is not on our list", () => {
+  const VOICE = "myOwnVoice1";
+  const about = `GET https://api.elevenlabs.io/v1/voices/${VOICE}`;
+  const speak = `POST https://api.elevenlabs.io/v1/text-to-speech/${VOICE}/with-timestamps`;
+  const verified = {
+    voice_id: VOICE,
+    is_owner: true,
+    category: "professional",
+    voice_verification: { requires_verification: true, is_verified: true },
+  };
+  const ask = { kind: "voice", prompt: "Hello", voice: VOICE };
+  let eve: typeof ana;
+  beforeAll(async () => {
+    eve = await server.signUp("eve");
+    await saveKey(server.services, eve.userId, "elevenlabs", "eve-own-key");
+  });
+
+  test("speaks when ElevenLabs says that it is theirs and verified", async () => {
+    answers[about] = () => json(verified);
+    answers[speak] = () =>
+      json({ audio_base64: Buffer.from("sound").toString("base64"), alignment: null });
+    const { status, body } = await eve("POST", "/api/generate", ask);
+    expect(status).toBe(201);
+    await until(async () => stored[body.id]);
+    // Once when it is asked for, and once right before it is paid for.
+    expect(calls.map((c) => `${c.method} ${c.url.split("?")[0]}`)).toEqual([about, about, speak]);
+  });
+
+  test.each([
+    ["a quick clone", { ...verified, category: "cloned" }],
+    ["somebody else's", { ...verified, is_owner: false }],
+    ["nobody's", { ...verified, is_owner: null }],
+    ["not verified", { ...verified, voice_verification: { is_verified: false } }],
+    ["without a verification", { ...verified, voice_verification: null }],
+    ["another voice", { ...verified, voice_id: "other" }],
+    ["an answer without fields", {}],
+  ])("is refused when it is %s", async (_, answer) => {
+    answers[about] = () => json(answer);
+    for (const path of ["/api/generate", "/api/generate/estimate"]) {
+      const { status, body } = await eve("POST", path, ask);
+      expect(status).toBe(422);
+      expect(body.error.code).toBe("voice_not_verified");
+      expect(body.error.message).toContain("Choose one from the list");
+    }
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("is refused when ElevenLabs does not know it, or does not answer", async () => {
+    answers[about] = () => json({ detail: { status: "voice_not_found", message: "No" } }, 400);
+    expect((await eve("POST", "/api/generate", ask)).body.error.code).toBe("voice_not_verified");
+    answers[about] = () => json({}, 500);
+    expect((await eve("POST", "/api/generate", ask)).status).toBe(502);
+    answers[about] = () => new Response("not JSON");
+    expect((await eve("POST", "/api/generate", ask)).body.error.message).toContain("Try again");
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("is not paid for when it stops being verified while it waits", async () => {
+    let asked = 0;
+    answers[about] = () => json({ ...verified, is_owner: asked++ === 0 });
+    const { body } = await eve("POST", "/api/generate", ask);
+    const failed = await until(async () => {
+      const [asset] = await server.services.assets.getMany([body.id], eve.userId);
+      return asset?.status === "failed" && asset;
+    });
+    expect(failed.error).toContain("This voice cannot be used");
+    expect(posts()).toHaveLength(0);
+    const { db } = server.services.database;
+    expect(
+      await db
+        .select()
+        .from(usage)
+        .where(eq(usage.id, String(failed.generation!.usageId))),
+    ).toEqual([]);
+  });
+});
+
 test("a video cannot be the end picture, and only one clip can be changed", async () => {
   const add = async (kind: "video" | "image") => {
     const mime = `${kind}/x`;
@@ -790,6 +888,214 @@ test("money for something that a job started is not given back when that job end
   expect(await booked(asset as never)).toMatchObject({ status: "spent", jobId: null });
 });
 
+describe("pictures straight from OpenAI and Google", () => {
+  const OPENAI = "POST https://api.openai.com/v1/images";
+  const GOOGLE = "POST https://generativelanguage.googleapis.com/v1beta/interactions";
+  const flare = { kind: "image", model: "openai/gpt-image-2.5-flare", prompt: "a red bicycle" };
+  const banana = { ...flare, model: "google/gemini-nano-banana-2.1" };
+  // As in their documents.
+  const drawn = {
+    created: 0,
+    data: [{ b64_json: PNG.toString("base64") }],
+    output_format: "png",
+    usage: {
+      input_tokens: 510,
+      input_tokens_details: { image_tokens: 500, text_tokens: 10 },
+      output_tokens: 367,
+      total_tokens: 877,
+    },
+  };
+  const interaction = (content: object[]) => ({
+    object: "interaction",
+    status: "completed",
+    steps: [{ type: "thought" }, { type: "model_output", content }],
+    usage: {
+      total_input_tokens: 10,
+      total_output_tokens: 1120,
+      total_thought_tokens: 200,
+      output_tokens_by_modality: [{ modality: "image", tokens: 1120 }],
+    },
+  });
+  const picture = { type: "image", mime_type: "image/jpeg", data: PNG.toString("base64") };
+
+  beforeAll(() => {
+    const { config } = server.services;
+    Object.assign(config, { OPENAI_API_KEY: "openai-secret", GEMINI_API_KEY: "google-secret" });
+  });
+  afterAll(() => {
+    const { config } = server.services;
+    Object.assign(config, { OPENAI_API_KEY: undefined, GEMINI_API_KEY: undefined });
+  });
+
+  test("a picture arrives, and the books hold what the answer says it cost", async () => {
+    answers = {
+      [`${OPENAI}/generations`]: () => json(drawn),
+      [GOOGLE]: () => json(interaction([{ type: "text", text: "Here" }, picture])),
+    };
+    const one = await settled((await generate({ ...flare, aspect: "9:16" })).body.id);
+    expect(one).toMatchObject({ status: "ready", mime: "image/png" });
+    expect(stored[one.id]).toEqual(PNG);
+    expect(JSON.parse(calls[0]!.body)).toEqual({
+      model: "gpt-image-2.5-flare",
+      prompt: "a red bicycle",
+      quality: "medium",
+      size: "1072x1920",
+    });
+    const cost = 10 * 5e-6 + 500 * 8e-6 + 367 * 30e-6;
+    expect((await booked(one))!.costUsd).toBeCloseTo(cost, 8);
+
+    calls = [];
+    const two = await settled((await generate({ ...banana, resolution: "2K" })).body.id);
+    expect(two).toMatchObject({ status: "ready", mime: "image/jpeg" });
+    expect(stored[two.id]).toEqual(PNG);
+    expect(JSON.parse(calls[0]!.body)).toEqual({
+      model: "gemini-nano-banana-2.1",
+      input: [{ type: "text", text: "a red bicycle" }],
+      response_format: { type: "image", aspect_ratio: "16:9", image_size: "2K" },
+      generation_config: { thinking_level: "minimal" },
+      store: false,
+    });
+    const thought = 10 * 1.5e-6 + 200 * 7.5e-6 + 1120 * 30e-6;
+    expect((await booked(two))!.costUsd).toBeCloseTo(thought, 8);
+  });
+
+  test("thinking has its own room in the books, and the shown price stays the usual one", async () => {
+    const held = Promise.withResolvers<Response>();
+    answers = { [GOOGLE]: () => held.promise as unknown as Response };
+    const { body: price } = await ana("POST", "/api/generate/estimate", banana);
+    expect(price.usd).toBeCloseTo(0.041, 3);
+    const { body } = await generate(banana);
+    await until(async () => calls.length === 1);
+    expect((await booked(body))!.costUsd).toBeCloseTo(0.0336 + 32_768 * 7.5e-6, 3);
+    // Without its token counts, nobody knows what it cost.
+    held.resolve(json({ ...interaction([picture]), usage: undefined }));
+    const asset = await settled(body.id);
+    expect(asset.status).toBe("ready");
+    expect((await booked(asset))!.costUsd).toBeCloseTo(0.0336 + 32_768 * 7.5e-6, 3);
+    const { body: models } = await ana("GET", "/api/generate/models");
+    expect(JSON.stringify(models)).not.toContain("mostCost");
+  });
+
+  test("a broken answer is counted and says so, and a failed one costs what it says", async () => {
+    const stopped = "stopped in the middle. Try again.";
+    const cutInTheMiddle = () =>
+      new ReadableStream({ pull: (controller) => controller.error(new Error("cut")) });
+    const usage = { total_input_tokens: 10, total_output_tokens: 0, total_thought_tokens: 100 };
+    const failed = (code: string, message: string) => () =>
+      json({ status: "failed", errors: [{ code, message }], usage });
+    const cases: [object, () => Response, string, number | undefined][] = [
+      [flare, () => new Response("<html>"), stopped, undefined],
+      [flare, () => new Response(""), stopped, undefined],
+      [flare, () => new Response('{"data": [{"b64_'), stopped, undefined],
+      [flare, () => new Response(cutInTheMiddle()), stopped, undefined],
+      [banana, () => json(null), stopped, undefined],
+      [banana, () => json({ status: "completed", steps: {} }), stopped, undefined],
+      [banana, failed("internal", "Something broke"), "has a problem right now", 765e-6],
+      [banana, failed("prohibited_content", "Not this"), "refused this content", 765e-6],
+    ];
+    for (const [request, answer, message, costUsd] of cases) {
+      calls = [];
+      answers = { [`${OPENAI}/generations`]: answer, [GOOGLE]: answer };
+      const asset = await settled((await generate(request)).body.id);
+      expect(asset.error).toContain(message);
+      expect(posts()).toHaveLength(1);
+      const books = (await booked(asset))!;
+      expect(books.status).toBe(costUsd ? "spent" : "unknown");
+      if (costUsd) expect(books.costUsd).toBeCloseTo(costUsd, 8);
+    }
+  });
+
+  test("given pictures are sent along, small when they can be, and keep their shape", async () => {
+    const { assets, config, ffmpeg, storage } = server.services;
+    const ids: string[] = [];
+    for (const color of ["red", "red@0.5"]) {
+      const file = join(config.DATA_DIR, `given-${ids.length}.png`);
+      const source = `color=${color}:size=64x32,format=rgba`;
+      await ffmpeg.run(["-f", "lavfi", "-i", source, "-frames:v", "1", file]);
+      await storage.putFile(`test/given-${ids.length}`, file, "image/png");
+      const { id } = await assets.create({
+        ownerId: ana.userId,
+        kind: "image",
+        name: "Given",
+        status: "ready",
+        source: "upload",
+        mime: "image/png",
+        files: { original: `test/given-${ids.length}` },
+      });
+      ids.push(id);
+    }
+    answers = {
+      [`${OPENAI}/edits`]: () => json(drawn),
+      [GOOGLE]: () => json(interaction([picture])),
+    };
+    const given = { referenceAssetIds: ids };
+    expect((await settled((await generate({ ...flare, ...given })).body.id)).status).toBe("ready");
+    const edit = JSON.parse(calls[0]!.body);
+    expect(edit.size).toBe("auto");
+    expect(edit.images).toEqual([
+      { image_url: expect.stringMatching(/^data:image\/jpeg;base64,\/9j\//) },
+      { image_url: expect.stringMatching(/^data:image\/png;base64,iVBOR/) },
+    ]);
+
+    calls = [];
+    expect((await settled((await generate({ ...banana, ...given })).body.id)).status).toBe("ready");
+    const { input, response_format } = JSON.parse(calls[0]!.body);
+    expect(input[2]).toMatchObject({
+      type: "image",
+      mime_type: "image/png",
+      data: expect.stringMatching(/^iVBOR/),
+    });
+    expect(response_format).not.toHaveProperty("aspect_ratio");
+  });
+
+  test("a refusal is free, no picture is paid for, and a cut connection is counted", async () => {
+    const blocked = { type: "image_generation_user_error", code: "moderation_blocked" };
+    const verify = "Your organization must be verified to use this model.";
+    const cases: [object, string, () => Response, string, string | undefined][] = [
+      [flare, "generations", () => json({ error: blocked }, 400), "OpenAI refused", undefined],
+      [
+        flare,
+        "generations",
+        () => json({ error: { message: verify } }, 403),
+        "Your OpenAI plan or key does not include this.",
+        undefined,
+      ],
+      [flare, "generations", () => json({ data: [] }), "OpenAI made no picture", "spent"],
+      [flare, "generations", cutOff, "OpenAI did not answer", "unknown"],
+      [
+        banana,
+        "",
+        () => json({ error: { code: "blocklist", message: "Input blocked: a word" } }, 400),
+        "Google Gemini refused",
+        undefined,
+      ],
+      [
+        banana,
+        "",
+        () => json(interaction([{ type: "text", text: "Which one?" }])),
+        "Google Gemini made no picture",
+        "spent",
+      ],
+      [banana, "", cutOff, "Google Gemini did not answer", "unknown"],
+    ];
+    for (const [request, path, answer, message, status] of cases) {
+      calls = [];
+      answers = { [path ? `${OPENAI}/${path}` : GOOGLE]: answer };
+      const asset = await settled((await generate(request)).body.id);
+      expect(asset.status).toBe("failed");
+      expect(asset.error).toContain(message);
+      expect(posts()).toHaveLength(1);
+      expect((await booked(asset))?.status).toBe(status);
+    }
+  });
+
+  test("the size of a picture counts as many tokens as in OpenAI's price list", () => {
+    expect(gptImageTokens({ width: 1024, height: 1024 })).toBe(439);
+    expect(gptImageTokens({ width: 1536, height: 1024 })).toBe(343);
+    expect(gptImageTokens({ width: 1024, height: 1536 })).toBe(343);
+  });
+});
+
 test("other people cannot use, repeat, or vary an asset", async () => {
   const { body } = await generate({ kind: "image", prompt: "mine" });
   await settled(body.id);
@@ -801,6 +1107,30 @@ test("other people cannot use, repeat, or vary an asset", async () => {
     bob("POST", "/api/generate", { kind: "image", prompt: "x", referenceAssetIds: [body.id] }),
   ];
   for (const { status } of await Promise.all(attempts)) expect(status).toBe(404);
+});
+
+test("a voice can be heard for free, and is fetched once", async () => {
+  const id = "EXAVITQu4vr4xnSDxMaL";
+  const about = `https://api.elevenlabs.io/v1/voices/${id}`;
+  const preview = "https://storage.googleapis.com/eleven-public-prod/a.mp3";
+  answers[`GET ${about}`] = () => json({ preview_url: preview });
+  answers[`GET ${preview}`] = () => new Response(null, { status: 404 });
+  const listen = (voice: string) => ana("GET", `/api/generate/voices/${voice}/sample`);
+  expect((await listen(id)).body.error.message).toBe("The sample did not arrive. Try again.");
+  calls = [];
+  answers[`GET ${preview}`] = () => new Response("sound");
+  for (let i = 0; i < 2; i++) {
+    const { status, headers, body } = await listen(id);
+    expect(status).toBe(200);
+    expect(headers.get("content-type")).toBe("audio/mpeg");
+    expect(body).toBe("sound");
+  }
+  expect(calls.map((call) => call.url)).toEqual([about, preview]);
+  const { voices } = (await ana("GET", "/api/generate/models?kind=voice")).body[0];
+  expect(voices[0]).toMatchObject({ name: "George", sample: true });
+  // Only voices from our list, so nothing else can be asked for.
+  expect((await listen("somebody")).status).toBe(404);
+  expect((await listen("shubh_en_narration")).status).toBe(404);
 });
 
 test("the price is known before anything is made, and matches the list", async () => {
@@ -815,6 +1145,11 @@ test("the price is known before anything is made, and matches the list", async (
   expect(calls).toHaveLength(0);
 });
 
+const brokenAfter = (text: string) =>
+  new ReadableStream({
+    start: (to) => to.enqueue(new TextEncoder().encode(text)),
+    pull: (to) => to.error(new Error("cut")),
+  });
 test("sends the chosen part of a clip, in a size and format the model takes", async () => {
   const { assets, config, ffmpeg, storage } = server.services;
   const clip = join(config.DATA_DIR, "clip.mkv");
@@ -872,6 +1207,116 @@ test("sends the chosen part of a clip, in a size and format the model takes", as
   expect((await generate(late)).body.error.message).toBe("Only 1 s of video is left there.");
 }, 30_000);
 
+test("without a key, English is written down here for free, and other languages are not", async () => {
+  const { assets, config, database, ffmpeg, jobs, speech, storage } = server.services;
+  const { local } = speech;
+  const { ELEVENLABS_API_KEY, SARVAM_API_KEY } = config;
+  Object.assign(config, { ELEVENLABS_API_KEY: undefined, SARVAM_API_KEY: undefined });
+  const heard: Parameters<Listener["listen"]>[] = [];
+  const words = [{ text: "Hello", startMs: 0, endMs: 400 }];
+  const finish = Promise.withResolvers<void>();
+  speech.local = {
+    model: "stand-in",
+    usdPerMinute: 0,
+    listen: async (...given) => {
+      heard.push(given);
+      await finish.promise;
+      return { language: "en", words };
+    },
+  };
+  try {
+    const sound = join(config.DATA_DIR, "free.wav");
+    await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
+    await storage.putFile("test/free", sound, "audio/wav");
+    const { body: project } = await ana("POST", "/api/projects", { name: "Talk" });
+    const { id } = await assets.create({
+      ownerId: ana.userId,
+      projectId: project.id,
+      kind: "audio",
+      name: "Tone",
+      status: "ready",
+      source: "upload",
+      mime: "audio/wav",
+      durationMs: 1000,
+      files: { original: "test/free" },
+    });
+    const ask = (body: object) => ana("POST", `/api/generate/${id}/transcript`, body);
+    const hindi = await ask({ language: "hi" });
+    expect(hindi.status).toBe(422);
+    expect(hindi.body.error.message).toBe(
+      "Free transcripts are only for English. Add a key for Sarvam or ElevenLabs in Settings for this language.",
+    );
+    await database.db.delete(usage);
+    // Other languages would come out as made-up English, so it is not guessed.
+    expect((await ask({})).body.error.code).toBe("choose_language");
+    const price = await ana("POST", `/api/generate/${id}/transcript/estimate`, { language: "en" });
+    expect(price.body).toEqual({ provider: null, model: "stand-in", usd: 0, seconds: 6 });
+    const presses = await Promise.all([1, 2, 3].map(() => ask({ language: "en" })));
+    const { body } = presses[0]!;
+    await until(async () => heard.length > 0);
+    presses.push(await ask({ language: "en" }));
+    expect(new Set(presses.map((press) => press.body.id)).size).toBe(1);
+    // With a key other languages are possible, but not while this one is being written down.
+    config.ELEVENLABS_API_KEY = "test";
+    const other = await ask({ language: "hi" });
+    expect(other.status).toBe(409);
+    expect(other.body.error.message).toBe(
+      "A transcript is being made. Stop it first to change the language.",
+    );
+    expect((await ask({})).body.id).toBe(body.id);
+    config.ELEVENLABS_API_KEY = undefined;
+    // The editor asks for this after a reload, to show what is still running.
+    const list = (type: string) => ana("GET", `/api/projects/${project.id}/jobs?type=${type}`);
+    expect((await list("asset.transcribe")).body).toMatchObject([{ id: body.id, assetId: id }]);
+    expect((await list("asset.trans")).body).toEqual([]);
+    finish.resolve();
+    await until(async () => (await jobs.get(body.id, ana.userId)).status === "succeeded");
+    expect(heard).toHaveLength(1);
+    expect((await assets.get(id, ana.userId)).transcript).toEqual({ language: "en", words });
+    expect(heard[0]![1].samples).toBe(16_000);
+    expect(await database.db.select().from(usage)).toHaveLength(0);
+
+    speech.local = null;
+    expect((await ask({ language: "en" })).body.error.message).toBe(
+      "Add a key for ElevenLabs in Settings for this language.",
+    );
+  } finally {
+    speech.local = local;
+    Object.assign(config, { ELEVENLABS_API_KEY, SARVAM_API_KEY });
+  }
+});
+
+test("the free speech model is fetched when first needed, and only the right one is kept", async () => {
+  const folder = join(server.services.config.DATA_DIR, "models-test");
+  const said: string[] = [];
+  const sound = { path: "", samples: 16_000, rate: 16_000 };
+  const listen = (signal?: AbortSignal) =>
+    localWhisper(folder).listen("", sound, { signal, say: (message) => said.push(message) });
+  await expect(listen()).rejects.toThrow("could not be downloaded. Try again.");
+  expect(said).toEqual(["Downloading the free speech model (210 MB, only once)"]);
+  // Always the same version, whatever happens to its page.
+  const { url } = calls[0]!;
+  expect(url).toMatch(/\/resolve\/[0-9a-f]{40}\/config\.json$/);
+
+  // The sign-in page of a public Wi-Fi, shorter and longer than the real file.
+  for (const page of ["<html>Sign in</html>", "<html>".repeat(1000)]) {
+    answers[`GET ${url}`] = () => new Response(page);
+    await expect(listen()).rejects.toThrow(/Something else arrived|too large/);
+  }
+  answers[`GET ${url}`] = () => new Response(brokenAfter("{"));
+  await expect(listen()).rejects.toThrow("The download was cut off. Try again.");
+  expect(await readdir(join(folder, "whisper-base-608c49e"))).toEqual([]);
+
+  // Cancelled while it downloads.
+  const stop = new AbortController();
+  answers[`GET ${url}`] = () => {
+    setTimeout(() => stop.abort(), 20);
+    return new Response(new ReadableStream());
+  };
+  await expect(listen(stop.signal)).rejects.toThrow();
+  expect(await readdir(join(folder, "whisper-base-608c49e"))).toEqual([]);
+});
+
 test("a transcript that may have been made is counted, and never made twice", async () => {
   const { assets, config, database, ffmpeg, jobs, storage } = server.services;
   const { db } = database;
@@ -915,6 +1360,9 @@ test("a transcript that may have been made is counted, and never made twice", as
       error: "The key for transcripts changed. Start it again.",
     });
   }
+  const { body: price } = await ana("POST", `/api/generate/${id}/transcript/estimate`, {});
+  expect(price).toMatchObject({ provider: "elevenlabs", usd: expect.any(Number) });
+  // Asking for the price costs nothing.
   expect(calls).toHaveLength(0);
 
   // Cut off before, or in the middle of, the answer.
@@ -958,8 +1406,142 @@ test("a transcript that may have been made is counted, and never made twice", as
     await jobs.retry(again, ana.userId);
     expect((await end(again)).status).toBe("succeeded");
   }
+  const paid = (await books()).filter((row) => row.status === "spent");
+  expect(paid).toHaveLength(2);
+  expect(price.usd).toBeGreaterThan(0);
+  for (const { costUsd } of paid) expect(costUsd).toBeCloseTo(price.usd, 6);
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
 }, 30_000);
+
+test("a stopped transcript is paid for, and does not take the place of the next one", async () => {
+  const { assets, config, database, ffmpeg, jobs, storage } = server.services;
+  const sound = join(config.DATA_DIR, "stopped.wav");
+  await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
+  await storage.putFile("test/stopped", sound, "audio/wav");
+  const { id } = await assets.create({
+    ownerId: ana.userId,
+    kind: "audio",
+    name: "Tone",
+    status: "ready",
+    source: "upload",
+    mime: "audio/wav",
+    durationMs: 1000,
+    files: { original: "test/stopped" },
+  });
+  const said = (language_code: string, text: string) =>
+    json({ language_code, words: [{ text, start: 0, end: 0.5, type: "word" }] });
+  const english = Promise.withResolvers<Response>();
+  const french = Promise.withResolvers<Response>();
+  const replies = [english.promise, french.promise];
+  answers["POST https://api.elevenlabs.io/v1/speech-to-text"] = () =>
+    replies.shift() as unknown as Response;
+  const ask = async (language: string): Promise<string> =>
+    (await ana("POST", `/api/generate/${id}/transcript`, { language })).body.id;
+  const ended = (jobId: string) =>
+    until(async () => {
+      const { status, error } = await jobs.get(jobId, ana.userId);
+      return ["succeeded", "failed", "cancelled"].includes(status) && { status, error };
+    }, 20_000);
+  await database.db.delete(usage);
+  calls = [];
+
+  const first = await ask("en");
+  await until(async () => calls.length === 1);
+  await jobs.cancel(first, ana.userId);
+  const second = await ask("fr");
+  await until(async () => calls.length === 2);
+  // An old one that is tried again meanwhile would be paid for as well.
+  const old = await jobs.enqueue({
+    type: "asset.transcribe",
+    ownerId: ana.userId,
+    createdAt: new Date(Date.now() - 60_000),
+    payload: { assetId: id, provider: "elevenlabs", paidBy: "platform" },
+  } as Parameters<typeof jobs.enqueue>[0]);
+  expect(await ended(old.id)).toEqual({
+    status: "failed",
+    error: "Another transcript of this file is being made.",
+  });
+  french.resolve(said("fra", "Bonjour"));
+  expect((await ended(second)).status).toBe("succeeded");
+  english.resolve(said("eng", "Hello"));
+  expect((await ended(first)).status).toBe("cancelled");
+
+  const { transcript } = await assets.get(id, ana.userId);
+  expect(transcript!.words.map((word) => word.text)).toEqual(["Bonjour"]);
+  expect(calls).toHaveLength(2);
+  const books = await database.db.select().from(usage);
+  expect(books.map((row) => row.status)).toEqual(["spent", "spent"]);
+}, 30_000);
+
+test("asking for the same transcript many times at once is paid for once", async () => {
+  const { assets, config, database, ffmpeg, jobs, storage } = server.services;
+  const sound = join(config.DATA_DIR, "twice.wav");
+  await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
+  await storage.putFile("test/twice", sound, "audio/wav");
+  const { id } = await assets.create({
+    ...{ ownerId: ana.userId, kind: "audio", name: "Tone", status: "ready", source: "upload" },
+    ...{ mime: "audio/wav", durationMs: 1000, files: { original: "test/twice" } },
+  });
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  answers["POST https://api.elevenlabs.io/v1/speech-to-text"] = async () => {
+    await asked;
+    return json({
+      language_code: "eng",
+      words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }],
+    });
+  };
+  await database.db.delete(usage);
+  const ask = (body = {}) => ana("POST", `/api/generate/${id}/transcript`, body);
+  const all = await Promise.all(Array.from({ length: 5 }, () => ask()));
+  const ids = new Set(all.map(({ body }) => body.id));
+  expect(ids.size).toBe(1);
+  // Also when a run asks for it. Another language has to wait until this one is stopped or done.
+  const forRun = await server.services.speech.transcribe(id, ana.userId, { runId: "run_twice" });
+  expect(ids.has(forRun.id)).toBe(true);
+  expect((await ask({ language: "hi" })).body.error.code).toBe("already_running");
+  const done = (jobId: string) =>
+    until(async () => (await jobs.get(jobId, ana.userId)).finishedAt, 20_000);
+  answer();
+  await done(all[0]!.body.id);
+  expect(await database.db.select().from(usage)).toHaveLength(1);
+  // Once it is over, it can be done again.
+  const again = (await ask()).body.id;
+  expect(ids.has(again)).toBe(false);
+  await done(again);
+}, 60_000);
+
+test("one person's slow videos do not hold up what others wait for", async () => {
+  answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
+  const bob = await server.signUp("bob");
+  const { jobs, spending } = server.services;
+  Object.assign(spending, { platformLimit: 100 });
+  let ran = false;
+  jobs.handle(
+    "test.urgent",
+    async () => {
+      ran = true;
+      return {};
+    },
+    { waits: true },
+  );
+  const made = await Promise.all(
+    Array.from({ length: 18 }, () => generate({ kind: "image", prompt: "x" })),
+  );
+  expect(made.map(({ status }) => status)).toEqual(Array(18).fill(201));
+  const busy = and(eq(jobTable.type, "generate"), eq(jobTable.status, "running"));
+  const { db } = server.services.database;
+  await until(async () => (await db.$count(jobTable, busy)) >= 8);
+  // Time to start more, if it were allowed.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  expect(await db.$count(jobTable, busy)).toBe(8);
+  await jobs.enqueue({ type: "test.urgent", ownerId: bob.userId, payload: {}, priority: 20 });
+  await until(async () => ran, 5000);
+  answers = falPicture();
+  await Promise.all(made.map(({ body }) => settled(body.id)));
+}, 60_000);
 
 test.each(["before it is written down", "right before sending"])(
   "a transcript is sent once when a worker stands still %s",

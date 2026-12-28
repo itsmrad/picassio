@@ -4,10 +4,12 @@ import {
   type Clip,
   type ClipInput,
   clipEnd,
+  cutThrough,
   findClip,
   frameMs,
   isFree,
   isSourced,
+  leftBehind,
   maxDurationMs,
   newId,
   Op,
@@ -15,6 +17,7 @@ import {
   type OpInput,
   type ProjectDoc,
   snapToFrame,
+  sourceAfter,
   Track,
   type TrackRole,
 } from "@picassio/core";
@@ -265,7 +268,7 @@ export function trimClip(
   const earlier = start - toMs;
   const ops: OpInput[] = [];
   if (isSourced(clip)) {
-    const inMs = Math.max(0, Math.round(clip.inMs - earlier * clip.speed));
+    const inMs = sourceAfter(clip, -earlier);
     ops.push({ type: "clip.update", clipId: clip.id, patch: { inMs } });
   }
   ops.push({ type: "clip.trim", clipId: clip.id, edge: "end", toMs: end + earlier, ripple });
@@ -297,18 +300,56 @@ export function gapAt(track: Track, atMs: number): { startMs: number; endMs: num
   return { startMs: before ? clipEnd(before) : 0, endMs: next.startMs };
 }
 
-/** Moves what follows a gap back over it. What sits over main clips goes along. */
-export function closeGapAt(doc: ProjectDoc, trackId: string, atMs: number): OpInput[] {
+/**
+ * Moves what follows a gap back over it. What belongs to the main clips goes along. What stands over
+ * the gap itself stays, as long as there is room before the next clip; `lost` counts what had none.
+ * `cut` counts videos and sounds that lose their middle, so that the rest stays in step.
+ */
+export function closeGapAt(
+  doc: ProjectDoc,
+  trackId: string,
+  atMs: number,
+): { ops: OpInput[]; lost: number; cut: number; behind: Track[] } {
+  const nothing = { ops: [], lost: 0, cut: 0, behind: [] };
   const track = doc.tracks.find((t) => t.id === trackId);
   const gap = track && !track.locked && gapAt(track, atMs);
-  if (!gap) return [];
-  const by = gap.startMs - gap.endMs;
-  const later = track.clips.filter((c) => c.startMs >= gap.endMs);
-  const moves: Move[] = later.map((c) => ({ clipId: c.id, trackId, startMs: c.startMs + by }));
-  if (reach(doc, track) === "all") {
-    moves.push(...followers(doc, track, new Map(later.map((c) => [c.id, by])), moves));
+  if (!gap) return nothing;
+  if (reach(doc, track) === "track") {
+    const by = gap.startMs - gap.endMs;
+    const later = track.clips.filter((c) => c.startMs >= gap.endMs);
+    const moves = later.map((c) => ({ clipId: c.id, trackId, startMs: c.startMs + by }));
+    return { ...nothing, ops: [{ type: "clip.move", moves }] };
   }
-  return [{ type: "clip.move", moves }];
+  const ops: OpInput[] = [{ type: "range.delete", ...gap }];
+  const closed = tryOps(doc, ops);
+  if (!closed) return nothing;
+  let now: ProjectDoc = closed;
+  let lost = 0;
+  for (const { id, clips } of doc.tracks) {
+    for (const clip of clips) {
+      if (findClip(now, clip.id)) continue;
+      const kept = shortenedToFit(doc, now.tracks.find((t) => t.id === id)!, clip);
+      const back: OpInput[] = kept ? [{ type: "clip.add", trackId: id, clip: kept }] : [];
+      const after = kept && tryOps(now, back);
+      if (after) {
+        ops.push(...back);
+        now = after;
+      } else lost++;
+    }
+  }
+  return { ops, lost, cut: cutThrough(doc, gap).length, behind: leftBehind(doc, gap) };
+}
+
+/** The clip as it was in `doc`, ending where what came after it now begins. Null without room. */
+function shortenedToFit(doc: ProjectDoc, track: Track, clip: Clip): Clip | null {
+  const { clips } = findClip(doc, clip.id)!.track;
+  const later = new Set(clips.slice(clips.indexOf(clip) + 1).map((c) => c.id));
+  const next = track.clips.find((c) => later.has(c.id))?.startMs ?? Infinity;
+  if (next >= clipEnd(clip)) return clip;
+  if (next - clip.startMs < frameMs(doc.canvas)) return null;
+  const trim: OpInput = { type: "clip.trim", clipId: clip.id, edge: "end", toMs: next };
+  const cut = tryOps(doc, [trim]);
+  return cut && findClip(cut, clip.id)!.clip;
 }
 
 export function splitClips(doc: ProjectDoc, ids: readonly string[], atMs: number): OpInput[] {
@@ -417,13 +458,11 @@ export function insertClips(
   const group: { clip: Clip; target: Track }[] = [];
   for (const { trackId, role, clip } of items) {
     const usable = now.tracks.filter((t) => accepts(t, clip.type));
-    let target =
-      usable.find((t) => t.id === trackId) ?? usable.find((t) => t.role === role) ?? usable[0];
+    let target = usable.find((t) => t.id === trackId) ?? usable.find((t) => t.role === role);
+    // There is never a second main track.
+    if (role === "main") target ??= usable[0];
     if (!target) {
-      const added = newTrack(
-        now,
-        clip.type === "audio" ? "sfx" : clip.type === "caption" ? "captions" : "overlay",
-      );
+      const added = newTrack(now, role === "main" ? "overlay" : role);
       add(added.op);
       target = now.tracks.find((t) => t.id === added.id)!;
     }

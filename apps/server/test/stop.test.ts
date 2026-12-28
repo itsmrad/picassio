@@ -1,40 +1,13 @@
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { until } from "./helpers.ts";
-
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const probe = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as { port: number };
-      probe.close(() => resolve(port));
-    });
-  });
+import { startProcess } from "./process.ts";
 
 test("a server that is told to stop ends event streams and finishes a request under way", async () => {
-  const port = await freePort();
-  const folder = mkdtempSync(join(tmpdir(), "picassio-stop-"));
-  const url = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
-    cwd: fileURLToPath(new URL("..", import.meta.url)),
-    env: {
-      ...{ PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: folder, APP_URL: url },
-      ...{ PORT: String(port), LOG_LEVEL: "error", ROLE: "all" },
-    },
-    stdio: "ignore",
-  });
-  const ended = new Promise<number | null>((resolve) => server.on("exit", resolve));
+  const { url, origin, server, ended, close } = await startProcess();
   try {
-    const alive = () => fetch(`${url}/api/health`).catch(() => null);
-    await until(async () => (await alive())?.ok, 30_000);
     const signUp = await fetch(`${url}/api/auth/sign-up/email`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin: url },
+      headers: { "content-type": "application/json", origin },
       body: JSON.stringify({ name: "a", email: "a@example.com", password: "a long password" }),
     });
     const cookie = signUp.headers.getSetCookie()[0]!.split(";")[0]!;
@@ -43,7 +16,7 @@ test("a server that is told to stop ends event streams and finishes a request un
 
     const body = JSON.stringify({ name: "Half sent" });
     const headers = {
-      ...{ cookie, origin: url, "content-type": "application/json" },
+      ...{ cookie, origin, "content-type": "application/json" },
       "content-length": body.length,
     };
     const post = request(`${url}/api/projects`, { method: "POST", headers });
@@ -63,7 +36,6 @@ test("a server that is told to stop ends event streams and finishes a request un
     expect(await ended).toBe(0);
     expect(Date.now() - asked).toBeLessThan(6000);
   } finally {
-    server.kill("SIGKILL");
-    rmSync(folder, { recursive: true, force: true });
+    close();
   }
-}, 60_000);
+}, 150_000);

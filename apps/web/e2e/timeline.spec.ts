@@ -207,7 +207,7 @@ test("volume, fades, speed, detached sound, and transitions", async ({ project }
   await page.getByRole("menuitemcheckbox", { name: "2x", exact: true }).click();
   await expect.poll(async () => (await clip("c")).durationMs).toBe(2000);
 
-  await page.getByRole("button", { name: "Add transition" }).first().click({ force: true });
+  await page.locator("[data-cut]").first().click({ force: true });
   await page.getByRole("menuitemcheckbox", { name: "Crossfade" }).click();
   await expect
     .poll(async () => (await clip("b")).transitionIn)
@@ -441,6 +441,29 @@ test("the ruler and the waveforms follow the theme", async ({ project }) => {
   await expect.poll(drawn).not.toBe(dark);
 });
 
+test("arrow keys reach clips that are too far away or too narrow to be drawn", async ({
+  project,
+}) => {
+  const { page, open } = project;
+  const text = { type: "text", text: "Title" } as const;
+  await open(
+    [0, 1_200_000, 1_200_400].map((startMs, i) => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { id: `t${i}`, startMs, durationMs: 400, ...text },
+    })),
+  );
+  // The whole video fits, so each title is less than a pixel wide.
+  await expect(project.clip("t0")).toHaveCount(0);
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await expect(project.clip("t0")).toBeFocused();
+  for (const id of ["t1", "t2"]) {
+    await page.keyboard.press("ArrowRight");
+    await expect(project.clip(id)).toBeFocused();
+    await expect(project.clip(id)).toBeInViewport();
+  }
+});
+
 test("pictures stretch during a zoom and are drawn again when it stops", async ({ project }) => {
   const { page, open } = project;
   await open(three(project));
@@ -574,7 +597,7 @@ test("empty places: under the tracks, between clips, and with a right-click", as
   const chosen = page.locator('[data-clip][aria-selected="true"]');
   const last = (await page.getByRole("row", { name: "Music" }).boundingBox())!;
   const b = (await project.clip("b").boundingBox())!;
-  const under = last.y + last.height + 15;
+  const under = last.y + last.height + 6;
 
   await project.clip("a").click();
   await page.mouse.click(b.x + 20, under);
@@ -593,6 +616,9 @@ test("empty places: under the tracks, between clips, and with a right-click", as
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000"]);
   await page.keyboard.press(`${mod}+z`);
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 8000-12000"]);
+  // The server has it a moment before the screen.
+  const c = project.clip("c");
+  await expect.poll(async () => (await c.boundingBox())!.x).toBeGreaterThan(b.x + b.width - 1);
   await page.mouse.click(b.x + b.width / 2, b.y + 30, { button: "right" });
   await page.getByRole("menuitem", { name: "Close this gap" }).click();
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000"]);
@@ -641,6 +667,12 @@ test("keys nudge what is selected by exactly one frame", async ({ project }) => 
   for (let i = 0; i < 4; i++) await page.keyboard.press(".");
   await page.keyboard.press(",");
   await expect.poll(() => places("trk_overlay")).toEqual(["title 1100-3100"]);
+
+  // Main clips stay together, so a frame could only swap them.
+  await project.clip("a").click();
+  await page.keyboard.press(".");
+  await expect(page.getByText(/^These clips stay together/).first()).toBeVisible();
+  expect(await places()).toEqual(["a 0-4000", "b 4000-8000", "c 8000-12000"]);
 });
 
 test.describe("with a finger", () => {
@@ -692,6 +724,12 @@ test.describe("with a finger", () => {
 
     await timeline.evaluate((e) => e.scrollTo({ left: 0 }));
     await page.waitForTimeout(300);
+    const empty = page.getByRole("row", { name: "Music" }).locator("[data-part=lane]");
+    await slide(600, (await empty.boundingBox())!.y + 10, -100);
+    await expect.poll(scrolled, "an empty track scrolls too").toBeGreaterThan(40);
+
+    await timeline.evaluate((e) => e.scrollTo({ left: 0 }));
+    await page.waitForTimeout(300);
     await page.touchscreen.tap(x, y);
     await expect(clip("title")).toHaveAttribute("aria-selected", "true");
     await slide(x, y, 60);
@@ -704,4 +742,43 @@ test.describe("with a finger", () => {
     await expect.poll(() => places("trk_overlay")).not.toEqual([`title ${moved}-${moved + 2000}`]);
     expect(await start()).toBe(moved);
   });
+});
+
+test("the menu of a clip out of sight opens at the clip, and gives the focus back", async ({
+  project,
+}) => {
+  const { page, open, elsewhere } = project;
+  const text = (id: string, startMs: number, durationMs: number) => ({
+    type: "clip.add" as const,
+    trackId: "trk_overlay",
+    clip: { type: "text" as const, id, text: id, startMs, durationMs },
+  });
+  await open([text("short", 0, 1000), text("long", 1000, 60_000)]);
+  const menu = page.getByRole("menu");
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await expect(project.clip("short")).toBeFocused();
+  for (let i = 0; i < 8; i++) await page.keyboard.press("=");
+  await page.waitForTimeout(300);
+  const names = (await page.getByRole("rowheader").first().boundingBox())!;
+  for (const id of ["short", "long"]) {
+    await page.keyboard.press("Home");
+    await page.keyboard.press("End");
+    await expect(project.clip("short")).not.toBeInViewport();
+    await page.keyboard.press("Shift+F10");
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(project.clip(id)).toBeInViewport();
+    expect((await menu.boundingBox())!.x).toBeGreaterThanOrEqual(names.x + names.width);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(project.clip(id)).toBeFocused();
+    if (id === "short") await page.keyboard.press("ArrowRight");
+  }
+
+  // Deleting the clip later leaves other menus alone.
+  await page.getByRole("button", { name: "View options" }).press("Enter");
+  await expect(menu).toBeVisible();
+  await elsewhere([{ type: "clip.remove", clipIds: ["long"] }]);
+  await expect(project.clip("long")).toHaveCount(0);
+  await page.waitForTimeout(100);
+  await expect(menu).toBeVisible();
 });

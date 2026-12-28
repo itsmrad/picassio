@@ -15,6 +15,7 @@ import { drawGraphic, imagesIn, isOpaque, readGraphic } from "@picassio/graphics
 import { animated } from "./animate.ts";
 import { fitted } from "./box.ts";
 import { captionStyleOf, drawCaption } from "./captions.ts";
+import { regionIn } from "./fonts.ts";
 import { type Ctx, drawBlurred, onLayer, type Source, stamp } from "./layers.ts";
 import { drawPicture } from "./picture.ts";
 import { drawTextClip } from "./text.ts";
@@ -107,6 +108,8 @@ export function drawFrame(ctx: Ctx, doc: ProjectDoc, timeMs: number, media: Fram
   ctx.save();
   ctx.resetTransform();
   ctx.scale(scale, ctx.canvas.height / height);
+  // A see-through background would let the frame before shine through.
+  ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = doc.canvas.background;
   ctx.fillRect(0, 0, width, height);
   for (const { track, clip, transition } of showingAt(doc, timeMs)) {
@@ -135,7 +138,8 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
   const { doc, scale } = frame;
   const { canvas } = doc;
   if (clip.type === "caption") {
-    drawCaption(ctx, clip, captionStyleOf(track), canvas, scale, frame.timeMs - clip.startMs);
+    const spokenMs = frame.timeMs - clip.startMs;
+    drawCaption(ctx, clip, captionStyleOf(track), canvas, scale, spokenMs, regionIn(doc, clip));
     return;
   }
   const localMs = Math.max(0, frame.timeMs - clip.startMs) + clip.offsetMs;
@@ -164,7 +168,8 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
   const paint = (target: Ctx) => {
     target.save();
     moveTo(target, transform, localMs, canvas);
-    if (clip.type === "text") drawTextClip(target, clip, canvas, scale, localMs);
+    if (clip.type === "text")
+      drawTextClip(target, clip, canvas, scale, localMs, regionIn(doc, clip));
     else drawGraphicClip(target, clip, localMs, frame);
     target.restore();
   };
@@ -292,6 +297,13 @@ function drawBackdrop(
   ctx.restore();
 }
 
+/** Graphics this version cannot read, such as those of a newer one. They are not drawn, so tell people. */
+export const lostGraphics = (doc: ProjectDoc): ClipOf<"graphic">[] =>
+  doc.tracks
+    .flatMap((track) => track.clips)
+    .filter((clip) => clip.type === "graphic")
+    .filter((clip) => !readGraphic(clip.graphic));
+
 /** The graphic itself. It is drawn from its top left corner, at the size of the canvas. */
 function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, frame: Frame) {
   const spec = readGraphic(clip.graphic);
@@ -303,6 +315,7 @@ function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, fra
     durationMs: graphicLengthMs(clip),
     leavesAtMs: leavesAt(frame.doc, clip),
     captions: hasCaptions(frame.doc, clip),
+    region: regionIn(frame.doc, clip),
     width,
     height,
     image(id) {

@@ -49,3 +49,8 @@ Files stay on your own server or in your own bucket. Only you can open them, exc
 Picassio comes with a small library of music and effects that you may use in any video. In the
 **Library**, choose **Music** or **Effects**, then **Add**. A program uses `GET /api/v1/sounds` and
 `POST /api/v1/sounds/:id`.
+
+## Free pictures, clips, and sounds by others
+
+In the **Library**, choose **Stock** and search. See
+[stock pictures, videos, and sounds](stock-media.md).

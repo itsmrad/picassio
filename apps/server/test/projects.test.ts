@@ -1,10 +1,20 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { applyEffects, type ClipOf, emptyProject, findClip, type ProjectDoc } from "@picassio/core";
+import {
+  applyEffects,
+  applyOps,
+  type ClipOf,
+  emptyProject,
+  findClip,
+  Op,
+  type ProjectDoc,
+} from "@picassio/core";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { projects } from "../src/db/schema.ts";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { projects, revisions } from "../src/db/schema.ts";
+import { Recent } from "../src/projects/recent.ts";
+import { Projects } from "../src/projects/service.ts";
 import { testServer } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -123,6 +133,19 @@ test("refuses an invalid edit and changes nothing", async () => {
   expect(result.status).toBe(422);
   expect((await commit(id, [{ type: "nonsense" }])).status).toBe(400);
   expect((await ana("GET", `/api/projects/${id}`)).body.revision).toBe(0);
+});
+
+test("undoes an edit that sent -0 through the API", async () => {
+  const id = await newProject();
+  await commit(id, [text("clp_a", 5000)]);
+  // JSON.stringify writes -0 as 0. Other programs do not.
+  const startMs = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON("-0");
+  const moved = await commit(id, [{ type: "clip.update", clipId: "clp_a", patch: { startMs } }]);
+  expect(moved.status).toBe(200);
+  expect((await ana("POST", `/api/projects/${id}/undo`, {})).status).toBe(200);
+  expect((await open(id)).doc.tracks.flatMap((t: { clips: unknown[] }) => t.clips)).toMatchObject([
+    { id: "clp_a", startMs: 5000 },
+  ]);
 });
 
 test("undoing an agent's turn keeps edits made by hand after it", async () => {
@@ -324,6 +347,61 @@ test("removes, restores, and duplicates projects", async () => {
   ).toContain(id);
   await ana("POST", `/api/projects/${id}/restore`);
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(200);
+});
+
+test("two servers edit one project, and neither works on what it remembers", async () => {
+  const id = await newProject();
+  const { projects: here, database, events } = server.services;
+  const there = new Projects(database, events);
+  const add = (from: Projects, n: number) =>
+    from.commit({
+      ...{ projectId: id, ownerId: ana.userId, author: "user", label: "Add" },
+      ops: [Op.parse(text(`clp_${n}`, n * 1000))],
+    });
+  for (let n = 0; n < 6; n++) await add(n % 2 ? here : there, n);
+  for (const server of [here, there]) {
+    const { doc, revision } = await server.get(id, ana.userId);
+    expect(revision).toBe(6);
+    expect(doc.tracks[1]!.clips).toHaveLength(6);
+  }
+});
+
+test("a database that went back to a backup is believed", async () => {
+  const id = await newProject();
+  const { db } = server.services.database;
+  const [backup] = await db.select().from(projects).where(eq(projects.id, id));
+  await commit(id, [text("clp_lost", 0)]);
+  await db.delete(revisions).where(eq(revisions.projectId, id));
+  // Another server saved the first edit after the backup, so the number is the same again.
+  await db
+    .update(projects)
+    .set({ ...backup, revision: 1, updatedAt: new Date(Date.now() + 1000) })
+    .where(eq(projects.id, id));
+  expect((await open(id)).doc.tracks[1].clips).toEqual([]);
+  expect((await commit(id, [text("clp_new", 0)])).body.revision).toBe(2);
+});
+
+test("an edit that could not be saved is not remembered", async () => {
+  const id = await newProject();
+  await commit(id, [text("clp_a", 0)]);
+  vi.spyOn(server.services.events, "publish").mockRejectedValueOnce(new Error("Away"));
+  expect((await commit(id, [text("clp_b", 2000)])).status).toBe(500);
+  expect((await open(id)).doc.tracks[1].clips).toHaveLength(1);
+  expect((await commit(id, [text("clp_c", 2000)])).status).toBe(200);
+});
+
+test("remembers projects up to a total size, and drops the one used longest ago", () => {
+  const recent = new Recent(3500);
+  const known = { revision: 1, updatedAt: new Date(), doc: emptyProject() };
+  const kept = () => ["a", "b", "c", "d", "long"].filter(recent.get);
+  for (const id of ["a", "b", "c"]) recent.keep(id, known);
+  recent.keep("a", known);
+  recent.keep("d", known);
+  expect(kept()).toEqual(["a", "c", "d"]);
+  // One clip, but as much text as two whole projects.
+  const long = applyOps(emptyProject(), [text("clp_long", 0, "x".repeat(1900)) as Op]);
+  recent.keep("long", { ...known, doc: long });
+  expect(kept()).toEqual(["long"]);
 });
 
 test("the list shows the first picture of each project", async () => {

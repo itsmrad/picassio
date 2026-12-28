@@ -12,17 +12,17 @@ A healthy server answers:
 {"ok":true,"database":true,"storage":true,"worker":true,"ffmpeg":true}
 ```
 
-A `false` shows which part to fix. The server's messages are in the terminal, or in
-`docker compose logs`.
+A `false` shows which part to fix. With Docker Compose, `ffmpeg` is not in the answer. The server's
+messages are in the terminal, or in `docker compose logs`.
 
 ## `"ffmpeg":false`, or "We could not process this file"
 
-Picassio cannot run FFmpeg. Install it (version 7 or newer), or set `FFMPEG_PATH` and `FFPROBE_PATH`
-to the programs, and start again. Then upload the file again.
+Picassio cannot run FFmpeg. Run `scripts/install-ffmpeg` on Linux, or
+[install it yourself](getting-started.md#1-install), and start again. Then upload the file again.
 
 If `ffmpeg` is `true`, the file itself may be damaged. Try playing it in another player.
 
-## `listen EADDRINUSE: address already in use`
+## "Port 8787 is in use", or `listen EADDRINUSE: address already in use`
 
 Another program, often an older Picassio, uses the port. Stop it, or choose another port:
 
@@ -30,18 +30,32 @@ Another program, often an older Picassio, uses the port. Stop it, or choose anot
 PORT=8800 API_URL=http://localhost:8800 npm run dev
 ```
 
+If it is port 5173, the one of the page:
+
+```sh
+WEB_PORT=5180 APP_URL=http://localhost:5180 npm run dev
+```
+
 With Docker Compose, set `WEB_PORT` and `APP_URL` in `.env`.
 
 ## "Add a key for ... in Settings"
 
-**Settings** has no place for keys yet. See
-[keys for AI providers](keys-and-limits.md#keys-for-ai-providers).
+Open **Settings**, then **Your keys**, and add the
+[key](keys-and-limits.md#keys-for-ai-providers) that the message names.
 
 ## Signing in does not work
 
 If you see **Invalid origin**, open the page at exactly the address in `APP_URL` (default http://localhost:5173 with `npm run dev`,
-http://localhost:8787 with Docker). `127.0.0.1` is not the same as `localhost`. There is no password
-reset yet.
+http://localhost:8787 with Docker). `127.0.0.1` is not the same as `localhost`.
+
+## You forgot your password
+
+On the sign-in page, choose **Forgot password?** A link to choose a new one comes by email. It works
+once, for one hour. With `npm run dev` and no mail server, the link is written in the terminal. On your
+own server, set `SMTP_URL` and `MAIL_FROM` to [send email](../DEPLOYMENT.md).
+
+A new password signs you out everywhere, stops your API keys, pauses your webhooks, and removes the
+key of your own AI service, if you added one. Links you shared still work.
 
 ## "Not saved"
 

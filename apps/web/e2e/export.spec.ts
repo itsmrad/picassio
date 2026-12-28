@@ -36,10 +36,12 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await dialog.getByRole("spinbutton", { name: "From" }).fill("1");
   await dialog.getByRole("spinbutton", { name: "To" }).fill("3");
   await page.keyboard.press("Enter");
-  await expect(dialog).toContainText("1280 x 720, 0:02, usually under");
+  await expect(dialog).toContainText("1280 x 720, 0:02, about");
   await start.click();
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
+  await expect(dialog.getByRole("status").filter({ hasText: "Export started" })).toBeAttached();
+  await expect(start).toBeFocused();
 
   // On a phone everything stays in one row, also during an export.
   await page.setViewportSize({ width: 360, height: 844 });
@@ -62,15 +64,21 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   expect(frames.toString().match(/^0,/gm)).toHaveLength(60);
 
   // The link works for a stranger, until the person stops sharing.
-  await item.getByRole("button", { name: "Create a public link" }).click();
-  await expect(
-    page.getByText("Link copied. Anyone who has it can watch.", { exact: true }),
-  ).toBeVisible();
+  await item.getByRole("button", { name: "Create a public link" }).press("Enter");
+  // In the dialog, not a message that would take the Escape that closes it.
+  await expect(item.getByRole("status")).toHaveText("Link copied. Anyone who has it can watch.");
+  await expect(item.getByLabel("Public link")).toBeFocused();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   await expect(item.getByLabel("Public link")).toHaveValue(url);
-  expect((await fetch(url)).status).toBe(200);
-  await item.getByRole("button", { name: "Stop sharing" }).click();
-  await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
+  const stranger = await page.context().newPage();
+  const played = stranger.waitForResponse((response) => response.url().endsWith("/video"));
+  await stranger.goto(url);
+  await expect(stranger.getByLabel("Test", { exact: true })).toHaveAttribute("controls", "");
+  expect((await played).ok()).toBe(true);
+  await stranger.close();
+  await item.getByRole("button", { name: "Stop sharing" }).press("Enter");
+  await expect(item.getByRole("button", { name: "Create a public link" })).toBeFocused();
+  await expect(item.getByRole("status")).toContainText("Sharing stopped.");
   expect((await fetch(url)).status).toBe(404);
 
   // Deleted in the library, also while the list is open.

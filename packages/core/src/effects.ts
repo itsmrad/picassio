@@ -1,4 +1,5 @@
-import { assertOnRightTrack, OpError } from "./ops.ts";
+import { assertOnRightTrack, assertWithinLimits, assetsOf, OpError } from "./ops.ts";
+import { same } from "./same.ts";
 import type { Clip, ProjectDoc, Track } from "./schema.ts";
 import { clipEnd, isSourced, maxDurationMs } from "./timeline.ts";
 
@@ -32,7 +33,20 @@ function* objects(doc: ProjectDoc): Generator<[string, Fields]> {
   }
 }
 
-export function diffDocs(before: ProjectDoc, after: ProjectDoc): Effect[] {
+/** An edit keeps the clips it does not touch, so most tracks need no comparing clip by clip. */
+function withoutSame(doc: ProjectDoc, other: ProjectDoc): ProjectDoc {
+  const others = new Map(other.tracks.map((t) => [t.id, new Set(t.clips)]));
+  return {
+    ...doc,
+    tracks: doc.tracks.map((track) => {
+      const same = others.get(track.id);
+      return same ? { ...track, clips: track.clips.filter((clip) => !same.has(clip)) } : track;
+    }),
+  };
+}
+
+export function diffDocs(from: ProjectDoc, to: ProjectDoc): Effect[] {
+  const [before, after] = [withoutSame(from, to), withoutSame(to, from)];
   const old = new Map(objects(before));
   const effects: Effect[] = [];
   for (const [target, now] of objects(after)) {
@@ -115,9 +129,14 @@ function rebuild(doc: ProjectDoc, effects: readonly Effect[], held?: Set<string>
       state.set(target, next);
     }
   }
-  if (!held) return { doc: assemble(doc, state), kept: 0 };
+  const orders = effects.flatMap((e) =>
+    e.target === "order" && e.after ? [e.after.tracks as string[]] : [],
+  );
+  orders.push(doc.tracks.map((track) => track.id));
+  if (!held) return { doc: assemble(doc, state, orders), kept: 0 };
   const kept = held.size - heldBefore + keepWhatIsUsed(doc, state);
-  const next = assemble(doc, state);
+  const next = assemble(doc, state, orders);
+  assertWithinLimits(doc, next);
   assertInSource(next, new Set(effects.map((e) => e.target)));
   return { doc: next, kept };
 }
@@ -128,7 +147,8 @@ function keepWhatIsUsed(doc: ProjectDoc, state: Map<string, Fields>): number {
   const all = new Map(objects(doc));
   for (const [target, fields] of [...state]) {
     if (!target.startsWith("clip:")) continue;
-    for (const needed of [`track:${fields.trackId}`, `asset:${fields.assetId}`]) {
+    const media = assetsOf(fields as unknown as Clip).map((id) => `asset:${id}`);
+    for (const needed of [`track:${fields.trackId}`, ...media]) {
       if (state.has(needed) || !all.has(needed)) continue;
       state.set(needed, all.get(needed)!);
       count++;
@@ -147,7 +167,20 @@ function assertInSource(doc: ProjectDoc, targets: Set<string>) {
   }
 }
 
-function assemble(doc: ProjectDoc, state: Map<string, Fields>): ProjectDoc {
+/** The order of the tracks that are there. One it does not name goes where `orders` had it. */
+function orderOf(wanted: string[], there: ReadonlyMap<string, Track>, orders: string[][]) {
+  const ids = wanted.filter((id) => there.has(id));
+  for (const order of orders) {
+    order.forEach((id, i) => {
+      if (!there.has(id) || ids.includes(id)) return;
+      const below = order.slice(0, i).findLast((other) => ids.includes(other));
+      ids.splice(below === undefined ? 0 : ids.indexOf(below) + 1, 0, id);
+    });
+  }
+  return ids;
+}
+
+function assemble(doc: ProjectDoc, state: Map<string, Fields>, orders: string[][]): ProjectDoc {
   const tracks = new Map<string, Track>();
   const assets: ProjectDoc["assets"] = {};
   const markers: ProjectDoc["markers"] = [];
@@ -177,7 +210,7 @@ function assemble(doc: ProjectDoc, state: Map<string, Fields>): ProjectDoc {
       }
     });
   }
-  const order = state.get("order")!.tracks as string[];
+  const order = orderOf(state.get("order")!.tracks as string[], tracks, orders);
   const ordered = order.flatMap((id) => {
     const track = tracks.get(id);
     tracks.delete(id);
@@ -195,14 +228,3 @@ function assemble(doc: ProjectDoc, state: Map<string, Fields>): ProjectDoc {
 
 const matches = (current: Fields, expected: Fields) =>
   Object.keys(expected).every((key) => same(current[key], expected[key]));
-
-function same(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((k) => Object.hasOwn(b, k) && same((a as Fields)[k], (b as Fields)[k]))
-  );
-}

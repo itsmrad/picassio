@@ -18,9 +18,12 @@ import { Projects } from "./projects/service.ts";
 import { Models } from "./smart/models.ts";
 import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
+import { Stock } from "./stock/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
+import { Studio } from "./studio/studio.ts";
 import { Styles } from "./style/service.ts";
+import { StyleUse } from "./style/use.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
@@ -43,9 +46,12 @@ export interface Services {
   ai: Ai;
   generate: Generate;
   speech: Speech;
+  stock: Stock;
   chats: Chats;
   runs: Runs;
+  studio: Studio;
   styles: Styles;
+  styleUse: StyleUse;
 }
 
 export async function createServices(
@@ -72,7 +78,15 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(database, config, spending);
   const access = new Access(database, events, projects);
-  const auth = createAuth(database.db, config, log);
+  const auth = createAuth(database.db, config, log, async (userId) => {
+    await access.revokeAll(userId);
+    await webhooks.pauseAll(userId);
+    // Runs first, or they would start the next step when one is cancelled.
+    await runs.cancelAll(userId);
+    await jobs.cancelPaid(userId);
+    // Its address may be a thief's, who would go on reading prompts.
+    await ai.keys.remove(userId, "custom");
+  });
   const generate = new Generate({
     ai,
     assets,
@@ -84,12 +98,27 @@ export async function createServices(
     spending,
     storage,
   });
-  const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
+  const speech = new Speech({
+    ai,
+    assets,
+    config,
+    database,
+    ffmpeg,
+    generate,
+    jobs,
+    spending,
+    storage,
+  });
+  const stock = new Stock({ ai, assets, config, jobs });
   const runs = new Runs({ database, events, jobs, spending, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
+  const styleUse = new StyleUse({
+    ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles, log },
+  });
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
+  const studio = new Studio({ ai, assets, generate, projects, runs, speech });
   const parts = {
     config,
     log,
@@ -109,10 +138,14 @@ export async function createServices(
     ai,
     generate,
     speech,
+    stock,
     runs,
+    studio,
     styles,
+    styleUse,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
-  jobs.handle(TURN_JOB, (context) => runTurn(services, context));
+  // Waits for a model and for files being made. `Chats` limits how many a person has.
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waitsForJobs: true });
   return services;
 }

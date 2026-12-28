@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { generateText, streamText } from "ai";
 import { eq } from "drizzle-orm";
 import { pino } from "pino";
@@ -11,6 +13,7 @@ import { providerKeys, usage } from "../src/db/schema.ts";
 import { isPublicAddress, publicFetch, publicFetchVia } from "../src/public-fetch.ts";
 import { testServer, until } from "./helpers.ts";
 
+const realFetch = fetch;
 const KEY = "sk-ant-test-0123456789-WXYZ";
 const CLAUDE = "anthropic/claude-haiku-5-5";
 const MESSAGES = "https://api.anthropic.com/v1/messages";
@@ -231,6 +234,30 @@ describe("addresses that users type", () => {
       code: "private_address",
     });
   });
+  test("a service on this machine cannot pass a prompt on to another address", async () => {
+    const got: string[] = [];
+    const service = createServer((request, response) => {
+      got.push(request.url!);
+      response.writeHead(307, { location: "/elsewhere" }).end();
+    });
+    await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+    const { port } = service.address() as AddressInfo;
+    const { ai, config } = server.services;
+    config.ALLOW_LOCAL_MODELS = true;
+    const stub = fetch;
+    vi.stubGlobal("fetch", realFetch);
+    try {
+      const send = ai.keys.customFetch(`http://127.0.0.1:${port}/chat`, {
+        method: "POST",
+        body: "a prompt",
+      });
+      await expect(send).rejects.toThrow("fetch failed");
+    } finally {
+      vi.stubGlobal("fetch", stub);
+      service.close();
+    }
+    expect(got).toEqual(["/chat"]);
+  });
   test("a redirect is not followed", async () => {
     const agent = new MockAgent();
     agent.disableNetConnect();
@@ -269,6 +296,18 @@ describe("when a model cannot answer", () => {
     const rows = await books(ana);
     expect(rows).toMatchObject([{ provider: "custom", model: "org/local", status: "spent" }]);
     expect(rows[0]!.costUsd).toBeCloseTo((10 * 1 + 5 * 2) / 1e6, 8);
+  });
+  test("a service that does not say what it used is not taken for free", async () => {
+    answers[MESSAGES] = () => json({ error: { type: "overloaded_error", message: "Busy" } }, 500);
+    answers[`${OWN}/chat/completions`] = () => {
+      const message = { role: "assistant", content: "hello" };
+      return json({ id: "c", model: "m", choices: [{ index: 0, message, finish_reason: "stop" }] });
+    };
+    expect((await ask(ana)).text).toBe("hello");
+    const rows = await books(ana);
+    expect(rows).toMatchObject([{ provider: "custom", status: "unknown" }]);
+    // The longest answer it was allowed to give, and more for the prompt.
+    expect(rows[0]!.costUsd).toBeGreaterThan((100 * 2) / 1e6);
   });
   test("refused content is not tried elsewhere", async () => {
     answers[MESSAGES] = () => json({ error: { message: "blocked by content filter" } }, 400);
@@ -363,6 +402,9 @@ describe("when something goes wrong with a call", () => {
     // They gave no price for it, so "$0" would be a claim nobody can make.
     const own = (await books(ana)).find((row) => row.provider === "custom");
     expect(own).toMatchObject({ costUsd: 0, units: { unpriced: 1 } });
+    const { total, byProvider } = (await ana("GET", "/api/usage")).body;
+    expect(total.unpricedCalls).toBe(1);
+    expect(byProvider).toContainEqual({ provider: "custom", usd: 0, calls: 1, unpricedCalls: 1 });
   });
 
   test("a refused key of their own is told, and never replaced by ours in silence", async () => {
@@ -460,6 +502,25 @@ describe("when something goes wrong with a call", () => {
     expect(calls.map((c) => new URL(c.url).host)).toEqual(["api.anthropic.com", "api.openai.com"]);
   });
 
+  test("a model that somebody's own service does not list is pointed out", async () => {
+    server.services.config.ALLOW_LOCAL_MODELS = true;
+    answers[`${OWN}/models`] = () => json({ data: [{ id: "org/local" }] });
+    const note = "This service does not list org/lokal. Check the spelling.";
+    const models = [{ name: "org/local" }, { name: "org/lokal" }];
+    const saved = await save(ana, { key: "local", baseUrl: OWN, models }, "custom");
+    expect(saved).toMatchObject({ status: 200, body: { note } });
+    expect((await ana("POST", "/api/providers/custom/test")).body.note).toBe(note);
+
+    answers[`${OWN}/models`] = () => json({ data: [] });
+    expect((await ana("POST", "/api/providers/custom/test")).body.note).toBeUndefined();
+
+    for (const other of [null, [], { data: {} }, { data: ["org/local"] }]) {
+      answers[`${OWN}/models`] = () => json(other);
+      const { status, body } = await ana("POST", "/api/providers/custom/test");
+      expect([status, body.error.code], JSON.stringify(other)).toEqual([422, "no_list"]);
+    }
+  });
+
   test("one key that cannot be read hides nothing else, and is named", async () => {
     await connectOwn();
     const { db } = server.services.database;
@@ -469,9 +530,41 @@ describe("when something goes wrong with a call", () => {
     expect(body.length).toBeGreaterThan(5);
     expect((await ana("GET", "/api/generate/models")).status).toBe(200);
     await expect(ask(ana)).rejects.toMatchObject({
-      message: "Your saved key for Anthropic can no longer be read. Add it again.",
+      message: "Your saved key for Anthropic can no longer be read. Add it again in Settings.",
     });
   });
+});
+
+test("while OpenRouter does not answer, the list of models asks it once a minute", async () => {
+  const { ai, config } = server.services;
+  const url = "https://openrouter.ai/api/v1/models";
+  const pricing = { prompt: "0.000001", completion: "0.000002" };
+  const found = { id: "a/b", name: "B", context_length: 1000, supported_parameters: ["tools"] };
+  const listed = async () =>
+    (await ai.models(ana.userId)).some((model) => model.id === "openrouter/a/b");
+  const asked = () => calls.filter((call) => call.url === url).length;
+  config.OPENROUTER_API_KEY = "test";
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    answers[url] = cutOff;
+    expect(await Promise.all([listed(), listed()])).toEqual([false, false]);
+    answers[url] = () => json({ data: [{ ...found, pricing }] });
+    expect(await listed()).toBe(false);
+    expect(asked()).toBe(1);
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await listed()).toBe(true);
+    vi.setSystemTime(Date.now() + 50 * 60_000);
+    expect(await listed()).toBe(true);
+    expect(asked()).toBe(2);
+    // After an hour it is asked again. Without an answer the old list stays.
+    answers[url] = cutOff;
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    expect([await listed(), await listed()]).toEqual([true, true]);
+    expect(asked()).toBe(3);
+  } finally {
+    vi.useRealTimers();
+    config.OPENROUTER_API_KEY = undefined;
+  }
 });
 
 test("long prompts have their own price", () => {
@@ -498,6 +591,13 @@ test("long prompts have their own price", () => {
     [32_000, 3],
     [256_000, 4],
   ]);
+
+  // As some models are listed: the price of storing alone, without that of the prompt.
+  const stored = openrouterPrice({
+    ...{ prompt: "0.00000075", completion: "0.00000375" },
+    input_cache_write: "0.0000000416666666666667",
+  });
+  expect(stored.price.cacheWrite).toBeCloseTo(0.75);
 });
 
 test("a huge answer is cut short", async () => {
@@ -576,6 +676,11 @@ test("shows how much of this server's keys is used, but not in dollars", async (
     const { serverKeys } = (await ana("GET", "/api/usage")).body;
     const limitUsd = config.PLATFORM_LIMIT_USD;
     expect(serverKeys).toContainEqual({ provider: "sarvam", limitUsd, usedShare: 0.3 });
+    // Nearly all of it is not all of it: a small call still passes.
+    const most = { ...call, maxUsd: limitUsd * 0.95 - 1.6 };
+    await spending.reserve({ ownerId: bob.userId, purpose: "scene" }, most);
+    const later = (await ana("GET", "/api/usage")).body.serverKeys;
+    expect(later).toContainEqual({ provider: "sarvam", limitUsd, usedShare: 0.9 });
     expect(serverKeys.some((k: { provider: string }) => k.provider === "custom")).toBe(false);
   } finally {
     config.SARVAM_API_KEY = before;
@@ -591,8 +696,15 @@ test("voices a person made themselves need their own ElevenLabs key", async () =
   answers["https://api.elevenlabs.io/v1/user/subscription"] = () =>
     json({ tier: "creator", character_count: 0, character_limit: 100 });
   expect((await save(ana, { key: "eleven-0123456789-ANA1" }, "elevenlabs")).status).toBe(200);
+  answers["https://api.elevenlabs.io/v1/voices/myOwnVoice"] = () =>
+    json({
+      ...{ voice_id: "myOwnVoice", is_owner: true, category: "professional" },
+      voice_verification: { is_verified: true },
+    });
   expect((await generate.estimate(request, ana.userId)).usd).toBeGreaterThan(0);
   await expect(generate.estimate(request, bob.userId)).rejects.toMatchObject(refused);
+
+  expect(calls.at(-1)!.headers.get("xi-api-key")).toBe("eleven-0123456789-ANA1");
 
   // It fails, and then the person removes their key: retry must not use the voice on ours.
   const cut = "https://api.elevenlabs.io/v1/text-to-speech/myOwnVoice/with-timestamps";

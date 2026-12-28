@@ -12,7 +12,7 @@ import { Switch } from "../ui/switch.tsx";
 import { toast } from "../ui/toast.tsx";
 import { type FieldInfo, kindOf, nameOf, sureness, unitOf } from "./fields.ts";
 import { MixBar } from "./samples.tsx";
-import type { Analysis, Example, Style } from "./server.ts";
+import { type Analysis, type Example, type Style, usePresets } from "./server.ts";
 
 interface Props {
   field: FieldInfo;
@@ -29,6 +29,10 @@ export function FieldRow({ field, style, analyses, onSet, onRelease }: Props) {
   const value = style.values[key];
   const locked = key in style.chosen;
   const measured = style.measured[key as keyof Style["measured"]];
+  const { data: presets } = usePresets();
+  const preset = presets?.find((p) => p.id === style.preset);
+  // What it goes back to when the person's own value is dropped.
+  const under = measured ? "follow the videos again" : preset && key in preset.values && "go back";
   const remove = () => {
     onRelease();
     toast(`${label} removed from this style`, {
@@ -36,10 +40,15 @@ export function FieldRow({ field, style, analyses, onSet, onRelease }: Props) {
     });
   };
   return (
-    <li className="grid min-h-9 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_64px_104px_24px] items-center gap-3 py-1 max-md:grid-cols-[1fr_auto]">
+    <li className="grid min-h-9 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_64px_104px_minmax(24px,auto)] items-center gap-3 py-1 max-md:grid-cols-[minmax(0,1fr)_fit-content(13rem)_auto]">
       <span className="text-text-2">{label}</span>
       <Value field={field} value={value} onSet={onSet} />
-      <span className={cx("text-sm", locked ? "text-text-1" : "text-text-2")}>
+      <span
+        className={cx(
+          "text-sm max-md:order-1 max-md:empty:hidden",
+          locked ? "text-text-1" : "text-text-2",
+        )}
+      >
         {locked ? "Yours" : measured && sureness(measured.confidence)}
       </span>
       <Evidence
@@ -48,17 +57,23 @@ export function FieldRow({ field, style, analyses, onSet, onRelease }: Props) {
         analyses={analyses}
         label={label}
       />
-      {locked && !measured ? (
-        <IconButton size="sm" label={`Remove from this style: ${label}`} onClick={remove}>
+      {locked && !under ? (
+        <IconButton
+          size="sm"
+          className="max-md:justify-self-end"
+          label={`Remove from this style: ${label}`}
+          onClick={remove}
+        >
           <X aria-hidden />
         </IconButton>
       ) : (
         <IconButton
           size="sm"
+          className="max-md:justify-self-end"
           pressed={locked}
           label={
             locked
-              ? `Unlock, and follow the videos again: ${label}`
+              ? `Unlock, and ${under}: ${label}`
               : `Keep this value when videos are added: ${label}`
           }
           onClick={() => (locked ? onRelease() : onSet(value))}

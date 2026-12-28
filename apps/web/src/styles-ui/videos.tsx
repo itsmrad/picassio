@@ -91,7 +91,7 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
         void addFiles([...event.dataTransfer.files]);
       }}
     >
-      <h2 id="videos" className="font-semibold text-lg">
+      <h2 id="videos" className="mb-1 font-semibold text-lg">
         Videos to learn from
       </h2>
       <p className="mb-1 max-w-140 text-text-2">
@@ -104,7 +104,7 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
       </p>
       <ul className="flex flex-col">
         {style.examples.map((example) => (
-          <li key={example.id} className="border-bg-3 border-t py-2 last:border-b">
+          <li key={example.id} className="border-line border-t py-2 last:border-b">
             <Video
               example={example}
               analysis={analyses.get(example.id)}
@@ -114,7 +114,7 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
           </li>
         ))}
         {uploads.map((upload) => (
-          <li key={upload.name} className="flex flex-col gap-1.5 border-bg-3 border-t py-3">
+          <li key={upload.name} className="flex flex-col gap-1.5 border-line border-t py-3">
             <span className="flex justify-between gap-2">
               <span className="flex-1 truncate">{upload.name}</span>
               <span className="text-sm text-text-2">
@@ -172,7 +172,7 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
         description="The style stops following this video. Values you set yourself stay."
         footer={
           <>
-            <Button onClick={() => setRemoving(null)}>Keep it</Button>
+            <Button onClick={() => setRemoving(null)}>Cancel</Button>
             <Button
               look="danger"
               onClick={() => {
@@ -200,8 +200,7 @@ function Video({
   onRemove(): void;
   onAgain(): Promise<unknown>;
 }) {
-  const { name, status, error, notes, jobId, costUsd } = example;
-  const [trying, setTrying] = useState(false);
+  const { name, status, error, notes, jobId, costUsd, canRetry } = example;
   const working = status === "waiting" || status === "analysing";
   return (
     <div className="flex items-start gap-3">
@@ -228,17 +227,7 @@ function Video({
               {error}
               {costUsd > 0 && ` It has cost ${dollars(costUsd)}.`}
             </span>
-            <Button
-              size="sm"
-              busy={trying}
-              onClick={async () => {
-                setTrying(true);
-                await onAgain();
-                setTrying(false);
-              }}
-            >
-              Try again
-            </Button>
+            <TryAgain onAgain={onAgain} />
           </p>
         )}
         {notes.map((note) => (
@@ -246,11 +235,57 @@ function Video({
             {note}
           </p>
         ))}
+        {status === "ready" && canRetry && jobId && (
+          <Undescribed jobId={jobId} name={name} costUsd={costUsd} onAgain={onAgain} />
+        )}
       </div>
       <IconButton size="sm" label={`Remove ${name}`} onClick={onRemove}>
         <Trash2 aria-hidden />
       </IconButton>
     </div>
+  );
+}
+
+function TryAgain({ onAgain }: { onAgain(): Promise<unknown> }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <Button
+      size="sm"
+      busy={trying}
+      onClick={async () => {
+        setTrying(true);
+        await onAgain();
+        setTrying(false);
+      }}
+    >
+      Try again
+    </Button>
+  );
+}
+
+/** Measured, but the model did not describe the pictures. It can be asked again without the video. */
+function Undescribed({
+  jobId,
+  name,
+  costUsd,
+  onAgain,
+}: {
+  jobId: string;
+  name: string;
+  costUsd: number;
+  onAgain(): Promise<unknown>;
+}) {
+  const { data: job } = useJob(jobId);
+  if (job?.status === "queued" || job?.status === "running")
+    return <Working jobId={jobId} name={name} />;
+  return (
+    <p role="status" className="flex items-center gap-2 text-sm">
+      <span className="flex-1">
+        {job?.status === "failed" && `${job.error} `}
+        It has cost {dollars(costUsd)} of at most {dollars(MOST_USD)}.
+      </span>
+      <TryAgain onAgain={onAgain} />
+    </p>
   );
 }
 

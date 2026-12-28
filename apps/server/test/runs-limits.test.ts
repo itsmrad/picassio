@@ -98,6 +98,19 @@ test("a lower budget holds for steps that are already running", async () => {
   expect(run.message).toContain("$1.00");
 });
 
+test("a budget below a cent is refused, because it would be saved as nothing", async () => {
+  doing.set("a", async () => ({ review: "Read the plan." }));
+  const { id } = await create([step("plan")]);
+  await reach(id, "review");
+  for (const path of ["resume", "redo"]) {
+    const change = { tasks: ["plan"], budgetUsd: 1e-300 };
+    expect((await ana("POST", `/api/runs/${id}/${path}`, change)).status, path).toBe(400);
+  }
+  expect((await ana("POST", `/api/runs/${id}/resume`, { budgetUsd: 0.01 })).body.budgetUsd).toBe(
+    0.01,
+  );
+});
+
 test("nothing is done again while steps of the run are in progress", async () => {
   const { open, opened } = gate();
   doing.set("a", async () => ({ review: "Read the plan." }));
@@ -363,6 +376,7 @@ test("every step of a run started with an API key counts against that key's limi
   const run = await actAs(keyId, () => create([step("one"), step("two", "a", ["one"])]));
   const paused = await reach(run.id, "paused");
   expect(paused.message).toContain("limit of $2.50 a month");
+  expect(paused.pausedBy).toBe("key_limit");
   const { db } = server.services.database;
   const paid = () => db.select().from(usage).where(eq(usage.runId, run.id));
   expect((await paid()).map((u) => u.keyId)).toEqual([keyId, keyId]);

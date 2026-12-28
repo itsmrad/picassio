@@ -31,6 +31,15 @@ export interface Analysis {
   looked: boolean;
   /** What could not be measured, in words for the user. */
   notes: string[];
+  /** Kept until a model has described it, so that it can be asked again without the video. */
+  unseen?: About & { jpeg: string };
+}
+
+/** What a model is told about a sheet of pictures. */
+export interface About {
+  times: number[];
+  durationMs: number;
+  transcript: string | null;
 }
 
 interface Options {
@@ -40,14 +49,12 @@ interface Options {
   /** Speech with times. Without it, speech is guessed from loudness. */
   transcribe?: (path: string) => Promise<TranscriptWord[]>;
   /** One look at a sheet of pictures by a vision model. Left out: only plain measurements. */
-  look?: (
-    sheet: Buffer,
-    about: { times: number[]; durationMs: number; transcript: string | null },
-  ) => Promise<Look>;
+  look?: (sheet: Buffer, about: About) => Promise<Look>;
 }
 
 const LONGEST_MS = 60 * 60_000;
 const STILLS = 16;
+const NOT_DESCRIBED = "The pictures could not be described, so layout and story were left out.";
 
 export async function analyse(path: string, options: Options): Promise<Analysis> {
   const { ffmpeg, signal } = options;
@@ -108,19 +115,21 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
   effects(measures);
 
   let looked = false;
+  let unseen: Analysis["unseen"];
   if (options.look && stills.length) {
     try {
       const sheet = await contactSheet(ffmpeg, stills, signal);
-      const look = await options.look(sheet, {
+      const about: About = {
         times: stills.map((s) => s.atMs),
         durationMs: info.durationMs,
         transcript: heard?.words?.map((w) => w.text).join(" ") ?? null,
-      });
-      addLook(measures, look, heard?.words != null);
+      };
+      unseen = { ...about, jpeg: sheet.toString("base64") };
+      addLook(measures, await options.look(sheet, about), about.transcript !== null);
       looked = true;
     } catch (error) {
       if (signal?.aborted) throw error;
-      notes.push("The pictures could not be described, so layout and story were left out.");
+      notes.push(NOT_DESCRIBED);
     }
   }
   options.progress?.(0.97);
@@ -135,6 +144,19 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
     thumbnails: await thumbnails(ffmpeg, stills, signal),
     looked,
     notes,
+    ...(!looked && unseen && { unseen }),
+  };
+}
+
+/** Adds what a model saw later to what was measured before. */
+export function describe({ unseen, ...analysis }: Analysis, look: Look): Analysis {
+  const measures = { ...analysis.measures };
+  addLook(measures, look, unseen?.transcript != null);
+  return {
+    ...analysis,
+    measures: tidy(measures),
+    looked: true,
+    notes: analysis.notes.filter((note) => note !== NOT_DESCRIBED),
   };
 }
 
@@ -194,6 +216,8 @@ function pace(shots: Shot[], cuts: Cut[], durationMs: number): Measures {
   const kinds = new Map<string, number>();
   for (const cut of cuts) kinds.set(cut.kind, (kinds.get(cut.kind) ?? 0) + 1 / cuts.length);
   const gradual = cuts.filter((c) => c.kind !== "cut");
+  // A hard cut is what everybody does. A fade was chosen, so a few of them already say a lot.
+  const chosen = clamp(0.3 + (cuts.length + 2 * gradual.length) / 25, 0, 0.85);
   return {
     "pace.shotMs": measure(typical, sure, where),
     "pace.longShotMs": measure(quantile(lengths, 0.9), sure * 0.9),
@@ -202,7 +226,7 @@ function pace(shots: Shot[], cuts: Cut[], durationMs: number): Measures {
     ...(cuts.length && {
       "cuts.mix": measure(
         Object.fromEntries([...kinds].map(([k, v]) => [k, round(v)])),
-        clamp(sure - 0.1),
+        chosen,
         (gradual.length ? gradual : cuts).map(({ atMs, kind }) => ({ atMs, note: kind })),
       ),
       "cuts.jump": measure(cuts.filter((c) => c.jump).length / cuts.length, sure * 0.8),

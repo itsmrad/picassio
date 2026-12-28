@@ -23,7 +23,6 @@ interface Props {
   /** Ctrl or Cmd + click goes back to this. */
   reset?: number;
   disabled?: boolean;
-  id?: string;
   className?: string;
 }
 
@@ -90,7 +89,7 @@ export function NumberField(props: Props) {
       onPointerUp={() => endDrag(true)}
       onPointerCancel={() => endDrag(false)}
       className={cx(
-        "flex h-6 min-w-0 touch-none max-md:h-11 items-center gap-1 px-1.75 text-sm focus-within:outline-2 focus-within:outline-focus",
+        "flex h-6 min-w-0 touch-pan-y touch:h-11 items-center gap-1 px-1.75 text-sm focus-within:outline-2 focus-within:outline-focus",
         field,
         disabled ? "opacity-45" : value !== null && "cursor-ew-resize focus-within:cursor-text",
         props.className,
@@ -99,7 +98,6 @@ export function NumberField(props: Props) {
       {prefix && <span className="select-none text-text-3">{prefix}</span>}
       <input
         ref={input}
-        id={props.id}
         role="spinbutton"
         aria-label={label}
         aria-valuenow={shown ?? undefined}
@@ -130,9 +128,9 @@ export function NumberField(props: Props) {
             save(tidy(from + by));
           }
         }}
-        className="w-full min-w-0 cursor-[inherit] bg-transparent outline-none placeholder:text-text-3"
+        className="h-full w-full min-w-0 cursor-[inherit] bg-transparent outline-none placeholder:text-text-3"
       />
-      {unit && <span className="select-none text-text-3">{unit}</span>}
+      {unit && <span className="select-none whitespace-nowrap text-text-3">{unit}</span>}
     </div>
   );
 }

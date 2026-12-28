@@ -1,25 +1,25 @@
-import { projectDurationMs } from "@picassio/core";
+import { isTall, projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAssets } from "../dock/assets.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { inkOn } from "../lib/ink.ts";
 import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { Menu } from "../ui/menu.tsx";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { Menu, menuItem } from "../ui/menu.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { Spinner } from "../ui/spinner.tsx";
 import { Handles } from "./handles.tsx";
-import { shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
+import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
-import { isVertical } from "./stage.ts";
+import { usePreparing } from "./preparing.ts";
 
 const MARGIN = 16;
-const SPEEDS = [0.5, 1, 1.5, 2];
-const ZOOMS = [0.5, 1, 2];
 const LEAST_ZOOM = 0.1;
 const MOST_ZOOM = 8;
 
@@ -33,7 +33,7 @@ export function Preview() {
   const space = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const player = useRef<Player | null>(null);
-  const keys = useMemo(() => shortcuts(editor), [editor]);
+  useActions(useMemo(() => shortcuts(editor), [editor]));
   const [room, setRoom] = useState({ width: 0, height: 0 });
   const [full, setFull] = useState(false);
 
@@ -43,8 +43,13 @@ export function Preview() {
     return () => player.current!.close();
   }, [editor]);
 
-  const { data, isPending } = useAssets(useEditor((s) => s.projectId));
-  useEffect(() => player.current!.know({ data, isPending }), [editor, data, isPending]);
+  const projectId = useEditor((s) => s.projectId);
+  const { data, isPending } = useAssets(projectId);
+  const preparing = usePreparing(projectId, data);
+  useEffect(
+    () => player.current!.know({ data, isPending, preparing }),
+    [editor, data, isPending, preparing],
+  );
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {
@@ -78,9 +83,6 @@ export function Preview() {
 
   return (
     <div ref={root} data-preview className="flex h-full flex-col bg-bg-0">
-      {keys.map(([combo, label, run]) => (
-        <Shortcut key={combo} combo={combo} label={label} run={run} />
-      ))}
       <div className="relative min-h-0 flex-1">
         <div
           ref={space}
@@ -90,6 +92,8 @@ export function Preview() {
             <div className="relative" style={{ width, height }}>
               <canvas
                 ref={canvas}
+                // Letters take their shape from the page's language, which a browser that translates changes.
+                lang="en"
                 data-testid="picture"
                 role="img"
                 aria-label="Picture at the playhead"
@@ -97,7 +101,10 @@ export function Preview() {
               />
               {!full && <Handles scale={scale} guides={guides} />}
               {empty && (
-                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-[#fff]/70 text-sm mix-blend-difference">
+                <p
+                  style={{ color: inkOn(project.background) }}
+                  className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm"
+                >
                   Add media to the timeline to see it here.
                 </p>
               )}
@@ -106,7 +113,7 @@ export function Preview() {
         </div>
         <Notes />
       </div>
-      <Transport vertical={isVertical(project)} full={full} />
+      <Transport vertical={isTall(project)} full={full} />
     </div>
   );
 }
@@ -184,27 +191,28 @@ function Notes() {
   );
 }
 
-function Shortcut(props: { combo: string; label: string; run(): void }) {
-  useShortcut(props.combo, props.label, props.run, { group: "Preview" });
-  return null;
-}
-
 function Transport(props: { vertical: boolean; full: boolean }) {
   const editor = useEditorStore();
   const playing = usePlayback((s) => s.playing);
   const speed = usePlayback((s) => s.speed);
-  const { loop, guides, zoom } = useOptions((s) => s);
-  const { toggle, setSpeed } = playback.getState();
-  const zoomTo = (to: number | null) => options.setState({ zoom: to });
+  // All of them, so that the menus show what is on.
+  const { loop, zoom } = useOptions((s) => s);
+  const { toggle } = playback.getState();
+  const { speeds, zooms, guides } = useMemo(() => previewChoices(editor), [editor]);
+  useActions([...speeds, ...zooms, guides]);
   const size = zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`;
   return (
     <div
       role="toolbar"
       aria-label="Playback"
-      className="@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3"
+      className={cx(
+        "@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3 touch:h-11 touch:gap-0 touch:pr-0",
+        // On the smallest phones the seven buttons share what the time leaves.
+        "touch:@max-[23.5rem]:[&_button]:w-[calc((100cqw-5rem)/7)] touch:@max-[23.5rem]:[&_button]:min-w-0 touch:@max-[23.5rem]:[&_button]:px-0!",
+      )}
     >
       <Clock />
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 touch:gap-0">
         <IconButton label="Previous cut" shortcut="up" onClick={() => jumpToCut(editor, -1)}>
           <SkipBack />
         </IconButton>
@@ -215,17 +223,14 @@ function Transport(props: { vertical: boolean; full: boolean }) {
           <SkipForward />
         </IconButton>
       </div>
-      <div className="flex items-center justify-end gap-1">
-        <Menu
-          side="top"
-          align="end"
-          items={SPEEDS.map((s) => ({
-            label: `${s}×`,
-            checked: s === speed,
-            onSelect: () => setSpeed(s),
-          }))}
-        >
-          <Button look="quiet" size="sm" className="px-1.5!" aria-label={`Speed: ${speed}×`}>
+      <div className="flex items-center justify-end gap-1 touch:gap-0">
+        <Menu side="top" align="end" items={speeds.map(menuItem)}>
+          <Button
+            look="quiet"
+            size="sm"
+            className="px-1.5! touch:min-w-11"
+            aria-label={`Speed: ${speed}×`}
+          >
             {speed}×
           </Button>
         </Menu>
@@ -234,24 +239,16 @@ function Transport(props: { vertical: boolean; full: boolean }) {
             side="top"
             align="end"
             items={[
-              { label: "Fit", shortcut: "z", checked: zoom === null, onSelect: () => zoomTo(null) },
-              ...ZOOMS.map((z) => ({
-                label: `${z * 100}%`,
-                checked: z === zoom,
-                onSelect: () => zoomTo(z),
-              })),
+              { ...menuItem(zooms[0]!), shortcut: "z" },
+              ...zooms.slice(1).map(menuItem),
               props.vertical && "separator",
-              props.vertical && {
-                label: "Show the area that apps leave free",
-                checked: guides,
-                onSelect: () => options.setState({ guides: !guides }),
-              },
+              props.vertical && menuItem(guides),
             ]}
           >
             <Button
               look="quiet"
               size="sm"
-              className="px-1.5!"
+              className="px-1.5! touch:min-w-11"
               aria-label={`Size of the picture: ${size}`}
             >
               {size}

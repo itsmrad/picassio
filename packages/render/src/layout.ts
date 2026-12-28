@@ -1,11 +1,13 @@
-import type { TextStyle } from "@picassio/core";
-import { cssFont, drawableText } from "./fonts.ts";
+import { TALL_SCRIPT, type TextStyle } from "@picassio/core";
+import type { Region } from "./east.ts";
+import { cssFont, designFont, drawableText } from "./fonts.ts";
 import type { Ctx } from "./layers.ts";
 import {
+  isUnspaced,
   lineWidth,
   type MeasuredWord,
+  spaced,
   splitWords,
-  UNSPACED,
   type Word,
   wrapWords,
 } from "./lines.ts";
@@ -51,10 +53,15 @@ const isRtl = (text: string) => RTL.test(text.match(FIRST_LETTER)?.[0] ?? "");
 const layouts = textCache<Layout>(300);
 
 /** Breaks free text into lines and places every word. */
-export function layoutText(ctx: Ctx, text: string, style: TextStyle, canvas: CanvasSize): Layout {
-  return layouts(`t ${canvas.width} ${canvas.height} ${JSON.stringify(style)} ${text}`, () => {
-    return place(ctx, text.split("\n").map(splitWords), style, canvas);
-  });
+export function layoutText(
+  ctx: Ctx,
+  text: string,
+  style: TextStyle,
+  canvas: CanvasSize,
+  region?: Region,
+): Layout {
+  const key = `t ${region} ${canvas.width} ${canvas.height} ${JSON.stringify(style)} ${text}`;
+  return layouts(key, () => place(ctx, text.split("\n").map(splitWords), style, canvas, region));
 }
 
 /** Places a caption's words, keeping one placed word per spoken word. */
@@ -63,17 +70,18 @@ export function layoutWords(
   words: readonly string[],
   style: TextStyle,
   canvas: CanvasSize,
+  region?: Region,
   /** Added to every space, as a multiple of the font size. */
   gap = 0,
 ): Layout {
-  const key = `w ${gap} ${canvas.width} ${canvas.height} ${JSON.stringify(style)} ${words.join("\n")}`;
+  const key = `w ${region} ${gap} ${canvas.width} ${canvas.height} ${JSON.stringify(style)} ${words.join("\n")}`;
   return layouts(key, () => {
-    const spaced = words.map((text, i) => ({
+    const spoken = words.map((text, i) => ({
       text,
       index: i,
-      spaceBefore: i > 0 && !(UNSPACED.test(text) && UNSPACED.test(words[i - 1]!)),
+      spaceBefore: i > 0 && spaced(words[i - 1]!, text),
     }));
-    return place(ctx, [spaced], style, canvas, gap);
+    return place(ctx, [spoken], style, canvas, region, gap);
   });
 }
 
@@ -84,9 +92,10 @@ function place(
   paragraphs: Word[][],
   style: TextStyle,
   canvas: CanvasSize,
+  region?: Region,
   gap = 0,
 ): Layout {
-  const shown = paragraphs.map((words) =>
+  let shown = paragraphs.map((words) =>
     words.map((w) => {
       const text = drawableText(w.text);
       return { ...w, text: style.uppercase ? text.toUpperCase() : text };
@@ -99,7 +108,7 @@ function place(
 
   ctx.save();
   const setSize = (size: number) => {
-    ctx.font = cssFont(joined, style.font, style.weight, size);
+    ctx.font = cssFont(joined, style.font, style.weight, size, region);
     ctx.letterSpacing = `${spacingOf(size)}px`;
     ctx.textRendering = "geometricPrecision";
   };
@@ -107,22 +116,34 @@ function place(
 
   let size = style.size * canvas.height;
   setSize(size);
-  const widest = Math.max(1, ...all.map(measure));
+  // A whole sentence without spaces can come as one spoken word.
+  shown = shown.map((words) =>
+    words.flatMap((word) =>
+      isUnspaced(word.text) && measure(word.text) > maxWidth
+        ? splitWords(word.text).map((part, i) => ({
+            text: part.text,
+            index: word.index,
+            spaceBefore: i === 0 && word.spaceBefore,
+          }))
+        : [word],
+    ),
+  );
+  const widest = Math.max(1, ...shown.flat().map((w) => measure(w.text)));
   if (widest > maxWidth) {
     // Shrink so the longest word fits, but keep it readable; past that, break the word.
     size *= Math.max(0.5, (maxWidth / widest) * 0.995);
     setSize(size);
   }
   const space = measure(" ") + gap * size;
-  const capHeight = ctx.measureText("H").actualBoundingBoxAscent;
 
+  const { capHeight } = designFont(style.font, style.weight);
   const lines: Array<{ tokens: MeasuredWord[]; rtl: boolean }> = [];
   for (const words of shown) {
     const rtl = isRtl(words.map((w) => w.text).join(" "));
     for (const tokens of wrapWords(words, maxWidth, measure, space)) lines.push({ tokens, rtl });
   }
   const tall = TALL.test(joined);
-  const lineHeight = size * style.lineHeight * (tall ? 1.25 : 1);
+  const lineHeight = size * style.lineHeight * (tall ? TALL_SCRIPT : 1);
   const layout: Layout = {
     words: [],
     width: Math.max(0, ...lines.map((l) => lineWidth(l.tokens, space))),
@@ -143,7 +164,7 @@ function place(
     const visual = visualOrder(tokens, rtl);
     visual.forEach((token, i) => {
       if (i > 0 && spaceBetween(visual[i - 1]!, token, tokens)) x += space;
-      const y = top + (layout.lineHeight + capHeight) / 2;
+      const y = top + (layout.lineHeight + capHeight * size) / 2;
       placed.set(token, { text: token.text, x, y, width: token.width, top, index: token.index });
       x += token.width;
     });

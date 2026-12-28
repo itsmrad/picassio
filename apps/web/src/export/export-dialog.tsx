@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { clock } from "../dock/clock.ts";
 import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
+import { LostGraphics } from "../dock/lost-graphics.tsx";
 import { MissingLetters } from "../dock/missing-letters.tsx";
 import { usePlayback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
@@ -10,8 +11,10 @@ import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { Dialog } from "../ui/dialog.tsx";
+import { Menu } from "../ui/menu.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { ExportList } from "./export-list.tsx";
+import { projectDownloads } from "./project-downloads.ts";
 import { saveFile } from "./save-file.ts";
 import {
   type Choice,
@@ -61,6 +64,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [chosenPart, setPart] = useState<[startMs: number, endMs: number] | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [started, setStarted] = useState(false);
 
   const change = (some: Partial<Choice>) => {
     setChoice({ ...choice, ...some });
@@ -80,15 +84,21 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const fps = choice.fps ?? canvas.fps;
   const bytes = likelyBytes(choice, size, fps, (endMs - startMs) / 1000);
   const captions = doc.tracks.some((t) => t.role === "captions" && !t.hidden && t.clips.length > 0);
+  // After playing, the playhead rests at the very end, where there is no picture.
+  const lastFrameMs = Math.max(0, lengthMs - frameMs(canvas));
+  const stillMs = Math.round(Math.min(playheadMs, lastFrameMs));
+  const [fromMs, toMs] = format === "png" ? [stillMs, stillMs + 1] : [startMs, endMs];
+  const exported = doc.tracks
+    .flatMap((t) => (t.hidden ? [] : t.clips))
+    .filter((c) => c.startMs < toMs && clipEnd(c) > fromMs)
+    .map((c) => c.id);
   const chosen = selection.flatMap((id) => findClip(doc, id)?.clip ?? []);
 
   const start = async () => {
     setBusy(true);
+    setStarted(false);
     try {
-      // After playing, the playhead rests at the very end, where there is no picture.
-      const lastFrameMs = Math.max(0, lengthMs - frameMs(canvas));
-      const still =
-        format === "png" ? { startMs: Math.round(Math.min(playheadMs, lastFrameMs)) } : null;
+      const still = format === "png" ? { startMs: stillMs } : null;
       await read(
         api.projects[":id"].exports.$post({
           param: { id: projectId },
@@ -102,6 +112,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           },
         }),
       );
+      setStarted(true);
       await queries.invalidateQueries({ queryKey: ["exports", projectId] });
     } catch (error) {
       setProblem((error as Error).message);
@@ -130,7 +141,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const about = [
     !isSound(format) && `${size.width} x ${size.height}`,
     format !== "png" && clock(endMs - startMs),
-    bytes !== null && `${isSound(format) ? "about" : "usually under"} ${fileSize(bytes)}`,
+    bytes && `about ${fileSize(bytes.usual)}`,
+    bytes && !isSound(format) && `up to ${fileSize(bytes.busy)} with a lot of movement`,
   ].filter(Boolean);
   return (
     <Dialog open onClose={onClose} title="Export" width={480}>
@@ -261,18 +273,35 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               ))}
             </Row>
           )}
-          {!isSound(format) && <MissingLetters doc={doc} />}
+          {!isSound(format) && <MissingLetters doc={doc} clipIds={exported} />}
+          {!isSound(format) && <LostGraphics doc={doc} clipIds={exported} id="lost-graphics" />}
           <div className="mt-2 flex items-center gap-3">
             <p className="min-w-0 flex-1 text-sm text-text-2">{about.join(", ")}</p>
-            <Button look="primary" busy={busy} disabled={status !== "saved"} onClick={start}>
+            <Button
+              look="primary"
+              busy={busy}
+              disabled={status !== "saved"}
+              aria-describedby="lost-graphics"
+              onClick={start}
+            >
               {status === "saved" || busy ? "Export" : WAITS[status]}
             </Button>
           </div>
+          <p role="status" className="sr-only">
+            {started && "Export started. It is in the list below."}
+          </p>
           {problem && (
             <p role="alert" className="text-danger text-sm">
               {problem}
             </p>
           )}
+          <div className="mt-2 border-line border-t pt-3">
+            <Menu items={projectDownloads({ id: projectId, name })}>
+              <Button size="sm" disabled={status !== "saved"}>
+                Download project
+              </Button>
+            </Menu>
+          </div>
         </form>
       )}
       <ExportList projectId={projectId} />

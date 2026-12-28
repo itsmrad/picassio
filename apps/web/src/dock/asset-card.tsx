@@ -49,56 +49,78 @@ function useAssetActions(asset: Asset) {
 
 export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
   const upload = useUploads((s) => s.uploads[asset.id]);
+  // First, because it can have been uploaded elsewhere after it stopped here.
+  if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
   if (asset.status === "failed" || upload?.state === "failed" || upload?.state === "lost")
     return <Problem asset={asset} upload={upload} />;
-  if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
   return <ArrivingCard asset={asset} upload={upload} />;
 }
 
 export const KIND_ICON = { video: Video, image: Image, audio: AudioLines };
 
+type Credit = NonNullable<Asset["attribution"]>;
+
 function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const add = useAddToTimeline();
   const { remove } = useAssetActions(asset);
+  const editor = useEditorStore();
   const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
   const audio = asset.kind === "audio";
   const close = () => setDialog(null);
+  const copyCredit = async ({ title, author, license, licenseUrl, sourceUrl }: Credit) => {
+    const { say } = editor.getState();
+    const by = author ? ` by ${author}` : "";
+    try {
+      await navigator.clipboard.writeText(
+        [`"${title}"${by}, ${sourceUrl}`, license, licenseUrl].filter(Boolean).join(", "),
+      );
+      say("Credit copied. Paste it where you publish the video.");
+    } catch {
+      say("The credit could not be copied. Allow this page to use the clipboard.", "error");
+    }
+  };
 
   return (
     <li className="group relative min-w-0">
-      {/* biome-ignore lint/a11y/useSemanticElements: it holds other buttons, which a button may not */}
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={`Add ${asset.name} to the timeline`}
-        title={asset.name}
-        draggable
-        className="rounded-clip"
-        onDragStart={(event) => {
-          event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
-          event.dataTransfer.effectAllowed = "copy";
-        }}
-        onDoubleClick={() => add(asset)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.target !== event.currentTarget) return;
-          event.preventDefault();
-          add(asset);
-        }}
-      >
-        <Frame>
-          {audio ? <SoundPicture asset={asset} /> : <Picture asset={asset} />}
-          <span className="absolute right-1 bottom-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
-            <IconButton
-              size="sm"
-              className="bg-bg-1"
-              label="Add to timeline"
-              onClick={() => add(asset)}
-            >
-              <Plus />
-            </IconButton>
-          </span>
-        </Frame>
-      </div>
+      <Frame>
+        {/* biome-ignore lint/a11y/useSemanticElements: it can be dragged, which a button cannot everywhere */}
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={`Add ${asset.name} to the timeline`}
+          title={asset.name}
+          draggable
+          className="peer h-full outline-none"
+          onDragStart={(event) => {
+            event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
+            event.dataTransfer.effectAllowed = "copy";
+          }}
+          onDoubleClick={() => add(asset)}
+          // A screen reader sends a click that no pointer made. One of a pointer counts from 1.
+          onClick={(event) => event.detail === 0 && add(asset)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            add(asset);
+          }}
+        >
+          {audio ? <Waves asset={asset} /> : <Picture asset={asset} />}
+        </div>
+        {audio && <ListenTo asset={asset} />}
+        <span className="absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 touch:opacity-100">
+          {/* For a pointer. The picture does the same for keys and screen readers. */}
+          <IconButton
+            size="sm"
+            tabIndex={-1}
+            aria-hidden
+            className="bg-bg-1"
+            label="Add to timeline"
+            onClick={() => add(asset)}
+          >
+            <Plus />
+          </IconButton>
+        </span>
+      </Frame>
       <Caption
         name={asset.name}
         detail={
@@ -125,6 +147,10 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
               label: "Download",
               onSelect: () => window.location.assign(`/api/assets/${asset.id}/download`),
             },
+            asset.attribution && {
+              label: "Copy credit",
+              onSelect: () => void copyCredit(asset.attribution!),
+            },
             "separator",
             { label: "Delete", danger: true, onSelect: () => setDialog("delete") },
           ]}
@@ -132,7 +158,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
           <button
             type="button"
             aria-label={`More for ${asset.name}`}
-            className="grid size-6 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
+            className="grid size-6 touch:size-11 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
           >
             <Ellipsis className="size-3.5" />
           </button>
@@ -163,7 +189,9 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
 }
 
 const Frame = ({ children }: { children: ReactNode }) => (
-  <div className="relative aspect-video overflow-hidden rounded-clip bg-bg-0">{children}</div>
+  <div className="relative aspect-video overflow-hidden rounded-clip bg-bg-0 outline-focus outline-offset-1 has-[>[role=button]:focus-visible]:outline-2">
+    {children}
+  </div>
 );
 
 const Caption = ({
@@ -236,16 +264,26 @@ export function Picture({ asset }: { asset: Asset }) {
   );
 }
 
-export const SoundPicture = ({ asset }: { asset: Asset }) => (
+const Waves = ({ asset }: { asset: Asset }) => (
   <div className="h-full px-2 py-3 text-text-3">
     <Waveform asset={asset} />
-    <span className="absolute bottom-1 left-1">
-      <Listen
-        name={asset.name}
-        src={fileUrl(asset.id, asset.files.includes("proxy") ? "proxy" : "original")}
-      />
-    </span>
   </div>
+);
+
+const ListenTo = ({ asset }: { asset: Asset }) => (
+  <span className="absolute bottom-1 left-1">
+    <Listen
+      name={asset.name}
+      src={fileUrl(asset.id, asset.files.includes("proxy") ? "proxy" : "original")}
+    />
+  </span>
+);
+
+export const SoundPicture = ({ asset }: { asset: Asset }) => (
+  <>
+    <Waves asset={asset} />
+    <ListenTo asset={asset} />
+  </>
 );
 
 /** Being uploaded or prepared. */

@@ -1,7 +1,9 @@
+import { existsSync, readFileSync } from "node:fs";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { csrf } from "hono/csrf";
+import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
@@ -14,6 +16,7 @@ import { mcpRoutes } from "./agent/mcp.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
 import { AppError, notFound } from "./errors.ts";
 import { createHealth } from "./health.ts";
+import { inlineScripts, pagePolicy } from "./page-policy.ts";
 import { referencePage } from "./reference/page.ts";
 import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
@@ -34,12 +37,14 @@ import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
 import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
+import { stockRoutes } from "./routes/stock.ts";
 import { styleRoutes } from "./routes/styles.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
+import { STOCK_HOSTS } from "./stock/sources.ts";
 
 const bodyUpTo = (maxSize: number) =>
   bodyLimit({
@@ -58,12 +63,30 @@ const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/,
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
 
+  if (config.NODE_ENV === "production" && new URL(config.APP_URL).protocol === "http:") {
+    log.warn(
+      "APP_URL starts with http, so sign-in cookies can be read on the way. Before other people use this server, put HTTPS in front of it and set APP_URL to the https address.",
+    );
+  }
+
   // Programs use /api/v1. Today that is the same routes; a breaking change would get its own.
   const getPath = (request: Request) =>
     new URL(request.url).pathname.replace(/^\/api\/v1\//, "/api/");
   const app = new Hono<AppEnv>({ getPath });
   app.use(requestId());
   app.use(secureHeaders());
+  const web = new URL("../../web/dist/index.html", import.meta.url);
+  const policy = pagePolicy({
+    inline: existsSync(web) ? inlineScripts(readFileSync(web, "utf8")) : [],
+    media: STOCK_HOSTS,
+  });
+  app.use(async (c, next) => {
+    await next();
+    const page = c.res.headers.get("content-type")?.startsWith("text/html");
+    if (page && !c.res.headers.has("content-security-policy")) {
+      c.header("content-security-policy", policy);
+    }
+  });
   // Only JSON: media is compressed already, and an event must not wait for the next one.
   app.use(compress({ contentTypeFilter: (type) => type.startsWith("application/json") }));
   app.use(async (c, next) => {
@@ -82,7 +105,8 @@ export function createApp(services: Services) {
   });
   app.onError((error, c) => {
     if (error instanceof AppError) {
-      return c.json({ error: { code: error.code, message: error.message } }, error.status);
+      const { code, message, files } = error;
+      return c.json({ error: { code, message, files } }, error.status);
     }
     if (error instanceof HTTPException) {
       const message = error.message || "This request was refused.";
@@ -142,7 +166,16 @@ export function createApp(services: Services) {
     return [type.startsWith("export") ? "export" : "generate"];
   };
 
-  const fromOurPages = csrf({ origin: new URL(config.APP_URL).origin });
+  const ourOrigin = new URL(config.APP_URL).origin;
+  /** This one looks only at requests that a page can send without being asked first, such as forms. */
+  const noForeignForm = csrf({ origin: ourOrigin });
+  const fromOurPages = createMiddleware<AppEnv>((c, next) => {
+    const origin = c.req.header("origin");
+    if (origin && origin !== ourOrigin && !["GET", "HEAD"].includes(c.req.method)) {
+      throw new AppError(403, "foreign_page", "This request came from another website.");
+    }
+    return noForeignForm(c, next);
+  });
   const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
   const noRoute = (c: Context) => {
     const allowed = METHODS.filter((method) =>
@@ -174,6 +207,7 @@ export function createApp(services: Services) {
     .route("/chats", chatRoutes(services))
     .route("/generate", generateRoutes(services))
     .route("/providers", providerRoutes(services))
+    .route("/stock", stockRoutes(services))
     .route("/usage", usageRoutes(services))
     .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))

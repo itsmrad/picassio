@@ -13,6 +13,7 @@ import {
   wrapLanguageModel,
 } from "ai";
 import { eq } from "drizzle-orm";
+import { type Asker, lockAsker } from "../access/asker.ts";
 import type { Database } from "../db/client.ts";
 import { aiSettings } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -70,7 +71,7 @@ export class Ai {
   readonly keys: ProviderKeys;
   private readonly database: Database;
   private readonly spending: Spending;
-  private openrouter?: { at: number; models: LanguageModelInfo[] };
+  private openrouter?: { until: number; models: Promise<LanguageModelInfo[]> };
 
   constructor(database: Database, config: Config, spending: Spending) {
     this.database = database;
@@ -137,12 +138,16 @@ export class Ai {
   }
 
   /** Models to try, in this order, when the chosen one cannot answer. */
-  async setFallbacks(ownerId: string, fallbacks: string[]) {
+  async setFallbacks(asker: Asker, fallbacks: string[]) {
+    const ownerId = asker.userId;
     await Promise.all(fallbacks.map((id) => this.describe(ownerId, id)));
-    await this.database.db
-      .insert(aiSettings)
-      .values({ ownerId, fallbacks })
-      .onConflictDoUpdate({ target: aiSettings.ownerId, set: { fallbacks } });
+    await this.database.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      await tx
+        .insert(aiSettings)
+        .values({ ownerId, fallbacks })
+        .onConflictDoUpdate({ target: aiSettings.ownerId, set: { fallbacks } });
+    });
   }
 
   /**
@@ -255,29 +260,41 @@ export class Ai {
   }
 
   /** OpenRouter's own list, with its prices. Kept for an hour. */
-  private async openrouterModels(): Promise<LanguageModelInfo[]> {
-    if (this.openrouter && Date.now() - this.openrouter.at < 3600_000) {
-      return this.openrouter.models;
-    }
+  /** Kept for an hour. While it does not answer, it is asked once a minute, so nobody else waits. */
+  private openrouterModels(): Promise<LanguageModelInfo[]> {
+    if (this.openrouter && Date.now() < this.openrouter.until) return this.openrouter.models;
+    const before = this.openrouter?.models;
+    const models: Promise<LanguageModelInfo[]> = this.askOpenrouter().catch((error) => {
+      kept.until = Date.now() + 60_000;
+      // An old list is better than none: a model someone chose must not be gone for a minute.
+      if (before) return before;
+      throw error;
+    });
+    const kept = { until: Date.now() + 3600_000, models };
+    this.openrouter = kept;
+    return models;
+  }
+
+  private async askOpenrouter(): Promise<LanguageModelInfo[]> {
     const response = await callProvider("openrouter", `${OPENROUTER}/models`, {
-      timeoutMs: 15_000,
+      timeoutMs: 5000,
     });
     // Already 1 MB in December 2026.
     const { data } = (await cutShort(response, 10e6).json()) as { data: OpenRouterModel[] };
-    const models = data
-      // The app works through tools, so a model without them is no use here.
-      .filter((m) => m.supported_parameters?.includes("tools") && Number(m.pricing.prompt) >= 0)
-      .map((m): LanguageModelInfo => {
-        return {
-          id: `openrouter/${m.id}`,
-          label: m.name,
-          tier: "balanced",
-          contextTokens: m.context_length,
-          ...openrouterPrice(m.pricing),
-        };
-      });
-    this.openrouter = { at: Date.now(), models };
-    return models;
+    return (
+      data
+        // The app works through tools, so a model without them is no use here.
+        .filter((m) => m.supported_parameters?.includes("tools") && Number(m.pricing.prompt) >= 0)
+        .map((m): LanguageModelInfo => {
+          return {
+            id: `openrouter/${m.id}`,
+            label: m.name,
+            tier: "balanced",
+            contextTokens: m.context_length,
+            ...openrouterPrice(m.pricing),
+          };
+        })
+    );
   }
 }
 
@@ -302,7 +319,8 @@ export function openrouterPrice({ overrides = [], ...usual }: OpenRouterModel["p
   const perMillion = (price: OpenRouterPrice): TokenPrice => ({
     input: Number(price.prompt) * 1e6,
     cacheRead: Number(price.input_cache_read ?? price.prompt) * 1e6,
-    cacheWrite: Number(price.input_cache_write ?? price.prompt) * 1e6,
+    // Some list only what storing costs, on top of the prompt. A prompt never costs less than its price.
+    cacheWrite: Math.max(Number(price.prompt), Number(price.input_cache_write ?? 0)) * 1e6,
     output: Number(price.completion) * 1e6,
   });
   const dearest = (a: TokenPrice, b: TokenPrice): TokenPrice => ({
@@ -453,7 +471,10 @@ function metered(
     wrapGenerate: async ({ doGenerate, params }) => {
       const call = () => patiently(provider, key, params, doGenerate);
       const { reservation, result } = await send(params, call);
-      await settle(reservation, readUsage(result.usage));
+      // Somebody's own service may not say what it used. That does not make the call free.
+      if (result.usage.outputTokens.total === undefined)
+        await reservation.writeOff().catch(() => {});
+      else await settle(reservation, readUsage(result.usage));
       return result;
     },
     wrapStream: async ({ doStream, params }) => {

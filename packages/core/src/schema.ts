@@ -7,9 +7,14 @@ import { z } from "zod";
  * Times are integer milliseconds on the timeline. Clips on one track never overlap.
  */
 
+/** A project beyond one of these cannot be read again, so every edit is held to them. */
+export const MAX_MS = 86_400_000;
+export const MAX_CLIPS = 5000;
+export const MAX_TRACKS = 100;
+
 const id = z.string().min(1).max(64);
-const ms = z.number().int().min(0).max(86_400_000);
-const durationMs = z.number().int().min(1).max(86_400_000);
+const ms = z.number().int().min(0).max(MAX_MS);
+const durationMs = z.number().int().min(1).max(MAX_MS);
 const unit = z.number().min(0).max(1);
 export const Color = z
   .string()
@@ -174,8 +179,11 @@ const audible = {
 };
 const sourced = {
   assetId: id,
-  /** Where playback starts inside the source file. */
-  inMs: ms.default(0),
+  /**
+   * Where playback starts inside the source file. Not always whole: a cut in a fast or slow clip
+   * falls between milliseconds, and rounding there would add up from cut to cut.
+   */
+  inMs: z.number().min(0).max(86_400_000).default(0),
   speed: z.number().min(0.1).max(10).default(1),
 };
 
@@ -255,7 +263,7 @@ export const Track = z.object({
   gainDb: z.number().min(-60).max(24).default(0),
   captionStyle: CaptionStyle.nullable().default(null),
   /** Sorted by startMs, never overlapping. */
-  clips: z.array(Clip).max(5000).default([]),
+  clips: z.array(Clip).max(MAX_CLIPS).default([]),
 });
 export type Track = z.infer<typeof Track>;
 export type TrackInput = z.input<typeof Track>;
@@ -308,7 +316,7 @@ export const ProjectDoc = z.object({
   schema: z.literal(1),
   canvas: Canvas,
   /** Drawn first to last: the last track is on top. */
-  tracks: z.array(Track).max(100),
+  tracks: z.array(Track).max(MAX_TRACKS),
   assets: z.record(z.string(), AssetRef),
   markers: z.array(Marker).max(1000),
   audio: z.object({ masterGainDb: z.number().min(-60).max(24), ducking: Ducking }),

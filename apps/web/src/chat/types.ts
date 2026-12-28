@@ -14,7 +14,8 @@ export interface Step {
   id: string;
   /** What is being done, or what came of it: "Removed 14 pauses, 9.2 s shorter". */
   text: string;
-  status: "running" | "done" | "failed";
+  /** `corrected`: it failed, and a later step of the same kind worked. */
+  status: "running" | "done" | "failed" | "corrected";
 }
 export type Part = { type: "text"; text: string } | ({ type: "step" } & Step);
 
@@ -44,6 +45,8 @@ export interface Turn {
   groupId: string;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
   costUsd: number | null;
+  /** Written by a program on this computer, with the person's own subscription. */
+  onSubscription?: boolean;
   /** Tried again: the cost and time are of the last try only. */
   retried: boolean;
   startedAt: string;

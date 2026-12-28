@@ -1,38 +1,25 @@
-import type { OpInput, Track, TrackRole } from "@picassio/core";
+import type { OpInput, Track } from "@picassio/core";
 import { Eye, EyeOff, Lock, LockOpen, Plus, Volume2, VolumeX } from "lucide-react";
 import { memo } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { options, useOptions } from "../preview/options.ts";
+import { cx } from "../ui/cx.ts";
 import { Field } from "../ui/field.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
-import { Menu } from "../ui/menu.tsx";
+import { Menu, menuItem } from "../ui/menu.tsx";
 import { Popover } from "../ui/popover.tsx";
+import { type Action, asButton, perform } from "../ui/shortcuts.ts";
 import { Slider } from "../ui/slider.tsx";
 import { Switch } from "../ui/switch.tsx";
-import { newTrack } from "./edit.ts";
+import { addTrackActions, trackActions } from "./actions.ts";
 
 type Patch = Extract<OpInput, { type: "track.update" }>["patch"];
 
-const NEW_TRACKS: [label: string, role: TrackRole][] = [
-  ["Pictures and text", "overlay"],
-  ["Voice", "voice"],
-  ["Music", "music"],
-  ["Sound effects", "sfx"],
-];
-
 export function AddTrack() {
   const editor = useEditorStore();
-  const add = (role: TrackRole) => {
-    const { doc, commit } = editor.getState();
-    const { id, op } = newTrack(doc, role);
-    if (!commit("Add track", [op])) return;
-    requestAnimationFrame(() =>
-      document.querySelector(`[data-track="${id}"]`)?.scrollIntoView({ block: "nearest" }),
-    );
-  };
   return (
-    <Menu items={NEW_TRACKS.map(([label, role]) => ({ label, onSelect: () => add(role) }))}>
+    <Menu items={addTrackActions(editor).map(menuItem)}>
       <button
         type="button"
         className="ml-2 flex h-full items-center gap-1 rounded-control px-1 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
@@ -47,21 +34,20 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
   const editor = useEditorStore();
   const change = (label: string, patch: Patch) =>
     editor.getState().commit(label, [{ type: "track.update", trackId: track.id, patch }]);
-  const sounds = track.role !== "captions";
+  const { mute, hide, lock } = trackActions(editor, track);
   const toggle = (
+    action: Action | undefined,
     on: boolean,
     [OnIcon, OffIcon]: [typeof Eye, typeof Eye],
-    [turnOff, turnOn]: [string, string],
-    patch: Patch,
   ) => {
+    if (!action) return null;
     const Icon = on ? OnIcon : OffIcon;
-    const label = `${on ? turnOff : turnOn} ${track.name}`;
     return (
       <IconButton
         size="sm"
-        label={label}
-        className={on ? "text-text-3!" : "text-text-1!"}
-        onClick={() => change(on ? turnOff : turnOn, patch)}
+        {...asButton(action)}
+        // As tall as the row, which is lower than a fingertip. Full size is in the track's settings.
+        className={cx("touch:h-full! touch:w-6!", on ? "text-text-3!" : "text-text-1!")}
       >
         <Icon />
       </IconButton>
@@ -77,7 +63,7 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
         trigger={
           <button
             type="button"
-            className="mr-auto h-6 min-w-0 truncate rounded-control px-1 text-text-2 hover:bg-bg-3 hover:text-text-1"
+            className="mr-auto h-6 touch:h-full min-w-0 touch:min-w-11 truncate rounded-control px-1 text-text-2 hover:bg-bg-3 hover:text-text-1"
             title={`${track.name}: name, volume, order`}
           >
             {track.name}
@@ -86,11 +72,9 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
       >
         <TrackSettings track={track} change={change} />
       </Popover>
-      {sounds &&
-        toggle(!track.muted, [Volume2, VolumeX], ["Mute", "Unmute"], { muted: !track.muted })}
-      {track.kind === "visual" &&
-        toggle(!track.hidden, [Eye, EyeOff], ["Hide", "Show"], { hidden: !track.hidden })}
-      {toggle(!track.locked, [LockOpen, Lock], ["Lock", "Unlock"], { locked: !track.locked })}
+      {toggle(mute, !track.muted, [Volume2, VolumeX])}
+      {toggle(hide, !track.hidden, [Eye, EyeOff])}
+      {toggle(lock, !track.locked, [LockOpen, Lock])}
     </div>
   );
 });
@@ -98,7 +82,7 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
 function TrackSettings(props: { track: Track; change(label: string, patch: Patch): void }) {
   const { track, change } = props;
   const editor = useEditorStore();
-  const { doc, commit, preview } = editor.getState();
+  const { commit, preview } = editor.getState();
   const solo = useOptions((s) => s.solo);
   const volume = (gainDb: number): OpInput[] => [
     { type: "track.update", trackId: track.id, patch: { gainDb } },
@@ -106,13 +90,13 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
   const rename = (name: string) => {
     if (name.trim() && name !== track.name) change("Rename track", { name: name.trim() });
   };
-  const at = doc.tracks.indexOf(track);
-  const up = track.kind === "visual" ? at + 1 : at - 1;
-  const down = track.kind === "visual" ? at - 1 : at + 1;
-  const row = "h-7 rounded-control px-2 text-left hover:bg-bg-3 disabled:text-text-3";
-  const moveTo = (index: number) => ({
-    disabled: doc.tracks[index]?.kind !== track.kind,
-    onClick: () => commit("Move track", [{ type: "track.move", trackId: track.id, index }]),
+  const { mute, hide, lock, up, down, remove } = trackActions(editor, track);
+  const row =
+    "h-7 touch:h-11 shrink-0 truncate rounded-control px-2 text-left hover:bg-bg-3 disabled:text-text-3";
+  const does = (action: Action) => ({
+    disabled: !!action.blocked?.(),
+    onClick: () => perform(action),
+    children: action.short ?? action.label,
   });
 
   return (
@@ -149,21 +133,15 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
           />
         </div>
       )}
+      <div className="hidden touch:flex flex-col border-line border-t pt-2">
+        {mute && <button type="button" className={row} {...does(mute)} />}
+        {hide && <button type="button" className={row} {...does(hide)} />}
+        <button type="button" className={row} {...does(lock)} />
+      </div>
       <div className="flex flex-col border-line border-t pt-2">
-        <button type="button" className={row} {...moveTo(up)}>
-          Move up
-        </button>
-        <button type="button" className={row} {...moveTo(down)}>
-          Move down
-        </button>
-        <button
-          type="button"
-          className={row}
-          disabled={track.role === "main" || track.locked}
-          onClick={() => commit("Delete track", [{ type: "track.remove", trackId: track.id }])}
-        >
-          Delete track{track.clips.length > 0 && " and its clips"}
-        </button>
+        <button type="button" className={row} {...does(up)} />
+        <button type="button" className={row} {...does(down)} />
+        <button type="button" className={row} {...does(remove)} />
       </div>
     </>
   );

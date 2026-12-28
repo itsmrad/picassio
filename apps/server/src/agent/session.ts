@@ -1,11 +1,13 @@
 import {
   applyOps,
+  clipEnd,
   isSourced,
   type Op,
   type ProjectDoc,
   projectDurationMs,
   type SpokenWord,
   spokenWords,
+  type Track,
   type Transcripts,
 } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
@@ -22,6 +24,8 @@ export interface SessionOptions {
   groupId: string;
   /** Put before each entry in the history, for programs that connect from outside. */
   actor?: string;
+  /** Used by a program, whose tools have to answer within a minute. */
+  isProgram?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */
   versionName?: string;
   /** Collect the edits for review instead of making them. */
@@ -30,7 +34,12 @@ export interface SessionOptions {
   undoable?: number[];
   /** The undo was already done, before an interruption. */
   hasUndone?: boolean;
+  /** The groups of earlier tries at the same message. */
+  earlierTries?: string[];
 }
+
+/** What is made for an answer is counted apart from the answer, which has a limit of its own. */
+export const mediaRun = (groupId: string) => `${groupId}-media`;
 
 /**
  * One helper's hold on a project: what it last saw, and the edits it makes. It builds edits from
@@ -70,7 +79,7 @@ export class EditSession {
 
   /** Reads the newest state. A proposal in progress keeps building on its own draft. */
   async reload() {
-    const { projects, assets } = this.services;
+    const { projects } = this.services;
     const { projectId, ownerId, propose } = this.options;
     const project = await projects.get(projectId, ownerId);
     if (!propose || !this.proposed.length) {
@@ -78,6 +87,13 @@ export class EditSession {
       this.revision = project.revision;
     }
     this.name = project.name;
+    await this.reloadFiles();
+  }
+
+  /** Files that were made or prepared meanwhile. The project stays as it was read. */
+  async reloadFiles() {
+    const { assets } = this.services;
+    const { projectId, ownerId } = this.options;
     const [added, used] = await Promise.all([
       assets.list(ownerId, { projectId }),
       assets.getMany(Object.keys(this.doc.assets), ownerId),
@@ -135,6 +151,41 @@ export class EditSession {
     await this.queue;
   }
 
+  /** What was started for this message, also before an interruption. */
+  get startedMedia() {
+    return this.mediaOf([this.options.groupId]);
+  }
+
+  /** What earlier tries at this message made or are still making. It is paid for. */
+  get mediaOfEarlierTries() {
+    return this.mediaOf(this.options.earlierTries ?? []).filter((a) => a.status !== "failed");
+  }
+
+  private mediaOf(groupIds: string[]) {
+    const runs = groupIds.map(mediaRun);
+    return this.library.filter((a) =>
+      runs.includes((a.generation?.context as { runId?: string } | undefined)?.runId ?? ""),
+    );
+  }
+
+  /** Exports started for this message, also before an interruption. */
+  startedExports() {
+    return this.exportsOf([this.options.groupId]);
+  }
+
+  /** What earlier tries at this message exported or are still exporting. */
+  async exportsOfEarlierTries() {
+    const exports = await this.exportsOf(this.options.earlierTries ?? []);
+    return exports.filter((job) => !["failed", "cancelled"].includes(job.status));
+  }
+
+  private async exportsOf(groupIds: string[]) {
+    if (!groupIds.length) return [];
+    const { ownerId, projectId } = this.options;
+    const exports = await this.services.jobs.list(ownerId, projectId, "export");
+    return exports.filter((job) => groupIds.includes(job.payload.runId as string));
+  }
+
   get durationMs() {
     return projectDurationMs(this.doc);
   }
@@ -173,6 +224,12 @@ export class EditSession {
     return this.doc.tracks.find((t) => t.id === id)!;
   }
 
+  /** What a name means in a mix: "music" is all music, on however many tracks it lies. */
+  tracksCalled(ref: string): Track[] {
+    const all = this.doc.tracks.filter((t) => t.role === ref.toLowerCase());
+    return all.length ? all : [this.track(ref)];
+  }
+
   /** Words on the timeline as it is now. */
   words(): SpokenWord[] {
     return spokenWords(this.doc, this.transcripts);
@@ -189,7 +246,7 @@ export class EditSession {
       422,
       "no_transcript",
       waiting
-        ? "The clips on the timeline have no transcript yet, so what is said is not known. Cut by time instead, or ask the user to transcribe the clip."
+        ? "The clips on the timeline have no transcript yet, so what is said is not known. Call transcribe with their file first, or cut by time instead."
         : "Nothing is said in this project: no clip on the timeline has sound.",
     );
   }
@@ -307,7 +364,7 @@ export class EditSession {
 
   /** A time on the timeline, refused when it is past the end. */
   at(time: Time) {
-    const ms = toMs(time, this.durationMs);
+    const ms = this.unrounded(toMs(time, this.durationMs));
     if (ms > this.durationMs) {
       throw new AppError(
         422,
@@ -318,11 +375,30 @@ export class EditSession {
     return ms;
   }
 
+  /** Tools show times rounded to 10 ms. One that fits the edge of a clip means exactly that edge. */
+  private unrounded(ms: number) {
+    const isMeant = (edge: number) => Math.abs(edge - ms) <= 5;
+    // The main track first, because a sliver left of a picture is seen as a flash.
+    const tracks = [...this.doc.tracks].sort(
+      (a, b) => Number(b.role === "main") - Number(a.role === "main"),
+    );
+    for (const track of tracks) {
+      if (track.role === "captions") continue;
+      for (const clip of track.clips) {
+        const edge = [clip.startMs, clipEnd(clip)].find(isMeant);
+        if (edge !== undefined) return edge;
+      }
+    }
+    return isMeant(this.durationMs) ? this.durationMs : ms;
+  }
+
   /** Clips named one by one, or every clip of a track, or "all" that can be heard or seen. */
   pick(refs: string[]) {
     const chosen = refs.flatMap((ref) => {
       if (ref === "all") return this.doc.tracks.flatMap((t) => t.clips.map((c) => c.id));
-      if (ref.startsWith("track:")) return this.track(ref.slice(6)).clips.map((c) => c.id);
+      if (ref.startsWith("track:")) {
+        return this.tracksCalled(ref.slice(6)).flatMap((t) => t.clips.map((c) => c.id));
+      }
       return [this.clips.find(ref)];
     });
     const all = new Map(

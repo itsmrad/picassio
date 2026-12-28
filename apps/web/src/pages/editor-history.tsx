@@ -9,6 +9,7 @@ import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Popover } from "../ui/popover.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { toast } from "../ui/toast.tsx";
 import { historyRows } from "./history-rows.ts";
@@ -17,6 +18,14 @@ import { historyRows } from "./history-rows.ts";
 export function History() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"changes" | "versions">("changes");
+  const show = (next: typeof tab) => {
+    setTab(next);
+    setOpen(true);
+  };
+  useActions([
+    { label: "Show changes", group: "History", run: () => show("changes") },
+    { label: "Show versions", group: "History", run: () => show("versions") },
+  ]);
   return (
     <Popover
       label="History"
@@ -55,7 +64,14 @@ function Changes() {
   });
   const rows = historyRows(history.data ?? []);
   if (history.error)
-    return <EmptyState title="The history did not load" hint={history.error.message} />;
+    return (
+      <EmptyState
+        isError
+        title="The history did not load"
+        hint={history.error.message}
+        action={<Button onClick={() => history.refetch()}>Try again</Button>}
+      />
+    );
   if (history.data && !rows.length) {
     return (
       <EmptyState title="No changes yet" hint="Everything you or the agent edits is listed here." />
@@ -68,16 +84,21 @@ function Changes() {
           <div className={cx("min-w-0 flex-1", row.undone && "text-text-2")}>
             <p className={cx("truncate", row.undone && "line-through")}>
               {row.label}
-              {row.count > 1 && !row.byAgent && ` (${row.count} times)`}
+              {row.count > 1 &&
+                (row.byAgent ? ` and ${row.count - 1} more` : ` (${row.count} times)`)}
             </p>
             <p className="truncate text-sm text-text-2">
-              {row.byAgent && `Agent, ${row.count === 1 ? "1 change" : `${row.count} changes`}, `}
+              {row.byAgent && "Agent, "}
               {ago(row.createdAt)}
               {row.undone && ", undone"}
             </p>
           </div>
           {row.groupId && !row.undone && (
-            <Button size="sm" onClick={() => void undo(row.groupId!)}>
+            <Button
+              size="sm"
+              aria-label={`Undo ${row.count === 1 ? "this" : "these"}: ${row.label}`}
+              onClick={() => void undo(row.groupId!)}
+            >
               Undo {row.count === 1 ? "this" : "these"}
             </Button>
           )}
@@ -93,6 +114,7 @@ function Versions() {
   const saving = useEditor((s) => s.status !== "saved");
   const queries = useQueryClient();
   const [name, setName] = useState("");
+  const [told, setTold] = useState("");
   const key = ["versions", id];
   const versions = useQuery({
     queryKey: key,
@@ -106,6 +128,7 @@ function Versions() {
     onSuccess: (_, saved) => {
       // Another name may have been typed while this one was being saved.
       setName((typed) => (typed.trim() === saved.name ? "" : typed));
+      setTold(`Saved "${saved.name}".`);
       void queries.invalidateQueries({ queryKey: key });
     },
     onError: complain,
@@ -117,7 +140,7 @@ function Versions() {
         api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }),
       );
       await catchUp();
-      toast(
+      setTold(
         effects.length
           ? `Back to "${version.name}". Undo brings back what you had.`
           : `Nothing changed. The project is the same as "${version.name}".`,
@@ -144,8 +167,17 @@ function Versions() {
           Save
         </Button>
       </form>
+      {/* Not a toast, which would take the Escape that closes this panel. */}
+      <p role="status" className={told ? "px-4 pb-2 text-sm text-text-2" : "sr-only"}>
+        {told}
+      </p>
       {versions.error && (
-        <EmptyState title="The versions did not load" hint={versions.error.message} />
+        <EmptyState
+          isError
+          title="The versions did not load"
+          hint={versions.error.message}
+          action={<Button onClick={() => versions.refetch()}>Try again</Button>}
+        />
       )}
       {versions.data?.length === 0 && (
         <EmptyState
@@ -168,7 +200,8 @@ function Versions() {
             </div>
             <Button
               size="sm"
-              disabled={restore.isPending || saving}
+              busy={restore.isPending}
+              disabled={saving}
               aria-label={`Restore ${version.name}`}
               onClick={() => restore.mutate(version)}
             >

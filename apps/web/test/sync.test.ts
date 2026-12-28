@@ -49,7 +49,8 @@ function fakeServer() {
     failures,
     lostAnswers,
     start: { id: "prj", ownerId: "usr", name: "Test", doc, revision },
-    agent: (ops: OpInput[]) => save(applyOps(doc, ops as never), null).revision,
+    agent: (ops: OpInput[], clientId: string | null = null) =>
+      save(applyOps(doc, ops as never), clientId).revision,
     doc: () => doc,
   };
   return server;
@@ -244,6 +245,22 @@ test("a second undo passes over an edit that cannot be undone", async () => {
   expect(asked).toEqual([false, true, false]);
 });
 
+test("redo is not offered for an undo that someone else has edited after", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const undone = server.agent([text("agent", 0)]);
+  server.remote.undo = async () => ({ revision: undone, effects: [] });
+  await editor.getState().undo();
+  expect(editor.getState()).toMatchObject({ undoneAt: undone, revision: undone });
+  server.remote.undo = async () => {
+    const revision = server.agent([text("second", 5000)]);
+    server.agent([text("later", 9000)]);
+    return { revision, effects: [] };
+  };
+  await editor.getState().undo();
+  expect(editor.getState()).toMatchObject({ undoneAt: undone + 1, revision: undone + 2 });
+});
+
 test("a drag shows each step from where it began, and leaves nothing behind", async () => {
   const server = fakeServer();
   const editor = createEditor(server.start, server.remote);
@@ -264,4 +281,36 @@ test("a drag shows each step from where it began, and leaves nothing behind", as
   preview(null);
   expect(start()).toBe(0);
   expect(server.doc()).toEqual(editor.getState().doc);
+});
+
+test("says so when another window removes the clip someone works on", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const { commit, select, catchUp, dismiss } = editor.getState();
+  commit(
+    "Add",
+    ["a", "b", "c", "d"].map((id, i) => text(id, i * 2000)),
+  );
+  await saved(editor);
+  const remove = (id: string, by: string | null) =>
+    catchUp(server.agent([{ type: "clip.remove", clipIds: [id] }], by));
+
+  select(["a"]);
+  await remove("b", "window:other");
+  expect(editor.getState().notice, "nobody was working on that one").toBeNull();
+  await remove("a", "window:other");
+  expect(editor.getState().notice?.text).toBe("That clip was removed in another window.");
+  expect(editor.getState().selection).toEqual([]);
+  dismiss();
+  select(["c"]);
+  await remove("c", null);
+  expect(editor.getState().notice, "an agent says itself what it did").toBeNull();
+
+  // This edit left before the news of the removal came.
+  server.agent([{ type: "clip.remove", clipIds: ["d"] }], "window:other");
+  commit("Trim clip", [{ type: "clip.trim", clipId: "d", edge: "end", toMs: 9000 }]);
+  await saved(editor);
+  expect(editor.getState().notice?.text).toBe(
+    '"Trim clip" was not saved. This clip or track was just deleted.',
+  );
 });

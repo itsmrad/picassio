@@ -3,6 +3,7 @@ import { type QueryClient, useQuery } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { api, read } from "../lib/api.ts";
 import type { ServerEvent } from "../lib/events.ts";
+import { dropOldAnswer } from "../lib/queries.ts";
 
 type Listed = InferResponseType<typeof api.assets.$get>[number];
 export type PreviewFile = Listed["files"][number];
@@ -21,6 +22,39 @@ export const useAssets = (projectId: string | null) =>
       read(api.assets.$get({ query: projectId ? { projectId } : {} })),
   });
 
+/**
+ * Waits until an asset is ready or has failed. null when it was removed, or when `signal` says that
+ * nobody waits any more.
+ */
+export function whenReady(
+  queries: QueryClient,
+  projectId: string,
+  assetId: string,
+  signal: AbortSignal,
+): Promise<Asset | null> {
+  const cache = queries.getQueryCache();
+  let listed = false;
+  return new Promise((resolve) => {
+    const done = (asset: Asset | null) => {
+      stop();
+      signal.removeEventListener("abort", check);
+      resolve(asset);
+    };
+    const check = () => {
+      if (signal.aborted) return done(null);
+      const list = queries.getQueryData<Asset[]>(keyOf(projectId));
+      if (!list) return;
+      const asset = list.find((a) => a.id === assetId);
+      if (asset?.status === "ready" || asset?.status === "failed") return done(asset);
+      if (listed && !asset) return done(null);
+      listed ||= !!asset;
+    };
+    const stop = cache.subscribe(check);
+    signal.addEventListener("abort", check);
+    check();
+  });
+}
+
 /** Puts a new or changed asset into every list it belongs to. */
 export function applyAsset(queries: QueryClient, asset: Asset) {
   for (const [key, list] of queries.getQueriesData<Asset[]>({ queryKey: ["assets"] })) {
@@ -35,6 +69,7 @@ export function applyAsset(queries: QueryClient, asset: Asset) {
           : list;
     queries.setQueryData(key, next);
   }
+  dropOldAnswer(queries, ["assets"]);
 }
 
 /**

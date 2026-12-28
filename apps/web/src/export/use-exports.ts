@@ -4,7 +4,9 @@ import { useEffect } from "react";
 import { useAssets } from "../dock/assets.ts";
 import { ApiError, api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { dropOldAnswer, readAgain } from "../lib/queries.ts";
 import { toast } from "../ui/toast.tsx";
+import { downloadFrom } from "./save-file.ts";
 
 export type Export = InferResponseType<
   (typeof api.projects)[":id"]["exports"]["$get"],
@@ -13,12 +15,7 @@ export type Export = InferResponseType<
 
 export const isActive = ({ status }: Export) => status === "queued" || status === "running";
 
-/** A link with `download` never leaves the editor, not even when the file is gone. */
-export const download = (assetId: string) =>
-  Object.assign(document.createElement("a"), {
-    href: `/api/assets/${assetId}/download`,
-    download: "",
-  }).click();
+export const download = (assetId: string) => downloadFrom(`/api/assets/${assetId}/download`);
 
 /** Whether the finished file was deleted since. */
 export function useIsDeleted(projectId: string, assetId: string | null): boolean {
@@ -46,7 +43,7 @@ export function useExportNews(projectId: string) {
   const queries = useQueryClient();
   useEffect(() => {
     const queryKey = keyOf(projectId);
-    const again = () => void queries.invalidateQueries({ queryKey });
+    const again = () => void readAgain(queries, queryKey);
     return listen(
       projectId,
       {
@@ -56,7 +53,9 @@ export function useExportNews(projectId: string) {
           const news = event as unknown as Export & { result?: { assetId?: string } };
           const known = queries.getQueryData<Export[]>(queryKey);
           const before = known?.find((e) => e.id === news.id);
-          if (!known || !before) return again();
+          if (!known || !before)
+            // Progress comes often, and must not keep a slow first read from ever arriving.
+            return news.status === "running" ? queries.invalidateQueries({ queryKey }) : again();
           const { status, progress, message, error } = news;
           const assetId = news.result?.assetId ?? before.assetId;
           const after = { ...before, status, progress, message, error, assetId };
@@ -64,6 +63,7 @@ export function useExportNews(projectId: string) {
             queryKey,
             known.map((e) => (e.id === news.id ? after : e)),
           );
+          if (status !== "running") dropOldAnswer(queries, queryKey);
           if (status === "succeeded" && isActive(before) && assetId)
             toast("Your export is ready.", {
               action: { label: "Download", run: () => download(assetId) },

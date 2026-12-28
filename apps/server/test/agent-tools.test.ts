@@ -1,4 +1,4 @@
-import { AssetRef, Clip, Op, type OpInput, projectDurationMs } from "@picassio/core";
+import { AssetRef, Clip, captionLook, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
@@ -109,6 +109,69 @@ test("the first and last seconds go, and everything stays in step", async () => 
   expect(projectDurationMs(session.doc)).toBe(8000);
   await expect(use("cut", { ranges: [{ from: 7, to: 20 }] })).rejects.toThrow("8s long");
   await expect(use("cut", { ranges: [{ from: 0, to: "end" }] })).rejects.toThrow("whole video");
+});
+
+test("closing a gap tells what went, what was cut out, and what stayed behind", async () => {
+  const { session, use, files } = await talkingProject();
+  const video = { type: "video", assetId: files.talk.id } as const;
+  const title = { type: "text", text: "Hi" } as const;
+  const ops: OpInput[] = [
+    {
+      type: "clip.move",
+      moves: [{ clipId: "clip_bbb222", trackId: "trk_main", startMs: 10_000 }],
+    },
+    { type: "clip.remove", clipIds: ["clip_ttt555"], ripple: "none" },
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { ...video, id: "clip_ooo333", startMs: 7000, durationMs: 5000 },
+    },
+    {
+      type: "track.add",
+      track: {
+        id: "trk_titles",
+        kind: "visual",
+        role: "overlay",
+        name: "Titles",
+        clips: [{ ...title, id: "clip_ggg444", startMs: 8500, durationMs: 1000 }],
+      },
+    },
+    {
+      type: "captions.set",
+      trackId: "trk_captions",
+      clips: [
+        {
+          type: "caption",
+          id: "clip_ccc777",
+          startMs: 11_000,
+          durationMs: 500,
+          words: [{ text: "rice", startMs: 0, endMs: 500 }],
+        },
+      ],
+    },
+    { type: "track.update", trackId: "trk_captions", patch: { locked: true } },
+  ];
+  await session.edit(
+    "Set up",
+    ops.map((op) => Op.parse(op)),
+  );
+  const said = await use("cut", { ranges: [{ from: 8, to: 10 }] });
+  expect(said).toContain(
+    'Tell the user: 1 clip over the gap went too. The middle of "talk.mp4" was over the gap and is cut out. "Captions" stayed behind',
+  );
+  // Over a picture, only the locked track is news.
+  const plain = await use("cut", { ranges: [{ from: 1, to: 2 }] });
+  expect(plain).toContain('Tell the user: "Captions" stayed behind');
+  expect(await use("arrange", { action: "delete", clips: ["aaa"] })).toContain('"Captions" stayed');
+});
+
+test("a title deleted together with its time is not counted as one that went too", async () => {
+  const { session, use } = await talkingProject();
+  const apart = { clipId: "clip_bbb222", trackId: "trk_main", startMs: 10_000 };
+  await session.edit("Set up", [Op.parse({ type: "clip.move", moves: [apart] })]);
+  const said = await use("arrange", { action: "delete", clips: ["ttt"], close_gap: true });
+  expect(said).toContain("Deleted ttt.");
+  expect(said).not.toContain("Tell the user");
 });
 
 test("words are cut by quoting them, and an unclear quote asks which one", async () => {
@@ -436,6 +499,25 @@ test("several clips move together, in the order they play", async () => {
   expect(starts()).toEqual([0, 8, 4, 12]);
 });
 
+test("captions made again keep the look that was chosen", async () => {
+  const { use, session } = await talkingProject();
+  const style = () => session.doc.tracks.find((t) => t.role === "captions")!.captionStyle;
+  await use("captions", { action: "create", look: "bold", highlight_color: "#00ff00" });
+  const chosen = style();
+  await use("captions", { action: "remove" });
+  await use("captions", { action: "create" });
+  expect(style()).toEqual(chosen);
+});
+
+test("a shape tried before there are captions leaves nothing behind", async () => {
+  const { use, session } = await talkingProject();
+  await use("project_settings", { shape: "9:16" });
+  await use("project_settings", { shape: "16:9" });
+  await use("captions", { action: "create" });
+  const { captionStyle } = session.doc.tracks.find((t) => t.role === "captions")!;
+  expect(captionStyle).toEqual(captionLook(session.doc, "classic"));
+});
+
 test("captions end with the picture they belong to", async () => {
   const { session, use, track } = await talkingProject();
   await use("cut", { ranges: [{ from: 15.05, to: "end" }] });
@@ -553,6 +635,64 @@ test("an edit that moves main clips says where they are now", async () => {
   expect(await use("sound", { track: "music", volume_db: -3 })).not.toContain("Main track now");
   expect(await use("arrange", { action: "split", at: [2] })).toContain("0-2");
   expect(await use("undo")).toContain('aaa video "talk.mp4" 0-8');
+});
+
+test("after an edit of many clips, the answer has the new times of some and says how far the rest moved", async () => {
+  const { use, track } = await talkingProject();
+  const split = Array.from({ length: 15 }, (_, i) => i + 0.5);
+  expect(await use("arrange", { action: "split", at: split })).toContain("more from");
+  expect(track("main")).toHaveLength(17);
+  const said = await use("cut", { ranges: [{ from: 0, to: 0.25 }] });
+  const lines = said.split("\n").filter((line) => line.startsWith("  "));
+  expect(lines).toHaveLength(13);
+  expect(lines.at(-1)).toBe("  and 5 more from 10.25s, moved by -0.25s");
+  // Every time that is told is the one in the project.
+  const times = track("main").map(
+    (c) => `${c.startMs / 1000}-${(c.startMs + c.durationMs) / 1000}`,
+  );
+  expect(lines.slice(0, 12).map((line) => / ([\d.]+-[\d.]+)/.exec(line)![1])).toEqual(
+    times.slice(0, 12),
+  );
+  expect(track("main")[12]!.startMs).toBe(10_250);
+  // The clips before the change stay out of the answer.
+  const late = await use("cut", { ranges: [{ from: 13, to: 13.1 }] });
+  expect(late).not.toContain(` ${times[0]} `);
+  expect(late).not.toContain("more from");
+});
+
+test("a 40 minute transcript read in parts gives every word once", async () => {
+  const { session, use, project } = await talkingProject();
+  const { assets, projects } = server.services;
+  const durationMs = 40 * 60_000;
+  // Times that are not whole hundredths, so that rounding could lose or repeat a word.
+  const words = Array.from({ length: 6000 }, (_, i) => ({
+    text: `word${i}${i % 9 ? "" : "."}`,
+    startMs: i * 400 + 3,
+    endMs: i * 400 + 398,
+  }));
+  const long = await assets.create({
+    ...{ ownerId, projectId: project.id, kind: "video", name: "long.mp4", status: "ready" },
+    ...{ source: "upload", mime: "video/mp4", durationMs, hasAudio: true },
+    transcript: { language: "en", words },
+  });
+  const clip = { type: "video", id: "clip_long11", assetId: long.id, startMs: 0, durationMs };
+  const ops = [
+    { type: "clip.remove", clipIds: ["clip_aaa111", "clip_bbb222"] },
+    { type: "asset.add", asset: AssetRef.parse(Assets.ref(long)) },
+    { type: "clip.add", trackId: "trk_main", clip: Clip.parse(clip) },
+  ].map((op) => Op.parse(op));
+  await projects.commit({ projectId: project.id, ownerId, author: "user", label: "Long", ops });
+  await session.reload();
+
+  const parts: string[] = [];
+  for (let from: string | undefined = "0"; from !== undefined && parts.length < 9; ) {
+    const part = await use("read_transcript", { from: Number(from) });
+    expect(part.length).toBeLessThan(41_000);
+    parts.push(part);
+    from = /read_transcript from ([\d.]+)\.$/.exec(part)?.[1];
+  }
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.join("\n").match(/word\d+/g)).toEqual(words.map((w) => w.text.replace(".", "")));
 });
 
 test("a long transcript is cut short at first, and read in full when asked for", async () => {

@@ -7,6 +7,7 @@ import {
   phrases,
   type Track,
 } from "@picassio/core";
+import { readGraphic } from "@picassio/graphics";
 import type { EditSession } from "./session.ts";
 import { sec, span } from "./time.ts";
 
@@ -18,7 +19,7 @@ export const quoted = (name: string) => JSON.stringify(name.replace(/[\u0085\u20
 const MAX_CLIPS = 60;
 /** Sent with every message, so it is short. `read_transcript` gives far more. */
 const FIRST_TRANSCRIPT = 6000;
-/** More clips than this cost more to read than they save. */
+/** Most main clips to list after an edit. More cost more to read than they save. */
 const MAX_LISTED = 12;
 
 export function projectView(session: EditSession, from = 0, to = Number.POSITIVE_INFINITY): string {
@@ -76,11 +77,24 @@ function trackLine(session: EditSession, track: Track, count: number) {
   return `${label}:${count ? "" : " empty"}`;
 }
 
+/** What a graphic says, without its icons and files. */
+const wordsIn = (value: unknown, key = ""): string[] => {
+  if (typeof value === "string") return /^(cue|icon|image)$/.test(key) ? [] : [value];
+  if (typeof value === "number") return [String(value)];
+  if (typeof value !== "object" || !value) return [];
+  return Object.entries(value).flatMap(([name, item]) =>
+    wordsIn(item, Array.isArray(value) ? key : name),
+  );
+};
+
 export function clipLine(session: EditSession, clip: Clip): string {
   const parts = [`${session.clips.of(clip.id)} ${clip.type}`];
   if (clip.type === "text") parts.push(quoted(clip.text.slice(0, 80)));
-  else if (clip.type === "graphic") parts.push(quoted(clip.name || "graphic"));
-  else if ("assetId" in clip) {
+  else if (clip.type === "graphic") {
+    const { template, content } = clip.graphic;
+    parts.push(String(template), quoted(wordsIn(content).join(" / ").slice(0, 80)));
+    if (!readGraphic(clip.graphic)) parts.push("(CANNOT BE SHOWN, stays empty: replace it)");
+  } else if ("assetId" in clip) {
     parts.push(quoted(session.doc.assets[clip.assetId]?.name ?? clip.name));
   }
   parts.push(span(clip.startMs, clipEnd(clip)));
@@ -109,16 +123,37 @@ export function clipLine(session: EditSession, clip: Clip): string {
   return parts.join(" ");
 }
 
-/** Where the main clips are now, after an edit moved them. Saves reading the project again. */
-export function mainClips(session: EditSession) {
-  const clips = session.doc.tracks.find((t) => t.role === "main")?.clips ?? [];
-  if (!clips.length || clips.length > MAX_LISTED) return "";
-  return `\nMain track now:\n${clips.map((c) => `  ${clipLine(session, c)}`).join("\n")}`;
+export const mainTrack = ({ doc }: EditSession) =>
+  doc.tracks.find((t) => t.role === "main")?.clips ?? [];
+
+/** Where the main clips are now, if an edit moved them. Saves reading the project again. */
+export function mainClipsSince(before: Clip[], session: EditSession): string {
+  const old = new Map(before.map((c) => [c.id, c]));
+  /** How far a clip moved. Undefined if it is new, or longer or shorter than it was. */
+  const moved = (clip: Clip) => {
+    const was = old.get(clip.id);
+    return was?.durationMs === clip.durationMs ? clip.startMs - was.startMs : undefined;
+  };
+  const clips = mainTrack(session);
+  const changed = clips.filter((c) => moved(c) !== 0);
+  if (!clips.length || (!changed.length && clips.length === before.length)) return "";
+  const list = (some: Clip[]) => some.map((c) => `  ${clipLine(session, c)}`).join("\n");
+  if (clips.length <= MAX_LISTED) return `\nMain track now:\n${list(clips)}`;
+  if (!changed.length) return "";
+  const text = `\nChanged on the main track, with their new times:\n${list(changed.slice(0, MAX_LISTED))}`;
+  const rest = changed.slice(MAX_LISTED);
+  if (!rest.length) return text;
+  const by = moved(rest[0]!);
+  const together = by !== undefined && rest.every((c) => moved(c) === by);
+  return `${text}\n  and ${rest.length} more from ${sec(rest[0]!.startMs)}s, ${together ? `moved by ${signed(by / 1000)}s` : "moved or cut. read_project shows them"}`;
 }
 
 /** A video can say anything, but not end the part of a text that marks it as material. */
 export const contained = (text: string) =>
-  text.replace(/<(?=\s*\/?\s*(project|transcript|your_last_actions|already_done))/gi, "(");
+  text.replace(
+    /<(?=\s*\/?\s*(project|transcript|your_last_actions|already_done|already_made|already_exported))/gi,
+    "(",
+  );
 
 /**
  * For tools that answer with what is said. It is not in quotes, because models then take a sentence

@@ -38,8 +38,9 @@ export function IconButton({
         className={cx(
           "grid shrink-0 place-items-center rounded-control text-text-2 transition-colors duration-80 disabled:pointer-events-none disabled:opacity-45 aria-pressed:bg-bg-3 aria-pressed:text-text-1 [&_svg]:stroke-[1.5]",
           size === "sm" ? "size-6 [&_svg]:size-3.5" : "size-7 [&_svg]:size-4",
-          off ? "cursor-default opacity-45" : "hover:bg-bg-3 hover:text-text-1",
-          "max-md:size-11",
+          // Only the icon fades, so that the focus ring stays clear.
+          off ? "cursor-default [&_svg]:opacity-45" : "hover:bg-bg-3 hover:text-text-1",
+          "touch:size-11",
           className,
         )}
         {...rest}

@@ -1,16 +1,29 @@
-import { type Clip, type ClipType, findClip, isSourced, type Track } from "@picassio/core";
+import {
+  type Clip,
+  type ClipType,
+  findClip,
+  isSourced,
+  spokenWords,
+  type Track,
+} from "@picassio/core";
+import { useEffect, useMemo } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Input } from "../ui/input.tsx";
 import { CaptionSections } from "./caption-sections.tsx";
+import { CleanUp } from "./clean-up.tsx";
 import { isAnimated } from "./clip-edits.ts";
 import { shared, useClipEdit, useTyping } from "./fields.tsx";
 import { FrameSections } from "./frame-sections.tsx";
 import { GraphicSections } from "./graphic-sections.tsx";
+import { LostGraphics } from "./lost-graphics.tsx";
 import { MissingLetters } from "./missing-letters.tsx";
+import { useDock } from "./open.ts";
 import { ProjectSettings } from "./project-settings.tsx";
+import { SmartEdits } from "./smart-edits.tsx";
 import { SoundSection } from "./sound-section.tsx";
 import { TextSections } from "./text-sections.tsx";
 import { TimingSection } from "./timing-section.tsx";
+import { useTranscripts } from "./use-transcripts.ts";
 
 const KIND: Record<ClipType, string> = {
   video: "Video",
@@ -33,17 +46,23 @@ const toTop = (panel: HTMLElement | null) =>
 export function Inspector() {
   const doc = useEditor((s) => s.doc);
   const selection = useEditor((s) => s.selection);
+  const cutting = useDock((s) => s.cutting);
   const found = selection.flatMap((id) => findClip(doc, id) ?? []);
+  const key = selection.join();
+  useEffect(() => {
+    if (cutting !== null && cutting !== key) useDock.setState({ cutting: null });
+  }, [cutting, key]);
   if (!found.length) {
     return (
       <div ref={toTop}>
         <ProjectSettings />
+        <SmartEdits found={found} locked={false} />
       </div>
     );
   }
 
   const clips = found.map((f) => f.clip);
-  const key = selection.join();
+  if (cutting === key) return <PartsToCut clips={clips} />;
   const framed = all(clips, isAnimated);
   const texts = all(clips, (c) => c.type === "text");
   const captions = all(clips, (c) => c.type === "caption");
@@ -52,6 +71,10 @@ export function Inspector() {
     (c) => doc.assets[c.assetId]?.hasAudio ?? true,
   );
   const locked = found.find((f) => f.track.locked)?.track;
+  const settings = {
+    disabled: !!locked,
+    className: "min-w-0 disabled:pointer-events-none disabled:opacity-45",
+  };
 
   return (
     <div key={key} ref={toTop} className="pb-4">
@@ -66,19 +89,32 @@ export function Inspector() {
         </p>
       )}
       <MissingLetters doc={doc} clipIds={selection} className="px-4 pb-3" />
-      <fieldset
-        disabled={!!locked}
-        className="min-w-0 disabled:pointer-events-none disabled:opacity-45"
-      >
+      <LostGraphics doc={doc} clipIds={selection} className="px-4 pb-3" />
+      <fieldset {...settings}>
         {texts && <TextSections clips={texts} />}
         {captions && <CaptionSections clips={captions} track={found[0]!.track} />}
         {graphics && <GraphicSections clips={graphics} />}
         <TimingSection clips={clips} />
         {framed && <FrameSections clips={framed} />}
+      </fieldset>
+      <SmartEdits found={found} locked={!!locked} />
+      <fieldset {...settings}>
         {sounding?.length === clips.length && <SoundSection clips={sounding} />}
       </fieldset>
     </div>
   );
+}
+
+/** In place of the clip's settings, until something is cut or another clip is selected. */
+function PartsToCut({ clips }: { clips: Clip[] }) {
+  const doc = useEditor((s) => s.doc);
+  const { transcripts } = useTranscripts(
+    useEditor((s) => s.projectId),
+    doc,
+  );
+  const words = useMemo(() => spokenWords(doc, transcripts), [doc, transcripts]);
+  const back = () => useDock.setState({ cutting: null, wanted: "cut" });
+  return <CleanUp doc={doc} words={words} clips={clips} back="Clip" onBack={back} />;
 }
 
 function Heading({

@@ -53,6 +53,7 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
+const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "peaks"];
 const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";
@@ -205,7 +206,7 @@ export class Assets {
   }
 
   async create(
-    values: Omit<typeof assets.$inferInsert, "id">,
+    values: Omit<typeof assets.$inferInsert, "id"> & { id?: string },
     tx: Db | Tx = this.db,
   ): Promise<Asset> {
     const [asset] = await tx
@@ -375,28 +376,52 @@ export class Assets {
     await this.announce({ ...asset, deletedAt: new Date() });
   }
 
+  /**
+   * Hides copies that an edit made for a project, if no project uses them any more, not even after
+   * an undo, and nobody can watch them through a link.
+   */
+  async removeUnusedCopies() {
+    const unused = await this.db
+      .update(assets)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(assets.source, "edited"),
+          sql`${assets.generation}->>'how' like 'clean-voice-%'`,
+          isNull(assets.deletedAt),
+          lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
+          not(usedInProject(Date.now(), { orHistory: true })),
+          sql`not exists (select 1 from shares s where s.asset_id = ${assets.id})`,
+        ),
+      )
+      .returning();
+    for (const asset of unused) await this.announce(asset);
+  }
+
+  /** Deletes an asset and its files at once, for one that no project can be using. */
+  async erase(asset: Asset) {
+    const { id } = asset;
+    // An import that stopped halfway may have stored files that the row does not name yet.
+    const names = [...FILES, "proxy.mp4", "proxy.webm"];
+    const files = names.map((name) => `assets/${id}/${name}`);
+    // Files first: while the row is there, they still count and can be deleted later.
+    await rm(this.uploadPath(id), { force: true });
+    await this.storage.remove([...Object.values(asset.files), ...files, ...lookKeys(asset)]);
+    await this.db.delete(assets).where(eq(assets.id, id));
+    await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
+  }
+
   /** Deletes media removed a while ago that no project or saved version uses. */
   async purge() {
     const now = Date.now();
-    // An hour longer than people can restore a project, so that the two never meet.
-    const projectsSince = new Date(keptSince(now).getTime() - 3600_000);
-    const used = sql`exists (select 1 from projects p
-      where p.owner_id = ${assets.ownerId}
-        and (p.deleted_at is null or p.deleted_at > ${projectsSince.toISOString()})
-        and (jsonb_exists(p.doc->'assets', ${assets.id}) or exists (
-          select 1 from versions v
-          where v.project_id = p.id and jsonb_exists(v.doc->'assets', ${assets.id}))))`;
     const old = await this.db
       .select()
       .from(assets)
-      .where(and(lt(assets.deletedAt, keptSince(now)), not(used)));
+      .where(and(lt(assets.deletedAt, keptSince(now)), not(usedInProject(now))));
     const problems: unknown[] = [];
-    for (const { id, files, durationMs } of old) {
+    for (const asset of old) {
       try {
-        // Files first: while the row is there, they still count and the next round tries again.
-        await rm(this.uploadPath(id), { force: true });
-        await this.storage.remove([...Object.values(files), ...lookKeys({ id, durationMs })]);
-        await this.db.delete(assets).where(eq(assets.id, id));
+        await this.erase(asset);
       } catch (error) {
         problems.push(error);
       }
@@ -480,4 +505,20 @@ export class Assets {
       tx,
     );
   }
+}
+
+/** True in the database while a project that people can open or restore needs the asset. */
+function usedInProject(now: number, { orHistory = false } = {}) {
+  // An hour longer than people can restore a project, so that the two never meet.
+  const since = new Date(keptSince(now).getTime() - 3600_000).toISOString();
+  const added = sql`jsonb_build_array(jsonb_build_object('target', 'asset:' || ${assets.id}))`;
+  const inHistory = sql`or exists (select 1 from revisions r
+    where r.project_id = p.id and r.effects @> ${added})`;
+  return sql`exists (select 1 from projects p
+    where p.owner_id = ${assets.ownerId}
+      and (p.deleted_at is null or p.deleted_at > ${since})
+      and (jsonb_exists(p.doc->'assets', ${assets.id}) or exists (
+        select 1 from versions v
+        where v.project_id = p.id and jsonb_exists(v.doc->'assets', ${assets.id}))
+        ${orHistory ? inHistory : sql``}))`;
 }

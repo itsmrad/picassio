@@ -5,8 +5,7 @@ import {
   projectDurationMs,
   sourceTimeMs,
 } from "@picassio/core";
-import { drawFrame, type FrameMedia, fontsUsed, loadFonts, picturesAt } from "@picassio/render";
-import type { Known } from "../dock/assets.ts";
+import { drawFrame, type FrameMedia, loadFonts, picturesAt, projectFonts } from "@picassio/render";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import { view } from "../timeline/view.ts";
@@ -29,6 +28,10 @@ const LOOP_AHEAD_S = 1.5;
 const SCREEN_MS = 1000 / 60;
 /** Do not wait longer than this for slow files. Play, and let them come in later. */
 const PATIENCE_MS = 5000;
+/** A font that did not load is asked for again after this, then after twice as long, and so on. */
+const FONT_RETRY_MS = 3500;
+/** Longer waits than this are not worth it. An edit or a new connection still asks again. */
+const LONGEST_FONT_RETRY_MS = 60_000;
 
 /** The frame that shows at a time. Times are rounded to milliseconds, so allow for that. */
 export const frameAt = (ms: number, fps: number) => Math.floor(((ms + 0.6) * fps) / 1000);
@@ -148,6 +151,7 @@ export class Player {
   /** The audio clock minus the page's clock, in seconds. */
   private audioAhead = Number.NEGATIVE_INFINITY;
   private resting = 0;
+  private fontRetry = 0;
   /** Waits for its first picture and sound. */
   private opening: Round | null = null;
   private round: Round | null = null;
@@ -211,8 +215,13 @@ export class Player {
         () => this.sound(),
       ),
     );
+    const online = () => this.loadFonts(this.doc);
+    window.addEventListener("online", online);
+    this.stops.push(() => window.removeEventListener("online", online));
     onScreen = this;
-    this.redraw();
+    // Another layout brings another player, which goes on with what was playing.
+    if (playback.getState().playing) this.follow();
+    else this.redraw();
   }
 
   private get doc() {
@@ -231,11 +240,19 @@ export class Player {
     return this.alone.heard;
   }
 
-  private loadFonts(doc: ProjectDoc) {
-    loadFonts(fontsUsed(doc)).then(
-      () => this.redraw(),
-      () => {},
+  private loadFonts(doc: ProjectDoc, retryMs = FONT_RETRY_MS) {
+    clearTimeout(this.fontRetry);
+    // One by one, so that no text waits for the large font of another.
+    const loads = Array.from(projectFonts(doc), (need) =>
+      loadFonts([need]).finally(() => this.redraw()),
     );
+    Promise.all(loads).catch(() => {
+      if (this.closed || doc !== this.doc) return;
+      if (!navigator.onLine || retryMs > LONGEST_FONT_RETRY_MS) return;
+      // An earlier round that was still loading may have set one.
+      clearTimeout(this.fontRetry);
+      this.fontRetry = window.setTimeout(() => this.loadFonts(doc, retryMs * 2), retryMs);
+    });
   }
 
   /** Size of the canvas in screen pixels. */
@@ -248,7 +265,7 @@ export class Player {
   }
 
   /** Call with every change to the files of the project. What is made by now is opened. */
-  know(assets: Known) {
+  know(assets: Files["known"]) {
     this.files.known = assets;
     this.sound();
     this.redraw();
@@ -274,10 +291,10 @@ export class Player {
       this.stale = false;
       const { doc } = this;
       const { frame, ms } = this.frameOn(view.getState().peekMs ?? playback.getState().timeMs);
-      const missing = picturesAt(doc, ms).filter((w) => !this.stillOf(w.clip, w.sourceMs));
-      if (missing.length) {
+      const wanted = picturesAt(doc, ms);
+      if (wanted.some((w) => !this.stillOf(w.clip, w.sourceMs))) {
         const slow = setTimeout(() => status.setState({ waiting: true }), 300);
-        const loads = await Promise.allSettled(missing.map((w) => this.loadStill(w)));
+        const loads = await this.loadStills(wanted);
         clearTimeout(slow);
         if (this.closed || this.round) break;
         status.setState({ waiting: false });
@@ -302,9 +319,10 @@ export class Player {
     const { doc } = this;
     if (projectDurationMs(doc) === 0) return null;
     const { ms } = this.frameOn(playback.getState().timeMs);
-    await loadFonts(fontsUsed(doc));
+    await loadFonts(projectFonts(doc));
     const pictures = picturesAt(doc, ms);
-    await Promise.all(pictures.map((w) => this.loadStill(w)));
+    const failed = (await this.loadStills(pictures)).find((l) => l.status === "rejected");
+    if (failed) throw failed.reason;
     if (pictures.some((w) => !this.stillOf(w.clip, w.sourceMs))) {
       throw new Error("A file for this picture is not here yet");
     }
@@ -313,9 +331,27 @@ export class Player {
     return canvas.convertToBlob({ type: "image/png" });
   }
 
-  private async loadStill({ clip, sourceMs }: Wanted) {
-    if (clip.type === "image") return this.files.stills.ready(clip.assetId);
-    await (await this.files.media.ready(clip.assetId))?.load(sourceMs);
+  /**
+   * While one file loads, the copy of another can take over from its original, and has no picture
+   * yet. Then this loads them again.
+   */
+  private async loadStills(wanted: Wanted[]) {
+    const { stills, media } = this.files;
+    const load = async ({ clip, sourceMs }: Wanted) => {
+      if (clip.type === "image") return stills.ready(clip.assetId);
+      const file = await media.ready(clip.assetId);
+      await file?.load(sourceMs);
+      return file;
+    };
+    for (;;) {
+      const loads = await Promise.allSettled(wanted.map(load));
+      const replaced = wanted.some(({ clip }, i) => {
+        const now = (clip.type === "image" ? stills : media).get(clip.assetId);
+        const load = loads[i]!;
+        return load.status === "fulfilled" && load.value && now && load.value !== now;
+      });
+      if (!replaced || this.closed) return loads;
+    }
   }
 
   /** A file is not there yet. It may still be on its way from an upload. */
@@ -561,6 +597,7 @@ export class Player {
     if (onScreen === this) onScreen = null;
     this.halt();
     clearTimeout(this.resting);
+    clearTimeout(this.fontRetry);
     for (const stop of this.stops) stop();
     status.setState({ waiting: false, problem: null });
     this.files.close();

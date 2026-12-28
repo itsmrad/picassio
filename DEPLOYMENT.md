@@ -31,7 +31,9 @@ chmod 600 .env
 docker compose up --build --detach --wait
 ```
 
-Open http://localhost:8787. `.env.example` lists the other settings; add them to the same file.
+Open http://localhost:8787. `.env.example` lists the other settings; add them to the same file. Then run
+`docker compose up --detach --wait` again. `docker compose stop` and `docker compose start` keep all data;
+only `docker compose down --volumes` deletes it.
 
 **Keep a copy of `.env` somewhere safe.** Without `ENCRYPTION_KEY`, the provider keys people saved
 cannot be read again. `POSTGRES_PASSWORD` counts only the first time the database starts.
@@ -45,12 +47,21 @@ The server listens on this machine only. Put a proxy with HTTPS in front of it, 
   one sign-in limit. The proxy must add the caller's address to `X-Forwarded-For`.
 - Let requests of 16 MB through, and do not hold back answers from `/api/events`: they stay open.
 
-Anyone who can open the page can sign up. Emails are not verified yet.
+Anyone who can open the page can sign up.
+
+### Email
+
+To confirm addresses and reset forgotten passwords, set `SMTP_URL` and `MAIL_FROM` to those of any mail
+server. People can work without confirming their address. Without a mail server nobody can reset a
+password, and the page says so. Begin `SMTP_URL` with `smtps://`, or add `?requireTLS=true` to it.
+Otherwise emails with reset links may travel unencrypted. If an email could not be sent, the log says `email was not sent`.
 
 ### Update
 
-Back up first. Then `git pull` and `docker compose up --build --detach --wait`. The database is brought
-up to date at the start. To go back to an older version, restore the backup too.
+Back up first. Then `git pull`, `docker compose build`, and `docker compose up --detach --wait`. The
+database is brought up to date at the start. Do not use `up --build` here: it can leave the old version
+running. To go back to an older version, build it again and restore the backup:
+[how](docs/updating.md#go-back).
 
 ## Is it running?
 
@@ -64,7 +75,7 @@ passwords.
 ## More workers
 
 On the same machine: `docker compose up --detach --scale worker=3`. Each worker does
-`WORKER_CONCURRENCY` jobs at a time, 2 unless you change it. If a worker dies, another one takes over
+`WORKER_CONCURRENCY` jobs at a time, 3 unless you change it. If a worker dies, another one takes over
 its jobs.
 
 On another machine, run the same image with `ROLE=worker` and the same `DATABASE_URL`, `ENCRYPTION_KEY`,
@@ -78,7 +89,8 @@ get the values. Add them to `.env`: `DATABASE_URL` (the pooled address), `DATABA
 direct one), `S3_BUCKET`, and the `AWS_*` values. Then leave out the local database:
 
 ```sh
-docker compose up --build --detach --no-deps web worker
+docker compose build
+docker compose up --detach --no-deps web worker
 ```
 
 Any other Postgres 17 or S3-compatible storage works the same way.
@@ -92,6 +104,8 @@ database knows is then still there.
 docker compose exec -T database pg_dump --username picassio --format custom picassio > picassio.dump
 docker compose exec -T worker tar --create --directory /data files > picassio-media.tar
 ```
+
+Move both files somewhere else, and keep them private.
 
 To restore, on a machine with the same `.env` and no data yet:
 

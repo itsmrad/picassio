@@ -1,6 +1,8 @@
 import { type Canvas, createCanvas } from "@napi-rs/canvas";
 import { drawGraphic, type GraphicSpec, paletteFor, resolveTheme } from "@picassio/graphics";
 import { registerFonts } from "@picassio/render/node";
+import { fromHex } from "../style/measure/color.ts";
+import { isSaid } from "./facts.ts";
 
 /** Something must be on screen by now, whatever the narrator is saying. */
 const FIRST_ITEM_MS = 200;
@@ -9,6 +11,12 @@ const EMPTY = 0.4;
 /** From one item to the next while the picture is empty. */
 const HURRY_MS = 750;
 const STEP_MS = 250;
+/** A figure that nothing explains counts up right away. */
+const LONE_FIGURE_MS = 1700;
+/** Draws the empty places of its items from the start, so there is something to look at. */
+const SHOWS_ITS_PLACES = new Set(["bars"]);
+/** How long after its last part a ring shows its first part again. */
+const RING_RETURNS_MS = 1400;
 /** Small enough to draw many frames at once. */
 const WIDTH = 256;
 /** Pixels on a side of the squares in which something is looked for. */
@@ -30,7 +38,7 @@ export function fullness(graphic: GraphicSpec, shot: Shot, times: number[]): num
   registerFonts();
   const scale = WIDTH / Math.max(shot.width, shot.height);
   const canvas = createCanvas(Math.round(shot.width * scale), Math.round(shot.height * scale));
-  const ground = hex(paletteFor(resolveTheme(graphic.theme), graphic.ground ?? "base").bg);
+  const ground = fromHex(paletteFor(resolveTheme(graphic.theme), graphic.ground ?? "base").bg);
   const count = (localMs: number) => {
     const ctx = canvas.getContext("2d");
     ctx.save();
@@ -64,38 +72,59 @@ function filledCells(canvas: Canvas, ground: number[]): number {
   return filled;
 }
 
-const hex = (color: string) => [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
-
 /**
- * Items appear as the narrator names them, but nobody waits in front of an empty picture: the first one
- * comes at once, and the next ones come early while most of the picture is missing.
+ * Items appear as the narrator names them, but nobody waits in front of an empty picture: they come early
+ * while most of the picture is missing.
  */
 export function fillEarly(graphic: GraphicSpec, shot: Shot): GraphicSpec {
-  // A single item, such as a figure that counts up, fills the frame until its word.
-  if (!graphic.beats || graphic.beats.length < 2) return graphic;
+  if (!graphic.beats || SHOWS_ITS_PLACES.has(graphic.template)) return graphic;
   const beats = [...graphic.beats];
-  beats[0] = Math.min(beats[0]!, FIRST_ITEM_MS);
-  for (let next = 1; next < beats.length; next++) {
-    const early = beats[next - 1]! + HURRY_MS;
+  if (graphic.template === "number" && !graphic.content.context)
+    return { ...graphic, beats: beats.map((ms) => Math.min(ms, LONE_FIGURE_MS)) };
+  // A single item fills the frame until its word.
+  if (beats.length < 2) return graphic;
+  for (let next = 0; next < beats.length; next++) {
+    const early = next ? beats[next - 1]! + HURRY_MS : FIRST_ITEM_MS;
     if (beats[next]! <= early) continue;
-    const [there] = fullness({ ...graphic, beats }, shot, [beats[next]! - STEP_MS]);
-    if (there! >= EMPTY) break;
+    const before = Math.max(0, beats[next]! - STEP_MS);
+    if (fullness({ ...graphic, beats }, shot, [before])[0]! >= EMPTY) break;
     beats[next] = early;
   }
   return { ...graphic, beats };
 }
 
-/** The longest time that most of the picture is missing. */
-export function longestEmptyMs(graphic: GraphicSpec, shot: Shot): number {
-  const times = Array.from(
-    { length: Math.floor(shot.durationMs / STEP_MS) },
-    (_, i) => i * STEP_MS,
+/**
+ * The middle of a ring shows one part's figure at a time. A part that nobody says must not take it while
+ * the narrator says another, so the ring is complete before the first figure is said, or a block is drawn.
+ */
+export function keepWithVoice(
+  graphic: GraphicSpec,
+  narration: string,
+  language: string,
+): GraphicSpec {
+  const { beats, content } = graphic;
+  if (graphic.template !== "share" || graphic.variant === "block" || !beats) return graphic;
+  const said = (content.parts as { value: number }[]).map((p) =>
+    isSaid(p.value, content, narration, language),
   );
-  let longest = 0;
-  let run = 0;
-  for (const there of fullness(graphic, shot, times.slice(0, -2))) {
-    run = there < EMPTY ? run + STEP_MS : 0;
-    longest = Math.max(longest, run);
+  if (said.every(Boolean) || !said.some(Boolean)) return graphic;
+  const early = beats.map((_, i) => FIRST_ITEM_MS + i * HURRY_MS);
+  const inTime = early.at(-1)! + RING_RETURNS_MS <= beats[0]!;
+  if (said.lastIndexOf(true) > 0 || !inTime) return { ...graphic, variant: "block" };
+  return { ...graphic, variant: "ring", beats: early };
+}
+
+/**
+ * How long most of the picture is missing at the start. Things are only added to a graphic, so the
+ * moment when enough is there can be found with a few frames instead of all of them.
+ */
+export function longestEmptyMs(graphic: GraphicSpec, shot: Shot): number {
+  let empty = 0;
+  let full = Math.max(1, Math.floor(shot.durationMs / STEP_MS) - 2);
+  while (empty < full) {
+    const middle = Math.floor((empty + full) / 2);
+    if (fullness(graphic, shot, [middle * STEP_MS])[0]! < EMPTY) empty = middle + 1;
+    else full = middle;
   }
-  return longest;
+  return empty * STEP_MS;
 }

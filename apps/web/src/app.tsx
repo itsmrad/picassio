@@ -9,6 +9,7 @@ import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
+import { CommandMenu } from "./ui/command-menu.tsx";
 import { EmptyState } from "./ui/empty-state.tsx";
 import { Shortcuts } from "./ui/shortcut-list.tsx";
 import { Toasts } from "./ui/toast.tsx";
@@ -25,6 +26,13 @@ const StylesPage = lazy(async () => ({
 const StylePage = lazy(async () => ({
   default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
+// Without its messages the app still works, so a failed download must not take the page away.
+const ApplyNews = lazy(() =>
+  import("./styles-ui/apply-news.tsx").then(
+    (m) => ({ default: m.ApplyNews }),
+    () => ({ default: () => [] }),
+  ),
+);
 
 export function App() {
   const [queries] = useState(createQueries);
@@ -37,6 +45,7 @@ export function App() {
           </QueryClientProvider>
         </Suspense>
       </Boundary>
+      <CommandMenu />
       <Shortcuts />
       <Toasts />
     </TooltipProvider>
@@ -98,6 +107,9 @@ function SignedIn() {
           <Redirect to="/" replace />
         </Route>
       </Switch>
+      <Suspense>
+        <ApplyNews />
+      </Suspense>
     </QueryClientProvider>
   );
 }

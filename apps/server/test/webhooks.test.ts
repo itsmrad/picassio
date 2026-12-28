@@ -123,6 +123,10 @@ test("a finished run is told once, also when it fails, and a stopped one is not"
     );
     const stopped = await start("waits");
     await runs.cancel(stopped.id, ana.userId);
+    // Nor is a change to a finished run that the person stops.
+    const again = [{ key: "b", kind: "waits", title: "Scene" }];
+    await runs.extend(good.id, ana.userId, { tasks: again });
+    expect((await runs.cancel(good.id, ana.userId)).status).toBe("succeeded");
     // Messages are written down in the same step that ends a run, so one would be here by now.
     const { db } = server.services.database;
     expect(await db.$count(jobRows, like(jobRows.idempotencyKey, `${id}:%`))).toBe(3);
@@ -176,7 +180,11 @@ test("a server that never answers holds up nobody else, and one test waits at a 
       .select()
       .from(jobRows)
       .where(and(eq(jobRows.type, "webhook.send"), isNull(jobRows.finishedAt)));
-    expect(waiting.length).toBe(6);
+    // A job of the test before this one may still be ending.
+    const ours = waiting.filter(({ payload }) =>
+      hooks.some(({ body }) => body.id === (payload as { webhookId: string }).webhookId),
+    );
+    expect(ours.length).toBe(6);
     await until(async () => received.filter((r) => r.path === "/silent").length >= 2);
     const bob = await server.signUp("bob");
     const other = await jobs.enqueue({ type: "export.test", ownerId: bob.userId, payload: {} });

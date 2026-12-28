@@ -66,9 +66,10 @@ export function Ruler() {
   const theme = useTheme((s) => s.shown);
   useEffect(() => {
     const look = lookOf(ref.current!);
-    const redraw = () => draw(ref.current!, fps, look);
+    // Gone while another timeline takes the place of this one, as on a change of layout.
+    const redraw = () => ref.current && draw(ref.current, fps, look);
     redraw();
-    void document.fonts.ready.then(() => ref.current && redraw());
+    void document.fonts.ready.then(redraw);
     return view.subscribe((s) => `${s.pxPerMs} ${s.scrollLeft} ${s.width}`, redraw);
   }, [fps, theme]);
 
@@ -94,7 +95,7 @@ export function Ruler() {
       aria-valuemin={0}
       aria-valuemax={duration}
       aria-valuenow={0}
-      className="absolute inset-0"
+      className="absolute inset-0 -outline-offset-2"
     >
       <canvas
         ref={ref}

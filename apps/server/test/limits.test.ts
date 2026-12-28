@@ -13,7 +13,7 @@ import {
 import { loadConfig } from "../src/env.ts";
 import { createLog } from "../src/log.ts";
 import { lookKeys } from "../src/smart/stored.ts";
-import { testServer } from "./helpers.ts";
+import { saveKey, testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 let server: Server;
@@ -387,7 +387,7 @@ test("a failed query is logged without what people wrote, also when signing up",
   log.error({ err: Object.assign(new Error("circle"), { around }) }, "x");
 
   const console_ = (["log", "warn", "error"] as const).map((m) => vi.spyOn(console, m));
-  const auth = createAuth(database.db, config, log);
+  const auth = createAuth(database.db, config, log, async () => {});
   const answer = await auth.handler(
     new Request("http://localhost:5173/api/auth/sign-up/email", {
       method: "POST",
@@ -420,3 +420,50 @@ test("the log does not say which public link was opened", async () => {
   expect(JSON.stringify(info.mock.calls)).not.toContain("LINKID123");
   expect(JSON.stringify(info.mock.calls)).toContain("/s/[link]");
 });
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be written down and shared at once",
+  async () => {
+    const { services } = server;
+    const { userId: ownerId } = ana;
+    await saveKey(services, ownerId, "elevenlabs", "key");
+    const file = { name: "a", mime: "video/mp4", hasAudio: true, durationMs: 1000 };
+    for (let i = 0; i < 20; i++) {
+      const asset = await services.assets.create({
+        ...{ ...file, ownerId, kind: "video", status: "ready", source: "upload" },
+      });
+      const both = await Promise.all([
+        ana("POST", `/api/generate/${asset.id}/transcript`, {}),
+        ana("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+  },
+  60_000,
+);
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be searched for clips and shared at once",
+  async () => {
+    const { ai, assets } = server.services;
+    // Someone new, because a person can only share so often in a minute.
+    const eve = await server.signUp("eve");
+    const { userId: ownerId } = eve;
+    await saveKey(server.services, ownerId, "anthropic", "key");
+    // It stays, because the jobs go on after this test.
+    vi.spyOn(ai, "model").mockRejectedValue(new Error("Nobody is asked here."));
+    const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
+    for (let i = 0; i < 20; i++) {
+      const asset = await assets.create({
+        ...{ ownerId, kind: "video", name: "a", mime: "video/mp4", source: "upload" },
+        ...{ status: "ready", durationMs: 65_000, transcript: { language: "en", words } },
+      });
+      const both = await Promise.all([
+        eve("POST", "/api/smart/highlights", { assetId: asset.id }),
+        eve("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+  },
+  60_000,
+);

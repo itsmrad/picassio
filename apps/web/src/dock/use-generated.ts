@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { dropOldAnswer, readAgain } from "../lib/queries.ts";
 import { type Asset, refOf, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
 import { generationOf } from "./draft.ts";
@@ -24,7 +25,7 @@ export function useMaking(projectId: string): Map<string, Job> {
   });
   useEffect(() => {
     const queryKey = ["jobs", projectId, "generate"];
-    const again = () => void queries.invalidateQueries({ queryKey });
+    const again = () => void readAgain(queries, queryKey);
     return listen(
       projectId,
       {
@@ -32,11 +33,14 @@ export function useMaking(projectId: string): Map<string, Job> {
           // The kind of job takes the place of the kind of event.
           if (event.type !== "generate") return;
           const known = queries.getQueryData<Job[]>(queryKey);
-          if (!known?.some((job) => job.id === event.id)) return again();
+          if (!known?.some((job) => job.id === event.id))
+            // Progress comes often, and must not keep a slow first read from ever arriving.
+            return event.status === "running" ? queries.invalidateQueries({ queryKey }) : again();
           queries.setQueryData<Job[]>(
             queryKey,
             known.map((job) => (job.id === event.id ? ({ ...job, ...event } as Job) : job)),
           );
+          if (event.status !== "running") dropOldAnswer(queries, queryKey);
         },
       },
       again,

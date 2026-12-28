@@ -3,6 +3,7 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import type { OpInput } from "@picassio/core";
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { registerFonts } from "@picassio/render/node";
+import { createServer } from "vite";
 import { FPS, frameOf } from "./media.ts";
 import { expect, type TestProject, test } from "./project.ts";
 import { levels, listenIn, readNumber, record } from "./watch.ts";
@@ -37,6 +38,29 @@ test("the frame at the playhead is the one the export draws", async ({ project }
       type: "clip.add",
       trackId: "trk_overlay",
       clip: { type: "text", id: "t", text: `धीमी कॉफ़ी ${digits}`, startMs: 0, durationMs: 4000 },
+    },
+    {
+      type: "track.add",
+      track: {
+        id: "trk_graphics",
+        kind: "visual",
+        role: "overlay",
+        name: "Graphics",
+        clips: [
+          {
+            type: "graphic",
+            id: "g",
+            startMs: 0,
+            durationMs: 4000,
+            graphic: {
+              template: "number",
+              theme: "bench",
+              content: { value: 68.5, suffix: "%", label: "of the city lives near a park" },
+            },
+            transform: { x: 0.7, y: 0.6, scale: 0.4 },
+          },
+        ],
+      },
     },
     {
       type: "clip.add",
@@ -97,6 +121,36 @@ test("the frame at the playhead is the one the export draws", async ({ project }
   expect(off / a!.length).toBeLessThan(0.01);
 });
 
+test("a video inside a graphic shows its first picture", async ({ project }) => {
+  const { page, assets, open } = project;
+  const graphic = {
+    template: "photo",
+    theme: "signal",
+    variant: "full",
+    content: { image: assets.counter.id },
+  };
+  await open([
+    {
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: { type: "graphic", id: "g", startMs: 0, durationMs: 4000, graphic },
+    },
+  ]);
+  // Where a picture is missing, the graphic is grey. This video is full of colours.
+  const brightest = () =>
+    page.getByTestId("picture").evaluate((canvas: HTMLCanvasElement) => {
+      const { width, height } = canvas;
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, width, height);
+      let most = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const [r, g, b] = [data[i]!, data[i + 1]!, data[i + 2]!];
+        most = Math.max(most, Math.max(r, g, b) - Math.min(r, g, b));
+      }
+      return most;
+    });
+  await expect.poll(brightest, { timeout: 15_000 }).toBeGreaterThan(200);
+});
+
 test("music that repeats goes on without a dip", { tag: "@realtime" }, async ({ project }) => {
   const { page, assets, open } = project;
   await listenIn(page);
@@ -145,32 +199,199 @@ test("a file that does not load is named, and shows once it does", async ({ proj
   await expect(notes(project)).toBeEmpty();
 });
 
-test("a file still being made is not asked for, and shows as soon as it is made", async ({
-  project,
-}) => {
+test("a file that will never have a preview says why", async ({ project }) => {
   const { page, assets, open } = project;
   const { id } = assets.counter;
   const asset = await (await page.request.get(`/api/assets/${id}`)).json();
-  // The list as it was before the preview was made. The event that follows is a real one.
+  let error: string | null = null;
+  await page.route(/\/api\/assets\?projectId=/, (route) =>
+    route.fulfill({ json: [{ ...asset, error, files: ["original", "thumb"] }] }),
+  );
+  // This one cannot play without a copy.
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  // Each of these streams ends at once, so the page connects again and hears what is new.
+  const stream = { contentType: "text/event-stream" };
+  await page.route("**/api/events?*", (route) =>
+    route.fulfill({ ...stream, body: "retry: 500\n\n" }),
+  );
+  await open([video(project)]);
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
+  error = "The previews took too long to make. You can still use the file.";
+  await expect(notes(project)).toContainText(`"counter.mp4" has no preview. ${error}`);
+});
+
+test("the current frame is a picture at the size of the project, without handles", async ({
+  project,
+  baseURL,
+}) => {
+  const { page, open } = project;
+  await open([video(project, { inMs: 2000, transform: { scale: 0.5 } })]);
+  // The built app has no way in from outside, so this one runs from source.
+  process.env.API_URL = baseURL;
+  const vite = await createServer({
+    cacheDir: "node_modules/.e2e-vite-player",
+    logLevel: "error",
+    server: { port: 0, hmr: false },
+  });
+  try {
+    await vite.listen();
+    await page.goto(new URL(new URL(page.url()).pathname, vite.resolvedUrls!.local[0]).href);
+    await project.clip("v").click();
+    await expect(page.getByTestId("stage-frame")).toBeVisible();
+    await page.keyboard.press("z");
+    await expect(page.locator("canvas[data-testid=picture]")).toHaveJSProperty("width", 1920);
+    await expect.poll(async () => (await notes(project).allTextContents()).join("")).toBe("");
+    const result = await page.evaluate(async () => {
+      const { currentFrame } = await import("/src/preview/player.ts" as string);
+      const image = await createImageBitmap((await currentFrame()) as Blob);
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const shown = document.querySelector<HTMLCanvasElement>("canvas[data-testid=picture]")!;
+      const read = (from: { getImageData: CanvasRenderingContext2D["getImageData"] }) =>
+        from.getImageData(0, 0, image.width, image.height).data;
+      const [a, b] = [read(context as never), read(shown.getContext("2d")!)];
+      let off = 0;
+      for (let i = 0; i < a.length; i++) if (Math.abs(a[i]! - b[i]!) > 2) off++;
+      const middle = 4 * (540 * image.width + 960);
+      return { width: image.width, height: image.height, off, lit: a[middle + 3] };
+    });
+    expect(result).toEqual({ width: 1920, height: 1080, off: 0, lit: 255 });
+  } finally {
+    await vite.close();
+  }
+});
+
+/** The list as it was before the preview was made, until `made` sends a real event. */
+async function beforeCopy({ page, assets }: TestProject) {
+  const { id } = assets.counter;
+  const asset = await (await page.request.get(`/api/assets/${id}`)).json();
   await page.route(/\/api\/assets\?projectId=/, (route) =>
     route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
   );
   const asked: string[] = [];
   page.on("request", (r) => {
-    if (/files\/(proxy|strip|peaks)/.test(r.url())) asked.push(r.url());
+    const [, file] = /files\/(original|proxy|strip|peaks)/.exec(r.url()) ?? [];
+    if (file && r.url().includes(id)) asked.push(file);
   });
+  const made = () =>
+    page.request.patch(`/api/assets/${id}`, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { tags: ["ready"] },
+    });
+  return { asked, made };
+}
+
+test("a video plays from the original until its copy is made", async ({ project }) => {
+  const { page, open } = project;
+  const { asked, made } = await beforeCopy(project);
+  await listenIn(page);
   await open([video(project, { inMs: 1000 })]);
-  await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+  expect((await record(page, 2500)).beeps.length).toBeGreaterThanOrEqual(2);
+  await page.keyboard.press("Space");
+  expect(asked).toContain("original");
+  expect(asked).not.toContain("proxy");
+
+  const goTo20 = async () => {
+    await page.keyboard.press("Home");
+    for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 20);
+    return page.getByTestId("picture").evaluate((canvas: HTMLCanvasElement) => {
+      const small = new OffscreenCanvas(160, 90).getContext("2d")!;
+      small.drawImage(canvas, 0, 0, 160, 90);
+      return [...small.getImageData(0, 0, 160, 90).data];
+    });
+  };
+  const original = await goTo20();
+  await made();
+  await goTo20();
+  await expect.poll(() => asked).toContain("proxy");
+  // The copy is compressed once more, so its pixels are a little different, but not its colours.
+  const difference = async () => {
+    // The copy takes over only while the original is not being read, as between a person's presses.
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(300);
+    const copy = await goTo20();
+    return copy.reduce((sum, value, i) => sum + Math.abs(value - original[i]!), 0) / copy.length;
+  };
+  await expect.poll(difference, { timeout: 15_000 }).toBeGreaterThan(0);
+  const off = await difference();
+  console.log(`the copy differs by ${off.toFixed(2)} of 255`);
+  expect(off).toBeLessThan(2);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 21);
+});
+
+test("a clip stays in the picture when its copy is made while another loads", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project);
+  /** Keeps a file back until the function it returns is called. */
+  const hold = async (url: string) => {
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    await page.route(url, async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    return arrive;
+  };
+  const copyArrives = await hold(proxyOf(project));
+  const otherArrives = await hold(`**/api/assets/${assets.tall.id}/files/proxy`);
+  const transform = { y: 0.2, scale: 0.2 };
+  const clip = { type: "video", id: "t", assetId: assets.tall.id, startMs: 200, transform };
+  await open([
+    video(project, { inMs: 1000 }),
+    { type: "clip.add", trackId: "trk_overlay", clip: { ...clip, durationMs: 4000 } } as OpInput,
+  ]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  expect(asked).not.toContain("proxy");
+  await made();
+  // The page knows of the copy once it asks for the other files made with it.
+  await expect.poll(() => asked).toContain("strip");
+  // Ten frames on, where the other clip shows too.
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => asked).toContain("proxy");
+  // The original has been read by then, and the copy has time to take over.
+  await page.waitForTimeout(700);
+  copyArrives();
+  await page.waitForTimeout(1000);
+  // What is drawn first counts: the next change would draw it again, and hide a missing clip.
+  const watching = record(page, 3000);
+  otherArrives();
+  const { seen } = await watching;
+  expect(seen.map(({ frame, number }) => [frame, number])).toEqual([
+    [0, FPS],
+    [10, FPS + 10],
+  ]);
+});
+
+test("a file that needs a copy says how far that is, and shows once it is made", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project);
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
+    route.fulfill({ json: [{ assetId: assets.counter.id, status: "running", progress: 0.42 }] }),
+  );
+  await open([video(project, { inMs: 1000 })]);
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready, 42% done.');
   await page.keyboard.press("Space");
   await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
   await page.keyboard.press("Space");
   await page.keyboard.press("Home");
-  expect(asked).toEqual([]);
+  expect(asked.filter((file) => file !== "original")).toEqual([]);
+  // Asking again would not help, so it does so once.
+  expect(asked).toHaveLength(1);
 
-  await page.request.patch(`/api/assets/${id}`, {
-    headers: { origin: new URL(page.url()).origin },
-    data: { tags: ["ready"] },
-  });
+  await made();
   await expect.poll(async () => (await readNumber(page)).number, { timeout: 3000 }).toBe(FPS);
   await expect(notes(project)).toBeEmpty();
 });

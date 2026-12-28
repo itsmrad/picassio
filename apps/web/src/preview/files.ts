@@ -1,6 +1,7 @@
-import { type Asset, fileUrl, type Known, madeFile } from "../dock/assets.ts";
+import { type Asset, fileUrl, type Known, madeFile, type PreviewFile } from "../dock/assets.ts";
 import { ApiError, api, read } from "../lib/api.ts";
 import { openFile, type Picture, type SourceFile, UnplayableError } from "./media.ts";
+import { lacksPreview, type Preparing } from "./preparing.ts";
 
 /** The files a project uses: opened when they are first needed, closed when there are too many. */
 
@@ -15,20 +16,29 @@ const RECENT_MS = 2000;
 const RETRY_MS = 3000;
 
 interface Kind<T> {
-  made(assetId: string): boolean;
-  open(assetId: string): Promise<T>;
+  /** The best file that can be opened now. */
+  made(assetId: string): PreviewFile | undefined;
+  open(assetId: string, file: PreviewFile): Promise<T>;
   size(value: T): number;
   most: number;
   close(value: T): void;
   busy(value: T): boolean;
 }
 
-class Shelf<T> {
+interface Opening<T> {
+  file: PreviewFile;
+  value: Promise<T>;
+  failed: boolean;
+  /** Set when it is open, but the file it replaces is still being read. */
+  waiting?: T;
+}
+
+export class Shelf<T> {
   private readonly kind: Kind<T>;
   private readonly onProblem: (assetId: string, error: unknown) => void;
   /** Longest unused first. */
-  private readonly open = new Map<string, { value: T; usedAt: number }>();
-  private readonly opening = new Map<string, Promise<T>>();
+  private readonly open = new Map<string, { value: T; file: PreviewFile; usedAt: number }>();
+  private readonly opening = new Map<string, Opening<T>>();
   private closed = false;
 
   constructor(kind: Kind<T>, onProblem: (assetId: string, error: unknown) => void) {
@@ -40,34 +50,56 @@ class Shelf<T> {
     const found = this.open.get(assetId);
     if (!found) return null;
     this.open.delete(assetId);
-    this.open.set(assetId, { value: found.value, usedAt: performance.now() });
+    this.open.set(assetId, { ...found, usedAt: performance.now() });
     return found.value;
   }
 
+  has = (assetId: string) => this.open.has(assetId);
+
   /** `null` while the server is still making the file. */
   ready(assetId: string): Promise<T> | null {
+    const file = this.kind.made(assetId);
+    this.takeOver(assetId);
     const open = this.get(assetId);
-    if (open) return Promise.resolve(open);
-    if (!this.kind.made(assetId)) return null;
+    // Another file is better than the open one: it takes over once it is open too.
+    const settled =
+      !file || this.open.get(assetId)?.file === file || (open && this.kind.busy(open));
+    if (open && settled) return Promise.resolve(open);
+    if (!file) return null;
     let opening = this.opening.get(assetId);
-    if (!opening) {
-      opening = this.kind.open(assetId);
-      this.opening.set(assetId, opening);
-      opening.then(
+    // After one file failed, another need not wait.
+    if (!opening || (opening.failed && opening.file !== file)) {
+      const started: Opening<T> = { file, value: this.kind.open(assetId, file), failed: false };
+      opening = started;
+      this.opening.set(assetId, started);
+      started.value.then(
         (value) => {
-          this.opening.delete(assetId);
           if (this.closed) return this.kind.close(value);
-          this.open.set(assetId, { value, usedAt: performance.now() });
-          this.tidy();
+          started.waiting = value;
+          this.takeOver(assetId);
         },
         (error) => {
+          started.failed = true;
           if (this.closed) return;
           this.onProblem(assetId, error);
-          setTimeout(() => this.opening.delete(assetId), RETRY_MS);
+          setTimeout(() => {
+            if (this.opening.get(assetId) === started) this.opening.delete(assetId);
+          }, RETRY_MS);
         },
       );
     }
-    return opening;
+    return open ? Promise.resolve(open) : opening.value;
+  }
+
+  /** Puts a file that has opened in place of the one before it, unless that is being read. */
+  private takeOver(assetId: string) {
+    const { waiting, file } = this.opening.get(assetId) ?? {};
+    const before = this.open.get(assetId)?.value;
+    if (!waiting || !file || (before && this.kind.busy(before))) return;
+    this.opening.delete(assetId);
+    if (before) this.kind.close(before);
+    this.open.set(assetId, { value: waiting, file, usedAt: performance.now() });
+    this.tidy();
   }
 
   private tidy() {
@@ -86,13 +118,17 @@ class Shelf<T> {
   close() {
     this.closed = true;
     for (const { value } of this.open.values()) this.kind.close(value);
+    for (const { waiting } of this.opening.values()) if (waiting) this.kind.close(waiting);
     this.open.clear();
+    this.opening.clear();
   }
 }
 
 export class Files {
   /** Set this again whenever it changes: files are opened once they are made. */
-  known: Known = { isPending: true };
+  known: Known & { preparing?: Preparing } = { isPending: true };
+  /** Originals that need a copy before they can play here. */
+  private readonly needCopy = new Set<string>();
   private readonly problems = new Map<string, string>();
   /** Video and sound. */
   readonly media: Shelf<SourceFile>;
@@ -119,17 +155,26 @@ export class Files {
       onProblem();
     };
     const open =
-      <T>(read: (assetId: string) => Promise<T>) =>
-      async (assetId: string) => {
-        const value = await read(assetId);
+      <T>(read: (assetId: string, file: PreviewFile) => Promise<T>) =>
+      async (assetId: string, file: PreviewFile) => {
+        const value = await read(assetId, file);
         faulty.delete(assetId);
         this.problems.delete(assetId);
         return value;
       };
     this.media = new Shelf<SourceFile>(
       {
-        made: (id) => madeFile(this.known, id, ["proxy"]) !== undefined,
-        open: open((id) => openFile(fileUrl(id, "proxy"), (error) => void onFault(id, error))),
+        // Making a copy can take minutes. Until then the original plays, where it can.
+        made: (id) => madeFile(this.known, id, this.needCopy.has(id) ? ["proxy"] : PLAYABLE),
+        open: open(async (id, file) => {
+          const asIs = file === "original";
+          try {
+            return await openFile(fileUrl(id, file), (error) => void onFault(id, error), asIs);
+          } catch (error) {
+            if (error instanceof UnplayableError && asIs) this.needCopy.add(id);
+            throw error;
+          }
+        }),
         size: () => 1,
         most: MOST_FILES,
         close: (file) => file.close(),
@@ -139,8 +184,8 @@ export class Files {
     );
     this.stills = new Shelf(
       {
-        made: (id) => madeFile(this.known, id, ["original"]) !== undefined,
-        open: open(readStill),
+        made: (id) => madeFile(this.known, id, [this.isVideo(id) ? "proxy" : "original"]),
+        open: open((id) => (this.isVideo(id) ? firstPicture(id) : readStill(id))),
         size: ({ image }) => image.width * image.height,
         most: MOST_PIXELS,
         close: ({ image }) => image.close(),
@@ -150,10 +195,17 @@ export class Files {
     );
   }
 
+  /** A graphic can hold a video where a picture belongs. */
+  private isVideo(assetId: string) {
+    return this.known.data?.find((a) => a.id === assetId)?.kind === "video";
+  }
+
   /** Why a file cannot be shown or heard, for people. */
   problemOf(assetId: string): string | null {
     const asset = this.known.data?.find((a) => a.id === assetId);
-    return (asset && unfinished(asset)) ?? this.problems.get(assetId) ?? null;
+    const preparing = this.known.preparing?.[assetId];
+    const waits = asset && !this.media.has(assetId) && unfinished(asset, preparing);
+    return waits || (this.problems.get(assetId) ?? null);
   }
 
   close() {
@@ -162,14 +214,34 @@ export class Files {
   }
 }
 
+const PLAYABLE: PreviewFile[] = ["proxy", "original"];
+
 /** A file opened, but a part of it cannot be read. */
 class PartError extends Error {}
 
 /** What to say about a file that the server has not made, or cannot make. */
-function unfinished({ name, status, error, kind, files }: Asset): string | null {
+function unfinished(asset: Asset, percent?: number): string | null {
+  const { name, status, error } = asset;
   if (status === "failed") return `"${name}" cannot be used. ${error ?? "Upload it again."}`;
-  if (files.includes(kind === "image" ? "original" : "proxy")) return null;
-  return `"${name}" is getting ready. It plays here as soon as it is.`;
+  if (!lacksPreview(asset)) return null;
+  // The server gives a file without a preview an error only when none will come.
+  if (status === "ready" && error) return `"${name}" has no preview. ${error}`;
+  const share = percent ? `, ${percent}% done` : "";
+  return `"${name}" is getting ready${share}. It plays here as soon as it is.`;
+}
+
+/** A video inside a graphic stands still at its start, as in the export. */
+async function firstPicture(assetId: string) {
+  const file = await openFile(fileUrl(assetId, "proxy"), () => {});
+  try {
+    await file.load(0);
+    const picture = file.held(0);
+    if (!picture) throw new UnplayableError();
+    const image = await createImageBitmap(picture.image as ImageBitmapSource);
+    return { image, width: image.width, height: image.height, opaque: true };
+  } finally {
+    file.close();
+  }
 }
 
 async function readStill(assetId: string) {

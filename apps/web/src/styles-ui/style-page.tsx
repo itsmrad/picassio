@@ -11,6 +11,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { toast } from "../ui/toast.tsx";
+import { ApplyDialog } from "./apply-dialog.tsx";
 import { FieldRow } from "./field-row.tsx";
 import { SECTIONS } from "./fields.ts";
 import { CaptionSample, CutStrip, shapeOf, styleStrip } from "./samples.tsx";
@@ -31,21 +32,23 @@ export function StylePage({ id }: { id: string }) {
   if (style.error && !style.data) {
     const missing = style.error instanceof ApiError && style.error.status === 404;
     return (
-      <EmptyState
-        className="h-full"
-        title={missing ? "This style does not exist" : "The style did not open"}
-        hint={missing ? "It may have been deleted." : style.error.message}
-        action={
-          missing ? (
-            <Button onClick={() => go("/styles")}>All styles</Button>
-          ) : (
-            <Button onClick={() => style.refetch()}>Try again</Button>
-          )
-        }
-      />
+      <Page>
+        <EmptyState
+          className="py-24"
+          title={missing ? "This style does not exist" : "The style did not open"}
+          hint={missing ? "It may have been deleted." : style.error.message}
+          action={
+            missing ? (
+              <Button onClick={() => go("/styles")}>All styles</Button>
+            ) : (
+              <Button onClick={() => style.refetch()}>Try again</Button>
+            )
+          }
+        />
+      </Page>
     );
   }
-  return style.data ? <Profile style={style.data} /> : null;
+  return style.data ? <Profile style={style.data} /> : <Page>{null}</Page>;
 }
 
 function Profile({ style }: { style: Style }) {
@@ -53,6 +56,7 @@ function Profile({ style }: { style: Style }) {
   const queries = useQueryClient();
   const analyses = useAnalyses(style);
   const [removing, setRemoving] = useState(false);
+  const [applying, setApplying] = useState(false);
   const change = useMutation({
     mutationFn: (what: Change) => changeStyle(style.id, what),
     onSuccess(saved) {
@@ -72,8 +76,9 @@ function Profile({ style }: { style: Style }) {
 
   return (
     <Page>
+      <h1 className="sr-only">{style.name}</h1>
       <div className="flex flex-col gap-8">
-        <header className="flex items-center gap-2">
+        <header className="-my-1 -ml-1.5 touch:-mt-2 flex items-center justify-end gap-2 max-md:flex-wrap">
           <IconButton label="All styles" onClick={() => go("/styles")}>
             <ArrowLeft aria-hidden />
           </IconButton>
@@ -83,7 +88,7 @@ function Profile({ style }: { style: Style }) {
             aria-label="Name of this style"
             defaultValue={style.name}
             maxLength={120}
-            className="-ml-2 flex-1 bg-transparent font-semibold text-xl"
+            className="-ml-2 flex-1 bg-transparent font-semibold text-xl max-md:basis-3/4"
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             onBlur={(e) => {
               const name = e.target.value.trim();
@@ -94,10 +99,14 @@ function Profile({ style }: { style: Style }) {
           <Button look="quiet" onClick={() => setRemoving(true)}>
             Delete
           </Button>
+          <Button look="primary" onClick={() => setApplying(true)}>
+            Use on a project
+          </Button>
         </header>
         <Videos style={style} analyses={analyses} />
         <Measured style={style} analyses={analyses} onChange={(what) => change.mutate(what)} />
       </div>
+      <ApplyDialog style={style} open={applying} onClose={() => setApplying(false)} />
       <Dialog
         open={removing}
         onClose={() => setRemoving(false)}
@@ -105,7 +114,7 @@ function Profile({ style }: { style: Style }) {
         description="Projects that were edited in this style stay as they are. This cannot be undone."
         footer={
           <>
-            <Button onClick={() => setRemoving(false)}>Keep it</Button>
+            <Button onClick={() => setRemoving(false)}>Cancel</Button>
             <Button look="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
               Delete style
             </Button>
@@ -151,7 +160,7 @@ function Measured({
               className={cx("flex items-start gap-6 max-md:flex-col", stacked && "flex-col gap-3")}
             >
               {title === "Captions" && <CaptionSample values={values} />}
-              <ul className="w-full min-w-0 flex-1 divide-y divide-bg-3">
+              <ul className="w-full min-w-0 flex-1 divide-y divide-line">
                 {rows.map((field) => (
                   <FieldRow
                     key={field.key}

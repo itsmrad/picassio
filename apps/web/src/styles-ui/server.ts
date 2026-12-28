@@ -1,8 +1,9 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useEffect } from "react";
 import { ApiError, api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { readAgain } from "../lib/queries.ts";
 import type { FieldInfo, Values } from "./fields.ts";
 
 const one = api.styles[":id"];
@@ -16,6 +17,20 @@ export type Change = { name?: string; chosen?: Values; release?: string[] };
 export const useStyles = () =>
   useQuery({ queryKey: ["styles"], queryFn: () => read(api.styles.$get()) });
 
+/** Styles to start from. */
+export const usePresets = () =>
+  useQuery({
+    queryKey: ["style-presets"],
+    queryFn: async () => (await read(api.styles.presets.$get())) as unknown as Preset[],
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+interface Preset {
+  id: string;
+  name: string;
+  about: string;
+  values: Values;
+}
+
 export const useFieldList = () =>
   useQuery({
     queryKey: ["style-fields"],
@@ -27,7 +42,7 @@ export const useFieldList = () =>
 export function useStyle(id: string) {
   const queries = useQueryClient();
   useEffect(() => {
-    const refresh = () => void queries.invalidateQueries({ queryKey: ["style", id] });
+    const refresh = () => void readAgain(queries, ["style", id]);
     return listen(
       null,
       {
@@ -56,8 +71,9 @@ export const useJob = (id: string) =>
   useQuery({
     queryKey: ["job", id],
     queryFn: async () => {
-      const { progress, message } = await read(api.jobs[":id"].$get({ param: { id } }));
-      return { progress, message };
+      const job = await read(api.jobs[":id"].$get({ param: { id } }));
+      const { status, progress, message, error } = job;
+      return { status, progress, message, error };
     },
   });
 
@@ -67,7 +83,7 @@ export function useAnalyses(style: Style): Map<string, Analysis> {
     queries: style.examples
       .filter((e) => e.status === "ready")
       .map((e) => ({
-        queryKey: ["style-example", e.id],
+        queryKey: ["style-example", e.id, e.canRetry],
         queryFn: () => read(example.$get({ param: { id: style.id, exampleId: e.id } })),
         staleTime: Number.POSITIVE_INFINITY,
       })),
@@ -76,13 +92,77 @@ export function useAnalyses(style: Style): Map<string, Analysis> {
   });
 }
 
-export async function createStyle(name: string, chosen?: Values): Promise<string> {
-  const { id } = await read(api.styles.$post({ json: { name } }));
-  if (chosen) await changeStyle(id, { chosen });
-  return id;
-}
+export const createStyle = (json: { name: string; preset?: string }) =>
+  read(api.styles.$post({ json }));
 export const changeStyle = (id: string, json: Change) => read(one.$patch({ param: { id }, json }));
 export const removeStyle = (id: string) => read(one.$delete({ param: { id } }));
+
+export type Part = Style["parts"][number]["part"];
+/** What an edit did for one part. `why` is said when it was left alone, `done` when it was changed. */
+export interface PartReport {
+  part: Part;
+  name: string;
+  result: "closer" | "changed" | "same" | "left";
+  why: string | null;
+  done: string | null;
+}
+interface Applied {
+  changes: number;
+  parts: PartReport[];
+  notes: string[];
+}
+type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
+
+export const applyStyle = (id: string, projectId: string, parts: Part[]) =>
+  read(one.apply.$post({ param: { id }, json: { projectId, parts } }));
+export const undoApply = (projectId: string, jobId: string) =>
+  read(api.projects[":id"].undo.$post({ param: { id: projectId }, json: { groupId: jobId } }));
+export const stopJob = async (id: string) => {
+  await read(api.jobs[":id"].cancel.$post({ param: { id } }));
+};
+
+const applyJob = (jobId: string | undefined) =>
+  queryOptions({
+    queryKey: ["style-apply", jobId],
+    queryFn: async () => {
+      const job = await read(api.jobs[":id"].$get({ param: { id: jobId! } }));
+      return job as Omit<Job, "result"> & { result: Applied | null };
+    },
+  });
+
+/** The same work after its dialog was closed. Asks now and then, on any page. */
+export const useApplyEnd = (jobId: string) =>
+  useQuery({ ...applyJob(jobId), staleTime: 0, refetchInterval: 3000 });
+
+/** The work of `applyStyle`, kept up to date. Its news comes with the project's. */
+export function useApply(work: { jobId: string; projectId: string } | null) {
+  const queries = useQueryClient();
+  const { jobId, projectId } = work ?? {};
+  useEffect(() => {
+    if (!jobId || !projectId) return;
+    const key = applyJob(jobId).queryKey;
+    return listen(
+      projectId,
+      {
+        job(event) {
+          if (event.id !== jobId) return;
+          // An older answer still on its way would hide the end, and no more news follows it.
+          if (event.status !== "queued" && event.status !== "running")
+            return void readAgain(queries, key);
+          queries.setQueryData(key, (known) => known && { ...known, ...(event as object) });
+        },
+      },
+      () => void readAgain(queries, key),
+    );
+  }, [queries, jobId, projectId]);
+  return useQuery({
+    ...applyJob(jobId),
+    enabled: !!jobId,
+    // The news may be cut off too, so nothing else would say how it went.
+    refetchInterval: ({ state }) =>
+      (state.errorUpdateCount && !state.data) || state.error ? 5000 : false,
+  });
+}
 
 export const addExample = (id: string, from: { assetId: string } | { url: string }) =>
   read(one.examples.$post({ param: { id }, json: from }));

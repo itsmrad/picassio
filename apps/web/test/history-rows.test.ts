@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { historyRows, type Revision } from "../src/pages/history-rows.ts";
+import type { Revision } from "../src/editor/history.ts";
+import { historyRows } from "../src/pages/history-rows.ts";
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const edit = (revision: number, more: Partial<Revision>): Revision => ({
@@ -26,7 +27,7 @@ it("shows an agent turn and a repeated edit as one row each", () => {
   expect(rows.map((r) => [r.key, r.label, r.count, r.undone])).toEqual([
     [7, "Trim clip", 1, true],
     [6, "Trim clip", 2, false],
-    [4, "Cut pauses", 2, false],
+    [4, "Add captions", 2, false],
     [2, "Split clip", 1, false],
   ]);
 });

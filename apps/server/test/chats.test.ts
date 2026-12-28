@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -9,8 +12,9 @@ import { Assets } from "../src/assets/service.ts";
 import { chatMessages, jobs, usage } from "../src/db/schema.ts";
 import { AppError } from "../src/errors.ts";
 import type { AppEvent } from "../src/events.ts";
+import type { Job } from "../src/jobs/queue.ts";
 import { fakeClaude } from "./fake-claude.ts";
-import { testServer, until } from "./helpers.ts";
+import { saveKey, testServer, until } from "./helpers.ts";
 
 type Person = Awaited<ReturnType<typeof server.signUp>>;
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -114,8 +118,8 @@ function outsideMaterial(request: (typeof claude.requests)[number]) {
 
 /** The server is told to stop in the middle of an answer, and another worker takes it over. */
 async function shutDown(jobId: string) {
-  const { running } = server.services.jobs as unknown as { running: Map<AbortController, string> };
-  const find = async () => [...running].find(([, id]) => id === jobId)?.[0];
+  const { running } = server.services.jobs as unknown as { running: Map<AbortController, Job> };
+  const find = async () => [...running].find(([, { id }]) => id === jobId)?.[0];
   (await until(find)).abort("shutdown");
 }
 const cut = (from: number, to: number) => ({
@@ -180,6 +184,44 @@ test("the next answer knows what was said and done before, and sees the project 
   expect(sent).toMatch(/The user attached these files: \w+\W/);
   expect(sent).toContain("The playhead is at 2");
   expect(sent.match(/<project>/g)).toHaveLength(1);
+});
+
+test("what was said before is cached for the next message, and what was only read is not told", async () => {
+  const { ask, answered } = await newChat();
+  claude.will([{ tool: "read_transcript", input: {} }, cut(0, 3)], ["Done."]);
+  await ask("Remove the first three seconds");
+  await answered();
+  claude.will(["Seven seconds."]);
+  await ask("How long is it?");
+  await answered();
+  const { messages } = claude.requests[0]!;
+  const isMarked = messages.map((m) => JSON.stringify(m).includes("cache_control"));
+  // The question, its answer, and the new question.
+  expect(isMarked).toEqual([false, true, true]);
+  const [, actions] = /<your_last_actions>(.*?)<\/your_last_actions>/.exec(claude.lastRequest())!;
+  expect(actions).toContain("now 7s");
+  expect(actions).not.toContain("transcript");
+});
+
+test("a large selection is told by name, and only its first clips in full", async () => {
+  const { project, ask, answered } = await newChat();
+  const splits = Array.from({ length: 40 }, (_, i) => ({
+    ...{ type: "clip.split", clipId: i ? `clip_piece${i - 1}` : "clip_aaa111" },
+    ...{ atMs: (i + 1) * 200, newClipId: `clip_piece${i}` },
+  }));
+  await server.services.projects.commit({
+    ...{ projectId: project.id, ownerId: ana.userId, author: "user", label: "Split" },
+    ops: splits.map((op) => Op.parse(op)),
+  });
+  claude.will(["Yes."]);
+  await ask("Are these all?", { context: { clipIds: splits.map((op) => op.newClipId) } });
+  await answered();
+  const text = claude.requests[0]!.messages.at(-1)!
+    .content.map((c) => c.text)
+    .join("");
+  expect(/The user selected: (.*)\./.exec(text)![1]!.split(", ")).toHaveLength(40);
+  const [, full] = /\nSelected:\n([\s\S]*?)\n<\/project>/.exec(text)!;
+  expect(full!.split("\n")).toHaveLength(20);
 });
 
 test("a tool that fails tells the model why, and the answer goes on", async () => {
@@ -453,6 +495,78 @@ test("a provider error is explained without its details", async () => {
   const line = JSON.stringify(logged.mock.calls);
   expect(line).toContain(`"code":"bad_key"`);
   expect(line).not.toMatch(/welcome|Greet me|secret detail/);
+});
+
+test("an answer uses the person's own key, and says so when it is refused", async () => {
+  const { ask, answered } = await newChat();
+  await saveKey(server.services, ana.userId, "anthropic", "sk-ant-anas-own-key-0123456789");
+  try {
+    claude.will([readIt], ["Done."]);
+    await ask("Read it");
+    const { groupId } = await answered();
+    expect(claude.keys).toEqual(Array(2).fill("sk-ant-anas-own-key-0123456789"));
+    const { db } = server.services.database;
+    const calls = await db.select().from(usage).where(eq(usage.runId, groupId));
+    expect(calls.map((c) => c.paidBy)).toEqual(["user", "user"]);
+
+    claude.will({ blocks: [], status: 401 });
+    await ask("Again");
+    expect(await answered()).toMatchObject({
+      status: "failed",
+      errorCode: "bad_key",
+      error: "Anthropic did not accept the key. Check it in Settings.",
+    });
+    // The server has a key too, but must not go on with it in silence.
+    expect(claude.keys).toEqual(["sk-ant-anas-own-key-0123456789"]);
+  } finally {
+    await server.services.ai.keys.remove(ana.userId, "anthropic");
+  }
+});
+
+test("the list offers a person's own models, and names the key that is missing", async () => {
+  const bea = await server.signUp("bea");
+  const { config } = server.services;
+  const service = createServer((req, res) => {
+    const text = `Your key is ${req.headers.authorization}`;
+    const chunk = { id: "1", model: "mine", choices: [{ index: 0, delta: { content: text } }] };
+    const end = { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] };
+    res.setHeader("content-type", "text/event-stream");
+    res.end(
+      `${[chunk, end].map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`,
+    );
+  }).listen(0, "127.0.0.1");
+  await once(service, "listening");
+  const { port } = service.address() as AddressInfo;
+  const find = async (id: string) => {
+    const { body } = await bea("GET", "/api/chats/models");
+    return body.models.find((m: { id: string }) => m.id === id);
+  };
+  Object.assign(config, { ANTHROPIC_API_KEY: undefined, ALLOW_LOCAL_MODELS: true });
+  try {
+    expect(await find("anthropic/claude-haiku-5-5")).toMatchObject({
+      unavailable: "Add a key for Anthropic in Settings.",
+    });
+    const own = { baseUrl: `http://127.0.0.1:${port}/v1`, models: [{ name: "mine" }] };
+    await saveKey(server.services, bea.userId, "custom", "own-service-key-0123", own);
+    const mine = { unavailable: null, typicalUsd: null, paidBy: "key" };
+    expect(await find("custom/mine")).toMatchObject(mine);
+
+    const { body: project } = await bea("POST", "/api/projects", { name: "Talk" });
+    const { body: chat } = await bea("POST", "/api/chats", { projectId: project.id });
+    const ask = async (model: string) =>
+      (await bea("POST", `/api/chats/${chat.id}/messages`, { text: "Hi", model })).body;
+    expect((await ask("custom/other")).error.code).toBe("unknown_model");
+    const { answer } = await ask("custom/mine");
+    const done = await until(async () => {
+      const { messages } = (await bea("GET", `/api/chats/${chat.id}`)).body;
+      const last = messages.at(-1);
+      return last.id === answer.id && !["queued", "running"].includes(last.status) && last;
+    });
+    expect(done.parts).toMatchObject([{ text: "Your key is Bearer own-service-key-0123" }]);
+  } finally {
+    Object.assign(config, { ANTHROPIC_API_KEY: "test", ALLOW_LOCAL_MODELS: false });
+    service.close();
+  }
 });
 
 test("words in a video cannot leave the part marked as material or reach other projects", async () => {
@@ -820,3 +934,84 @@ test("an API key needs both scopes to ask for edits, and stays in its project", 
   expect(await full("GET", `/api/chats?projectId=${other.project.id}`)).toBe(404);
   expect(await full("POST", "/api/chats", { projectId: other.project.id })).toBe(404);
 });
+
+test("a model of the person's own service is listed, and edits the project", async () => {
+  const asked: { path?: string; model: string }[] = [];
+  const steps = [
+    { tool_calls: [{ index: 0, id: "c1", function: { name: "cut", arguments: "" } }] },
+    { content: "The first three seconds are gone." },
+  ];
+  steps[0]!.tool_calls![0]!.function.arguments = JSON.stringify(cut(0, 3).input);
+  const service = createServer(async (request, response) => {
+    if (request.url === "/v1/models") return response.end('{"data":[{"id":"org/local"}]}');
+    let body = "";
+    for await (const piece of request) body += piece;
+    asked.push({ path: request.url, model: JSON.parse(body).model });
+    const delta = steps[asked.length - 1]!;
+    const finish_reason = "content" in delta ? "stop" : "tool_calls";
+    response.setHeader("content-type", "text/event-stream");
+    for (const choice of [{ delta }, { delta: {}, finish_reason }])
+      response.write(
+        `data: ${JSON.stringify({ id: "c", choices: [{ index: 0, ...choice }] })}\n\n`,
+      );
+    response.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>((ready) => service.listen(0, "127.0.0.1", ready));
+  server.services.config.ALLOW_LOCAL_MODELS = true;
+  try {
+    const baseUrl = `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1/`;
+    const models = [{ name: "org/local" }];
+    const saved = await ana("PUT", "/api/providers/custom/key", { key: "local", baseUrl, models });
+    expect(saved.body).toMatchObject({ baseUrl: baseUrl.slice(0, -1), models: ["org/local"] });
+    const listed = (await ana("GET", "/api/chats/models")).body.models;
+    const model = "custom/org/local";
+    expect(listed).toContainEqual({
+      id: model,
+      label: "org/local",
+      tier: "balanced",
+      typicalUsd: null,
+      paidBy: "key",
+      unavailable: null,
+    });
+
+    const { ask, answered, seconds } = await newChat();
+    expect((await ask("Remove the first three seconds", { model })).status).toBe(201);
+    expect(await answered()).toMatchObject({ status: "done", error: null, model });
+    expect(await seconds()).toBe(7);
+    expect(asked).toEqual(Array(2).fill({ path: "/v1/chat/completions", model: "org/local" }));
+
+    const eve = await server.signUp("eve-own-service");
+    const hers = (await eve("GET", "/api/chats/models")).body.models;
+    expect(hers.some((m: { id: string }) => m.id === model)).toBe(false);
+  } finally {
+    server.services.config.ALLOW_LOCAL_MODELS = false;
+    await ana("DELETE", "/api/providers/custom/key");
+    service.close();
+  }
+});
+
+test("an answer does not wait for the same person's exports", async () => {
+  const { jobs: queue } = server.services;
+  let end = () => {};
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  let busy = 0;
+  // As slow exports do, these take every place for work on this machine.
+  queue.handle("test.export", async () => {
+    busy++;
+    await ended;
+    return {};
+  });
+  for (let i = 0; i < 2; i++)
+    await queue.enqueue({ type: "test.export", ownerId: ana.userId, payload: {} });
+  await until(async () => busy === 2);
+  const { ask, answered } = await newChat();
+  claude.will(["Hello."]);
+  try {
+    await ask("Hi");
+    expect(await answered()).toMatchObject({ status: "done" });
+  } finally {
+    end();
+  }
+}, 30_000);
