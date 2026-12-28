@@ -376,6 +376,7 @@ test("every step of a run started with an API key counts against that key's limi
   const run = await actAs(keyId, () => create([step("one"), step("two", "a", ["one"])]));
   const paused = await reach(run.id, "paused");
   expect(paused.message).toContain("limit of $2.50 a month");
+  expect(paused.pausedBy).toBe("key_limit");
   const { db } = server.services.database;
   const paid = () => db.select().from(usage).where(eq(usage.runId, run.id));
   expect((await paid()).map((u) => u.keyId)).toEqual([keyId, keyId]);

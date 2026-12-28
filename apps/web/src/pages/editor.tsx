@@ -3,7 +3,7 @@ import { type CSSProperties, lazy, type ReactNode, Suspense, useEffect, useState
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
-import { useDock } from "../dock/open.ts";
+import { startDock, useDock } from "../dock/open.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -16,7 +16,7 @@ import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { focusHeading } from "../ui/focus-heading.ts";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { type Action, useActions } from "../ui/shortcuts.ts";
 import { Spinner } from "../ui/spinner.tsx";
 import { toast } from "../ui/toast.tsx";
 import { TopBar } from "./editor-top-bar.tsx";
@@ -44,6 +44,7 @@ export default function EditorPage({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (!project.data) return;
     const opened = createEditor(project.data);
+    startDock(!project.data.doc.tracks.some((track) => track.clips.length));
     playback.getState().pause();
     playback.getState().seek(0);
     const { catchUp, setName } = opened.getState();
@@ -193,33 +194,38 @@ function WideLayout() {
     if (panel?.isCollapsed()) panel.resize(savedLayout()[name] ?? sizes()[name]);
     else panel?.collapse();
   };
-  useShortcut("mod+j", "Show or hide chat", toggle("chat"), { group: "View" });
-  useShortcut("mod+i", "Show or hide the side panel", toggle("dock"), { group: "View" });
-  useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
-  useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
-  useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
-  const typing = useDock((s) => s.typing);
+  // Asked for from the timeline, so it has to be seen.
+  const asked = useDock((s) => s.typing ?? s.wanted);
   useEffect(() => {
     const panel = dock.current;
-    if (typing && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
-  }, [typing, dock]);
+    if (asked && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
+  }, [asked, dock]);
   const reset = () => {
     const now = sizes();
     chat.current?.resize(now.chat);
     timeline.current?.resize(now.timeline);
     dock.current?.resize(now.dock);
   };
+  const group = "View";
+  const view: Action[] = [
+    { label: "Show or hide chat", group, keys: ["mod+j"], run: toggle("chat") },
+    { label: "Show or hide the side panel", group, keys: ["mod+i"], run: toggle("dock") },
+    { label: "Show or hide the timeline", group, keys: ["shift+t"], run: toggle("timeline") },
+    { label: "Reset layout", group, run: reset },
+  ];
+  useActions([
+    ...view,
+    { label: "Next panel", group, keys: ["f6"], run: () => focusRegion(1) },
+    { label: "Previous panel", group, keys: ["shift+f6"], run: () => focusRegion(-1) },
+  ]);
+  const showDock = () => {
+    if (dock.current?.isCollapsed()) toggle("dock")();
+    document.querySelector<HTMLElement>("[data-region][aria-label='Side panel']")?.focus();
+  };
 
   return (
     <>
-      <TopBar
-        view={[
-          { label: "Show or hide chat", shortcut: "mod+j", onSelect: toggle("chat") },
-          { label: "Show or hide the side panel", shortcut: "mod+i", onSelect: toggle("dock") },
-          { label: "Show or hide the timeline", shortcut: "shift+t", onSelect: toggle("timeline") },
-          { label: "Reset layout", onSelect: reset },
-        ]}
-      />
+      <TopBar view={view} />
       <Group className="min-h-0 flex-1">
         <Panel
           id="chat"
@@ -257,7 +263,7 @@ function WideLayout() {
                   groupResizeBehavior="preserve-pixel-size"
                 >
                   <Region name="Side panel">
-                    <Dock />
+                    <Dock onShow={showDock} />
                   </Region>
                 </Panel>
               </Group>
