@@ -1652,7 +1652,9 @@ test("a request sent again with its key makes and pays for one picture", async (
   await settled(id);
   expect((await send(wish, "door")).body).toMatchObject({ id, status: "ready" });
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
-  expect(await database.db.select().from(usage)).toHaveLength(1);
+  // Requests that arrive together may each be checked for real people first.
+  const paid = (await database.db.select().from(usage)).filter((row) => row.purpose !== "check");
+  expect(paid).toHaveLength(1);
 
   // The key belongs to this request, and to this person.
   const changes: object[] = [
