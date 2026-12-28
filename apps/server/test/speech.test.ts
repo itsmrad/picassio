@@ -113,9 +113,14 @@ test("long sound is cut where it is quiet, and nothing is lost", async () => {
 test("a voice made without choosing a language keeps words that are fillers only in English", () => {
   const cutFrom = (text: string) => {
     const transcript = { language: guessLanguage(text), words: heard(text) };
+    const size = { durationMs: 2000, width: null, height: null, hasAudio: true };
     const track = { id: "voice", kind: "audio", role: "voice", name: "Voice" };
     const clip = { id: "clip", type: "audio", assetId: "voice", startMs: 0, durationMs: 2000 };
     const doc = applyOps(emptyProject({ width: 1920, height: 1080, fps: 30 }), [
+      Op.parse({
+        type: "asset.add",
+        asset: { id: "voice", kind: "audio", name: "Voice", ...size },
+      }),
       Op.parse({ type: "track.add", track }),
       Op.parse({ type: "clip.add", trackId: "voice", clip }),
     ]);
