@@ -20,7 +20,8 @@ can lie between two, so that cutting a fast or slow clip does not move its pictu
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
-Nothing else writes to a document.
+Nothing else writes to a document. An edit after which the project could not be read again, such as one
+with too many clips, is refused.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
@@ -41,6 +42,8 @@ differs, the content is read again. So nothing may write to `projects.doc` witho
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
+A graphic that this version cannot read is drawn as nothing. `lostGraphics(doc)` names those, and the
+editor and the export window warn about them.
 For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
 same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
 
@@ -70,6 +73,12 @@ The side panels follow once the project is open, so import a panel in `dock.tsx`
 `npm run size --workspace @picassio/web` fails when a page is more than a tenth over
 `apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
 
+## Help
+
+The guides in `docs/*.md` and their pictures are built into the app (`apps/web/src/help`), so their
+text has one home. A link from one guide to another stays in the app; a link to a source file is
+shown as plain text.
+
 ## Sound library
 
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
@@ -82,8 +91,7 @@ the video needs.
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
-A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
-and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
+`stopped` cleans up after a job that failed or was cancelled.
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
@@ -167,6 +175,11 @@ An export is a job that works on the project as it was when asked. Pictures are 
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. Exports of one person run one after the other. The result is an asset with the source `export`.
+
+A PNG with a `cover` is drawn from `withCover(doc, title, atMs)`: no captions, and the title graphic on
+top. The export window draws its preview from the same. The text to publish with is a `publish.write` job
+(`smart/publish.ts`). The model names lines of what is said, never times, and `chaptersFrom` in
+`packages/core` keeps only chapters that video sites accept.
 
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The

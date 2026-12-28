@@ -3,6 +3,7 @@ import { type CSSProperties, lazy, type ReactNode, Suspense, useEffect, useState
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
+import { forgetDraft } from "../dock/draft.ts";
 import { startDock, useDock } from "../dock/open.ts";
 import { useRecordings } from "../dock/recorder.ts";
 import { playback } from "../editor/playback.ts";
@@ -127,6 +128,8 @@ const Frame = () => (
 function Workspace() {
   const wide = useWindow(WIDE);
   useEffect(focusHeading, []);
+  // Not in the side panel, which also goes away when the window gets narrow.
+  useEffect(() => forgetDraft, []);
   useNotices();
   useRetryAfterSignIn();
   useDroppedFiles();
@@ -147,7 +150,7 @@ function sizes() {
   const width = window.innerWidth;
   if (width >= 1920) return { chat: 400, dock: 340, timeline: 336 };
   if (width >= 1440) return { chat: 344, dock: 340, timeline: 320 };
-  return { chat: 320, dock: 336, timeline: 300 };
+  return { chat: 320, dock: 336, timeline: 308 };
 }
 type Sizes = ReturnType<typeof sizes>;
 

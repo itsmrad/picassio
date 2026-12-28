@@ -46,11 +46,16 @@ const lengthOf = (value: string) => {
   return value.length - seen > STARS ? value.length : seen;
 };
 
+/** A star between two numbers is no mark for stress. It is drawn as the times sign it stands for. */
+export const timesSigns = (value: string) =>
+  value.replace(/(?<=\p{N})\*(?=\p{N})|(?<=\p{N} )\*(?= \p{N})/gu, "×");
+
 /** Text with a length limit. `*stars*` mark the words to stress and do not count. */
 export const words = (max: number) =>
   z
     .string()
     .trim()
+    .overwrite(timesSigns)
     .refine((value) => lengthOf(value) <= max, {
       error: (issue) => `use at most ${max} characters, this has ${lengthOf(String(issue.input))}`,
       abort: true,
