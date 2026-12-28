@@ -5,6 +5,7 @@ import {
   draftFrom,
   type MediaModel,
   modelOf,
+  offered,
   requestOf,
 } from "../src/dock/draft.ts";
 
@@ -55,6 +56,14 @@ test("the model fits the files it starts from, and has a key", () => {
   expect(chosen({ kind: "video", references: [video] })).toBe("fal/change");
   expect(chosen({ kind: "sfx", references: [picture] })).toBe("fal/sound");
   expect(chosen({ references: [picture], models: { image: "fal/words" } })).toBe("fal/words");
+});
+
+test("a model that was replaced is only there while it is chosen", () => {
+  const old = model({ id: "fal/old", kind: "image", old: true });
+  const names = (part: Partial<Draft>) => offered([old, words], draft(part)).map((m) => m.id);
+  expect(names({})).toEqual(["fal/words"]);
+  expect(names({ models: { image: "fal/old" } })).toEqual(["fal/old", "fal/words"]);
+  expect(modelOf([old, words], draft({}))?.id).toBe("fal/words");
 });
 
 test("a request holds only what its model can do", () => {

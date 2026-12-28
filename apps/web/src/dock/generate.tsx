@@ -21,6 +21,7 @@ import {
   loops,
   type MediaModel,
   modelOf,
+  offered,
   requestOf,
   takesFiles,
   useDraft,
@@ -101,20 +102,18 @@ function Form({ models, projectId }: { models: MediaModel[]; projectId: string }
             className="w-full"
             value={model.id}
             onChange={(id) => change({ models: { ...draft.models, [draft.kind]: id } })}
-            options={models
-              .filter((m) => m.kind === draft.kind)
-              .map((m) => ({
-                value: m.id,
-                label: m.label,
-                hint: (
-                  <>
-                    {m.note}
-                    <span className="block text-text-3">
-                      {m.available ? m.price : `Needs a key for ${providerName(m.provider)}`}
-                    </span>
-                  </>
-                ),
-              }))}
+            options={offered(models, draft).map((m) => ({
+              value: m.id,
+              label: m.label,
+              hint: (
+                <>
+                  {m.note}
+                  <span className="block text-text-3">
+                    {m.available ? m.price : `Needs a key for ${providerName(m.provider)}`}
+                  </span>
+                </>
+              ),
+            }))}
           />
         </Row>
         <Settings draft={draft} model={model} />
