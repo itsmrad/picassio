@@ -259,7 +259,7 @@ export const sceneLook = defineTool({
   name: "scene_look",
   title: "Looking at the scene",
   description:
-    "See each shot of a scene before it is filmed: three frames, before, at, and after what happens, under the words that are spoken in it. Always look after writing or changing it. Would somebody without sound know the sentence from the picture? Is each face whole, does the thing that is told really happen, is anything cut off, empty, or strange? Then answer for each shot in saw of your next scene or film_scene. It shows all new and changed shots in one call.",
+    "See each shot of a scene before it is filmed: three frames, before, at, and after what happens, under the words that are spoken in it. Always look after writing or changing it. Would somebody without sound know the sentence from the picture? Is each face whole, does the thing that is told really happen, is each thing that is named there and not under a hand or the words, does the last one show how it ended, is anything cut off, empty, or strange? Then answer for each shot in saw of your next scene or film_scene. It shows all new and changed shots in one call.",
   input: z.object({
     scene: SceneName,
     shots: z
