@@ -6,9 +6,10 @@ import { type Dressed, dressed } from "./dress.ts";
 import { drawnFace, HEAD } from "./faces.ts";
 import type { Body } from "./figure.ts";
 import { sculptedBeard, sculptedHair } from "./hair.ts";
+import { hanging } from "./haircuts.ts";
 import { hatFor } from "./hats.ts";
 import { BEASTS, beastHead, beastTail, fur } from "./heads.ts";
-import { group, mesh, paint } from "./parts.ts";
+import { box, group, mesh, paint, put } from "./parts.ts";
 import type { Pose } from "./pose.ts";
 import type { Person } from "./schema.ts";
 import { sheet, solid, turned } from "./sculpt.ts";
@@ -19,13 +20,6 @@ export const CLASSIC = { hips: 1, neck: 2.05, sits: 0.2 };
 const [LEG, CHEST, ARM] = [0.54, { w: 1.12, h: 1.08, d: 0.58 }, { w: 0.46, h: 0.86, d: 0.5 }];
 const DOWN = new THREE.Vector3(0, -1, 0);
 const way = new THREE.Vector3();
-
-const box = (size: number[], at: number[], m: THREE.Material, round?: number) =>
-  mesh("box", size, at, m, round);
-const put = <T extends THREE.Object3D>(it: T, x: number, y: number, z: number) => {
-  it.position.set(x, y, z);
-  return it;
-};
 
 /** A drum with a soft edge above and below. */
 function skull(m: THREE.Material) {
@@ -233,7 +227,7 @@ export function classic(
     : null;
   if (skirt) body.add(skirt);
 
-  const tails = p.hair === "braids" && !beast ? braids(p) : [];
+  const tails = beast ? [] : hanging(p);
   if (tails.length) head.add(...tails);
   // Whoever leans bends at the hips. Only somebody who lies or falls turns as a whole.
   const upper = put(new THREE.Group(), 0, CLASSIC.hips, 0);
@@ -359,22 +353,4 @@ function neckOf(p: Dressed): THREE.Object3D[] {
   const isOpen = p.outfit === "apron" || p.outfit === "suit" || p.outfit === "doctor";
   const colour = isOpen ? p.trim : p.outfit === "ninja" ? p.top : mixed(p.top, p.trim, 0.55);
   return [box([0.66, 0.1, 0.52], [0, 2.07, 0], paint(colour, "cloth"), 0.05)];
-}
-
-/** They hang in front of the shoulders, and swing a little later than the head. */
-function braids(p: Dressed) {
-  const hair = paint(p.hairColour, "cloth");
-  return [-1, 1].map((side) => {
-    const it = put(new THREE.Group(), side * 0.42, 0.24, 0.12);
-    for (let i = 0; i < 5; i++) {
-      const knot = mesh("sphere", [0.2, 0.19, 0.18], [side * i * 0.02, -i * 0.13, i * 0.03], hair);
-      knot.rotation.z = (i % 2 ? 1 : -1) * 0.5;
-      it.add(knot);
-    }
-    it.add(
-      box([0.15, 0.07, 0.15], [side * 0.1, -0.64, 0.15], paint(p.trim, "cloth"), 0.03),
-      mesh("cone", [0.17, 0.2, 0.15], [side * 0.11, -0.74, 0.15], hair),
-    );
-    return it;
-  });
 }

@@ -428,13 +428,13 @@ const COATS: Coat[] = [
     }
   },
   // A thick jumper with a band of patterns.
-  ({ top, trim, sign }, pen, side, w, h) => {
+  ({ top, trim, sign }, pen, _side, w, h) => {
     pen.globalAlpha = 0.28;
     for (let y = 0; y < h; y += 0.045)
       for (let x = 0; x < w; x += 0.05)
         path(pen, [x, y, x + 0.025, y + 0.03, x + 0.05, y], dark(top, 0.6), 0.008);
     pen.globalAlpha = 1;
-    if (!sign || side !== "front") {
+    if (!sign) {
       for (const y of [0.3, 0.62]) {
         pen.fillStyle = trim;
         pen.fillRect(0, y, w, 0.03);

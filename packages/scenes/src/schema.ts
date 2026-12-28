@@ -50,6 +50,8 @@ export const HAIR = [
   "spikes",
   "curls",
   "sides",
+  ...(["ponytail", "pigtails", "bob", "wavy", "side-part", "slicked"] as const),
+  ...(["bowl", "afro", "dreads", "mohawk", "topknot", "buzz"] as const),
 ] as const;
 export const HATS = [
   "none",

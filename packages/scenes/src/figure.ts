@@ -428,6 +428,18 @@ function skirt(p: Dressed, top: THREE.Material, trim: THREE.Material) {
   return it;
 }
 
+/** shortcut: large heads have few haircuts, so each new one is the nearest old one there, until they are sculpted too. */
+const LIKE: Partial<Record<Dressed["hair"], Dressed["hair"]>> = {
+  ...({ ponytail: "bun", topknot: "bun", pigtails: "braids", bob: "long", wavy: "long" } as const),
+  ...({
+    dreads: "long",
+    afro: "curls",
+    mohawk: "spikes",
+    buzz: "short",
+    slicked: "short",
+  } as const),
+};
+
 function hairOf({ hair, hat }: Dressed, m: THREE.Material): THREE.Object3D[] {
   if (hair === "none") return [];
   const covered = hat !== "none" && hat !== "crown";
@@ -447,7 +459,7 @@ function hairOf({ hair, hat }: Dressed, m: THREE.Material): THREE.Object3D[] {
   ]);
   const sides = (h: number, y: number) =>
     [-1, 1].map((s) => box(0.2, h, 0.62, [s * 0.7, y, -0.26], m, 0.08));
-  switch (hair) {
+  switch (LIKE[hair] ?? hair) {
     case "sides":
       return [...sides(0.42, 0.56), box(1.36, 0.42, 0.3, [0, 0.56, -0.5], m, 0.1)];
     case "short":
@@ -523,7 +535,7 @@ function hairOf({ hair, hat }: Dressed, m: THREE.Material): THREE.Object3D[] {
 
 /** Braids hang, and swing a little later than the head. */
 function hairTails({ hair, trim }: Dressed, m: THREE.Material) {
-  if (hair !== "braids") return null;
+  if ((LIKE[hair] ?? hair) !== "braids") return null;
   const braids = [-1, 1].map((side) => {
     const it = at(new THREE.Group(), side * 0.74, 0.42, -0.2);
     for (let i = 0; i < 4; i++)

@@ -3,8 +3,9 @@ import { expect, test } from "vitest";
 import { Acting } from "../src/act.ts";
 import { dressed } from "../src/dress.ts";
 import { buildFigure } from "../src/figure.ts";
-import { clearOfEyes } from "../src/hair.ts";
+import { sculptedHair } from "../src/hair.ts";
 import { Figure, Film, type FilmInput, planFilm } from "../src/index.ts";
+import { clearOfEyes } from "../src/locks.ts";
 import { lipsAt, soundedAt } from "../src/mouth.ts";
 import { ANIMALS, FEELINGS, HAIR, HATS, HEADS, OUTFITS, type Person } from "../src/schema.ts";
 
@@ -38,6 +39,30 @@ test("hair before the face ends above the eyes", () => {
   // The upper edge of an eye is 0.466 over the chin, and hair hangs from 0.6.
   for (let a = -0.4; a <= 0.4; a += 0.05)
     for (const lean of [-0.4, 0, 0.4]) expect(0.6 - clearOfEyes(a, lean)).toBeGreaterThan(0.47);
+});
+
+test("no haircut comes over the eyes, with a hat or without", () => {
+  // The widest eye reaches from the middle to 0.43 radians, and up to 0.466.
+  const spot = new THREE.Vector3();
+  const all = HAIR.flatMap((hair) =>
+    (["none", "cap", "hood"] as const).flatMap((hat) =>
+      ["#111111", "#7a2c14"].map((hairColour) => ({ hair, hat, hairColour })),
+    ),
+  );
+  for (const own of all) {
+    let lowest = 9;
+    const head = new THREE.Group().add(new THREE.Group(), ...sculptedHair(dressed(person(own))));
+    head.updateMatrixWorld(true);
+    head.traverse((it) => {
+      if (!(it instanceof THREE.Mesh)) return;
+      const at = it.geometry.getAttribute("position");
+      for (let i = 0; i < at.count; i++) {
+        spot.fromBufferAttribute(at, i).applyMatrix4(it.matrixWorld);
+        if (Math.abs(Math.atan2(spot.x, spot.z)) < 0.43) lowest = Math.min(lowest, spot.y);
+      }
+    });
+    expect(lowest, JSON.stringify(own)).toBeGreaterThan(0.466);
+  }
 });
 
 test("every hair, hat, and outfit can be built", () => {
