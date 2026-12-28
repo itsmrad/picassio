@@ -146,11 +146,11 @@ export function safeCaptionY({ y, text }: Pick<CaptionStyle, "y" | "text">): num
 }
 
 export function tallCaptions(style: CaptionStyle): Partial<CaptionStyle> {
-  const text = {
-    ...style.text,
-    size: Math.max(0.03, Math.round(style.text.size * 0.75 * 1000) / 1000),
-    maxWidth: Math.min(style.text.maxWidth, 2 * (SAFE.right - 0.5)),
-  };
+  const size = Math.max(0.03, Math.round(style.text.size * 0.75 * 1000) / 1000);
+  // The box around the words has to stay in the free area too. Phones are 9:16.
+  const box = (style.text.background?.padding ?? 0) * size * (16 / 9);
+  const free = Math.floor(2 * (SAFE.right - 0.5 - box) * 1000) / 1000;
+  const text = { ...style.text, size, maxWidth: Math.min(style.text.maxWidth, free) };
   return {
     y: safeCaptionY({ y: style.y, text }),
     wordsPerCue: Math.min(style.wordsPerCue, 4),
