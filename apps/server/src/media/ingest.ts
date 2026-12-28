@@ -1,9 +1,9 @@
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
-import type { Asset } from "../assets/service.ts";
+import { type Asset, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -74,9 +74,10 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
       makeThumb(ffmpeg, path, info, join(work, "thumb.jpg"), signal).then((thumb) =>
         thumb ? add("thumb", thumb, "image/jpeg") : undefined,
       ),
-    ]).then(async () => {
+      asset.sha256 ?? hashOf(createReadStream(path, { signal })),
+    ]).then(async ([, , sha256]) => {
       ready = true;
-      await assets.update(assetId, { files, status: "ready" });
+      await assets.update(assetId, { files, sha256, status: "ready" });
     });
     // A video with a very long gap in its sound is still good to look at.
     let leftOut = false;

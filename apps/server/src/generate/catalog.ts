@@ -59,7 +59,7 @@ export const MEDIA_MODELS: PricedModel[] = [
     maxPrompt: 5000,
     aspects: WIDE_FIRST,
     resolutions: ["HD", "1K"],
-    price: "$0.003 a megapixel",
+    price: "$0.003 a picture, $0.006 in HD",
     seconds: 4,
     cost: (r) => 0.003 * pick(IMAGE_SIZES, r),
   },
@@ -73,7 +73,7 @@ export const MEDIA_MODELS: PricedModel[] = [
     aspects: WIDE_FIRST,
     resolutions: ["HD", "1K"],
     references: { image: { min: 0, max: 8 } },
-    price: "$0.03, then $0.015 for each extra megapixel in or out",
+    price: "$0.03 a picture, $0.045 in HD, $0.03 more for each one you give it",
     seconds: 15,
     // Reference pictures are made to fit in two megapixels before they are sent.
     cost: (r) => 0.03 + 0.015 * (pick(IMAGE_SIZES, r) - 1 + 2 * r.referenceAssetIds.length),
