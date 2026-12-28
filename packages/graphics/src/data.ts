@@ -47,10 +47,15 @@ function format(value: number, digits: number, short = false, padded = !short): 
 
 /**
  * One way of writing for all the values that are seen together, so they line up and never flicker.
- * Values that differ never read the same. A `steady` one keeps the zeros it counted with, as in $10.0B.
+ * Values that differ never read the same. Ten million and more is always short, as in 1.44B.
+ * A `steady` one keeps the zeros it counted with, as in $10.0B.
  */
-export function writer(unit: Unit, values: number[], steady = false): (value: number) => string {
-  const short = unit.decimals === undefined && Math.max(...values.map(Math.abs)) >= 1e7;
+export function writer(
+  unit: Unit,
+  values: number[],
+  short = unit.decimals === undefined && Math.max(...values.map(Math.abs)) >= 1e7,
+  steady = false,
+): (value: number) => string {
   const exact = new Set(values);
   let digits = short ? 3 : (unit.decimals ?? Math.max(0, ...values.map(decimalsIn)));
   while (digits < 15 && new Set(values.map((v) => format(v, digits, short))).size < exact.size)
@@ -80,11 +85,12 @@ export function ticks(low: number, high: number, count = 3): number[] {
 export const sameSize = (s: Stage, texts: [string, Box][], options: TextOptions): number =>
   Math.min(...texts.map(([value, box]) => layout(s, value, box, options).size)) / s.u;
 
-/** As `sameSize`, but a single long text gets small alone, and the others stay large. */
+/** As `sameSize`, but fewer than half that are much longer get small alone: the others stay large. */
 export function commonSize(s: Stage, texts: [string, Box][], options: TextOptions): number {
   const sizes = texts.map((text) => sameSize(s, [text], options)).sort((a, b) => a - b);
-  const [least, next] = sizes;
-  return sizes.length > 2 && least! < next! * 0.8 ? next! : least!;
+  for (let few = Math.ceil(sizes.length / 2) - 1; few > 0; few--)
+    if (sizes[few - 1]! < sizes[few]! * 0.8) return sizes[few]!;
+  return sizes[0]!;
 }
 
 /** Colours for the parts of a whole: the accent leads and the rest step back. */

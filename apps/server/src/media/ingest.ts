@@ -23,17 +23,26 @@ const PROXY_SIZE = 720;
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
 const TOO_SLOW = "The previews took too long to make. You can still use the file.";
+const NO_PREVIEWS =
+  "We could not make a copy that plays here. Save the file as an MP4, then upload that.";
 const GAP =
   "The sound in this file stops for more than 20 minutes. Cut the file there, then upload the parts.";
 const NO_SOUND = "The sound was left out, because it stops for more than 20 minutes.";
-const DISK_FULL = "The server has run out of disk space. Please try again later.";
+export const DISK_FULL = "The server has run out of disk space. Please try again later.";
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
 /**
  * Stores an uploaded file and makes its previews. The asset becomes `ready` as soon as the original
  * and a thumbnail are stored; `proxy`, `strip`, and `peaks` appear in `files` as they are finished.
  */
-export async function ingest(services: Services, { job, signal: jobSignal, progress }: JobContext) {
+export async function ingest(
+  services: Services,
+  {
+    job,
+    signal: jobSignal,
+    progress,
+  }: Omit<JobContext, "job"> & { job: Pick<Job, "ownerId" | "payload"> },
+) {
   const { assets, storage, ffmpeg, config } = services;
   const { assetId, path: upload } = job.payload as { assetId: string; path: string };
   const asset = await assets.get(assetId, job.ownerId).catch((error) => {
@@ -144,7 +153,7 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
     if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new Error(DISK_FULL);
     if (!(error instanceof FfmpegError)) throw error;
     services.log.warn({ err: error, asset: assetId }, "import failed in FFmpeg");
-    if (error.reason === "failed") throw new PermanentError(DAMAGED);
+    if (error.reason === "failed") throw new PermanentError(ready ? NO_PREVIEWS : DAMAGED);
     if (error.reason === "disk-full") throw new Error(DISK_FULL);
     if (error.reason === "gap") {
       // Seen only while making previews, when the picture may already be in use.

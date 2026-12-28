@@ -65,6 +65,9 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const sounds = isSourced(clip) && (clip.type === "audio" || !!asset?.hasAudio);
   const off = track.hidden || (sounds && (track.muted || clip.muted) && clip.type === "audio");
   const handle = Math.min(8, width / 4);
+  const speed = isSourced(clip) && clip.speed !== 1 ? `${clip.speed}x` : "";
+  const silent = sounds && clip.muted ? "Muted" : "";
+  const title = [name, speed, silent].filter(Boolean).join(" ");
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a grid cell that is positioned by time
@@ -73,7 +76,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
       tabIndex={-1}
       data-clip={clip.id}
       aria-selected={selected}
-      aria-label={`${name}. ${KIND_NAMES[kind]}, ${track.name}. Starts at ${spoken(clip.startMs, fps)}, ${spoken(clip.durationMs, fps)} long.`}
+      aria-label={`${title}. ${KIND_NAMES[kind]}, ${track.name}. Starts at ${spoken(clip.startMs, fps)}, ${spoken(clip.durationMs, fps)} long.`}
       title={roomy ? undefined : name}
       data-lifted={lifted !== null || undefined}
       className="clip group/clip absolute top-px bottom-px select-none overflow-clip rounded-clip text-xs text-on-clip focus-visible:z-10"
@@ -134,10 +137,8 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
             >
               {name}
             </span>
-            {isSourced(clip) && clip.speed !== 1 && (
-              <span className="opacity-80">{clip.speed}x</span>
-            )}
-            {sounds && clip.muted && <VolumeX className="size-3 shrink-0" aria-label="Muted" />}
+            {speed && <span className="opacity-80"> {speed}</span>}
+            {silent && <VolumeX className="size-3 shrink-0" aria-label={silent} />}
           </div>
         </>
       )}

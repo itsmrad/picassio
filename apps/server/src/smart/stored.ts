@@ -5,10 +5,16 @@ const VERSION = 3;
 /** What was seen in a video is stored in parts of this length. */
 export const PART_MS = 60_000;
 
-type Seen = Pick<Asset, "id" | "durationMs">;
-export const lookKey = ({ id }: Seen, part: number) => `assets/${id}/look${VERSION}-${part}`;
+type Seen = Pick<Asset, "id" | "durationMs"> & Partial<Pick<Asset, "source" | "generation">>;
+/** A copy with a cleaned voice has the same picture, so both share what was seen. */
+export const lookKey = ({ id, source, generation }: Seen, part: number) =>
+  `assets/${(source === "edited" && generation?.from) || id}/look${VERSION}-${part}`;
 
 /** Everything that may be stored about a video, to remove with it. */
-export const lookKeys = (asset: Seen) =>
+export const lookKeys = (asset: Seen) => {
+  // What was seen in a copy belongs to the original.
+  if (asset.source === "edited") return [];
   // Pictures have no length and one part.
-  Array.from({ length: Math.ceil((asset.durationMs || 1) / PART_MS) }, (_, n) => lookKey(asset, n));
+  const parts = Math.ceil((asset.durationMs || 1) / PART_MS);
+  return Array.from({ length: parts }, (_, n) => lookKey(asset, n));
+};
