@@ -25,7 +25,7 @@ export function RunPage({ id }: { id: string }) {
   const video = useVideo(job?.assetId ?? null);
   const name = video.data ? withoutEnding(video.data.name) : "a long video";
   const made = job?.status === "succeeded" ? (job.result as unknown as ClipsMade) : null;
-  const title = made ? `Clips from ${name}` : `Making clips from ${name}`;
+  const title = job && isActive(job) ? `Making clips from ${name}` : `Clips from ${name}`;
   usePageTitle(title);
 
   if (error && !job) {

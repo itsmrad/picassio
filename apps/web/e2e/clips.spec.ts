@@ -65,7 +65,7 @@ test("a long video becomes a page of finished clips with one press", async ({
   await expect(clips.nth(2)).toContainText("could not be read");
   await clips
     .nth(2)
-    .getByRole("button", { name: /^Make .* again$/ })
+    .getByRole("button", { name: /^Try again: / })
     .click();
   await expect(clips.nth(2).getByRole("link", { name: /in the editor$/ })).toBeVisible({
     timeout: 60_000,

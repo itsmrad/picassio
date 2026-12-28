@@ -123,7 +123,7 @@ export function ClipCard(props: Props) {
               </Button>
               <Link
                 href={`/project/${project.id}`}
-                aria-label={`Open ${title} in the editor`}
+                aria-label={`Edit ${title}`}
                 className="inline-flex h-6 touch:h-11 items-center rounded-control px-2 font-medium text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
               >
                 Edit
@@ -146,7 +146,7 @@ export function ClipCard(props: Props) {
           {dialog === "export" ? (
             <ExportDialog onClose={() => setDialog(null)} />
           ) : (
-            <Dialog open onClose={() => setDialog(null)} title="Text to post with" width={480}>
+            <Dialog open onClose={() => setDialog(null)} title="Text to post" width={480}>
               {/* The parts of the kit are one level below this. */}
               <h3 className="sr-only">Words and cover</h3>
               <Kit />
@@ -286,7 +286,7 @@ function NotMade({ clip, aspect, assetId, runId }: Props) {
       <p role="alert" className="text-danger text-sm">
         {problem ?? job?.error ?? clip.problem ?? "This clip was not made."}
       </p>
-      <Button size="sm" aria-label={`Make ${clip.title} again`} onClick={again}>
+      <Button size="sm" aria-label={`Try again: ${clip.title}`} onClick={again}>
         Try again
       </Button>
     </>
