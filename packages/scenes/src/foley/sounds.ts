@@ -20,7 +20,7 @@ const swell = (k: number) => Math.sin(Math.PI * clamp(k));
 
 export const KINDS = {
   step: {
-    ...{ long: 0.4, db: -14 },
+    ...{ long: 0.4, db: -11 },
     make(m, { stuff, size }) {
       // The heel, and then the ball of the foot.
       const ball = m.between(0.055, 0.085) * Math.sqrt(size);
@@ -33,7 +33,7 @@ export const KINDS = {
     },
   },
   paws: {
-    ...{ long: 0.3, db: -19 },
+    ...{ long: 0.3, db: -16 },
     make(m, { stuff, size }) {
       m.strike(0, stuff, 1, { hard: 0.25, size: size * 0.6 });
       m.strike(m.between(0.03, 0.06), stuff, m.between(0.5, 0.8), { hard: 0.25, size: size * 0.6 });
@@ -49,7 +49,7 @@ export const KINDS = {
     },
   },
   touch: {
-    ...{ long: 0.35, db: -17 },
+    ...{ long: 0.35, db: -14 },
     make(m, { stuff, size }) {
       m.strike(0, stuff, 1, { hard: 0.35, size: size * 0.5 });
       m.press(0, "cloth", stuff === "cloth" ? 0.35 : 0.1);
@@ -93,7 +93,7 @@ export const KINDS = {
     },
   },
   clap: {
-    ...{ long: 0.16, db: -14 },
+    ...{ long: 0.16, db: -11 },
     make(m) {
       m.noise(0, 700, 3600, 1, 0.0007, 0.008);
       m.noise(m.between(0.004, 0.009), 1100, 5000, 0.5, 0.0007, 0.012);
@@ -102,7 +102,7 @@ export const KINDS = {
   },
   rustle: {
     long: ({ seconds }) => clamp(seconds, 0.15, 0.5),
-    db: -25,
+    db: -22,
     make(m, { seconds }) {
       const long = clamp(seconds, 0.15, 0.5) * 0.9;
       m.wash(0, long, 600, 4500, (k) => 0.5 * swell(k ** 0.7));
@@ -152,7 +152,7 @@ export const KINDS = {
     },
   },
   switch: {
-    ...{ long: 0.12, db: -17 },
+    ...{ long: 0.12, db: -14 },
     make(m) {
       m.strike(0, "hollow", 0.7, { hard: 0.85, size: 0.12 });
       m.strike(m.between(0.012, 0.02), "hollow", 1, { hard: 0.9, size: 0.07 });
@@ -207,7 +207,7 @@ export const KINDS = {
     },
   },
   pop: {
-    ...{ long: 0.2, db: -13 },
+    ...{ long: 0.2, db: -11 },
     make(m) {
       m.tone(0, m.near(420, 0.15), 1, 32, m.near(980, 0.15), 0.03);
       m.noise(0, 1500, 6000, 0.25, 0.0005, 0.003);

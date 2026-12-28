@@ -20,7 +20,7 @@ const SMALL = { stuff: "wood", size: 1, seconds: 0.5, louder: 0 } as const;
 /** What is far from the lens is not as loud. In dB. */
 const FAR = { eyes: 0, close: 0, medium: 0, full: -1.5, wide: -4 } as const;
 /** So that no word is lost while somebody speaks. In dB. */
-const UNDER_WORDS = -3;
+const UNDER_WORDS = -2;
 /** The big moments of a film, on top of how loud such a sound is. In dB. */
 const BIG = 5;
 /** A step quieter than a knock, and so on, but never louder than this. */
