@@ -34,6 +34,8 @@ export interface SeenShot {
 }
 export type SeenShots = Record<string, SeenShot>;
 
+/** Under this name, which no shot can have: the assistant heard once that the film is told too slowly. */
+export const PACE_TOLD = "*";
 /** A shot that still fails after this many repairs is filmed, and the user is told. */
 export const REPAIRS = 2;
 

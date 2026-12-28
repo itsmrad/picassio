@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./ways": "./src/ways/index.ts",
     "./*": "./src/*.ts"
   },
   "dependencies": {

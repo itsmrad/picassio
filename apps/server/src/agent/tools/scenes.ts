@@ -2,9 +2,10 @@ import { rm } from "node:fs/promises";
 import { cpus } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findSound } from "@picassio/core";
-import type { FilmInput, FilmPlan } from "@picassio/scenes";
+import { type FilmInput, type FilmPlan, WAY_NAMES } from "@picassio/scenes";
 import { kitText } from "@picassio/scenes/kit";
 import { MADE } from "@picassio/scenes/score";
+import { WAYS } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -21,6 +22,7 @@ import {
   heardText,
   looked,
   lookOf,
+  PACE_TOLD,
   REPAIRS,
   type SeenShots,
   type ShotToSee,
@@ -67,8 +69,9 @@ export const sceneKit = defineTool({
   name: "scene_kit",
   title: "Looking at what scenes are made of",
   description:
-    "How to write a scene: the people, animals, places, props, actions, cameras, and music there are, how to hold viewers, and who and what this project knows already. Read it once before scene. With a scene it answers with that scene as it is now instead.",
+    "How to write a scene: the people, animals, places, props, actions, cameras, and music there are, the ways to tell a story, and who and what this project knows already. Read it once before scene, then again with the way you chose. With a scene it answers with that scene as it is now instead.",
   input: z.object({
+    way: z.enum(WAY_NAMES).optional().describe("To read how a story is told that way"),
     scene: z.string().max(31).optional().describe("To read one that is there"),
     shots: z.array(z.string()).max(20).optional().describe("Only these shots of it"),
   }),
@@ -76,6 +79,7 @@ export const sceneKit = defineTool({
   async run(session, input, signal = NEVER) {
     const { config, scenes } = session.services;
     const { ownerId, projectId } = session.options;
+    if (input.way) return { text: WAYS[input.way].text };
     if (input.scene) {
       const { film } = await sceneCalled(session, input.scene);
       const shown = input.shots
@@ -111,6 +115,7 @@ export const scene = defineTool({
   input: z.object({
     scene: SceneName,
     title: z.string().max(80).optional(),
+    way: z.enum(WAY_NAMES).optional().describe("How it is told, chosen in scene_kit"),
     label: z.string().max(40).optional().describe('Small at the top, such as "PART 1"'),
     shape: z
       .string()
@@ -335,6 +340,11 @@ export const filmScene = defineTool({
     const { plan } = checked;
     if (!plan || checked.faults.length) throw new AppError(422, "bad_scene", report(checked));
     const seen = answers?.seen ?? found.seen;
+    if (checked.pace.length && !seen[PACE_TOLD]) {
+      await scenes.keepSeen(ownerId, projectId, name, { [PACE_TOLD]: { look: "" } });
+      const text = `${paceText(checked)}\nRepair this with scene. If the user wants it as it is, call film_scene again and tell them.`;
+      throw new AppError(409, "not_told_well", text);
+    }
     const toSee = shotsToSee(film, plan);
     const state = standing(seen, toSee);
     refuseUnlessSeen(seen, toSee, state, answers?.problems ?? []);
@@ -365,12 +375,15 @@ export const filmScene = defineTool({
     const text = isSame
       ? `Its pictures are the same as before, so only sound and words were changed.`
       : `Filming ${plan.shots.length} shots, ${sec(plan.seconds * 1000)}s, as file ${file}. It is on the timeline already, and shows its pictures as soon as they are there: a small draft first, all in about ${minutes(session, plan.seconds)}. progress with this file waits for the draft. Then check it with look.`;
+    const pace = checked.pace.length
+      ? ` Tell the user in one sentence what of this is still so:\n${lines(checked.pace)}\n`
+      : "";
     const honest = weakText(seen, toSee, state);
     const sound = wrong.length
       ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
       : " The server listened to it: there is sound from start to end, and each line is whole.";
     return {
-      text: `${text}${silent}${sound}${honest} ${change}`,
+      text: `${text}${silent}${sound}${honest}${pace} ${change}`,
       said: `Filming ${quoted(film.title)}`,
     };
   },
@@ -602,10 +615,14 @@ function weakText(
 
 const lines = (all: string[]) => all.map((one) => `- ${one}`).join("\n");
 
-function report({ problems, faults, flaws }: Checked) {
+const paceText = ({ pace }: Pick<Checked, "pace">) =>
+  `The way that it is told needs this:\n${lines(pace)}`;
+
+function report({ problems, faults, flaws, pace }: Checked) {
   const stops = [...problems, ...faults];
   const told = [
     stops.length && `It cannot be filmed until this is right:\n${lines(stops)}`,
+    pace.length && paceText({ pace }),
     flaws.length && `A viewer would notice this. Repair what is not meant:\n${lines(flaws)}`,
   ].filter(Boolean);
   return told.join("\n\n") || "The checks found nothing wrong.";
