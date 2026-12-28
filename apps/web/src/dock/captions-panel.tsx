@@ -9,10 +9,12 @@ import {
   spokenWords,
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
+import { useQueries } from "@tanstack/react-query";
 import { AudioLines, Ellipsis } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
+import { type ApiError, api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Menu } from "../ui/menu.tsx";
@@ -22,6 +24,7 @@ import { Select } from "../ui/select.tsx";
 import { CaptionGallery } from "./caption-gallery.tsx";
 import { CaptionLook as LookFields } from "./caption-sections.tsx";
 import { CleanUp } from "./clean-up.tsx";
+import { aboutHowLong, dollars, providerName } from "./draft.ts";
 import { same } from "./fields.tsx";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
@@ -258,12 +261,42 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
   const editor = useEditorStore();
   const assets = useEditor((s) => s.doc.assets);
   const [language, setLanguage] = useState<string | null>(null);
-  if (!said.missing.length) return null;
   const waiting = said.missing.filter((m) => !m.active);
+  const spoken = language === AUTOMATIC ? undefined : (language ?? undefined);
+  const estimates = useQueries({
+    queries: waiting.map(({ assetId }) => ({
+      queryKey: ["transcript-price", assetId, language],
+      queryFn: () =>
+        read(
+          api.generate[":assetId"].transcript.estimate.$post({
+            param: { assetId },
+            json: { language: spoken },
+          }),
+        ),
+      enabled: !!language,
+      retry: false,
+      // A key added in another tab changes who listens, and the price.
+      refetchOnWindowFocus: "always" as const,
+      refetchInterval: ({ state }: { state: { error: Error | null } }) =>
+        (state.error as ApiError | null)?.code === "not_ready" && 2000,
+    })),
+  });
+  if (!said.missing.length) return null;
+
+  const files = waiting.map(({ assetId }, i) => ({ assetId, ...estimates[i]! }));
+  const priced = files.flatMap(({ assetId, data, error }) =>
+    data && !error ? [{ assetId, ...data }] : [],
+  );
+  const usd = priced.reduce((sum, p) => sum + p.usd, 0);
+  const seconds = priced.reduce((sum, p) => sum + p.seconds, 0);
+  const listeners = [...new Set(priced.flatMap((p) => p.provider ?? []))].map(providerName);
+  // What holds for every file is said once.
+  const problems = new Set(files.map((f) => f.error?.message));
+  const [problem] = problems;
+  const refused = problems.size === 1 ? problem : undefined;
   const start = async () => {
     try {
-      for (const { assetId } of waiting)
-        await said.transcribe(assetId, language === AUTOMATIC ? undefined : language!);
+      for (const { assetId } of priced) await said.transcribe(assetId, spoken);
     } catch (error) {
       editor.getState().say((error as Error).message, "error");
     }
@@ -273,6 +306,7 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
       <ul className="flex flex-col gap-2">
         {said.missing.map(({ assetId, job, active }) => {
           const name = assets[assetId]?.name ?? "A file";
+          const problem = !refused && files.find((f) => f.assetId === assetId)?.error?.message;
           return (
             <li key={assetId}>
               <p className="flex items-center gap-1.5">
@@ -290,6 +324,7 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
               {job?.status === "failed" && (
                 <p className="mt-0.5 text-danger text-sm">{job.error}</p>
               )}
+              {problem && <p className="mt-0.5 text-danger text-sm">{problem}</p>}
             </li>
           );
         })}
@@ -305,10 +340,29 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
             placeholder="Spoken language"
             options={LANGUAGES}
           />
-          <Button size="sm" look="primary" disabled={!language} onClick={start}>
+          {/* Nobody pays a price they have not seen. */}
+          <Button
+            size="sm"
+            look="primary"
+            disabled={!priced.length || estimates.some((e) => e.isFetching)}
+            onClick={start}
+          >
             Transcribe
+            {usd > 0 && <span className="tabular-nums">{dollars(usd)}</span>}
           </Button>
         </div>
+      )}
+      {refused ? (
+        <p role="alert" className="mt-2 text-danger text-sm">
+          {refused}
+        </p>
+      ) : (
+        priced.length > 0 && (
+          <p className="mt-2 text-sm text-text-2">
+            {usd === 0 && "Free. "}Takes {aboutHowLong(seconds)}
+            {listeners.length > 0 && `, with ${listeners.join(" and ")}`}.
+          </p>
+        )
       )}
     </section>
   );
