@@ -24,8 +24,10 @@ createServer(async (request, response) => {
 
 ## 2. Add the webhook
 
-Webhooks are made while signed in (see [`cookies.txt`](api.md#1-make-a-key)), not with a key. The
-address must start with `https://`. To try on your own computer, put `WEBHOOK_ALLOW_PRIVATE=true` in
+Open **Settings**, then **Webhooks**, to add one, send a test, pause it, and send a failed message again.
+
+Through the API, webhooks are made while signed in (see [`cookies.txt`](api.md#1-make-a-key)), not with a
+key. The address must start with `https://`. To try on your own computer, put `WEBHOOK_ALLOW_PRIVATE=true` in
 `.env.local` and start Picassio again.
 
 ```sh

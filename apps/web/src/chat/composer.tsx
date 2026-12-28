@@ -143,7 +143,8 @@ export function Composer(props: Props) {
             value: e.id,
             label: e.label,
             note: noteOn(e),
-            disabled: e.unavailable !== null,
+            // Without a key it can be picked, because the answer then leads to that key in Settings.
+            disabled: e.tier === "own" && e.unavailable !== null,
             aside: usualCost(e),
           }))}
         />
