@@ -15,6 +15,7 @@ import {
   makeHighlightProject,
   mustBeVideo,
   SHORTEST_CUT_MS,
+  Wishes,
 } from "./highlights.ts";
 import { lookAt } from "./look.ts";
 import { publishEstimate, writePublishText } from "./publish.ts";
@@ -242,11 +243,18 @@ export const HighlightProjects = z.object({
   clips: z.array(Cut).min(1).max(20),
 });
 
+export const HighlightsRequest = Wishes.extend({ assetId: z.string().max(64) });
+type HighlightsRequest = z.output<typeof HighlightsRequest>;
+
 /** What finding highlights would cost. Nothing is started. */
-export async function estimateHighlights(services: Services, ownerId: string, assetId: string) {
+export async function estimateHighlights(
+  services: Services,
+  ownerId: string,
+  { assetId, ...wishes }: HighlightsRequest,
+) {
   const asset = await services.assets.get(assetId, ownerId);
   await checkTalk(services, asset);
-  return highlightsEstimate(services, asset);
+  return highlightsEstimate(services, asset, wishes);
 }
 
 /** Starts a job, or answers with the one that is already doing the same, so a double click is free. */
@@ -262,16 +270,17 @@ function startOnce({ database, jobs }: Services, input: EnqueueInput) {
 /** Finds the best short clips in a long video. The job's result is `{ highlights }`. */
 export async function startHighlights(
   services: Services,
-  { ownerId, assetId }: { ownerId: string; assetId: string },
+  ownerId: string,
+  payload: HighlightsRequest,
 ): Promise<Job> {
   const { ai, assets } = services;
-  const asset = await assets.get(assetId, ownerId);
+  const asset = await assets.get(payload.assetId, ownerId);
   await checkTalk(services, asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
   return startOnce(services, {
     ...{ type: FIND, ownerId, projectId: asset.projectId },
-    payload: { assetId },
+    payload,
     // The second try is only for a server that stopped in the middle.
     maxAttempts: 2,
   });
@@ -339,7 +348,8 @@ export function registerSmartJobs(services: Services) {
     if (job.attempts > 1) await spending.closeJobs(job.id);
     const asset = await services.assets.get(job.payload.assetId as string, job.ownerId);
     progress(0.1, "Reading what is said");
-    return { highlights: await findHighlights(services, asset, { job, signal }) };
+    const wishes = Wishes.parse(job.payload);
+    return { highlights: await findHighlights(services, asset, { job, signal, wishes }) };
   };
   jobs.handle(FIND, findClips, {
     perPerson: 1,

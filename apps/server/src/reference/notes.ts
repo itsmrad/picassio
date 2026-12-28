@@ -647,7 +647,7 @@ export const NOTES: Record<string, Note> = {
   "POST /smart/highlights": {
     title: "Find the best short clips in a long video",
     about:
-      "The video needs a transcript. This can cost money. When the job is done, its result has highlights: startMs, endMs, title, opening, reason, and score, best first.",
+      "The video needs a transcript. This can cost money. When the job is done, its result has highlights: startMs, endMs, title, opening, reason, score, and scores, best first. scores has four sides, each 0 to 100: hook, flow, value, and share. score is worked out from them.",
     answer: Job,
   },
   "POST /smart/highlights/estimate": {

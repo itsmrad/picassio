@@ -7,6 +7,7 @@ import {
   estimateHighlights,
   estimatePublishText,
   HighlightProjects,
+  HighlightsRequest,
   SMART_EDITS,
   startHighlightProjects,
   startHighlights,
@@ -38,17 +39,15 @@ export const smartRoutes = (services: Services) =>
     .post(
       "/highlights/estimate",
       requireScope("read", { body: "assetId" }),
-      valid("json", z.object({ assetId: z.string().max(64) })),
-      async (c) =>
-        c.json(await estimateHighlights(services, c.get("userId"), c.req.valid("json").assetId)),
+      valid("json", HighlightsRequest),
+      async (c) => c.json(await estimateHighlights(services, c.get("userId"), c.req.valid("json"))),
     )
     .post(
       "/highlights",
       requireScope("generate", { body: "assetId" }),
-      valid("json", z.object({ assetId: z.string().max(64) })),
+      valid("json", HighlightsRequest),
       async (c) => {
-        const { assetId } = c.req.valid("json");
-        const job = await startHighlights(services, { ownerId: c.get("userId"), assetId });
+        const job = await startHighlights(services, c.get("userId"), c.req.valid("json"));
         return c.json(shownJob(job), 202);
       },
     )
