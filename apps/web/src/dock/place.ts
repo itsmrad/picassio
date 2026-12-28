@@ -2,6 +2,7 @@ import {
   type AssetRef,
   type ClipInput,
   clipEnd,
+  maxDurationMs,
   newId,
   nextFreeStart,
   type OpInput,
@@ -72,11 +73,37 @@ export function placeClip(
     const end = track.clips.length ? clipEnd(track.clips.at(-1)!) : 0;
     const cuts = [...track.clips.map((c) => c.startMs), end];
     const cut = cuts.reduce((a, b) => (Math.abs(b - atMs) < Math.abs(a - atMs) ? b : a));
-    add(cut, cut === end ? "none" : reach(doc, track));
+    const ripple = cut === end ? "none" : reach(doc, track);
+    add(cut, ripple);
+    if (cut === 0 && ripple === "all") ops.push(...musicFromStart(doc, end, durationMs));
   } else {
     add(nextFreeStart(track, from, durationMs), "none");
   }
   return { ops, clipId };
+}
+
+/**
+ * Something new before everything else also moves the music. These edits let music that played from the
+ * very start do so again, and until the video ends if it did, as far as its file goes.
+ */
+function musicFromStart(doc: ProjectDoc, videoEndMs: number, addedMs: number): OpInput[] {
+  return doc.tracks.flatMap((track): OpInput[] => {
+    if (track.role !== "music" || track.locked) return [];
+    let endMs = 0;
+    const opening = track.clips.filter((clip) => {
+      if (clip.startMs !== endMs) return false;
+      endMs = clipEnd(clip);
+      return true;
+    });
+    const last = opening.at(-1);
+    if (!last) return [];
+    const moves = opening.map(({ id, startMs }) => ({ clipId: id, trackId: track.id, startMs }));
+    const back: OpInput = { type: "clip.move", moves };
+    const file = "assetId" in last ? doc.assets[last.assetId] : undefined;
+    const toMs = Math.min(videoEndMs + addedMs, last.startMs + maxDurationMs(last, file));
+    if (endMs < videoEndMs || toMs <= endMs) return [back];
+    return [back, { type: "clip.trim", clipId: last.id, edge: "end", toMs, ripple: "none" }];
+  });
 }
 
 export const roleOf = ({ kind, durationMs }: Pick<AssetRef, "kind" | "durationMs">): TrackRole =>
