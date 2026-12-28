@@ -87,9 +87,10 @@ and do not take a place from renders. `stopped` cleans up after a job that faile
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
-A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
-use this machine, so `WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a
-person runs at once. A handler with it must never wait for another job of its own type.
+A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. One that
+waits for jobs it starts, such as an answer in the chat, says `waitsForJobs`: those have 16 places of
+their own, or they could hold the places their jobs need. The rest use this machine, so
+`WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -154,6 +155,10 @@ one is announced with an `asset` event. Their layout is in `packages/core/src/pr
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
 
+Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
+its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
+`apps/web/src/preview/original.ts`. For other files it says how far the copy is.
+
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
@@ -182,8 +187,8 @@ and a style into `Op`s for the parts asked for: pauses, shots, transitions, colo
 and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
 measures. `parts.ts` reads each part back from the project: a part that did not come closer to the
 style is undone, and a part the videos do not show clearly is left alone, each with the reason.
-`use.ts` does this in a job and commits one edit, so one undo takes it back. `styleForRun`
-gives the same style to a run that makes a video from nothing.
+`use.ts` does this in a job and commits one edit, so one undo takes it back.
+`made.ts` remembers what styles have set, so that everything else counts as set by hand, and stays.
 
 After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
 could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
@@ -218,10 +223,20 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
 - An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
-  dies, the next one is told what is already done.
+  dies, the next one is told what is already done, exports and new media too. Trying an answer again
+  takes its edits back but keeps what was paid for. The new try is told to use that, and has a budget of
+  its own.
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
-  video can at worst spoil the open project.
+  video can at worst spoil the open project, and spend what one message may.
+- `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
+  job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
+  A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
+  is what holds it back.
+- One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
+  new try is told what was exported before.
+- `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- What a tool `does` is the scope that a key needs for it.
 
 ## Pages
 

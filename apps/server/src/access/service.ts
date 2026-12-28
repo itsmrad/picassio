@@ -132,6 +132,16 @@ export class Access {
     return rows.length;
   }
 
+  /** For work that a key started, and that goes on without it. */
+  async allows(keyId: string, scope: Scope): Promise<boolean> {
+    const [key] = await this.db
+      .select({ scopes: apiKeys.scopes, expiresAt: apiKeys.expiresAt })
+      .from(apiKeys)
+      .where(and(eq(apiKeys.id, keyId), isNull(apiKeys.revokedAt)));
+    if (!key || (key.expiresAt && key.expiresAt <= new Date())) return false;
+    return key.scopes.includes(scope);
+  }
+
   /** Who a key belongs to and what it may do. Takes the key with or without "Bearer ". */
   async verify(bearer: string): Promise<Grant> {
     const [row] = await this.db
