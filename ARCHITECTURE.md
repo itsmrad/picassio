@@ -154,6 +154,12 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
 
+## Pages
+
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
+picture of a stock library, is refused by the browser until it is added there. The browser tests fail
+when a page asks for something that is not allowed.
+
 ## Connected programs
 
 `/mcp` (`agent/mcp.ts`) gives the chat's tools to a program that a person connects with an API key, such

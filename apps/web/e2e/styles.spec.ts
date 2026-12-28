@@ -1,8 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
 import { FAST, makeReference } from "../../server/test/style/references.ts";
+import { expect, test } from "./base.ts";
 
 test.beforeEach(async ({ page, baseURL }) => {
   await page.request.post("/api/auth/sign-up/email", {
@@ -139,6 +139,6 @@ test("a failed video is tried again in its place, also when the style is full", 
   await row.getByRole("button", { name: "Try again" }).click();
   await expect.poll(() => asked).toEqual([`POST ${url}/examples/exm_3/retry`]);
   await row.getByRole("button", { name: "Remove Video 3" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Keep it" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   expect(asked).toHaveLength(1);
 });

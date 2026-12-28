@@ -85,7 +85,7 @@ const Asset = z.strictObject({
   status: z.enum(["uploading", "processing", "ready", "failed"]),
   error: nullableText,
   source: z
-    .enum(["upload", "generated", "stock", "export", "reference"])
+    .enum(["upload", "generated", "stock", "export", "edited", "reference"])
     .describe("reference is a video to learn a style from. Projects cannot use it."),
   mime: z.string(),
   sizeBytes: z.number(),
@@ -214,6 +214,7 @@ const SmartEdit = z.strictObject({
   name: z.string(),
   title: z.string(),
   description: z.string(),
+  note: z.string().optional().describe("What a person should know first."),
   input: data.describe("A JSON Schema of the options."),
 });
 const RunSummary = z.strictObject({

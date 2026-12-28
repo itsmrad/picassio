@@ -21,7 +21,7 @@ import {
 import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
 import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
-import { mostThreads, NoMemory, renderParts, renderThreads } from "./render-pool.ts";
+import { mostThreads, NoMemory, renderParts, threadsWhenFree } from "./render-pool.ts";
 import type { Part } from "./render-worker.ts";
 
 const HOUR = 3600_000;
@@ -34,6 +34,8 @@ interface ExportPayload {
   revision: number;
   /** Storage key of the project as it was when the export was asked for. */
   snapshot: string;
+  /** About how large the file gets. */
+  bytes: number;
 }
 
 /** Queues an export of the project as it is now. Later edits do not change it. */
@@ -49,7 +51,8 @@ export async function requestExport(
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
   await sources(services, project.doc, ownerId);
-  await services.assets.checkRoom(ownerId, expectedBytes(plan, settings));
+  const bytes = expectedBytes(plan, settings);
+  await services.assets.checkRoom(ownerId, bytes + (await unfinishedBytes(services, ownerId)));
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");
@@ -61,8 +64,23 @@ export async function requestExport(
   } finally {
     await rm(file, { force: true });
   }
-  const payload: ExportPayload = { settings, revision: project.revision, snapshot };
+  const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes };
   return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } });
+}
+
+/** The room that this person's other exports will take once they are done. */
+async function unfinishedBytes({ database: { db } }: Services, ownerId: string): Promise<number> {
+  const [row] = await db
+    .select({ bytes: sql<number>`coalesce(sum((${jobTable.payload}->>'bytes')::float8), 0)` })
+    .from(jobTable)
+    .where(
+      and(
+        eq(jobTable.ownerId, ownerId),
+        eq(jobTable.type, "export"),
+        inArray(jobTable.status, ["queued", "running"]),
+      ),
+    );
+  return row!.bytes;
 }
 
 /** The files a project plays. Fails when one of them cannot be used. */
@@ -172,7 +190,9 @@ export async function runExport(services: Services, context: JobContext) {
     await rm(work, { recursive: true, force: true });
     return { assetId: asset.id, revision };
   } catch (error) {
-    if (signal.aborted || error instanceof PermanentError || error instanceof NoMemory) throw error;
+    if (signal.aborted || error instanceof PermanentError) throw error;
+    // It has waited long enough.
+    if (error instanceof NoMemory) throw new PermanentError(error.message);
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (/No space left/i.test(String(error))) {
@@ -308,7 +328,10 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     let done = missing.reduce((left, p) => left - (p.to - p.from), to - from);
     const report = () => progress((done / (to - from)) * 0.95, "Rendering");
     report();
-    const threads = renderThreads(size);
+    const threads = await threadsWhenFree(size, {
+      signal,
+      onWait: () => progress(done / (to - from), "Waiting for free memory"),
+    });
     const perThread = Math.ceil(availableParallelism() / mostThreads());
     const encoder = pictureEncoder(settings, plan, perThread);
     await renderParts({ ...renderWork, encoder }, missing, {

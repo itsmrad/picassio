@@ -14,7 +14,8 @@ export interface Step {
   id: string;
   /** What is being done, or what came of it: "Removed 14 pauses, 9.2 s shorter". */
   text: string;
-  status: "running" | "done" | "failed";
+  /** `corrected`: it failed, and a later step of the same kind worked. */
+  status: "running" | "done" | "failed" | "corrected";
 }
 export type Part = { type: "text"; text: string } | ({ type: "step" } & Step);
 

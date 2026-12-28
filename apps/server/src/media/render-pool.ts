@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { availableParallelism, freemem } from "node:os";
+import { availableParallelism, freemem, totalmem } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { isHuge } from "./export-settings.ts";
 import { FfmpegError } from "./ffmpeg.ts";
@@ -25,9 +26,42 @@ export function renderThreads(size: Size, free = freeMemory()): number {
   return Math.max(1, Math.min(mostThreads(), Math.floor(free / 2 / each)));
 }
 
-/** What this machine, or the container with a limit of its own, can still give. */
+const MEMORY_WAIT_MS = 10 * 60_000;
+const LOOK_AGAIN_MS = 3000;
+
+/** `renderThreads`, once other work has given back enough memory. */
+export async function threadsWhenFree(
+  size: Size,
+  options: { signal: AbortSignal; onWait: () => void; free?: () => number },
+): Promise<number> {
+  const { signal, onWait, free = freeMemory } = options;
+  // On a machine that never has that much, waiting cannot help.
+  renderThreads(size, allMemory());
+  for (const until = Date.now() + MEMORY_WAIT_MS; ; ) {
+    try {
+      return renderThreads(size, free());
+    } catch (error) {
+      if (!(error instanceof NoMemory) || Date.now() >= until) throw error;
+    }
+    onWait();
+    await sleep(LOOK_AGAIN_MS, undefined, { signal });
+  }
+}
+
+/** Of a container with a limit of its own. */
+const read = (name: string) => readFileSync(`/sys/fs/cgroup/${name}`, "utf8");
+
+function allMemory(): number {
+  try {
+    // "max" means no limit.
+    return Math.min(totalmem(), Number(read("memory.max")) || Number.POSITIVE_INFINITY);
+  } catch {
+    return totalmem();
+  }
+}
+
+/** What this machine, or the container, can still give. */
 function freeMemory(): number {
-  const read = (name: string) => readFileSync(`/sys/fs/cgroup/${name}`, "utf8");
   try {
     // Files that were only read count as used, but are dropped when the room is needed.
     const cached = Number(/^inactive_file (\d+)/m.exec(read("memory.stat"))?.[1] ?? 0);
