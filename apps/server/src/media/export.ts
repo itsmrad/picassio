@@ -174,68 +174,14 @@ export async function runExport(
   context: JobContext,
   chip: Promise<Chip | null>,
 ) {
-  const { storage, ffmpeg, projects, assets, jobs, database } = services;
-  const { job, signal, progress } = context;
-  const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
+  const { jobs, database } = services;
+  const { job, signal } = context;
+  const { revision } = job.payload as unknown as ExportPayload;
   const work = workFolder(services, job);
   try {
-    if (!snapshot) throw new PermanentError("This export is too old. Start a new one.");
-    await mkdir(work, { recursive: true });
-    const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
-    const plan = planExport(doc, settings);
-    progress(0, "Getting files");
-    const files = await fetchFiles(services, partOf(doc, plan), job.ownerId, work, signal);
-    const output = join(work, `result.${settings.format}`);
-    await renderFile(context, { doc, plan, settings, files, work, output, services, chip });
-
-    progress(0.98, "Saving");
-    const info = await ffmpeg.probe(output, { signal });
-    const isVideo = info.kind === "video";
-    const thumb = join(work, "thumb.jpg");
-    if (info.video) {
-      const size = shrink(info.video, { long: THUMB_SIZE });
-      const at = isVideo ? String(Math.min(1, info.durationMs / 10_000)) : "0";
-      const look = isVideo ? normalise(info.video, size) : `scale=${size.width}:${size.height}`;
-      await ffmpeg.run(
-        ["-ss", at, "-i", output, "-frames:v", "1", "-vf", `${look},${TO_JPEG}`].concat([
-          "-c:v",
-          "mjpeg",
-          "-q:v",
-          "4",
-          "-f",
-          "image2",
-          "-update",
-          "1",
-          thumb,
-        ]),
-        { signal },
-      );
-    }
-    const { original, thumb: thumbKey } = madeBy(job);
-    const { mime, kind } = FORMATS[settings.format];
-    await storage.putFile(original, output, mime);
-    if (info.video) await storage.putFile(thumbKey, thumb, "image/jpeg");
-
-    const project = await projects.get(job.projectId!, job.ownerId);
-    // Set when an earlier run got this far.
-    let asset = await resultOf(database.db, job);
-    asset ??= await assets.create({
-      ownerId: job.ownerId,
-      projectId: job.projectId,
-      kind,
-      name: `${project.name}.${settings.format}`,
-      status: "ready",
-      source: "export",
-      mime,
-      sizeBytes: (await stat(output)).size,
-      durationMs: kind === "image" ? null : info.durationMs,
-      width: info.video?.width ?? null,
-      height: info.video?.height ?? null,
-      fps: isVideo ? info.video!.fps : null,
-      hasAudio: info.audio !== null,
-      files: { original, ...(info.video && { thumb: thumbKey }) },
-      generation: { export: settings, revision },
-    });
+    // There already when the server stopped just before the job was done. Its file has to stay as it is.
+    const asset =
+      (await resultOf(database.db, job)) ?? (await makeAsset(services, context, chip, work));
     // Previews for editing with the result. Nobody waits for these.
     await jobs.enqueue({
       type: "asset.ingest",
@@ -266,6 +212,75 @@ export async function runExport(
     services.log.error({ err: error, job: job.id }, "export failed");
     throw new PlainError("Something went wrong on our side. Please try again.");
   }
+}
+
+async function makeAsset(
+  services: Services,
+  context: JobContext,
+  chip: Promise<Chip | null>,
+  work: string,
+): Promise<Asset> {
+  const { storage, ffmpeg, projects, assets, database } = services;
+  const { job, signal, progress } = context;
+  const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
+  if (!snapshot) throw new PermanentError("This export is too old. Start a new one.");
+  await mkdir(work, { recursive: true });
+  const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
+  const plan = planExport(doc, settings);
+  progress(0, "Getting files");
+  const files = await fetchFiles(services, partOf(doc, plan), job.ownerId, work, signal);
+  const output = join(work, `result.${settings.format}`);
+  await renderFile(context, { doc, plan, settings, files, work, output, services, chip });
+
+  progress(0.98, "Saving");
+  const info = await ffmpeg.probe(output, { signal });
+  const isVideo = info.kind === "video";
+  const thumb = join(work, "thumb.jpg");
+  if (info.video) {
+    const size = shrink(info.video, { long: THUMB_SIZE });
+    const at = isVideo ? String(Math.min(1, info.durationMs / 10_000)) : "0";
+    const look = isVideo ? normalise(info.video, size) : `scale=${size.width}:${size.height}`;
+    await ffmpeg.run(
+      ["-ss", at, "-i", output, "-frames:v", "1", "-vf", `${look},${TO_JPEG}`].concat([
+        "-c:v",
+        "mjpeg",
+        "-q:v",
+        "4",
+        "-f",
+        "image2",
+        "-update",
+        "1",
+        thumb,
+      ]),
+      { signal },
+    );
+  }
+  const { original, thumb: thumbKey } = madeBy(job);
+  const { mime, kind } = FORMATS[settings.format];
+  await storage.putFile(original, output, mime);
+  if (info.video) await storage.putFile(thumbKey, thumb, "image/jpeg");
+
+  const project = await projects.get(job.projectId!, job.ownerId);
+  // Another run of this job may have been faster, when this one lost its lease.
+  const made = await resultOf(database.db, job);
+  if (made) return made;
+  return assets.create({
+    ownerId: job.ownerId,
+    projectId: job.projectId,
+    kind,
+    name: `${project.name}.${settings.format}`,
+    status: "ready",
+    source: "export",
+    mime,
+    sizeBytes: (await stat(output)).size,
+    durationMs: kind === "image" ? null : info.durationMs,
+    width: info.video?.width ?? null,
+    height: info.video?.height ?? null,
+    fps: isVideo ? info.video!.fps : null,
+    hasAudio: info.audio !== null,
+    files: { original, ...(info.video && { thumb: thumbKey }) },
+    generation: { export: settings, revision },
+  });
 }
 
 /** Shorter side of the pictures from `lookAt`. Enough to see faces and read titles. */
