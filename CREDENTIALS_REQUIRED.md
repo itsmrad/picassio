@@ -17,7 +17,7 @@ There are two ways to add a key:
 | [Anthropic](https://platform.claude.com/settings/keys) | Editing agent, whole videos, and the check before anything is made (OpenAI or Google Gemini can do it too) | `ANTHROPIC_API_KEY` | A key in its own workspace with a spending limit | By use; small model calls cost less than a cent | Checked live |
 | [OpenRouter](https://openrouter.ai/settings/keys) | An editing agent on many other models | `OPENROUTER_API_KEY` | A key with a spending limit | By use | Not checked live |
 | [fal](https://fal.ai/dashboard/keys) | Pictures, video, music | `FAL_KEY` | The "API" preset, not "FULL" | Prepaid, by use | **Account has no credit**, so not checked live |
-| [Modal](docs/video-on-modal.md) | Video with voice and sound, made by a model on your own account | `MODAL_KEY` | A proxy token | $30 a month is free; about $0.18 for a 5 second clip | Checked live |
+| [Modal](docs/video-on-modal.md) | Video with voice and sound, made by a model on your own account | `MODAL_KEY` | A proxy token | $30 a month is free; about $0.20 for a 5 second clip | Checked live |
 | [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) | Voices, sound effects, transcripts, music | `ELEVENLABS_API_KEY` | Speech, sound effects, transcripts, music | Free tier; **music needs a paid plan** | Checked live, except music |
 | [Sarvam](https://dashboard.sarvam.ai) | Indian-language voices and transcripts | `SARVAM_API_KEY` | Default | By use | Hindi and English checked live |
 | [OpenAI](https://platform.openai.com/api-keys) | Pictures without fal, and an editing agent | `OPENAI_API_KEY` | Images, responses, and the list of models | By use; about $0.01 a picture | Not checked live |

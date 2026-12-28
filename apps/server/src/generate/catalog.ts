@@ -122,8 +122,8 @@ function numberIn(from: unknown, name: string): number | undefined {
   return typeof value === "number" && value >= 0 ? value : undefined;
 }
 
-/** One second of the machine in deploy/modal/video.py: graphics card, memory, and processors. */
-const USD_PER_SECOND = 0.001;
+/** One second of the machine in deploy/modal/video.py. Modal billed $0.0011 on 2026-12-28. */
+const USD_PER_SECOND = 0.0012;
 /** It waits this long for another clip before it stops. */
 const STOP_SECONDS = 30;
 
@@ -364,7 +364,7 @@ export const MEDIA_MODELS: PricedModel[] = [
     durationMs: { min: 2000, max: 10_000, default: 5000, whole: true },
     references: { image: { min: 0, max: 1 } },
     sound: true,
-    price: "About $0.18 for 5 seconds, less for several at once. Modal gives $30 a month for free",
+    price: "About $0.20 for 5 seconds, and half for each clip right after it. $30 a month is free",
     seconds: 180,
     cost: (r) => modalCost(modalSeconds(r)),
   },
