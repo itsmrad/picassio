@@ -87,7 +87,10 @@ test("stopping ends the browser at once, with everything that it started", async
 });
 
 test("a scene that takes too much memory ends, and says why", async () => {
-  const camera = await openCamera({ ...settings(), SCENES_MEMORY_GB: 0.05 }, never);
+  // The limit counts from here on: a browser that only opens may take more than that already.
+  const limits = { ...settings(), SCENES_MEMORY_GB: 8 };
+  const camera = await openCamera(limits, never);
+  limits.SCENES_MEMORY_GB = 0.05;
   await until(async () => !isThere(camera.pid), 10_000);
   await expect(camera.picture(0, 0)).rejects.toThrow("needs more memory");
   await camera.close();

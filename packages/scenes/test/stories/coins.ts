@@ -169,7 +169,7 @@ export const coins = tell(
         see("bay", "oz", "full", {
           angle: 15,
           word: "+1 hour",
-          does: [act("oz", "raise-arms")],
+          does: [act("oz", "clap")],
           people: { oz: { feeling: "happy" } },
         }),
       ],
@@ -187,7 +187,7 @@ export const coins = tell(
         see("bay", "mayor", "wide", {
           angle: 0,
           word: "9 DAYS",
-          does: [act("machine", "shake"), act("mayor", "raise-arms")],
+          does: [act("machine", "shake"), act("mayor", "jump")],
         }),
         see("bay", "oz", "close", {
           angle: -10,
@@ -320,7 +320,7 @@ export const coins = tell(
           angle: 0,
           height: "low",
           people: { mayor: { feeling: "angry" } },
-          does: [act("mayor", "raise-arms")],
+          does: [act("mayor", "jump")],
         }),
         see("bay", "mayor", "close", {
           mood: "scary",
@@ -430,7 +430,7 @@ export const coins = tell(
           angle: 0,
           mood: "golden",
           people: { tilda: { feeling: "happy" }, oz: { feeling: "happy" } },
-          does: [act("tilda", "wave"), act("oz", "raise-arms")],
+          does: [act("tilda", "wave"), act("oz", "jump")],
         }),
       ],
     ],

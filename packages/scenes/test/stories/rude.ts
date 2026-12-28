@@ -155,7 +155,7 @@ export const rude = tell(
           height: "low",
           angle: 0,
           people: { mayor: { feeling: "angry" } },
-          does: [act("mayor", "raise-arms")],
+          does: [act("mayor", "laugh")],
         }),
         see("green", "baker olga gran", "full", {
           angle: 0,
@@ -296,7 +296,7 @@ export const rude = tell(
           angle: -10,
           height: "low",
           people: { mayor: { holds: "key" } },
-          does: [act("mayor", "raise-arms")],
+          does: [act("mayor", "jump")],
         }),
         see("field", "cow gran baker", "medium", {
           on: "cow",
@@ -384,14 +384,14 @@ export const rude = tell(
         see("green", "wim", "close", {
           angle: 20,
           people: { wim: { feeling: "angry" } },
-          does: [act("wim", "raise-arms")],
+          does: [act("wim", "jump")],
         }),
         see("field", "wim olga", "full", {
           weather: "rain",
           angle: 0,
           word: "9 DAYS",
           people: { wim: { holds: "umbrella", feeling: "happy" }, olga: { feeling: "happy" } },
-          does: [act("olga", "raise-arms"), act("wim", "dance", { at: 0.3 })],
+          does: [act("olga", "clap"), act("wim", "dance", { at: 0.3 })],
         }),
       ],
     ],

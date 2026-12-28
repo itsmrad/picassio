@@ -160,7 +160,7 @@ export const dogs = tell(
           word: "CHOMP",
           sound: "tap",
           people: { baker: { feeling: "angry" }, post: { feeling: "scared" } },
-          does: [act("post", "raise-arms"), act("baker", "reach", { to: "post" })],
+          does: [act("post", "cover-face"), act("baker", "reach", { to: "post" })],
         }),
         see("road", "baker", "full", {
           angle: -10,

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { Film, type FilmInput, planFilm } from "../src/index.ts";
 import { kitText } from "../src/kit.ts";
-import { checkPace, paceOf } from "../src/pace.ts";
+import { checkPace, paceOf, tooSlow } from "../src/pace.ts";
 import { WAYS } from "../src/ways/index.ts";
 import * as stories from "./stories/index.ts";
 
@@ -70,4 +70,37 @@ test("the kit names each way, and leaves its text for whoever chooses it", () =>
     expect(text.length).toBeLessThan(6500);
     for (const shape of shapes ?? []) expect(text).toContain(`- ${shape}.`);
   }
+});
+
+test("a film that is told too slowly is not filmed, unless only the voices are slow", () => {
+  expect(tooSlow(planOf(yawn.film), "town")).toBeUndefined();
+  const slow = planOf(changed((shot) => ({ seconds: shot.seconds! * 1.6 })));
+  expect(tooSlow(slow, "town")).toMatch(/too slowly: \d+ words a minute, .* 185 or more/);
+  expect(tooSlow(slow, "quiet")).toBeUndefined();
+
+  const told = (words: number, voice?: string) => ({
+    ...yawn.film,
+    narration: [{ who: "narrator", text: "Nobody yawns. ".repeat(words / 2), voice }],
+    shots: yawn.film.shots
+      .slice(0, 5)
+      .map(({ seconds: _, says: __, ...shot }, i) => ({ ...shot, ...(!i && { on: "Nobody" }) })),
+  });
+  // Nobody said how fast, so the way does.
+  const usual = planOf({ ...told(20), way: "town" }, {});
+  expect(paceOf(usual).wordsAMinute).toBeGreaterThan(185);
+  const long = planOf({ ...told(20, "v"), way: "town" }, { v: { seconds: 12 } });
+  expect(paceOf(long).wordsAMinute).toBeLessThan(185);
+  expect(tooSlow(long, "town")).toBeUndefined();
+});
+
+test("arms that go up all the time and people who only look are told", () => {
+  const all = (deed: "raise-arms" | "look") =>
+    checkPace(
+      planOf(
+        changed((shot) => ({ does: [{ who: shot.only?.[0] ?? "dot", do: deed, to: "camera" }] })),
+      ),
+      "town",
+    ).join();
+  expect(all("raise-arms")).toContain("Keep that for one real cheer or fright");
+  expect(all("look")).toContain("Nobody does anything in 39 of 39 shots");
 });

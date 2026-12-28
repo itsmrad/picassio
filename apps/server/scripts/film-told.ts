@@ -5,15 +5,10 @@
  */
 import { spawn } from "node:child_process";
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { emptyProject } from "@picassio/core";
-import { type Ctx, drawFrame } from "@picassio/render";
-import { registerFonts } from "@picassio/render/node";
+import { createCanvas } from "@napi-rs/canvas";
 import { Film, type FilmPlan, FPS, planFilm, SHAPES } from "@picassio/scenes";
-import { Draft } from "../src/agent/draft.ts";
-import type { Asset } from "../src/assets/service.ts";
 import { openCamera } from "../src/scenes/browser.ts";
-import { arrange } from "../src/scenes/place.ts";
+import { finisher } from "../src/scenes/finished.ts";
 import { toWav } from "../src/speech/pcm.ts";
 
 const [file, out, high = "540", heard] = process.argv.slice(2);
@@ -28,18 +23,7 @@ const size = {
   shape: film.shape,
 };
 
-const draft = new Draft(emptyProject({ width, height, fps: FPS }));
-const asset = {
-  ...{ id: "film", kind: "video", name: "film", width, height, hasAudio: false },
-  durationMs: Math.round(plan.seconds * 1000),
-} as Asset;
-arrange(draft, {
-  ...{ asset, plan, title: film.title, label: film.label },
-  ...{ loudness: {}, files: new Map(), replaces: [] },
-});
-const { doc } = draft;
-registerFonts();
-
+const finish = finisher(plan, film);
 const camera = await openCamera(
   { SCENES_SANDBOX: process.env.SCENES_NO_SANDBOX !== "1", SCENES_MEMORY_GB: 3 },
   new AbortController().signal,
@@ -48,12 +32,7 @@ await camera.open(plan.shots, size);
 async function finished(frame: number) {
   const shot = plan.shots.findLastIndex(({ from }) => from <= frame);
   const picture = await camera.picture(shot, frame - plan.shots[shot]!.from);
-  const image = await loadImage(picture);
-  const canvas = createCanvas(size.width, size.height);
-  const shown = { image: image as never, width: size.width, height: size.height, opaque: true };
-  const ctx = canvas.getContext("2d") as unknown as Ctx;
-  drawFrame(ctx, doc, (frame * 1000) / FPS, { picture: () => shown });
-  return canvas;
+  return finish(picture, frame, size);
 }
 
 try {

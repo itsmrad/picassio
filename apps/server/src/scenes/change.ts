@@ -10,7 +10,7 @@ import {
   type Voices,
 } from "@picassio/scenes";
 import { checkFilm } from "@picassio/scenes/check";
-import { checkPace } from "@picassio/scenes/pace";
+import { checkPace, tooSlow } from "@picassio/scenes/pace";
 import type { z } from "zod";
 
 type Loose = Record<string, unknown>;
@@ -147,12 +147,11 @@ export function check(input: FilmInput, voices: Voices = {}): Checked {
   if (error)
     return { ...NONE, problems: error.issues.map((i) => `${i.path.join(".")}: ${plain(i)}`) };
   const { plan, problems } = planFilm(film, voices);
-  return problems.length
-    ? { ...NONE, film, problems }
-    : {
-        ...{ film, plan, problems, ...checkFilm(plan) },
-        pace: film.way ? checkPace(plan, film.way) : [],
-      };
+  if (problems.length) return { ...NONE, film, problems };
+  const { faults, flaws } = checkFilm(plan);
+  const slow = film.way && tooSlow(plan, film.way);
+  if (slow) faults.push(slow);
+  return { film, plan, problems, faults, flaws, pace: film.way ? checkPace(plan, film.way) : [] };
 }
 
 function plain(issue: z.core.$ZodIssue): string {

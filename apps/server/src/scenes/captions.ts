@@ -107,7 +107,7 @@ export function filmCaptions(
     const ends = [groups[i + 1]?.[0]?.from, cuts.find((cut) => cut > said), plan.seconds];
     const until = Math.min(said + LINGER, ...ends.filter((end) => end !== undefined));
     if (ms(until) <= ms(from)) return [];
-    const y = heights[shotAt(cuts, from)]!;
+    const y = heights[i]!;
     return [
       CaptionClip.parse({
         ...{ type: "caption", id: newId("clip") },
@@ -133,7 +133,12 @@ const shotAt = (cuts: number[], time: number) =>
 
 /** How many moments of a shot are looked at, because people move. */
 const LOOKS = 8;
-/** For each shot one height, so that words do not jump while a picture stands. */
+/** A group leaves the height of its shot only for a face, not for a chin. */
+const JUMP = LOOKS * 0.006;
+/**
+ * How high each group stands. A shot has one height, so that words do not jump while its picture stands,
+ * and only a group that would lie on a face there goes elsewhere.
+ */
 function heightsOf(
   plan: FilmPlan,
   groups: SaidWord[][],
@@ -145,24 +150,33 @@ function heightsOf(
   const { size, maxWidth } = style.text;
   const tall = isTall(canvas);
   const [, ...others] = CAPTIONS[tall ? "tall" : "wide"].map((y) => Math.max(y, top + size));
-  return plan.shots.map((_, i) => {
-    const here = groups.filter((group) => shotAt(cuts, group[0]!.from) === i);
-    if (!here.length) return style.y;
-    const boxes = here.map((group) => {
+  const boxOf = (some: SaidWord[][]) => {
+    const boxes = some.map((group) => {
       const letters = group.reduce((all, { text }) => all + text.length + 1, 0);
       return (letters * WIDE * size * canvas.height) / canvas.width;
     });
     const widest = Math.max(...boxes);
-    const box = {
+    return {
       ...{ x: 0.5, wide: Math.min(widest, maxWidth) },
       high: size * LINE * Math.ceil(widest / maxWidth),
     };
-    const [from, to] = [here[0]![0]!.from, here.at(-1)!.at(-1)!.to];
+  };
+  const best = (some: SaidWord[][], first = style.y, gain?: number) => {
+    const [from, to] = [some[0]![0]!.from, some.at(-1)!.at(-1)!.to];
     const times = Array.from({ length: LOOKS }, (_, k) => from + ((k + 0.5) / LOOKS) * (to - from));
+    const box = boxOf(some);
+    const ys = [...new Set([first, style.y, ...others])];
     return clearOfFaces(
       plan,
       times,
-      [style.y, ...others].map((y) => ({ ...box, y })),
+      ys.map((y) => ({ ...box, y })),
+      gain,
     ).y;
+  };
+  const shotOf = (group: SaidWord[]) => shotAt(cuts, group[0]!.from);
+  const byShot = plan.shots.map((_, i) => {
+    const here = groups.filter((group) => shotOf(group) === i);
+    return here.length ? best(here) : style.y;
   });
+  return groups.map((group) => best([group], byShot[shotOf(group)], JUMP));
 }

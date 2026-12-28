@@ -63,7 +63,7 @@ export function roomFor(
   effect: PlannedEffect,
   acting: Acting,
   shape: Film["shape"],
-  /** Where other words are at the same time. */
+  /** Where something else is written at the same time. */
   taken: Box[] = [],
   number = 0,
 ): Lettering {
@@ -99,12 +99,13 @@ export function roomFor(
       for (const k of isSign ? [0.5] : [0, 0.25, 0.5, 0.75, 1]) {
         const x = left + (right - left) * k;
         const box = { x, y, wide, high };
-        const hidden = Math.max(0, ...[...heads.flat(), ...taken].map((one) => covers(box, one)));
+        const hidden = Math.max(0, ...heads.flat().map((one) => covers(box, one)));
+        const mixed = Math.max(0, ...taken.map((one) => covers(one, box)));
         const far = own
           ? Math.hypot((x - own.x) * aspect, y - (own.y - own.high * 0.45)) + (y > own.y ? 0.12 : 0)
           : Math.abs(y - top) + Math.abs(x - 0.45) * 0.1;
         // The tip of the hair may go under it, and nothing of the face.
-        const cost = Math.max(0, hidden - 0.12) * 20 + far + (1 - smaller) * 1.2;
+        const cost = Math.max(0, hidden - 0.12) * 20 + mixed * 20 + far + (1 - smaller) * 1.2;
         if (!best || cost < best.cost - 1e-6)
           best = { ...box, letters, tilt: isSign ? 0 : [-7, 5, -4][number % 3]!, cost };
       }
@@ -113,6 +114,19 @@ export function roomFor(
   const { cost: _, ...box } = best!;
   return box;
 }
+
+/** Every word and sign that the effects of a shot write, each clear of the others. */
+export function letteringOf(acting: Acting, shape: Film["shape"]) {
+  const all: { effect: PlannedEffect; box: Lettering }[] = [];
+  for (const [i, effect] of (acting.shot.effects ?? []).entries()) {
+    if (effect.show !== "word" && effect.show !== "sign") continue;
+    const taken = all.filter((one) => isWith(one.effect, effect)).map(({ box }) => box);
+    all.push({ effect, box: roomFor(effect, acting, shape, taken, i) });
+  }
+  return all;
+}
+type Span = Pick<PlannedEffect, "at" | "for">;
+export const isWith = (a: Span, b: Span) => a.at < b.at + b.for && b.at < a.at + a.for;
 
 /** A sign such as DAY: 12 has a small line and a large one. */
 export const linesOf = ({ show, text = "" }: Pick<PlannedEffect, "show" | "text">) =>

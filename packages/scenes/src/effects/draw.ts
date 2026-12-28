@@ -7,7 +7,7 @@ import type { Film } from "../schema.ts";
 import { clamp, ease, seeded, spring } from "../sums.ts";
 import { toy } from "../toy.ts";
 import { bitsOf, COUNT, type InPlace, isInPlace } from "./bits.ts";
-import { type Box, headsAt, linesOf, roomFor, spotOf } from "./room.ts";
+import { headsAt, letteringOf, linesOf, spotOf } from "./room.ts";
 import type { PlannedEffect } from "./times.ts";
 
 /** What flies in the place, and what is drawn on the picture. Nothing here is see-through but edges. */
@@ -28,7 +28,7 @@ const COLOURS: Record<InPlace, string> = {
 export function buildEffects(acting: Acting, shape: Film["shape"], aspect: number): Effects {
   const root = new THREE.Group();
   const over = new THREE.Scene();
-  const written: { effect: PlannedEffect; box: Box }[] = [];
+  const written = letteringOf(acting, shape);
   const all = (acting.shot.effects ?? []).map((effect, i) => {
     const before = [root.children.length, over.children.length] as const;
     const show = built(effect, i);
@@ -41,7 +41,7 @@ export function buildEffects(acting: Acting, shape: Film["shape"], aspect: numbe
     if (effect.show === "speed-lines") return speedLines(name);
     if (effect.show === "zzz") return sleeps(effect);
     if (effect.show === "bulb") return bulb(effect);
-    return lettering(effect, i);
+    return lettering(effect);
   }
 
   function flying(effect: PlannedEffect, show: InPlace, name: string) {
@@ -112,15 +112,10 @@ export function buildEffects(acting: Acting, shape: Film["shape"], aspect: numbe
     return spring(l / 0.17) * (1 - ease((l - long + 0.1) / 0.1));
   }
 
-  function lettering(effect: PlannedEffect, i: number) {
-    const during = ({ at, for: long }: PlannedEffect) =>
-      at < effect.at + effect.for && effect.at < at + long;
-    const taken = written.filter((one) => during(one.effect)).map(({ box }) => box);
+  function lettering(effect: PlannedEffect) {
     const lines = linesOf(effect);
     const isSign = effect.show === "sign";
-    const box = roomFor(effect, acting, shape, taken, i);
-    written.push({ effect, box });
-    const { x, y, letters, tilt } = box;
+    const { x, y, letters, tilt } = written.find((one) => one.effect === effect)!.box;
     const PX = 150;
     const font = (size: number) => `900 ${size}px "Scene Sans", sans-serif`;
     const ruler = canvasOf(8, 8).pen;

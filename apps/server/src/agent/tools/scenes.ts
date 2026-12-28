@@ -5,7 +5,7 @@ import { findSound } from "@picassio/core";
 import { type FilmInput, type FilmPlan, spokenText, WAY_NAMES } from "@picassio/scenes";
 import { MADE } from "@picassio/scenes/foley/sounds";
 import { kitText } from "@picassio/scenes/kit";
-import { toldIn, wayText } from "@picassio/scenes/ways";
+import { toldIn, usualPace, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -126,7 +126,10 @@ export const scene = defineTool({
   input: z.object({
     scene: SceneName,
     title: z.string().max(80).optional(),
-    way: z.enum(WAY_NAMES).optional().describe("How it is told, chosen in scene_kit"),
+    way: z
+      .enum(WAY_NAMES)
+      .optional()
+      .describe("How it is told, chosen in scene_kit. town if not given"),
     label: z.string().max(40).optional().describe('Small at the top, such as "PART 1"'),
     shape: z
       .string()
@@ -158,6 +161,7 @@ export const scene = defineTool({
     ]);
     // They are about the shots as they were until now.
     const unheard = old && saw.length ? (await keepAnswers(session, old, saw)).problems : [];
+    if (!old) change.way ??= "town";
     const made = changed(old?.film, change as Change, known);
     const problems = [...made.problems, ...nameFiles(session, made.film)];
     if (JSON.stringify(made.film).length > MAX_SCENE) {
@@ -217,7 +221,8 @@ export const sceneVoices = defineTool({
     for (const line of wanted) {
       const text = spokenText(line.text);
       const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
-      if (film.pace) request.params = { speed: speedOf(film.pace) };
+      const pace = film.pace ?? (film.way && usualPace(film.way));
+      if (pace) request.params = { speed: speedOf(pace) };
       const found = await findVoice(session, request, input.voices[speakerOf(line)]!);
       if ("list" in found) return { text: found.list };
       Object.assign(request, found);
@@ -297,6 +302,7 @@ export const sceneLook = defineTool({
       const drawn = await storySheets(
         camera,
         plan,
+        film,
         toSee.map((shot) => shot.heard),
         chosen,
       ).finally(camera.close);
@@ -308,7 +314,7 @@ export const sceneLook = defineTool({
       return {
         text: [
           notCounted(kept.problems),
-          `Each shot stands under its words, with the frames before, at, and after what happens. In [ ] is what is said during this shot. Captions come later.\n${contained(now.map(({ id, heard }) => `${id}: ${heardText(heard)}`).join("\n"))}`,
+          `Each shot stands under its words, with the frames before, at, and after what happens. In [ ] is what is said during this shot. Captions and sound words are as the viewer sees them: they must hide no face and nothing that the shot is about.\n${contained(now.map(({ id, heard }) => `${id}: ${heardText(heard)}`).join("\n"))}`,
           all.length > chosen.length &&
             `${all.length - chosen.length} more are left. Call scene_look again for them.`,
           'Judge each one as somebody without sound: {"shot","sees","tells","fix"} in saw. If tells is no, repair it with scene and look again.',

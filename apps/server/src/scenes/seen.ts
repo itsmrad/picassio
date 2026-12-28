@@ -130,9 +130,16 @@ const contactOf = (deed: PlannedDeed & { contact?: number }) =>
 
 /** What the pictures of a shot depend on, to know whether somebody saw them since the last change. */
 export function lookOf(film: FilmInput, id: string, heard: Heard[]): string {
-  const { sounds: _, says, ...shot } = film.shots.find((one) => one.id === id)!;
+  const { sounds, says, ...shot } = film.shots.find((one) => one.id === id)!;
+  // Of the sounds only the large words are seen.
+  const words = sounds?.filter(({ word }) => word).map(({ word, at, on }) => [word, at, on]);
   const said = says?.map(({ who, text, at, unseen }) => [who, text, at, unseen]);
-  const shown = JSON.stringify([film.places[shot.place], shot, said]);
+  const shown = JSON.stringify([
+    film.places[shot.place],
+    shot,
+    said,
+    ...(words?.length ? words : []),
+  ]);
   // Somebody else's new hat does not change this shot.
   const there = Object.entries(film.cast).filter(([who]) => shown.includes(`"${who}"`));
   // A sentence that was not written for this shot alone can change without it. Where it is cut moves a

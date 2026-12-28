@@ -1,9 +1,9 @@
-import { createCanvas, loadImage } from "@napi-rs/canvas";
+import { createCanvas } from "@napi-rs/canvas";
 import { breakLines } from "@picassio/render";
-import { registerFonts } from "@picassio/render/node";
 import type { Film, FilmPlan } from "@picassio/scenes";
 import type { SceneCamera } from "./browser.ts";
 import { sizeAt } from "./film.ts";
+import { finisher } from "./finished.ts";
 import { type Heard, heardText, momentsOf } from "./seen.ts";
 
 /** Models look at a picture of about this size without making it smaller. */
@@ -25,14 +25,19 @@ export interface Looked {
   dark: Map<string, string>;
 }
 
-/** Shows each shot with the words that are spoken in it, before, at, and after what happens. */
+/**
+ * Shows each shot under the words that are spoken in it, before, at, and after what happens, with its
+ * captions and sound words, as the viewer gets it.
+ */
 export async function storySheets(
   camera: SceneCamera,
-  { shots, shape }: FilmPlan,
+  plan: FilmPlan,
+  film: { title: string; label?: string },
   heard: Heard[][],
   chosen: number[],
 ): Promise<Looked> {
-  registerFonts();
+  const { shots, shape } = plan;
+  const finish = finisher(plan, film);
   const high = Math.round(HIGH[shape] * (chosen.length <= FEW ? LARGER : 1));
   const size = sizeAt(shape, high);
   const [wide, tall] = [3 * (size.width + GAP) + GAP, size.height + HEAD + GAP];
@@ -69,7 +74,7 @@ export async function storySheets(
         const one = await camera.sheet([{ shot: i, frame }], 1);
         for (const note of one.notes) notes.add(note);
         dark.push(...one.dark.map(({ why }) => why));
-        const picture = await loadImage(Buffer.from(one.picture, "base64"));
+        const picture = await finish(Buffer.from(one.picture, "base64"), shot.from + frame, size);
         const { width, height } = size;
         const at = [x + k * (width + GAP), y + HEAD] as const;
         pen.drawImage(picture, 0, 0, width, height, ...at, width, height);

@@ -19,6 +19,9 @@ export interface Pace {
   staying: number;
   /** Sentences during which the picture does not change. */
   still: string[];
+  /** Shots in which arms go up, and shots in which nobody does more than look or feel. */
+  raised: string[];
+  idle: string[];
 }
 
 /** What a way of telling asks for. A pair is the least and the most. */
@@ -43,6 +46,11 @@ const FEWEST = 4;
 /** A change may come this much before or after the words it belongs to. */
 const NEAR = 0.4;
 const TOO_SMALL_TO_SEE = ["blink", "stare"];
+const ONLY_FACE = [...TOO_SMALL_TO_SEE, "look", "turn", "feel", "nod", "shake-head", "shiver"];
+/** Arms go up for one cheer and one fright. */
+const MOST_RAISED = 2;
+/** The part of the shots in which nobody has to do anything. */
+const MOST_IDLE = 0.6;
 
 /** What is out of range for the way the film is told. Each line says what to change. */
 export function checkPace(plan: FilmPlan, way: WayName): string[] {
@@ -113,7 +121,34 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
       .map((text) => `"${text}"`)
       .join(", ")}. Cut there, or let somebody do what is said.`,
   );
+  say(
+    is.raised.length > MOST_RAISED,
+    `Arms go up in ${is.raised.length} shots: ${is.raised.join(", ")}. Keep that for one real cheer or fright. In the others let them do what is said, with a thing or with somebody.`,
+  );
+  say(
+    is.idle.length > plan.shots.length * MOST_IDLE,
+    `Nobody does anything in ${is.idle.length} of ${plan.shots.length} shots: ${is.idle.slice(0, 12).join(", ")}. To look and to feel is not enough. Give most of them a deed such as give, take, eat, push, hide, or carry.`,
+  );
   return found;
+}
+
+/**
+ * Why a film may not be filmed as it is: too few words for its time. Only slow voices, which nobody can
+ * write away, are let through.
+ */
+export function tooSlow(plan: FilmPlan, way: WayName): string | undefined {
+  if (plan.shots.length < FEWEST) return;
+  const [slow] = WAYS[way].pace.wordsAMinute;
+  const words = paceOf(plan).wordsAMinute;
+  const { lines } = plan.sound;
+  const speaking = lines.reduce((sum, line) => sum + line.seconds, 0);
+  const isSlowVoice =
+    lines.length > 0 &&
+    lines.every((line) => line.voice) &&
+    (words * plan.seconds) / speaking < slow;
+  if (words >= slow || isSlowVoice) return;
+  const most = Math.floor((words * plan.seconds) / slow);
+  return `The film is told too slowly: ${Math.round(words)} words a minute, and this way needs ${slow} or more. Its words are enough for ${most} seconds, and it lasts ${Math.round(plan.seconds)}. Tell it in narration and hang the shots on its words, without "seconds" and long pauses, or take shots out. If the user wants it slow, choose the way quiet.`;
 }
 
 export function paceOf(plan: FilmPlan): Pace {
@@ -138,6 +173,10 @@ export function paceOf(plan: FilmPlan): Pace {
     ),
     staying: cuts.length ? share(cuts) : 1,
     still: stillSentences(plan),
+    raised: shots.filter(({ does }) => does.some((d) => d.do === "raise-arms")).map((s) => s.id),
+    idle: shots
+      .filter(({ does }) => does.every((deed) => ONLY_FACE.includes(deed.do)))
+      .map((shot) => shot.id),
   };
 }
 

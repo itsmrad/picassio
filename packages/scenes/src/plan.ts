@@ -11,6 +11,7 @@ import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./
 import { MAX_SECONDS, Place } from "./schema.ts";
 import { unreadable } from "./score.ts";
 import { FPS } from "./shapes.ts";
+import { usualPace } from "./ways/index.ts";
 import { findWords } from "./words.ts";
 
 export type { Said, SaidWord, Voice, Voices } from "./clock.ts";
@@ -131,7 +132,11 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   }
 
   const shots: PlannedShot[] = [];
-  const narration = tell(film.narration ?? [], voices, film.pace);
+  // A way of telling has its own speed, so that a film is not slow because nobody said how fast.
+  const pace = film.pace ?? (film.way && usualPace(film.way));
+  const narration = tell(film.narration ?? [], voices, pace);
+  const lengthOf = (text: string) => (words: number) =>
+    pace ? Math.max(0.4, (words * 60) / pace) : guessSeconds(text);
   /** What the people of a shot say by themselves. */
   const own: { said: Said; shot: string }[] = [];
   const noises: PlannedSound["noises"] = [];
@@ -139,9 +144,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   const say = (what: string) => problems.push(what);
   const starts = narration.length ? cutOnWords(film.shots.map(withLength), narration, say) : [];
   function withLength(shot: Shot) {
-    const ends = shot.says.map(
-      (l) => l.at + sayAt(l, 0, voices, () => guessSeconds(l.text)).seconds,
-    );
+    const ends = shot.says.map((l) => l.at + sayAt(l, 0, voices, lengthOf(l.text), pace).seconds);
     return ends.length && !shot.seconds ? { ...shot, seconds: Math.max(...ends) + 0.25 } : shot;
   }
   let from = 0;
@@ -167,7 +170,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
         problems.push(
           `${where}: "${line.who}" speaks but is not in the cast. Use a name from it, or narrator.`,
         );
-      return sayAt(line, from / FPS + line.at, voices, () => guessSeconds(line.text));
+      return sayAt(line, from / FPS + line.at, voices, lengthOf(line.text), pace);
     });
     const spoken = Math.max(0, ...lines.map((l) => l.from + l.seconds - from / FPS));
     const alone = Math.max(8, Math.round((shot.seconds ?? Math.max(1.6, spoken + 0.25)) * FPS));

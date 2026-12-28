@@ -2,11 +2,14 @@ import { createCanvas } from "@napi-rs/canvas";
 import { applyOps, emptyProject } from "@picassio/core";
 import { clipBox } from "@picassio/render";
 import { Film, type FilmInput, FPS, planFilm, type SaidWord, type Voices } from "@picassio/scenes";
+import { Acting } from "@picassio/scenes/act";
+import { facesAt } from "@picassio/scenes/check";
 import { expect, test, vi } from "vitest";
 import { Draft } from "../src/agent/draft.ts";
 import type { Asset } from "../src/assets/service.ts";
 import { captionStyle, filmCaptions, groupWords, stressed } from "../src/scenes/captions.ts";
 import { changed, check } from "../src/scenes/change.ts";
+import { finisher } from "../src/scenes/finished.ts";
 import { arrange } from "../src/scenes/place.ts";
 import { wordTimes } from "../src/scenes/voices.ts";
 import { elevenlabsVoice } from "../src/speech/elevenlabs.ts";
@@ -226,4 +229,82 @@ test("the voice service tells the times of the letters with the sound, and the p
   const { plan } = planFilm(film, { sound: { seconds: 2.5, loud: "5".repeat(60), words: spans } });
   // "Not" is heard at 2.1 seconds.
   expect(Math.abs(plan.shots[1]!.from / FPS - 2.1)).toBeLessThan(0.1);
+});
+
+/** A robot whose eyes fill the picture, which is where a word at a fixed height would lie. */
+const robot = {
+  kind: "built" as const,
+  parts: [
+    { shape: "box" as const, size: [1.6, 1.3, 1.2], at: [0, 2.4, 0], colour: "#50c8c8" },
+    { shape: "box" as const, size: [1.5, 1.6, 1], at: [0, 0.9, 0], colour: "#50c8c8" },
+  ],
+  face: { at: [0, 2.5, 0.62], eye: 0.3, apart: 0.7 },
+};
+test.each(["close", "medium", "full", "eyes"] as const)(
+  "a sound word covers no face, however large the face is: %s",
+  (size) => {
+    const { plan, problems } = planFilm(
+      Film.parse({
+        title: "Order up",
+        cast: { bolt: robot, ivy: { kind: "person", hat: "chef" } },
+        places: {
+          here: { from: "kitchen", people: { bolt: { at: [0, 1.2] }, ivy: { at: [0, 1.2] } } },
+        },
+        shots: ["bolt", "ivy", "bolt", "ivy"].map((who, i) => ({
+          ...{ id: `s${i}`, place: "here", only: [who], camera: { on: who, size, angle: 0 } },
+          says: [{ who, text: "Order up!" }],
+          sounds: [{ sound: "tap", word: ["ding", "clonk", "order!", "splash"][i], at: 0.2 }],
+        })),
+      }),
+    );
+    expect(problems).toEqual([]);
+    const draft = new Draft(emptyProject({ width: 1080, height: 1920 }));
+    const asset = { id: "film", kind: "video", name: "film", durationMs: 9000, hasAudio: false };
+    arrange(draft, {
+      ...{ asset: { ...asset, width: 1080, height: 1920 } as Asset, plan, title: "Order up" },
+      ...{ loudness: {}, files: new Map(), replaces: [] },
+    });
+    const pen = createCanvas(8, 8).getContext("2d") as never;
+    const words = draft.doc.tracks
+      .flatMap((track) => track.clips)
+      .flatMap((clip) => (clip.type === "text" ? clip : []));
+    expect(words).toHaveLength(4);
+    for (const [i, word] of words.entries()) {
+      const { x, y, width, height } = clipBox(pen, draft.doc, word, word.startMs + 300)!;
+      const shot = plan.shots[i]!;
+      const [face] = facesAt(shot, new Acting(shot), "9:16", 0.4);
+      const across =
+        Math.min(x + width / 2, (face!.box.x + face!.box.wide / 2) * 1080) -
+        Math.max(x - width / 2, (face!.box.x - face!.box.wide / 2) * 1080);
+      const down =
+        Math.min(y + height / 2, (face!.box.y + face!.box.high / 2) * 1920) -
+        Math.max(y - height / 2, (face!.box.y - face!.box.high / 2) * 1920);
+      const hidden =
+        (Math.max(0, across) * Math.max(0, down)) / (face!.box.wide * face!.box.high * 1080 * 1920);
+      // Between two eyes that fill the picture from side to side there is no room beside them.
+      expect(hidden, `${word.text} at ${size}`).toBeLessThan(size === "eyes" ? 0.25 : 0.12);
+    }
+  },
+);
+
+test("what the assistant looks at has the captions and the sound words of the film", async () => {
+  const { plan } = planFilm(
+    Film.parse({
+      ...FILM,
+      shots: [{ ...FILM.shots[0], sounds: [{ sound: "pop", word: "nine", at: 0.2 }] }],
+    }),
+    voices,
+  );
+  const size = { width: 180, height: 320 };
+  const black = createCanvas(size.width, size.height);
+  black.getContext("2d").fillRect(0, 0, size.width, size.height);
+  const shown = await finisher(plan, FILM)(black.toBuffer("image/png"), 12, size);
+  const bright = (from: number, to: number) => {
+    const { data } = shown.getContext("2d").getImageData(0, from * 320, 180, (to - from) * 320);
+    return data.filter((v, i) => i % 4 === 0 && v > 200).length;
+  };
+  // The word above, the caption below, and black where neither is.
+  expect(bright(0.1, 0.5)).toBeGreaterThan(50);
+  expect(bright(0.54, 0.67)).toBeGreaterThan(50);
+  expect(bright(0.75, 1)).toBe(0);
 });

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { Acting } from "./act.ts";
 import { faceOf } from "./animals.ts";
 import { personBetween, propBetween, propBounds, type View, viewAt } from "./camera.ts";
+import { isWith, letteringOf } from "./effects/room.ts";
 import { type FilmPlan, FPS, type PlannedDeed, type PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import { PROPS } from "./ready.ts";
@@ -246,13 +247,23 @@ export function clearOfFaces<B extends Box>(
   { shape, shots }: FilmPlan,
   times: number[],
   boxes: B[],
+  /** How much less another one has to hide to be taken. */
+  gain = 0.001,
 ) {
   const faces = times.flatMap((time) => {
     const shot = shots.findLast((one) => one.from / FPS <= time);
     if (!shot) return [];
-    return facesAt(shot, new Acting(shot), shape, time - shot.from / FPS).filter(
-      ({ fault }) => !["out", "back", "hidden"].includes(fault?.kind ?? ""),
+    const acting = new Acting(shot);
+    const t = time - shot.from / FPS;
+    const written = letteringOf(acting, shape).filter(({ effect }) =>
+      isWith(effect, { at: t, for: 0.01 }),
     );
+    return [
+      ...facesAt(shot, acting, shape, t).filter(
+        ({ fault }) => !["out", "back", "hidden"].includes(fault?.kind ?? ""),
+      ),
+      ...written,
+    ];
   });
   const shared = (a: number, long: number, b: number, other: number) =>
     Math.max(0, Math.min(a + long / 2, b + other / 2) - Math.max(a - long / 2, b - other / 2));
@@ -261,7 +272,7 @@ export function clearOfFaces<B extends Box>(
       (sum, { box }) => sum + shared(x, wide, box.x, box.wide) * shared(y, high, box.y, box.high),
       0,
     );
-  return boxes.reduce((best, box) => (hides(box) < hides(best) - 0.001 ? box : best));
+  return boxes.reduce((best, box) => (hides(box) < hides(best) - gain ? box : best));
 }
 
 /** Who or what stands between the lens and a face. Whoever steps out of the shot does not count. */

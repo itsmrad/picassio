@@ -8,7 +8,8 @@ import {
   SAFE,
 } from "@picassio/core";
 import { type FilmPlan, FPS, SHAPES } from "@picassio/scenes";
-import { clearOfFaces } from "@picassio/scenes/check";
+import { Acting } from "@picassio/scenes/act";
+import { isWith, letteringOf, roomFor } from "@picassio/scenes/effects/room";
 import type { Draft } from "../agent/draft.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { captionStyle, filmCaptions } from "./captions.ts";
@@ -219,7 +220,7 @@ function addCaptions(
 
 const SHOWN_MS = 750;
 const SHORTEST_MS = 200;
-/** KNOCK and its like, large over the picture, a little askew, and not over a face. */
+/** KNOCK and its like, large over the picture, a little askew, and never over a face. */
 function addWords(
   draft: Draft,
   canvas: Canvas,
@@ -231,36 +232,37 @@ function addWords(
   const { noises } = plan.sound;
   const shown = noises.filter((n) => n.word);
   const cuts = plan.shots.map((shot) => shot.from / FPS);
-  const tall = isTall(canvas);
-  const size = tall ? 0.075 : 0.14;
   for (const [i, { word, from }] of shown.entries()) {
     const next = shown[i + 1];
     // It goes with its picture, unless it came too late to be read by then.
     const cut = cuts.find((one) => ms(one) - ms(from) >= SHORTEST_MS) ?? plan.seconds;
     const until = Math.min(ms(cut), next ? ms(next.from) : Number.POSITIVE_INFINITY);
     const long = Math.min(SHOWN_MS, Math.max(SHORTEST_MS, until - ms(from)));
-    const usual = tall ? [0.2, 0.26, 0.23][i % 3]! : 0.2;
-    const heights = tall ? [0.17, 0.33, 0.4, 0.47, 0.6] : [0.12, 0.35, 0.5, 0.62, 0.8];
-    const near = taken.filter((one) => ms(from) < one.to && ms(from) + long > one.from);
-    // It leans, so it takes more than its size.
-    const isFree = (y: number) => near.every((one) => Math.abs(one.y - y) > one.half + size * 0.75);
-    const free = [usual, ...heights].filter(isFree);
-    const { x, y } = clearOfFaces(
-      plan,
-      [0, 0.2, 0.4, 0.6, 0.8, 0.95].map((k) => from + (k * long) / 1000),
-      (free.length ? free : heights).map((y) => ({
-        x: [0.38, 0.6, 0.48][i % 3]!,
-        y,
-        wide: Math.min(0.9, (word!.length * 0.62 * size * canvas.height) / canvas.width),
-        high: size,
-      })),
+    const shot = plan.shots.findLast((one) => one.from / FPS <= from + 0.5 / FPS)!;
+    const during = { at: Math.max(0, from - shot.from / FPS), for: long / 1000 };
+    const acting = new Acting(shot);
+    const written = [
+      ...taken
+        .filter((one) => ms(from) < one.to && ms(from) + long > one.from)
+        .map(({ y, half }) => ({ x: 0.5, y, wide: 1, high: 2 * half })),
+      ...letteringOf(acting, plan.shape).flatMap((one) =>
+        isWith(one.effect, during) ? one.box : [],
+      ),
+    ];
+    const text = word!.toUpperCase();
+    const { x, y, letters, tilt } = roomFor(
+      { show: "word", text, ...during },
+      acting,
+      plan.shape,
+      written,
+      i,
     );
-    addText(draft, canvas, word!.toUpperCase(), ms(from), long, own, {
+    addText(draft, canvas, text, ms(from), long, own, {
       x,
       y,
-      size,
+      size: letters,
       weight: 900,
-      rotation: [-8, 6, -4][i % 3]!,
+      rotation: tilt,
       pop: true,
     });
   }

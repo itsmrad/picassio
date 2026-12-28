@@ -15,6 +15,12 @@ export type WayName = (typeof WAY_NAMES)[number];
 
 export const WAYS: Record<WayName, Way> = { town, quiet };
 
+/** The words a minute that a voice has when nobody says. */
+export const usualPace = (name: WayName) => {
+  const [slow, fast] = WAYS[name].pace.wordsAMinute;
+  return (slow + fast) / 2;
+};
+
 /** What a model reads once it chose. For a request that leaves all open it names a shape, or each project would begin with the same one. */
 export function wayText(name: WayName, by = Math.random()): string {
   const { text, shapes } = WAYS[name];
