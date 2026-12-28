@@ -264,6 +264,26 @@ test("one model from elsewhere can make the whole video, without a key for ours"
   }
 });
 
+test("without a key for the check of real people, no script is paid for", async () => {
+  const { config } = world.services;
+  const { ANTHROPIC_API_KEY, OPENROUTER_API_KEY } = config;
+  Object.assign(config, { ANTHROPIC_API_KEY: undefined, OPENROUTER_API_KEY: "test-key" });
+  try {
+    const projectId = (await ana("POST", "/api/projects", { name: "Unchecked" })).body.id;
+    const models = { lead: "openrouter/maker/model" };
+    const request = { projectId, brief: "Rivers", durationMs: 22_000, models };
+    for (const needs of [{}, { voice: "none", media: "images" }])
+      for (const path of ["/api/runs", "/api/runs/estimate"]) {
+        const { status, body } = await ana("POST", path, { ...request, ...needs });
+        expect([status, body.error?.code]).toEqual([422, "no_key"]);
+        expect(body.error.message).toContain("no real person is imitated");
+      }
+    expect(asked).toEqual([]);
+  } finally {
+    Object.assign(config, { ANTHROPIC_API_KEY, OPENROUTER_API_KEY });
+  }
+});
+
 test("a person can have one scene made again", async () => {
   const { projectId, runId } = await start();
   await reach(runId, "succeeded");

@@ -971,7 +971,8 @@ describe("pictures straight from OpenAI and Google", () => {
   test("thinking has its own room in the books, and the shown price stays the usual one", async () => {
     const held = Promise.withResolvers<Response>();
     answers = { [GOOGLE]: () => held.promise as unknown as Response };
-    const { body: price } = await ana("POST", "/api/generate/estimate", banana);
+    // Without a person, so that the check is priced by the cheapest model.
+    const price = await server.services.generate.estimate(banana);
     expect(price.usd).toBeCloseTo(0.041, 3);
     const { body } = await generate(banana);
     await until(async () => calls.length === 1);
