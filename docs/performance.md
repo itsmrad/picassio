@@ -1,9 +1,10 @@
 # How many people can one server serve?
 
-On the busy machine we measured, one web process answers 95 of 100 requests **within about 200 ms for
-up to 20 people who all edit at the same moment**, twice a second each, in projects of 300 clips. At
-40 it takes 0.6 seconds, at 50 several seconds. Before the fixes below, 20 people already waited 0.9
-seconds and 40 waited 11. Nothing failed at any step: people wait, and every edit is saved.
+On a server with 4 cores, one web process keeps up with **50 people who all edit at the same moment**,
+twice a second each, in projects of 300 clips: in 5 of 6 runs it answered 95 of 100 requests within
+100 ms. Between 50 and 100 people, depending on the processor, it falls behind, and people then wait
+seconds. Before the fixes below, that happened between 40 and 50. Nothing failed at any step: people
+wait, and every edit is saved.
 
 Nobody edits twice a second all day, so far more people than that can have the editor open. For more
 at once, start more web processes on the same database: they already share events and jobs. We have
@@ -20,44 +21,47 @@ the start page every 10 seconds, and uploads a picture of 300 KB once a minute. 
 person sends one edit at a time, and an edit counts from the moment it was made, so waiting behind an
 earlier one counts too.
 
-The machine has 16 cores and was busy with other work the whole time. **Machine load** is its load
-average during that step: over 16, everything waits for a core. So the times below are worse than on
-a server of its own, and they vary from run to run. Processor time for each request hardly does.
-Postgres 17 ran in a container with 4 cores and 2 GB.
+It ran on GitHub's `ubuntu-24.04` runners: 4 cores, 15 GB, nothing else running. Postgres 17 and the
+script share those cores with the server. Each step ran on 3 runners, and with 50 people after the
+fixes on 6. The processors differ from runner to runner, so the table has the middle result and the
+range.
 
 ## Before and after
 
-Times are in milliseconds, 95th percentile. **News** is how long until another open page hears of an
-edit. Memory is of the web process.
+95th percentile of all requests in ms, and processor time of one core.
 
-| People | | Requests/s | p50 | p95 | p99 | Edit | Open | Media list | Start page | Upload | News | Web CPU | Worker CPU | Database CPU | Memory | Connections | Machine load |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 10 | before | 23 | 54 | 129 | 169 | 132 | 131 | 92 | 91 | 369 | 130 | 40% | 3% | 38% | 387 MB | 14 | 44 |
-| 10 | after | 23 | 49 | 98 | 132 | 98 | 97 | 47 | 79 | 227 | 88 | 28% | 3% | 34% | 362 MB | 9 | 61 |
-| 20 | before | 46 | 582 | 905 | 1008 | 912 | 434 | 511 | 437 | 1770 | 13011 | 75% | 4% | 76% | 461 MB | 16 | 47 |
-| 20 | after | 46 | 74 | 239 | 354 | 244 | 157 | 190 | 117 | 842 | 230 | 41% | 2% | 66% | 422 MB | 15 | 73 |
-| 30 | before | 55 | 3346 | 5633 | 5859 | 5688 | 680 | 675 | 712 | 2419 | 18704 | 82% | 5% | 88% | 478 MB | 16 | 46 |
-| 30 | after | 71 | 847 | 1477 | 1596 | 1483 | 615 | 585 | 625 | 2175 | 1466 | 58% | 4% | 99% | 431 MB | 15 | 77 |
-| 40 | before | 49 | 4097 | 10863 | 11574 | 11093 | 1215 | 1645 | 1636 | 4677 | none came | 73% | 5% | 73% | 488 MB | 16 | 49 |
-| 40 | after | 88 | 291 | 634 | 1085 | 618 | 683 | 538 | 515 | 1667 | 604 | 67% | 4% | 119% | 421 MB | 16 | 70 |
-| 50 | before | 41 | 4160 | 14892 | 16086 | 15456 | 2178 | 2144 | 2140 | 7331 | none came | 65% | 7% | 60% | 474 MB | 17 | 61 |
-| 50 | after | 87 | 2653 | 6238 | 6599 | 6364 | 846 | 849 | 995 | 3166 | 6333 | 65% | 5% | 114% | 453 MB | 16 | 72 |
+| People | Before | After | Web CPU before | Web CPU after | Database CPU before | Database CPU after |
+|---|---|---|---|---|---|---|
+| 10 | 45 (30 to 74) | 26 (17 to 177) | 25% | 15% | 24% | 17% |
+| 20 | 51 (38 to 106) | 26 (13 to 82) | 44% | 21% | 48% | 34% |
+| 40 | 354 (138 to 414) | 45 (18 to 51) | 92% | 44% | 113% | 74% |
+| 50 | 4415 (2761 to 5108) | 60 (22 to 298) | 95% | 52% | 109% | 100% |
+| 75 | | 2189 (66 to 3623) | | 72% | | 145% |
+| 100 | | 5884 (1679 to 8251) | | 87% | | 168% |
+| 150 | | 11235 (8893 to 12903) | | 89% | | 163% |
+| 200 | | 13926 (12475 to 15019) | | 91% | | 151% |
 
-An earlier pair of runs went on to 100 and 200 people. Both versions are far past their limit there:
-edits take 14 to 18 seconds. Requests a second went from 55 to 98 with 100 people, and from 67 to 95
-with 200. No request failed.
+With 50 people, news of an edit took about 19 seconds to reach another open page before, and 0.02 to
+0.3 after. The web process used 370 to 700 MB, and at most 17 database connections were open. After
+the fixes, one process answers at most 150 to 220 requests a second, however many people there are.
+
+"After" is without the last two changes to lost connections and to turns in the queue.
 
 ## What was fixed
+
+The times in this section, the test with 20 connections, and those under "When something breaks", are from a machine with 16 cores
+that was busy with other work. **Machine load** is its load average: over 16, everything waits.
 
 - **Every edit read and checked the whole project first.** The server now remembers the projects it used
   last, and the database only says whether they are still the same. That query went from 4.35 to 0.10 ms.
 - **Every process read every event again, one at a time**, waiting in line with everything else. The
-  message now holds the event. With 20 people, news of an edit went from 13 seconds to 0.2.
+  message now holds the event. That is why news of an edit no longer falls behind.
 - **An edit was compared with every clip.** Clips it did not touch are now skipped: 0.72 to 0.13 ms.
 - **One person's 500 files held up everyone.** People now take turns.
+  Finding the next job takes 40 ms instead of 8 when 30,000 are waiting, and 5 instead of 2 with 3,000.
 - **Losing the database could stop the web server.** A connection lost in the middle of a change ended
   the whole process. It happened in 2 of our outage runs. Now only that change fails, and the editor
-  sends it again.
+  sends it again, and the lost connection makes room for a new one.
 - **A page's event stream that broke printed the person's sign-in token** on the server's console. It
   now goes to the log, without it.
 
@@ -65,11 +69,11 @@ with 200. No request failed.
 
 | Query | Calls | Mean ms | Max ms | Total ms |
 |---|---|---|---|---|
-| Write the project | 1597 | 2.94 | 19 | 4691 |
-| Store and send an event | 1757 | 0.22 | 5 | 389 |
-| List a person's projects | 109 | 3.18 | 9 | 347 |
-| Write the revision | 1597 | 0.16 | 2 | 253 |
-| Lock the project for an edit | 1597 | 0.10 | 5 | 154 |
+| Write the project | 2209 | 1.89 | 6 | 4183 |
+| Store and send an event | 2353 | 0.13 | 3 | 317 |
+| List a person's projects | 115 | 2.12 | 4 | 244 |
+| Write the revision | 2209 | 0.09 | 1 | 209 |
+| Lock the project for an edit | 2209 | 0.05 | 2 | 121 |
 
 Next in line is writing the project: storing only what changed, and the whole project now and then,
 would help the web process and the database most. Allowing 20 database connections in place of 10 made
@@ -85,7 +89,7 @@ no steady difference.
 | The database is away for 30 seconds, 5 people edit | Every edit was saved once and every open page heard of it. Edits work again 6 seconds after the return, because the editor waits longer between attempts. A picture sent meanwhile was ready 4 seconds after it | 91 to 107 |
 | The worker is killed while it imports a video | Another worker took over after 30 seconds, when the lease ended, and finished 18 seconds later | 32 to 48 |
 | The disk is full, 64 MB | An upload is refused with a general error, edits are still saved, and the upload goes on once there is room | 52 |
-| 500 pictures of one person, then one of another | The other person waited 57 seconds before the fix, behind all 500, and 3.4 seconds after it, behind 1 | 43 to 67 |
+| 500 pictures of one person, then one of another | The other person waited 57 seconds before the fix, behind all 500, and 3.4 seconds after it, behind 1. Measured before people took turns, when whoever had the fewest jobs running went first | 43 to 67 |
 
 ## Run it
 
