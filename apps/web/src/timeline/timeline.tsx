@@ -12,7 +12,7 @@ import { clipMenu } from "./clip-menu.ts";
 import { cancelDrag, rowTops, startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
-import { endKeyMode, gridKey, keepFocus, menuOpens, shortcuts } from "./keys.ts";
+import { endKeyMode, gridKey, keepFocus, menuCloses, menuOpens, shortcuts } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
 import { Ruler } from "./ruler.tsx";
@@ -118,7 +118,7 @@ export function Timeline() {
         <Shortcut key={combo} combo={combo} label={label} run={run} />
       ))}
       <Toolbar />
-      <ContextMenu items={() => clipMenu(editor)}>
+      <ContextMenu items={() => clipMenu(editor)} onOpenChange={(open) => !open && menuCloses()}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: everything done here with a pointer also has a key or a menu entry */}
         <div
           ref={scroller}
@@ -195,9 +195,11 @@ export function Timeline() {
                 if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
               }}
               onBlur={(e) => {
+                endKeyMode();
+                // Its menu gives the focus back, so the clip has to stay drawn.
+                if (e.relatedTarget?.closest("[role=menu]")) return;
                 // When the whole window loses focus, the clip is still the active element.
                 view.setState({ focused: clipAt(e.relatedTarget ?? document.activeElement) });
-                endKeyMode();
               }}
             >
               {rows.map((track) => (

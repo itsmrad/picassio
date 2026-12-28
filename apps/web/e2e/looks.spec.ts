@@ -40,10 +40,20 @@ for (const theme of ["dark", "light"]) {
       await check(page);
       await newProject(page);
       await check(page);
-      for (const path of ["/", "/bin", "/styles", "/settings", "/settings/appearance"]) {
+      for (const path of [
+        "/",
+        "/bin",
+        "/styles",
+        "/settings",
+        "/settings/appearance",
+        "/settings/api-keys",
+        "/settings/webhooks",
+        "/settings/connect",
+      ]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        await expect(page.getByRole("status")).toBeHidden();
+        // Such as "Loading keys". An empty place for later messages takes no room.
+        await expect(page.getByRole("status").filter({ visible: true })).toHaveCount(0);
         await check(page);
       }
     });
