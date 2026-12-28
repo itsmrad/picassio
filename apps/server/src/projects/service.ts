@@ -84,6 +84,8 @@ type Written = CommitResult & Pick<Known, "updatedAt">;
 const MAX_AUTO_VERSIONS = 50;
 /** Most edits that one undo passes over because later ones are in the way. */
 const MAX_SKIPPED = 100;
+/** An edit by hand that takes out so many parts is saved with a version from before it. */
+const MANY_CUTS = 50;
 
 export class Projects {
   private readonly database: Database;
@@ -360,6 +362,18 @@ export class Projects {
         await this.refuseClash(tx, project.id, input, effects);
       }
       await input.together?.(tx);
+      const cuts = ops.filter((op) => op.type === "range.delete").length;
+      if (input.author === "user" && cuts >= MANY_CUTS) {
+        await tx.insert(versions).values({
+          id: newId("op"),
+          projectId: project.id,
+          revision: project.revision,
+          name: `Before "${label}"`.slice(0, 200),
+          auto: true,
+          doc: project.doc,
+        });
+        await this.dropOldVersions(tx, project.id);
+      }
       return this.write(tx, project, doc, {
         kind: "edit",
         author: input.author,
@@ -410,7 +424,8 @@ export class Projects {
 
   /**
    * Reverses the newest edit that is not undone, together with the rest of its group, or a chosen
-   * group such as one agent turn, or the change that a revision belongs to. Anything changed again
+   * group such as one agent turn, or the change that a revision belongs to. Without a choice, a
+   * program goes only through what programs did, never what a person did. Anything changed again
    * since then keeps its newer value. When later edits are in the way, it is refused with
    * `undo_blocked`, or with `skip` the edit before it is undone instead. `by` is the group that
    * asked for it.
@@ -443,7 +458,7 @@ export class Projects {
         options.groupId ? eq(revisions.groupId, options.groupId) : undefined,
         options.revision ? eq(revisions.revision, options.revision) : undefined,
       );
-      const wanted = [chosen];
+      const wanted = [chosen ?? own()];
       for (;;) {
         const [newest] = await tx
           .select()
@@ -552,7 +567,10 @@ export class Projects {
     });
   }
 
-  /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
+  /**
+   * Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. For a
+   * program, only what programs did counts, as for `undo`.
+   */
   async redo(
     projectId: string,
     ownerId: string,
@@ -560,19 +578,27 @@ export class Projects {
   ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
       if (commitId && (await this.savedAs(projectId, commitId, tx))) return unchanged(project);
+      const mine = own();
       const rows = await tx
         .select()
         .from(revisions)
-        .where(eq(revisions.projectId, projectId))
+        .where(
+          and(
+            eq(revisions.projectId, projectId),
+            // Undos and redos by a person still count: they decide what is undone now.
+            mine && or(mine, ne(revisions.kind, "edit")),
+          ),
+        )
         .orderBy(desc(revisions.revision))
         .limit(1000);
-      let skip = 0;
+      const settled = new Set<number>();
       let last: (typeof rows)[number] | undefined;
       for (const row of rows) {
         if (row.kind === "edit") break;
-        if (row.kind === "redo") skip++;
-        else if (skip > 0) skip--;
-        else {
+        const targets = row.targets ?? [];
+        const newest = !targets.some((target) => settled.has(target));
+        for (const target of targets) settled.add(target);
+        if (newest && row.kind === "undo" && (!mine || row.author === "agent")) {
           last = row;
           break;
         }
@@ -719,22 +745,24 @@ export class Projects {
         auto: versions.auto,
         createdAt: versions.createdAt,
       });
-    if (auto) {
-      const old = await this.db
-        .select({ id: versions.id })
-        .from(versions)
-        .where(and(eq(versions.projectId, projectId), eq(versions.auto, true)))
-        .orderBy(desc(versions.createdAt))
-        .offset(MAX_AUTO_VERSIONS);
-      if (old.length)
-        await this.db.delete(versions).where(
-          inArray(
-            versions.id,
-            old.map((v) => v.id),
-          ),
-        );
-    }
+    if (auto) await this.dropOldVersions(this.db, projectId);
     return row!;
+  }
+
+  private async dropOldVersions(db: Db | Tx, projectId: string) {
+    const old = await db
+      .select({ id: versions.id })
+      .from(versions)
+      .where(and(eq(versions.projectId, projectId), eq(versions.auto, true)))
+      .orderBy(desc(versions.createdAt))
+      .offset(MAX_AUTO_VERSIONS);
+    if (old.length)
+      await db.delete(versions).where(
+        inArray(
+          versions.id,
+          old.map((v) => v.id),
+        ),
+      );
   }
 
   /** Goes back to a version as a new edit, so it can itself be undone. */
@@ -781,8 +809,14 @@ const unchanged = ({ revision, doc, updatedAt }: Project): Written => ({
   effects: [],
 });
 
-/** An API key acts for a program, not for a person at the keyboard. */
-const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+/** An API key acts for a program, not for a person at the keyboard. Jobs remember the key. */
+export const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
+/**
+ * What undo and redo go through when nothing is chosen.
+ * shortcut: all programs and the chat count as one, tell them apart when revisions keep the key.
+ */
+const own = () => (currentKeyId() ? eq(revisions.author, "agent") : undefined);
 
 /** The first picture or video that is seen: its thumbnail stands for the project in lists. */
 function coverOf(doc: ProjectDoc): string | null {

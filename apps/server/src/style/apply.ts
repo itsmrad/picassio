@@ -398,7 +398,7 @@ function cutPauses(edit: Edit) {
       `${many(busy.count, "pause")} stayed, because a title, picture, or sound begins or ends there.`,
     );
   }
-  if (fillers) edit.did.push(`${many(fillers, "filler word")} such as "um" went too.`);
+  if (fillers) edit.did.push(`${many(fillers, "filler word")} such as "uh" went too.`);
   // From the end, so that the times of the others stay right.
   edit.do(
     ...cuts.reverse().map(({ startMs, endMs }): Op => ({ type: "range.delete", startMs, endMs })),

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, notLike, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, notLike, or, type SQL, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { lockAsker } from "../access/asker.ts";
 import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
@@ -412,6 +412,7 @@ export class Jobs {
   private async claim(
     takes: (handler: HandlerOptions) => boolean,
     served: string[],
+    skipped: string[] = [],
   ): Promise<Job | null> {
     const types = [...this.handlers].filter(([, h]) => takes(h)).map(([t]) => t);
     if (!types.length) return null;
@@ -427,7 +428,55 @@ export class Jobs {
                  group by owner_id having count(*) >= ${perPerson}))`
         : [],
     );
-    const [job] = await this.db
+    const next = sql`(select id from jobs
+               left join unnest(${sql.param(served)}::text[]) with ordinality as turn(person, place)
+                 on turn.person = owner_id
+               where type in (${list}) and owner_id <> all(${sql.param(skipped)}::text[])
+                 and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
+               order by priority desc, coalesce(turn.place, 0), run_at
+               limit 1 for update of jobs skip locked)`;
+    if (!busy.length) return this.take(next, this.db);
+    let full: string | undefined;
+    const job = await this.db
+      .transaction(async (tx) => {
+        const taken = await this.take(next, tx);
+        if (!taken || (await this.hasPlace(taken, tx))) return taken;
+        full = taken.ownerId;
+        return tx.rollback();
+      })
+      .catch((error) => {
+        if (full === undefined) throw error;
+        return null;
+      });
+    return full === undefined ? job : this.claim(takes, served, [...skipped, full]);
+  }
+
+  /**
+   * Two workers that look at the same moment do not see each other's job, and both would take the
+   * last place of a person. The second one goes on to other people. It does not wait for the first,
+   * which may hang.
+   */
+  private async hasPlace({ type, ownerId }: Job, tx: Tx): Promise<boolean> {
+    const most = this.handlers.get(type)?.perPerson;
+    if (!most) return true;
+    const key = `claim:${type}:${ownerId}`;
+    const [lock] = await tx
+      .select({ free: sql<boolean>`free` })
+      .from(sql`pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as free`);
+    if (!lock!.free) return false;
+    // A statement of its own, so that it sees what was saved before the lock was free.
+    const running = await tx.$count(
+      jobs,
+      and(
+        ...[eq(jobs.type, type), eq(jobs.ownerId, ownerId), eq(jobs.status, "running")],
+        sql`${jobs.leaseUntil} >= now()`,
+      ),
+    );
+    return running <= most;
+  }
+
+  private async take(next: SQL, db: Db | Tx): Promise<Job | null> {
+    const [job] = await db
       .update(jobs)
       .set({
         status: "running",
@@ -437,18 +486,7 @@ export class Jobs {
         leaseUntil: lease,
         startedAt: sql`coalesce(${jobs.startedAt}, now())`,
       })
-      .where(
-        eq(
-          jobs.id,
-          sql`(select id from jobs
-               left join unnest(${sql.param(served)}::text[]) with ordinality as turn(person, place)
-                 on turn.person = owner_id
-               where type in (${list})
-                 and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
-               order by priority desc, coalesce(turn.place, 0), run_at
-               limit 1 for update of jobs skip locked)`,
-        ),
-      )
+      .where(eq(jobs.id, next))
       .returning();
     return job ?? null;
   }
