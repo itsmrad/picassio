@@ -39,15 +39,20 @@ interface Handlers {
   onDoc(doc: ProjectDoc, revision: number): void;
   onStatus(status: SyncStatus): void;
   /** An edit was refused. The document has already gone back. */
-  onRefused(message: string, label: string): void;
+  onRefused(error: Error, label: string): void;
+  /** Another window of this project removed clips. They are still in the document last given. */
+  onRemoved(clipIds: string[]): void;
 }
+
+/** Tells windows from agents and programs, which also save edits. */
+const WINDOW = "window:";
 
 /**
  * Applies edits at once and saves them in order. The server's document is the truth; what the
  * screen shows is that document with the edits still on their way applied on top.
  */
 export class ProjectSync {
-  readonly clientId = crypto.randomUUID();
+  readonly clientId = `${WINDOW}${crypto.randomUUID()}`;
   private confirmed: ProjectDoc;
   private revision: number;
   private readonly waiting: { ops: Op[]; label: string; commitId: string }[] = [];
@@ -89,7 +94,7 @@ export class ProjectSync {
       }
       this.waiting.shift();
       this.show();
-      if (refused) this.handlers.onRefused(refused.message, label);
+      if (refused) this.handlers.onRefused(refused, label);
       if (!this.waiting.length) this.handlers.onStatus("saved");
     });
   }
@@ -124,7 +129,14 @@ export class ProjectSync {
     while (this.revision < revision) {
       const changes = await this.retrying(() => this.remote.changes(this.revision));
       if (!changes.length) break;
-      for (const change of changes) this.apply(change);
+      for (const change of changes) {
+        const { clientId, effects } = change;
+        if (clientId?.startsWith(WINDOW) && clientId !== this.clientId) {
+          const removed = effects.filter((e) => e.target.startsWith("clip:") && e.after === null);
+          this.handlers.onRemoved(removed.map((e) => e.target.slice("clip:".length)));
+        }
+        this.apply(change);
+      }
     }
   }
 

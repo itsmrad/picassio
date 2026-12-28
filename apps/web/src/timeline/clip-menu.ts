@@ -4,16 +4,23 @@ import type { Editor } from "../editor/store.ts";
 import { type MenuEntry, menuItem } from "../ui/menu.tsx";
 import type { Action } from "../ui/shortcuts.ts";
 import { hasSound, TRANSITIONS, timelineActions, transitionActions } from "./actions.ts";
-import { canSplitChosen } from "./commands.ts";
+import { canSplitChosen, closeGap, inGap } from "./commands.ts";
 
-/** What a right-click offers for the selected clips, or for empty space when nothing is selected. */
-export function clipMenu(editor: Editor): MenuEntry[] {
+/**
+ * What a right-click offers for the selected clips, or for an empty place on a track when nothing
+ * is selected.
+ */
+export function clipMenu(editor: Editor, trackId?: string): MenuEntry[] {
   const { doc, selection } = editor.getState();
   const found = selection[0] ? findClip(doc, selection[0]) : null;
   const can = timelineActions(editor);
   if (!found) {
+    const gap: MenuEntry[] =
+      trackId && inGap(doc, trackId)
+        ? [{ label: "Close this gap", onSelect: () => closeGap(editor, trackId) }, "separator"]
+        : [];
     const [paste, marker, all] = [can.paste, can.marker, can.selectAll].map(menuItem);
-    return [paste, marker, all, "separator", menuItem(can.fit)];
+    return [...gap, paste, marker, all, "separator", menuItem(can.fit)];
   }
 
   const { clip } = found;
@@ -30,7 +37,7 @@ export function clipMenu(editor: Editor): MenuEntry[] {
     locked ? { heading: locked } : null,
     ...atPlayhead,
     "separator",
-    ...[can.copy, can.cut, can.paste, can.duplicate].map(menuItem),
+    ...[can.copy, can.cut, can.paste, can.duplicate, can.selectOnwards].map(menuItem),
     "separator",
     { label: "Move", items: can.moves.map(menuItem) },
     isSourced(clip) && { label: "Speed", items: can.speeds.map(menuItem) },
