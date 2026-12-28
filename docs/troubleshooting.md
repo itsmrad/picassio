@@ -62,6 +62,10 @@ key of your own AI service, if you added one. Links you shared still work.
 - **No connection, keep this tab open**: your changes are sent when the server answers again.
 - **Sign in again, keep this tab open**: sign in. Your changes are then saved.
 
+## A graphic says "Can't be shown"
+
+This version cannot draw it. Reload the page, or [replace the graphic](captions-and-text.md#titles-and-graphics).
+
 ## An upload stops
 
 It continues by itself when the connection returns. If Picassio asks for the file again, choose

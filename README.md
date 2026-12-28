@@ -53,7 +53,10 @@ This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's 
   [Titles and captions](docs/captions-api.md) · [AI media](docs/generate.md) ·
   [Export and the agent](docs/export-and-agent.md) · [Live events](docs/events.md) ·
   [Webhooks](docs/webhooks.md) · [Limits and errors](docs/limits-and-errors.md)
+- Measured: [how many people one server can serve](docs/performance.md) ·
+  [models, teams of models, and styles](docs/benchmarks/results.md)
 
 ## Work on it
 
-Read [AGENTS.md](AGENTS.md). `npm run build`, `npm run check`, and `npm test` must pass.
+Read [AGENTS.md](AGENTS.md). `npm run build`, `npm run check`, and `npm test` must pass. `npm run e2e` runs
+the browser tests. [Where things stand](PROGRESS.md) · [What to build next](BACKLOG.md)
