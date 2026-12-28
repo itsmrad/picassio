@@ -181,16 +181,17 @@ describe("applying a style", () => {
     track(doc, "trk_overlay").clips = [title, shown];
     for (const { id, values } of PRESETS) {
       const parts = ["pauses"] as const;
-      const { doc: after, notes } = planStyle(doc, values, { transcripts, parts });
+      const { doc: after, notes, parts: reports } = planStyle(doc, values, { transcripts, parts });
       const titles = track(after, "trk_overlay").clips;
       expect(
         titles.map((c) => c.durationMs),
         id,
       ).toEqual([400, 9000]);
-      expect(notes.join(" "), id).toContain("1 silent part longer than 4 seconds stayed");
+      const said = [...notes, reports[0]!.why].join(" ");
+      expect(said, id).toContain("1 silent part longer than 4 seconds stayed");
     }
-    const { notes } = planStyle(doc, fast, { transcripts, parts: ["pauses"] });
-    expect(notes.join(" ")).toContain("1 pause stayed, because a title");
+    const { notes, parts } = planStyle(doc, fast, { transcripts, parts: ["pauses"] });
+    expect([...notes, parts[0]!.why].join(" ")).toContain("1 pause stayed, because a title");
   });
 
   test("a picture shown in a pause of a voiceover stays", () => {
@@ -569,7 +570,7 @@ describe("applying a style", () => {
       ["captions", "once the speech is written down", none, {}],
       ["titles", locked, lock("trk_overlay"), context],
       ["titles", "There are no titles or graphics yet.", empty("trk_overlay"), context],
-      ["music", "Its track is locked.", lock("trk_music"), context],
+      ["music", locked, lock("trk_music"), context],
       ["music", "Add a track to get its sound.", empty("trk_music"), context],
       ["music", "the sound was not measured", none, { transcripts }],
     ];
@@ -617,6 +618,43 @@ describe("applying a style", () => {
         if (result === "left") expect(why).toBe("You set this by hand, so it stays.");
       }
     }
+  });
+
+  test("pauses that all have to stay are left, with every reason", () => {
+    const talk = [0, 7000, 14_000, 16_000, 18_000].flatMap((from) =>
+      ["one", "two", "three."].map((text, i) => ({
+        ...{ text, startMs: from + i * 300, endMs: from + i * 300 + 280 },
+      })),
+    );
+    const doc = project();
+    track(doc, "trk_main").clips = [{ ...main(doc)[0]!, durationMs: 19_000 }];
+    const title = track(doc, "trk_overlay").clips[0]!;
+    track(doc, "trk_overlay").clips = [15_100, 17_100].map((startMs, i) => ({
+      ...{ ...title, id: `t${i}`, startMs, durationMs: 700 },
+    }));
+    const transcripts = new Map([["talk", talk]]);
+    for (const { id, values } of PRESETS) {
+      const plan = planStyle(doc, values, { transcripts, parts: ["pauses"] });
+      expect(plan.ops, id).toEqual([]);
+      expect(plan.parts[0]!.result, id).toBe("left");
+      expect(plan.parts[0]!.why, id).toContain("2 silent parts longer than 4 seconds stayed");
+    }
+    const [report] = planStyle(doc, fast, { transcripts, parts: ["pauses"] }).parts;
+    expect(report!.why).toMatch(/2 silent parts .* 2 pauses stayed/);
+  });
+
+  test("a locked song beside another one is named, and never counts as like the style", () => {
+    const doc = project();
+    const song = track(doc, "trk_music");
+    const clips = song.clips.map((c) => ({ ...c, id: "second" }));
+    doc.tracks.push({ ...song, id: "trk_locked", locked: true, clips });
+    const about = { ...context, parts: ["music"] as const };
+    const first = planStyle(doc, fast, about);
+    const locked = "What is on a locked track stays as it is.";
+    expect(first.parts[0]!.result).toBe("closer");
+    expect(first.notes).toContain(locked);
+    const again = planStyle(first.doc, fast, { ...about, made: first.made });
+    expect(again.parts).toMatchObject([{ result: "left", why: locked }]);
   });
 
   test("music that is off already on a locked track is like a style without music", () => {

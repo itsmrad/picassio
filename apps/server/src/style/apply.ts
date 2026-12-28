@@ -294,14 +294,15 @@ class Edit {
   }
   /** The reason when the whole part is left, and a note when the rest of it changed. */
   stop(why: string) {
-    this.stopped ??= why;
-    if (!this.did.includes(why)) this.did.push(why);
+    if (this.did.includes(why)) return;
+    this.did.push(why);
+    this.stopped = this.stopped ? `${this.stopped} ${why}` : why;
   }
   /** Says so when there are none of the clips that a part is about, or when their track is locked. */
   look(none: string, isOne: (clip: Clip) => boolean, ...roles: Track["role"][]) {
     const tracks = this.doc.tracks.filter((t) => roles.includes(t.role) && t.clips.some(isOne));
     if (!tracks.length) this.stop(none);
-    else if (tracks.some((t) => t.locked)) this.stop("What is on a locked track stays as it is.");
+    else if (tracks.some((t) => t.locked)) this.stop(LOCKED);
   }
   tracks(...roles: Track["role"][]) {
     return this.doc.tracks.filter((t) => roles.includes(t.role) && !t.locked);
@@ -366,12 +367,12 @@ function cutPauses(edit: Edit) {
     },
   );
   if (silent.count) {
-    edit.notes.push(
+    edit.stop(
       `${many(silent.count, "silent part")} longer than ${LONGEST_PAUSE_MS / 1000} seconds stayed, because something may be shown there.`,
     );
   }
   if (busy.count) {
-    edit.notes.push(
+    edit.stop(
       `${many(busy.count, "pause")} stayed, because a title, picture, or sound begins or ends there.`,
     );
   }
@@ -591,7 +592,7 @@ function setTransitions(edit: Edit) {
     });
   }
   edit.set("transition", changes);
-  if (!scenes && (mix.cut ?? 0) < 0.7) {
+  if (!scenes && edit.shots().length && (mix.cut ?? 0) < 0.7) {
     edit.stop(
       "This style moves between scenes with transitions, and this project has only one scene.",
     );
@@ -690,6 +691,7 @@ function hide(edit: Edit, track: Track, hidden: boolean) {
 }
 
 const NO_FOOTAGE = "There is no footage yet.";
+const LOCKED = "What is on a locked track stays as it is.";
 
 /** Titles take the style's lettering, and graphics its whole theme. */
 function setTitles(edit: Edit) {
@@ -736,11 +738,12 @@ function setMusic(edit: Edit) {
     edit.stop("The style does not say whether it has music.");
     return;
   }
-  const tracks = edit.tracks("music").filter((t) => t.clips.length);
+  const all = edit.doc.tracks.filter((t) => t.role === "music" && t.clips.length);
+  const tracks = all.filter((t) => !t.locked);
+  if (all.some((t) => t.locked && (on || !t.muted))) edit.stop(LOCKED);
   if (!tracks.length) {
-    if (edit.doc.tracks.some((t) => t.role === "music" && t.clips.length && (on || !t.muted)))
-      edit.stop("Its track is locked.");
-    else if (on) edit.stop(`This style has music${tempo(style)}. Add a track to get its sound.`);
+    if (on && !all.length)
+      edit.stop(`This style has music${tempo(style)}. Add a track to get its sound.`);
     return;
   }
   for (const { id, muted } of tracks) {
