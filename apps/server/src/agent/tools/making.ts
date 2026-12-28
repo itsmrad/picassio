@@ -15,6 +15,7 @@ import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
+import { matchByItself, needsMatching } from "./matching.ts";
 import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { filmingState } from "./scenes.ts";
 import { startFrom } from "./study.ts";
@@ -359,7 +360,7 @@ export const exportVideo = defineTool({
     to: Time.optional(),
   }),
   does: "export",
-  async run(session, input) {
+  async run(session, input, signal) {
     const { ownerId, projectId, groupId } = session.options;
     const keyId = currentKeyId();
     // A key may ask the chat for edits without being allowed to export.
@@ -381,9 +382,16 @@ export const exportVideo = defineTool({
       throw new AppError(422, "bad_fps", "fps can be 24, 25, 30, 50, or 60.");
     }
     const settings = parsed.data;
+    // At the end of the answer it would be too late for this file.
+    const matched = needsMatching(session)
+      ? await matchByItself.run(session, {}, signal).catch((error) => {
+          signal?.throwIfAborted();
+          session.services.log.warn({ err: error }, "shots could not be matched");
+        })
+      : undefined;
     await requestExport(session.services, { ownerId, projectId, settings, runId: groupId });
     return {
-      text: `Export started: ${exportOf(session, settings)}. The user can follow it and download the file under Export in the editor.`,
+      text: `Export started: ${exportOf(session, settings)}. The user can follow it and download the file under Export in the editor.${matched ? ` Before it: ${matched.text} The project is at revision ${session.revision} now.` : ""}`,
       said: `Export to ${settings.format} started`,
     };
   },

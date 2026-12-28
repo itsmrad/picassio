@@ -7,6 +7,7 @@ import { graphic, graphicTemplates } from "./graphics.ts";
 import { videoFromLink } from "./links.ts";
 import { exportVideo, generateMedia, look, progress, transcribe } from "./making.ts";
 import { makeClips } from "./many-clips.ts";
+import { matchShots } from "./matching.ts";
 import { showPlan } from "./plan.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { filmScene, scene, sceneKit, sceneLook, sceneVoices } from "./scenes.ts";
@@ -36,6 +37,7 @@ export function agentTools(_services: Services): AgentTool[] {
     graphic,
     captions,
     transitions,
+    matchShots,
     sound,
     cleanVoice,
     projectSettings,

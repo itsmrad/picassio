@@ -486,6 +486,11 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
   the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
   calls it goes on to its end, and what was found is kept for the next time. Each person has one at a time.
+- `match_shots` (`agent/tools/matching.ts`) makes photos, footage, 3D films, and drawings look like one film. It
+  draws each shot as an export does, measures it, and sets the clip's own colour settings, so the preview and the
+  export agree. `style/match.ts` decides how far: skin stays natural, a night stays dark, and a drawing keeps its
+  light. In the chat it also runs by itself, before an export and at the end of an answer that made such a film. It
+  never touches colours that somebody chose. A connected program calls it, as its instructions say.
 - What a tool `does` is the scope that a key needs for it.
 
 ## Pages
