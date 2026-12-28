@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { clock } from "../dock/clock.ts";
 import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
+import { LostGraphics } from "../dock/lost-graphics.tsx";
 import { MissingLetters } from "../dock/missing-letters.tsx";
 import { usePlayback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
@@ -268,6 +269,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </Row>
           )}
           {!isSound(format) && <MissingLetters doc={doc} />}
+          {!isSound(format) && <LostGraphics doc={doc} />}
           <div className="mt-2 flex items-center gap-3">
             <p className="min-w-0 flex-1 text-sm text-text-2">{about.join(", ")}</p>
             <Button look="primary" busy={busy} disabled={status !== "saved"} onClick={start}>
