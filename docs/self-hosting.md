@@ -69,7 +69,7 @@ Then run `docker compose up --detach --wait` again. The proxy must add the calle
 | Setting | Meaning |
 |---|---|
 | `STORAGE_LIMIT_GB` | Media one person may keep. Default 100, `0` for no limit |
-| `WORKER_CONCURRENCY` | Jobs a worker does at a time. Default 2 |
+| `WORKER_CONCURRENCY` | Jobs a worker does at a time. Exports leave one place free for shorter jobs. Default 3 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Adds "Continue with Google" |
 | `WEBHOOK_ALLOW_PRIVATE` | `true` lets [webhooks](webhooks.md) call your own network. Keep it off if strangers can sign up |
 

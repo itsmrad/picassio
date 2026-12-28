@@ -65,6 +65,40 @@ that was busy with other work. **Machine load** is its load average: over 16, ev
 - **A page's event stream that broke printed the person's sign-in token** on the server's console. It
   now goes to the log, without it.
 
+## Long videos, and several exports at once
+
+A real talk of 40 minutes (1080p, 25 frames a second, 1.2 GB), cut into 82 clips with 601 captions, on
+the machine with 16 cores at a load of about 115. An idle machine is faster.
+
+| What | Result |
+|---|---|
+| Upload, on the same machine | 15 s |
+| It can be added to the timeline | after 24 s |
+| First picture in the preview | after 258 s |
+| Jump to another place in the preview | 0.07 to 0.12 s |
+| Export at 1080p, 30 frames a second | 41.5 minutes, 850 MB |
+| Most memory, server and FFmpeg together | 4.7 GB |
+| Most disk, with the original | 4.9 GB |
+
+Then three people each exported a film of 90 seconds at the same moment, and a fourth uploaded a short
+video 5 seconds later. One server with 6 GB of memory, at a load of 100 to 170:
+
+| | Before | After |
+|---|---|---|
+| Three exports | Stopped after 36 s: out of memory | All done, after 4.0, 7.0, and 7.2 minutes |
+| Most memory | 5.9 GB, the limit | 4.1 GB |
+| The fourth person's upload | Not ready when the server stopped | Ready after 4.4 s |
+| Slowest page meanwhile | | 0.8 s |
+
+Exports that began together each counted the same memory as free. Now they count what the others are
+about to take, but only within one worker. A worker also keeps its last place free for short jobs, so
+with 3 places the third export waited 4.0 minutes for its turn.
+
+**Not worth trying again: letting FFmpeg lay captions and graphics over the video.** Mixed in RGB, the
+picture stays close (59 to 63 dB) and takes 20 s instead of 40 before any text is drawn. Mixed in the
+colours of the file it is about 2.8 times as fast, but further off (53 to 54 dB). Neither gives the same
+picture as the preview, so the export draws every frame the way the preview does.
+
 ## Slowest queries with 50 people, after
 
 | Query | Calls | Mean ms | Max ms | Total ms |
