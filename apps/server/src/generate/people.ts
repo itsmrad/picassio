@@ -16,6 +16,9 @@ import type { FinalRequest, GivenPicture } from "./request.ts";
 
 /** Only services that we name: at an address of their own, a person could answer for the model. */
 const CHECKERS = LANGUAGE_MODELS.filter((m) => m.tier === "fast");
+export const CHECKING_PROVIDERS = [
+  ...new Set(CHECKERS.map((model) => model.id.split("/")[0] as ProviderId)),
+];
 /** Room to think. The answer itself is one line. */
 const MAX_OUTPUT_TOKENS = 2000;
 const TIMEOUT_MS = 60_000;

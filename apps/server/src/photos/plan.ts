@@ -148,8 +148,11 @@ export function cameraFor(
   // More people than the picture has room for: from one end of the row to the other.
   if (keep && keep.w > room.w) {
     const y = inside(keep.y, window.h);
+    // Shoulders and arms are wider than heads, and somebody may carry a child.
+    const people = photo.things.filter((t) => t.person && heads.some((head) => shared(head, t)));
+    const all = around([...heads, ...people]);
     const end = (side: 1 | -1): View => ({
-      x: inside(keep.x + side * (keep.w / 2 - window.w * (0.5 - MARGIN)), window.w),
+      x: inside(all.x + side * (all.w / 2 - window.w * (0.5 - MARGIN)), window.w),
       y,
       zoom: 1,
     });
@@ -279,7 +282,9 @@ export function inFront(photo: Photo, views: [View, View], frame: Size): Area | 
   const area = sides(around([{ ...one, w: one.w + one.h * 0.12, h: one.h * 1.12 }]));
   // Somebody beside them stays in the photo.
   for (const other of photo.things) {
-    if (!other.person || other === one || !shared(other, one)) continue;
+    // Someone small behind them is no part of the cut-out.
+    const isNear = other.person && other.h > one.h * 0.4;
+    if (!isNear || other === one || !shared(other, one)) continue;
     if (other.x > one.x) area.right = Math.min(area.right, sides(other).left);
     else area.left = Math.max(area.left, sides(other).right);
   }
@@ -346,7 +351,7 @@ const SHORTEST_MS = 500;
 /** The last photo stays at least this long. */
 const LAST_MS = 2800;
 /** Photos with people as near as this are never quick. */
-const NEAR = 0.2;
+export const NEAR = 0.2;
 /** Beats of quick photos that share a bar, by how many there are. */
 const QUICK = [[BAR], [BAR], [2, 2], [2, 1, 1], [1, 1, 1, 1]];
 

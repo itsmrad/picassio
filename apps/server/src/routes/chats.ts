@@ -3,6 +3,7 @@ import { z } from "zod";
 import { madeHere } from "../access/address.ts";
 import { currentKeyId } from "../access/current.ts";
 import { requireScope } from "../access/scope.ts";
+import { isFree } from "../agent/chats.ts";
 import { findProgram, lastLimits, programs, whyUnavailable } from "../agent/programs.ts";
 import { tokenCost } from "../ai/catalog.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
@@ -30,7 +31,7 @@ const PointedAt = z.strictObject({
 
 const providerOf = (modelId: string) => modelId.split("/")[0] as ProviderId;
 
-/** Chat about a project. Answers arrive through /api/events as chat.message and chat.typing. */
+/** Chat about a project. Answers arrive through /api/events as chat.message, chat.step, and chat.typing. */
 export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
   /** A subscription is for one person, so nobody else on the network may use it up. */
   const requireThisComputer = (c: Context, id: string | undefined) => {
@@ -116,6 +117,7 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
             id: z
               .string()
               .regex(/^[A-Za-z0-9_-]{16,64}$/)
+              .refine(isFree, "must not start with yes_")
               .optional()
               .describe("Made by you. The same id sent again is answered with the first message."),
           })
@@ -145,6 +147,34 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
         const first = wanted ?? (await chats.message(id, messageId, userId)).model ?? undefined;
         requireThisComputer(c, first);
         return c.json(await chats.retry(id, messageId, userId, wanted));
+      },
+    )
+    .post(
+      "/:id/messages/:messageId/offer",
+      // The answer to a price. Without a scope, so a key can never agree to spend more.
+      valid(
+        "json",
+        z.discriminatedUnion("accept", [
+          z.strictObject({
+            accept: z.literal(true),
+            partId: z.string().max(100),
+            upToUsd: z.number().min(0),
+            model: model.optional(),
+          }),
+          z.strictObject({ accept: z.literal(false), partId: z.string().max(100) }),
+        ]),
+      ),
+      async (c) => {
+        const { id, messageId } = c.req.param();
+        const [userId, answer] = [c.get("userId"), c.req.valid("json")];
+        if (!answer.accept) {
+          await chats.decline(id, messageId, userId, answer.partId);
+          return c.json({ ok: true });
+        }
+        const first = answer.model ?? (await chats.message(id, messageId, userId)).model;
+        requireThisComputer(c, first ?? undefined);
+        await chats.agree(id, messageId, userId, answer);
+        return c.json({ ok: true });
       },
     )
     .post(

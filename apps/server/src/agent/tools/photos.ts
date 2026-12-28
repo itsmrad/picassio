@@ -21,6 +21,7 @@ import {
   inFront,
   leaves,
   moving,
+  NEAR,
   nearness,
   type Photo,
   parting,
@@ -45,11 +46,11 @@ const MOST = 40;
 const HOW_TO_TELL = `If you make a video of them:
 - The travellers are the people who come up in several photos or look at the camera. The video is about them, and the place is only where it happens. Everybody else is a stranger: never open on one, and never make one the subject.
 - First photo: a traveller in the middle of doing something, such as running, jumping, or laughing, near and in good light. Never a view, and never a stranger. Show only that person: close, with x and y on the face.
-- Then where they are, and the trip in the order it was taken. After every two or three views come back to the travellers. With few photos of them, show a photo twice: once close on one person, later with everybody in it, or close on somebody else.
+- Then where they are, and the trip in the order it was taken. Never more than two views in a row without a traveller or a text: the story must not stop for scenery. With few photos of them, show a photo twice: once close on one person, later with everybody in it, or close on somebody else.
 - Two photos with the same thing in them, such as two boats, go side by side with match. Two views that are nearly the same: leave one out. Leave out dark, blurred, empty, or ugly ones too, such as rubble.
 - Last photo: the travellers again, or evening light with somebody in it.
-- 8 to 14 shots.
-- Two to four texts of 2 to 6 words, the first on the first photo and the last on the last. The first tells what this very person does, and leaves a question open. The last answers it. Write as to a friend: exact, a little dry, no praise. If a text could stand on anybody's holiday, write another one or none.
+- 8 to 12 shots.
+- Three to five texts of 2 to 6 words, the first on the first photo and the last on the last. The first tells what this very person does, and leaves a question open. The ones between carry it on over the views, and the last answers it. Under the last one, those it speaks of are near. Look at who else is in a photo: a text about dad does not go where another man stands. Write as to a friend: exact, a little dry, no praise. If a text could stand on anybody's holiday, write another one or none.
 - One text early on may say place and day, if they come with a photo, can be read in one, or the user told you. If not, leave them out and do not guess.`;
 
 export const lookAtPhotos = defineTool({
@@ -125,7 +126,7 @@ export const photoReel = defineTool({
             .string()
             .max(60)
             .optional()
-            .describe("2 to 6 words shown on this photo. On two to four photos in all"),
+            .describe("2 to 6 words shown on this photo. On three to five photos in all"),
         }),
       )
       .min(2)
@@ -266,14 +267,21 @@ interface Scene {
 /** What a stranger would miss, for the agent to repair. */
 function whatToChange(scenes: Scene[], name: (scene: Scene) => string) {
   const [first, last] = [scenes[0]!, scenes.at(-1)!];
+  let [inARow, views] = [0, 0];
+  for (const { words, photo } of scenes) {
+    inARow = words || nearness(photo) >= NEAR ? 0 : inARow + 1;
+    views = Math.max(views, inARow);
+  }
   const nearest = scenes.reduce((a, b) => (nearness(b.photo) > nearness(a.photo) ? b : a));
   return [
     nearness(first.photo) < nearness(nearest.photo) * 0.4 &&
       `Change this: it opens without anybody near. ${name(nearest)} shows somebody much larger. Open on a traveller who does something.`,
     !first.words && "Change this: the first photo has no text.",
     !last.words && "Change this: the last photo has no text to end on.",
-    scenes.filter((scene) => scene.words).length > 4 &&
-      "Change this: more than four texts. Keep the best.",
+    scenes.filter((scene) => scene.words).length > 5 &&
+      "Change this: more than five texts. Keep the best.",
+    views > 2 &&
+      `Change this: ${views} photos in a row have no text and nobody near, so the story stops. Leave some out, or let a text or a traveller carry it on.`,
   ];
 }
 

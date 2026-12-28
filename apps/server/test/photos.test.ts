@@ -156,6 +156,11 @@ test("someone in front lies on themselves at first, and comes closer than the ph
   expect((end(front) * contain) / (end(back) * cover)).toBeCloseTo(1.07, 2);
 });
 
+test("somebody small far behind does not keep a person in the photo", () => {
+  const photo = wide({ things: [person(0.5), person(0.43, 0.04, 0.12)] });
+  expect(inFront(photo, cameraFor(photo, TALL), TALL)).toBeDefined();
+});
+
 test("no arm of somebody else reaches into a close shot", () => {
   // A child who runs, and somebody behind them to the right.
   const child = { x: 0.48, y: 0.65, w: 0.19, h: 0.54, person: true };

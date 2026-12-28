@@ -2,6 +2,7 @@ import { isTall, projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAssets } from "../dock/assets.ts";
+import { useStuckFiles } from "../dock/import.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { inkOn } from "../lib/ink.ts";
@@ -172,6 +173,7 @@ function useWheelZoom(
 /** What the player has to say, over the picture. */
 function Notes() {
   const { waiting, problem } = useStatus((s) => s);
+  const stuck = useStuckFiles((s) => s.text);
   const solo = useOptions((s) => s.solo);
   const track = useEditor((s) => s.doc.tracks.find((t) => t.id === solo)?.name);
   return (
@@ -192,7 +194,7 @@ function Notes() {
       <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 grid">
         {problem && (
           <p className="max-w-96 justify-self-center rounded-control bg-bg-2 text-balance px-3 py-2 text-center text-sm text-text-1">
-            {problem}
+            {stuck ?? problem}
           </p>
         )}
       </div>
