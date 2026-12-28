@@ -1,4 +1,5 @@
 import {
+  type AssetRef,
   applyOps,
   Canvas,
   diffDocs,
@@ -201,6 +202,17 @@ export class Projects {
     return project;
   }
 
+  /** Whether a project this person can open has the file described like this. */
+  async uses(ownerId: string, file: AssetRef): Promise<boolean> {
+    const described = sql`${projects.doc}->'assets'->${file.id}::text = ${JSON.stringify(file)}::jsonb`;
+    const [found] = await this.db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(may(ownerId, "read", projects.id), isNull(projects.deletedAt), described))
+      .limit(1);
+    return !!found;
+  }
+
   /** Leaves the content out when it is still what we know, because it can be large. */
   private query(db: Db | Tx, projectId: string, ownerId: string, known?: Known) {
     const same =
@@ -236,11 +248,17 @@ export class Projects {
   /**
    * When its owner does it, the public pages of its videos follow, except those with a title of
    * their own.
-   * With `only`, nothing changes when it has another name by now.
+   * With `only`, nothing changes when it has another name by now. With `keepPages`, the public
+   * pages keep their titles, as they do for an editor. The answer is whether there are any such.
    */
-  async rename(projectId: string, ownerId: string, name: string, only?: string) {
+  async rename(
+    projectId: string,
+    ownerId: string,
+    name: string,
+    { only, keepPages = false }: { only?: string; keepPages?: boolean } = {},
+  ) {
     await this.get(projectId, ownerId, "edit");
-    await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       const role = await requireRight(tx, ownerId, projectId, "edit");
       const mine = eq(projects.id, projectId);
       const [before] = await tx
@@ -249,21 +267,27 @@ export class Projects {
         .where(mine)
         .for("update");
       if (!before) throw notFound("Project");
-      if (only !== undefined && before.name !== only) return;
+      if (only !== undefined && before.name !== only) return false;
       await tx.update(projects).set({ name }).where(mine);
+      const videos = tx
+        .select({ id: assets.id })
+        .from(assets)
+        .where(eq(assets.projectId, projectId));
+      const pages = inArray(shares.assetId, videos);
       // A public page changes only when the owner does it.
-      if (role === "owner") {
-        const videos = tx
-          .select({ id: assets.id })
-          .from(assets)
-          .where(eq(assets.projectId, projectId));
+      const keep = keepPages || role !== "owner";
+      const kept = keep
+        ? await tx.select({ id: shares.id }).from(shares).where(pages).limit(1)
+        : [];
+      if (!keep) {
         await tx
           .update(shares)
           .set({ title: name })
-          .where(and(eq(shares.title, before.name), inArray(shares.assetId, videos)));
+          .where(and(pages, eq(shares.title, before.name)));
       }
       const event = { ownerId, projectId, type: "project.renamed", data: { name } };
       await this.events.publish(event, tx);
+      return kept.length > 0;
     });
   }
 

@@ -31,7 +31,8 @@ API key, undo without a choice takes back only what programs or the chat did, ne
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
-after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+after a lost answer is saved once. What an edit from outside says about files and revisions is checked
+first (`projects/check-edit.ts`), and `valid` refuses JSON with fields it does not know. The server is the judge: if it refuses, the browser goes back to
 the server's document.
 
 Each server process remembers the projects it used last (`projects/recent.ts`), because reading and
@@ -43,6 +44,8 @@ differs, the content is read again. So nothing may write to `projects.doc` witho
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
+A colour made see-through (`removeColor` of a clip) is worked out pixel by pixel in ordinary code, in
+`remove-color.ts`, and not on the graphics chip, so that it too is the same in both.
 A graphic that this version cannot read is drawn as nothing. `lostGraphics(doc)` names those, and the
 editor and the export window warn about them.
 For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
@@ -158,7 +161,9 @@ behind these choices.
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
-limit, and no secrets in its environment. `scripts/install-ffmpeg` installs the version we test with.
+limit, and no secrets in its environment. When it reads an upload on Linux, each program gets at most
+half of the memory. `scripts/install-ffmpeg` installs the version we test with. `hostile-files.test.ts`
+uploads files made to do harm: add one there when you accept a new kind of file.
 
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
 is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
@@ -168,7 +173,10 @@ and in the export.
 
 Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
-`apps/web/src/preview/original.ts`. For other files it says how far the copy is.
+`apps/web/src/preview/original.ts`. Of other videos it plays the parts of the copy that are finished:
+the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
+An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
+preview says how far the copy is.
 
 A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
 then is an ordinary upload.
@@ -214,6 +222,11 @@ style is undone, and a part the videos do not show clearly is left alone, each w
 After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
 could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
 how close edited footage comes to its reference.
+
+`media/hardware.ts` looks at start for a video encoder in the graphics chip, by encoding one frame. MP4
+exports above 1080p, or of high quality, use it, because there the software encoder is slower than the
+drawing. If it fails, software makes the video from the start. `HARDWARE_ENCODING=off` turns it off.
+Only encoders that have made exports on a real chip are tried. `HARDWARE_ENCODING=all` tries the others too.
 
 ## Events
 
@@ -280,9 +293,11 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
   marked part it sees only short ids. All of it is cut to a length, because a project can come from
   anybody. Tools take no project, owner, address, or command, so a hostile video can at worst spoil the
-  open project, and spend what one message may.
+  open project, and spend what one message may. A new name from the chat leaves public titles alone,
+  and a link in an answer shows its site.
 - `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
-  job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
+  job and returns, and `progress` waits. When suggestions are asked for, nothing is made, translated,
+  or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
@@ -377,6 +392,13 @@ base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, ab
 file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
+
+`smart/translate.ts` translates captions. It asks for whole sentences, because words change places
+between languages, and then shares the translation out over the captions the sentence was in, so the
+times stay. Code checks that no line or number is lost and that there is time to read each line. If the
+project changes meanwhile, only new sentences are asked for. With both languages, the translation is on
+a track of its own, called "Hindi captions", which the next translation replaces. A subtitle file has one
+language.
 
 `speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
 before anything is paid for.

@@ -220,9 +220,11 @@ export function useAddOnTop() {
     const { timeMs } = playback.getState();
     // One that cannot be read here is still added, at full size.
     const isSticker = await isSeeThrough(asset).catch(() => false);
-    const { doc, commit, select } = editor.getState();
-    const { ops, clipId } = placeOnTop(doc, refOf(asset), timeMs, isSticker);
-    if (commit(`Add ${asset.name}`.slice(0, 200), ops)) select([clipId]);
+    const { doc, commit, select, say } = editor.getState();
+    const { ops, clipId, notice } = placeOnTop(doc, refOf(asset), timeMs, isSticker);
+    if (!commit(`Add ${asset.name}`.slice(0, 200), ops)) return;
+    select([clipId]);
+    if (notice) say(notice);
   };
 }
 

@@ -229,6 +229,8 @@ export interface AssetFiles {
   original?: string;
   /** Small H.264 or AAC copy with frequent keyframes, for smooth scrubbing. */
   proxy?: string;
+  /** Only until there is a `proxy`: the parts of it that are finished, see `Assets.partsPath`. */
+  parts?: string;
   thumb?: string;
   /** Row of evenly spaced frames for the timeline, see `stripLayout`. */
   strip?: string;

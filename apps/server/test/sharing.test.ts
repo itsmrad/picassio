@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from "node:fs/promises";
 import { join as joinPath } from "node:path";
 import { AssetRef, newId, Op, SOUNDS } from "@picassio/core";
 import { and, eq, inArray } from "drizzle-orm";
@@ -159,7 +160,17 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "GET /projects/:id/package": { needs: "read" },
   "GET /projects/:id/package/:file": { needs: "read" },
   "GET /projects/:id/captions/:format": { needs: "read" },
+  "POST /projects/:id/captions/translate/estimate": {
+    needs: "read",
+    body: { language: "hi" },
+  },
+  "POST /projects/:id/captions/translate": {
+    needs: "edit",
+    body: { language: "hi", show: "both" },
+  },
   "GET /assets/:id": { needs: "read" },
+  "GET /assets/:id/jobs": { needs: "read" },
+  "GET /assets/:id/parts/:name": { needs: "read" },
   "GET /assets/:id/upload": { needs: "read" },
   "GET /assets/:id/upload/hashes": { needs: "read" },
   "GET /assets/:id/download": { needs: "read" },
@@ -270,7 +281,7 @@ test("every route about a project gives each role what it may do, and outsiders 
   const names = known.map(({ name }) => name);
   expect(names).toEqual(expect.arrayContaining([...Object.keys(ROUTES), ...Object.keys(OWN_WORK)]));
 
-  const { storage, projects } = server.services;
+  const { assets, storage, projects } = server.services;
   const words = { language: "en", words: [{ text: "Hi", startMs: 0, endMs: 300 }] };
   const generation = {
     ...{ tryId: "t", usageId: "u", sent: null, paidBy: "platform", costUsd: 0 },
@@ -296,6 +307,9 @@ test("every route about a project gives each role what it may do, and outsiders 
     ]);
     const asset = await makeAsset(ana, id, file as never);
     await place(ana, id, asset);
+    const parts = assets.partsPath(asset.id);
+    await mkdir(parts, { recursive: true });
+    await writeFile(joinPath(parts, "parts.m3u8"), "#EXTM3U");
     const { id: version } = await projects.saveVersion(id, ana.userId, "Mine");
     await invite(id, "someone@example.com");
     const [pending] = await db
@@ -314,6 +328,7 @@ test("every route about a project gives each role what it may do, and outsiders 
       .replace("/shares/:id", `/shares/${share}`)
       .replace("/sounds/:id", `/sounds/${SOUNDS[0]!.id}`)
       .replace("/smart/:name", "/smart/reframe")
+      .replace(":name", "parts.m3u8")
       .replace(":versionId", version)
       .replace(":commentId", comment.body.id)
       .replace(":inviteId", pending!.id)

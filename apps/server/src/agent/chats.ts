@@ -17,6 +17,7 @@ const BUSY = ["queued", "running"] as const;
 const MAX_AT_ONCE = 3;
 /** Tries whose files an answer is told about. */
 const MAX_TRIES_KNOWN = 20;
+const notOpen = () => new AppError(409, "not_open", "There is nothing waiting for review here.");
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
 
 export interface SendInput {
@@ -364,24 +365,21 @@ export class Chats {
     const chat = await this.get(chatId, ownerId, "edit");
     const message = await this.message(chatId, messageId, ownerId);
     const { proposal, groupId } = message;
-    const set = async (from: ChatProposal["status"], to: ChatProposal["status"]) => {
-      const [row] = await this.db
+    if (proposal?.status !== "open") throw notOpen();
+    const decide = async (status: ChatProposal["status"], tx?: Tx) => {
+      const [row] = await (tx ?? this.db)
         .update(chatMessages)
-        .set({ proposal: { ...proposal!, status: to } })
+        .set({ proposal: { ...proposal, status } })
         .where(
-          and(eq(chatMessages.id, messageId), sql`${chatMessages.proposal}->>'status' = ${from}`),
+          and(eq(chatMessages.id, messageId), sql`${chatMessages.proposal}->>'status' = 'open'`),
         )
         .returning();
-      if (row) await this.announce(chat, row);
+      if (!row) throw notOpen();
+      await this.announce(chat, row, tx);
       return row;
     };
-    if (accept && proposal?.status === "open") await this.needFiles(proposal, ownerId);
-    // Decided first, so that two clicks cannot make the edits twice.
-    const decided = await set("open", accept ? "applied" : "dismissed");
-    if (!decided || !proposal) {
-      throw new AppError(409, "not_open", "There is nothing waiting for review here.");
-    }
-    if (!accept) return decided;
+    if (!accept) return decide("dismissed");
+    await this.needFiles(proposal, ownerId);
     const { projects } = this.services;
     try {
       await projects.saveVersion(chat.projectId, ownerId, "Before accepted edits", true);
@@ -393,17 +391,20 @@ export class Chats {
         author: "agent",
         groupId: groupId!,
         baseRevision: proposal.baseRevision,
+        // So two clicks cannot make the edits twice, and a crash cannot lose them.
+        together: (tx) => decide("applied", tx),
       });
     } catch (error) {
-      await set("applied", "open");
       if (!(error instanceof AppError)) throw error;
+      const now = await this.message(chatId, messageId, ownerId);
+      if (now.proposal?.status !== "open") throw notOpen();
       throw new AppError(
         409,
         "outdated",
         "The project has changed since this was proposed, so it no longer fits. Ask for it again.",
       );
     }
-    return decided;
+    return this.message(chatId, messageId, ownerId);
   }
 
   /** A file made for a proposal is in no project yet, so it can be tidied away before the yes. */

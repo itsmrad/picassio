@@ -16,6 +16,7 @@ import {
   type Range,
   Track,
   type TrackRole,
+  topIndex,
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
@@ -101,7 +102,8 @@ export class Draft {
       name: `${NAMES[role]}${number > 1 ? ` ${number}` : ""}`,
       ...(role === "captions" && { captionStyle: {} }),
     });
-    this.do({ type: "track.add", track, ...(same >= 0 && { index: same + 1 }) });
+    const index = role === "overlay" ? topIndex(this.doc) : same >= 0 ? same + 1 : undefined;
+    this.do({ type: "track.add", track, index });
     return track;
   }
 

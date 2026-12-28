@@ -120,20 +120,6 @@
       "when": 1798434795529,
       "tag": "0016_delete_account",
       "breakpoints": true
-    },
-    {
-      "idx": 16,
-      "version": "7",
-      "when": 1798434817029,
-      "tag": "0016_project_people",
-      "breakpoints": true
-    },
-    {
-      "idx": 17,
-      "version": "7",
-      "when": 1798435374300,
-      "tag": "0017_project_people",
-      "breakpoints": true
     }
   ]
 }

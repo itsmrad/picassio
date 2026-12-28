@@ -1,10 +1,11 @@
-import { createReadStream, createWriteStream } from "node:fs";
-import { rm, stat } from "node:fs/promises";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { type Asset, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
+import { PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
@@ -14,8 +15,11 @@ import { BT709, decoder, normalise, ON_WHITE, shrink, steady } from "./picture.t
 
 const MINUTE = 60_000;
 const MAX_HOURS = { video: 6, audio: 24 };
-/** Six hours of ordinary video take less. A file built to waste time does not get more. */
-const PREVIEW_LIMIT_MS = 120 * MINUTE;
+/**
+ * How long previews may take. Six hours of ordinary video take less than the most. A file built to
+ * waste time does not get more, and a short one gets little.
+ */
+const previewLimit = (lengthMs: number) => Math.min(120 * MINUTE, 10 * MINUTE + 20 * lengthMs);
 const MAX_VIDEO_PIXELS = 8192 * 4352;
 const THUMB_SIZE = 480;
 const PROXY_SIZE = 720;
@@ -26,7 +30,11 @@ const LEAST_KBITS = 1000;
 const MOST_KBITS = 10_000;
 
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
+const TOO_MANY_TRACKS =
+  "This file has more than 200 tracks. Export it again with only its picture and sound.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
+const NO_MEMORY =
+  "This file needs more memory than this server has. Make it smaller, then upload it.";
 const TOO_SLOW = "The previews took too long to make. You can still use the file.";
 const NO_PREVIEWS =
   "We could not make a copy that plays here. Save the file as an MP4, then upload that.";
@@ -62,9 +70,12 @@ export async function ingest(
     const path = await locate(services, asset, upload, join(work, "original"), signal);
     const info = await inspect(ffmpeg, path, signal);
     const mime = info.mimes.includes(asset.mime) ? asset.mime : info.mimes[0]!;
+    // Parts from an earlier try are made again.
+    let files: AssetFiles = { ...asset.files, parts: undefined };
     await assets.update(assetId, {
       ...(!ready && { status: "processing" }),
       error: null,
+      files,
       kind: info.kind,
       mime,
       durationMs: info.kind === "image" ? null : info.durationMs,
@@ -74,15 +85,14 @@ export async function ingest(
       hasAudio: info.audio !== null,
     });
 
-    let files: AssetFiles = asset.files;
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
       const key = `assets/${assetId}/${name}${ending}`;
       await storage.putFile(key, file, type, { finished: true });
-      files = { ...files, [name]: key };
+      files = { ...files, [name]: key, ...(name === "proxy" && { parts: undefined }) };
       if (ready) await assets.update(assetId, { files });
     };
 
-    const usable = Promise.all([
+    const usable = together([
       asset.files.original ? undefined : add("original", path, mime),
       makeThumb(ffmpeg, path, info, join(work, "thumb.jpg"), signal).then((thumb) =>
         thumb ? add("thumb", thumb, "image/jpeg") : undefined,
@@ -99,12 +109,21 @@ export async function ingest(
       if (!hasGap(error) || info.kind !== "video") throw error;
       info.audio = null;
       leftOut = true;
-      await assets.update(assetId, { hasAudio: false });
+      // Whoever opened the first parts expects sound in the rest.
+      files = { ...files, parts: undefined };
+      await assets.update(assetId, { hasAudio: false, ...(ready && { files }) });
     };
+    const parts = assets.partsPath(assetId);
     const tryProxy = () =>
       makeProxy(ffmpeg, path, info, join(work, "proxy.mp4"), {
         signal,
-        onProgress: (ms) => progress(ms / info.durationMs, "Making a smooth preview"),
+        parts,
+        onProgress: (ms) => {
+          progress(ms / info.durationMs, "Making a smooth preview");
+          if (files.parts || !existsSync(join(parts, PARTS_LIST))) return;
+          files = { ...files, parts: `assets/${assetId}/parts` };
+          if (ready) assets.update(assetId, { files }).catch((error) => failure.abort(error));
+        },
       });
     const copy = tryProxy()
       .catch(async (error) => {
@@ -113,7 +132,7 @@ export async function ingest(
       })
       .then(async (file) => file && { file, small: await ffmpeg.probe(file, { signal }) });
     const waveform = (file: string, audio: AudioInfo) =>
-      makePeaks(ffmpeg, file, audio, join(work, "peaks"), signal);
+      makePeaks(ffmpeg, file, audio, join(work, "peaks"), info.limitMs, signal);
     const peaks =
       info.audio &&
       waveform(path, info.audio)
@@ -157,11 +176,12 @@ export async function ingest(
     await rm(upload, { force: true });
     return { assetId };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new Error(DISK_FULL);
+    if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new PlainError(DISK_FULL);
     if (!(error instanceof FfmpegError)) throw error;
     services.log.warn({ err: error, asset: assetId }, "import failed in FFmpeg");
     if (error.reason === "failed") throw new PermanentError(ready ? NO_PREVIEWS : DAMAGED);
-    if (error.reason === "disk-full") throw new Error(DISK_FULL);
+    if (error.reason === "no-memory") throw new PermanentError(ready ? NO_PREVIEWS : NO_MEMORY);
+    if (error.reason === "disk-full") throw new PlainError(DISK_FULL);
     if (error.reason === "gap") {
       // Seen only while making previews, when the picture may already be in use.
       await assets.update(assetId, { status: "failed", error: GAP });
@@ -169,10 +189,16 @@ export async function ingest(
     }
     // Previews that ran into their limit once would do so again.
     if (error.reason === "timed-out" && ready) throw new PermanentError(TOO_SLOW);
-    throw new Error("We could not process this file. Please try again.");
+    throw new PlainError("We could not process this file. Please try again.");
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+
+/** Like `Promise.all`, but when it fails nothing is still being stored. */
+async function together<const Work extends readonly unknown[]>(work: Work) {
+  await Promise.allSettled(work);
+  return Promise.all(work);
 }
 
 /** Tidies up after an import that will not run again, whether or not it ever started. */
@@ -183,17 +209,24 @@ export async function ingestStopped({ assets }: Services, job: Job) {
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
   const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;
   if (!canRetry) await rm(upload, { force: true });
-  if (!asset) return;
-  if (asset.status !== "ready") {
+  await rm(assets.partsPath(assetId), { recursive: true, force: true });
+  if (asset?.status === "ready") {
+    const files = { ...asset.files, parts: undefined };
+    if (asset.kind !== "image" && !asset.files.proxy) {
+      // It works, so it stays usable without a preview, and says why it has none.
+      const error = cancelled ? "Making it was cancelled." : job.error;
+      await assets.update(assetId, { error, files });
+    } else if (asset.files.parts) await assets.update(assetId, { files });
+    return;
+  }
+  if (asset) {
     const error = cancelled
       ? "The import was cancelled. Upload the file again to use it."
       : job.error;
-    await assets.update(assetId, { status: "failed", error });
-  } else if (asset.kind !== "image" && !asset.files.proxy) {
-    // It works, so it stays usable without a preview, and says why it has none.
-    const error = cancelled ? "Making it was cancelled." : job.error;
-    await assets.update(assetId, { error });
+    await assets.update(assetId, { status: "failed", error, files: {} });
   }
+  // Nothing uses or names them now. Last, because storage can be out of reach.
+  await assets.removeImported(assetId);
 }
 
 const clock = (ms: number) => {
@@ -216,13 +249,14 @@ async function locate(
   return copy;
 }
 
-type Accepted = MediaInfo & { kind: AssetKind };
+type Accepted = MediaInfo & { kind: AssetKind; limitMs: number };
 
 /** Looks at the content, not at the name or type the browser gave. */
 async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promise<Accepted> {
   const info = await ffmpeg.probe(path, { signal }).catch((error) => {
     if (!(error instanceof FfmpegError) || error.reason !== "failed") throw error;
     if (error.message.includes("Invalid image size")) throw new PermanentError(TOO_LARGE);
+    if (error.message.includes("max_streams")) throw new PermanentError(TOO_MANY_TRACKS);
     const cutShort = /moov atom|EBML|truncat/i.test(error.message);
     throw new PermanentError(cutShort ? DAMAGED : UNREADABLE);
   });
@@ -232,12 +266,24 @@ async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promi
     throw new PermanentError("This video is larger than 8K. Make it smaller, then upload it.");
   }
   const hours = info.kind === "video" ? MAX_HOURS.video : MAX_HOURS.audio;
-  if (info.durationMs > hours * 60 * MINUTE) {
+  let lengthMs = info.durationMs;
+  // A file can state three seconds and go on for days.
+  if (info.kind !== "image") {
+    lengthMs = Math.max(lengthMs, await realLength(ffmpeg, path, signal));
+  }
+  if (lengthMs > hours * 60 * MINUTE) {
     throw new PermanentError(`This is longer than ${hours} hours. Cut it into parts first.`);
   }
   if (info.kind !== "image" && info.durationMs < 1) throw new PermanentError(DAMAGED);
-  return info as Accepted;
+  return { ...info, kind: info.kind, limitMs: previewLimit(lengthMs) };
 }
+
+/** 0 for a damaged file, which may still have a beginning that plays. */
+const realLength = (ffmpeg: Ffmpeg, path: string, signal: AbortSignal) =>
+  ffmpeg.measureSpan(path, signal).catch((error) => {
+    if (error instanceof FfmpegError && error.reason === "failed") return 0;
+    throw error;
+  });
 
 /** The picture that stands for a file: a frame near the start, the image, or the album cover. */
 async function makeThumb(
@@ -297,16 +343,23 @@ async function makeThumb(
 
 const soundFilters = ({ channels }: AudioInfo) => `${plainSound(channels)},${FROM_ZERO}`;
 
+const PARTS_LIST = "parts.m3u8";
+/** Seconds in each part. A part begins with a whole picture. */
+const PART_S = 4;
+/** In front of what the "tee" output of FFmpeg reads as its own signs. */
+const forTee = (path: string) => path.replace(/[\\'|]/g, "\\$&");
+
 /**
  * A small copy with a keyframe every half second, so that scrubbing is smooth. See-through videos
- * become WebM, because MP4 cannot hold transparency.
+ * become WebM, because MP4 cannot hold transparency. The preview plays the `parts` of other videos
+ * until the copy is whole: the same pictures and sound, listed in `PARTS_LIST` as they are finished.
  */
 async function makeProxy(
   ffmpeg: Ffmpeg,
   path: string,
   info: Accepted,
   to: string,
-  options: { signal: AbortSignal; onProgress: (ms: number) => void },
+  { parts, ...options }: { parts: string; signal: AbortSignal; onProgress: (ms: number) => void },
 ): Promise<string | null> {
   if (info.kind === "image") return null;
   const video = info.kind === "video" ? info.video : null;
@@ -328,13 +381,25 @@ async function makeProxy(
         `${SOUND_KBITS}k`,
       ]
     : [];
+  const list = `hls_time=${PART_S}:hls_playlist_type=event:hls_segment_type=fmp4:hls_flags=temp_file`;
+  const both = [
+    `[f=mp4:movflags=+faststart]${forTee(to)}`,
+    `[f=hls:onfail=ignore:${list}]${forTee(join(parts, PARTS_LIST))}`,
+  ];
+  // What an earlier try left there would be older parts of the same film.
+  await rm(parts, { recursive: true, force: true });
+  if (video) await mkdir(parts, { recursive: true });
+  const output = !video
+    ? ["-movflags", "+faststart", to]
+    : video.transparent
+      ? ["-f", "webm", to]
+      : ["-flags", "+global_header", "-f", "tee", both.join("|")];
   await ffmpeg.run(
     [...(video ? decoder(video) : []), "-i", path, ...picture, ...audio].concat(
       ["-sn", "-dn", "-map_metadata", "-1"],
-      video?.transparent ? ["-f", "webm"] : ["-movflags", "+faststart"],
-      to,
+      output,
     ),
-    { ...options, timeoutMs: PREVIEW_LIMIT_MS },
+    { ...options, timeoutMs: info.limitMs },
   );
   return to;
 }
@@ -397,7 +462,7 @@ async function makeStrip(
       "-frames:v",
       "1",
     ].concat(["-c:v", "mjpeg", "-q:v", "5", "-f", "image2", "-update", "1", to]),
-    { signal, timeoutMs: PREVIEW_LIMIT_MS },
+    { signal, timeoutMs: info.limitMs },
   );
   return to;
 }
@@ -410,6 +475,7 @@ async function makePeaks(
   path: string,
   audio: AudioInfo,
   to: string,
+  limitMs: number,
   signal: AbortSignal,
 ) {
   // Both channels count, so sound on one side, or with opposite sides, is not lost.
@@ -419,7 +485,7 @@ async function makePeaks(
     ["-i", path, "-map", `0:${audio.index}`, "-af", soundFilters(audio), ...samples],
     {
       signal,
-      timeoutMs: PREVIEW_LIMIT_MS,
+      timeoutMs: limitMs,
       read: (stdout) => pipeline(stdout, (pcm) => toPeaks(pcm, channels), createWriteStream(to)),
     },
   );

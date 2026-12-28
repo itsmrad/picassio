@@ -130,6 +130,8 @@ export class Accounts {
       throw new AppError(403, "wrong_email", "This is not your email address.");
     await this.db.transaction(async (tx) => {
       await lockAsker(tx, asker);
+      // Links first: a comment through one locks it, then the person.
+      await tx.delete(shares).where(eq(shares.ownerId, userId));
       await this.services.people.closeAll(userId, tx);
       const [me] = await tx.select().from(user).where(eq(user.id, userId));
       await tx.delete(projectInvites).where(eq(projectInvites.email, me!.email.toLowerCase()));
@@ -142,7 +144,7 @@ export class Accounts {
       await tx.delete(session).where(eq(session.userId, userId));
       await tx.delete(account).where(eq(account.userId, userId));
       await tx.delete(verification).where(eq(verification.value, userId));
-      for (const table of [apiKeys, shares, webhooks, providerKeys])
+      for (const table of [apiKeys, webhooks, providerKeys])
         await tx.delete(table).where(eq(table.ownerId, userId));
     });
     // Here too, because the round below may be busy with somebody else's files for a long time.
