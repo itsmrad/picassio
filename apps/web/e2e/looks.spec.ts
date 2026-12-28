@@ -21,8 +21,6 @@ for (const theme of ["dark", "light"]) {
   for (const width of [390, 1280]) {
     test(`pages are readable in ${theme} at ${width} pixels`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
-      // So that no colour is measured halfway through a change.
-      await page.emulateMedia({ reducedMotion: "reduce" });
       // Text cannot be read half way through a change of colour, and a check can land there.
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
@@ -45,7 +43,8 @@ for (const theme of ["dark", "light"]) {
       ]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        await expect(page.getByRole("status")).toBeHidden();
+        // Such as "Loading keys". An empty place for later messages takes no room.
+        await expect(page.getByRole("status").filter({ visible: true })).toHaveCount(0);
         await check(page);
       }
     });
