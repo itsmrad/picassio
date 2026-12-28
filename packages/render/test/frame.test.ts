@@ -4,7 +4,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { applyOps, Op, type ProjectDoc, TextStyle } from "@picassio/core";
 import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
-import { FONTS } from "../src/fonts.ts";
+import { hasEastLetter } from "../src/east.ts";
 import {
   breakLines,
   type Ctx,
@@ -20,7 +20,9 @@ import {
   textOn,
 } from "../src/index.ts";
 import { layoutText, layoutWords } from "../src/layout.ts";
+import { wrapWords } from "../src/lines.ts";
 import { registerFonts } from "../src/node.ts";
+import { lettersIn } from "./font-letters.ts";
 import { render } from "./node.ts";
 import { caption, captionStyle, project, text, video } from "./scenes.ts";
 
@@ -255,17 +257,17 @@ it("uses Inter for letters a design lacks, and names what no font has", () => {
 
   // Rare letters, and an old script.
   const doc = project({
-    trk_overlay: [text("Hello 㐀龘", { id: "t" }), text("𐎀", { startMs: 6000 })],
+    trk_overlay: [text("Hello 㐀㐁", { id: "t" }), text("𐎀", { startMs: 6000 })],
   });
   expect(missingFonts(doc)).toEqual([
-    { clipId: "t", language: "Chinese", characters: "㐀龘" },
+    { clipId: "t", language: "Chinese", characters: "㐀㐁" },
     { clipId: "t_6000", language: "these characters", characters: "𐎀" },
   ]);
   const fine =
     "Hi, ¿qué? Привет नमस्ते। தமிழ் مرحبا، ไทย שלום 👩‍💻🇮🇳 1️⃣ ♪ ✓ ₹ 你好，世界！「喺臺灣」 ビデオを〜 ｶﾅ 안녕하세요 ㅋㅋ";
   expect(missingFonts(project({ trk_overlay: [text(fine)] }))).toEqual([]);
   // Left out rather than drawn as empty boxes.
-  const words = layoutText(ctx, "Hello 㐀龘", TextStyle.parse({}), HD).words.map((w) => w.text);
+  const words = layoutText(ctx, "Hello 㐀㐁", TextStyle.parse({}), HD).words.map((w) => w.text);
   expect(words.join("")).toBe("Hello");
 });
 
@@ -289,6 +291,32 @@ describe("Chinese, Japanese, and Korean", () => {
 
   const measure = (t: string) => [...t].length;
   const lines = (t: string, width: number) => breakLines(t, width, measure);
+
+  it("never start with a comma that fits on the line before", () => {
+    // Captions get the sign with the next word, or alone.
+    const spoken = [
+      "WordPress",
+      "、Photoshop",
+      "、",
+      "Illustrator",
+      "と",
+      "Excel",
+      "。",
+      "次",
+      "は",
+    ];
+    for (let from = 0; from < 5; from++) {
+      for (let count = 2; count <= spoken.length; count++) {
+        const words = spoken.slice(from, from + count);
+        const tokens = words.map((text, index) => ({ text, index, spaceBefore: false }));
+        for (let width = 21; width < 50; width++) {
+          const starts = wrapWords(tokens, width, measure).slice(1);
+          for (const [first] of starts)
+            expect(first!.text, `${words} in ${width}`).not.toMatch(/^[、。]/);
+        }
+      }
+    }
+  });
 
   it("break between words, with punctuation where it belongs", () => {
     expect(lines("我们用三分钟学会剪辑视频。", 7).join("|")).toBe("我们用三分钟|学会剪辑视频。");
@@ -352,13 +380,39 @@ describe("Chinese, Japanese, and Korean", () => {
       "只要￥100，25℃，３０％，⑩ ⑳ ㈠ ㎡ ㎏ ㎝ Ⅱ ± × ÷ ∴ ※ → ￠ ￡",
       "欧阳娜娜 陶喆 游錫堃 朱镕基 王珺玥 赵䶮 李翀 冼星海 单田芳 仇英 尉迟恭 佘诗曼",
       "NT＄1,200 HK＄88 ３坪 ㎞ ℃ 陳喆 游錫堃 栢芝 衞斯理 林煊 張燊 邨 蔡珮軒 黃瑠",
+      "許瑋甯 鄺美雲 鰂魚涌 赤鱲角機場 麻糬 𨋢 㩒掣 㗎 囍 比分3∶2 甲﹑乙﹕︰",
+      "∑ ∏ ∫ ∂ ⊕ √ ∞ ≈ ≠ ≤ ≥ ⌘ Кофе Ελλάδα",
       "山﨑さんと髙橋さん 濵田 渡邉 渡邊 齋藤 𠮷田 塚本 神谷 福田 栁田 桒原 嵜本 德川 𠮟る",
       "㈱山田 ㍿ ℡03-1234 〒100-0001 ￥1,980 ㍑ ㌔ ㋿ ㍻ ◎ ◯ 〆切 々 ㊤ № ①②③",
-      "￦10,000 ㈜한국 ㉠ ㉮ ㎖ ㎢ 25℃ 김철수 남궁민 황보라 제갈량 선우은숙 뷁 金哲洙 李承晩",
+      "￦10,000 ㈜한국 ㉠ ㉮ ㎖ ㎢ 25℃ 김철수 남궁민 황보라 제갈량 선우은숙 뷁 金哲洙 李承晩 旼 玧 晛",
     ]) {
       expect(drawableText(sample)).toBe(sample);
       expect(missingFonts(project({ trk_overlay: [text(sample)] }))).toEqual([]);
     }
+  });
+
+  it("are allowed when a font file has them, and only then", () => {
+    const signs = FONTS.filter((f) =>
+      /^(Inter|Noto Sans Symbols|Noto Color Emoji)$/.test(f.family),
+    );
+    const has = signs.map((font) => lettersIn(new URL(font.url)));
+    const wrong: string[] = [];
+    for (const [first, last] of [
+      [0x20, 0x52f],
+      [0x1e00, 0x2bff],
+    ] as const) {
+      for (let code = first; code <= last; code++) {
+        const letter = String.fromCodePoint(code);
+        // These draw nothing, or go on the letter before.
+        if (/[\p{C}\p{Zl}\p{Zp}\p{M}]/u.test(letter) || letter !== letter.normalize("NFC"))
+          continue;
+        const drawn = drawableText(letter) !== "" && !hasEastLetter(letter);
+        if (drawn !== has.some((letters) => letters.has(code)) && !hasEastLetter(letter)) {
+          wrong.push(`${letter} ${code.toString(16)}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
   });
 
   it("are whole when their letters were stored in parts", () => {

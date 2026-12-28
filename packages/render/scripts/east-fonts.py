@@ -51,7 +51,8 @@ def is_han(code):
 
 
 # The letters each place teaches and uses, not every letter ever written: that would be 25 MB.
-CANTONESE = "佢係冇冚凹刁劏咁咗咩咪哋唔唞唥啱啲喎喐喥喺嗌嗮嗰嗱嘅嘈嘞嘢嘥嘩噃噉噏噚嚟嚿孭孻屙嬲屎幪悭慳戙抌拎拃捽掂掅掟揦揸揼搣搲搵摙摷撳擝攞攰攣晏晒枱氹渧煲煀瓹畀痾瘀瞓睇睺瞌瞓砵脷腍膶舂菢蚊蝕衰諗諸趷踎蹺躝邊鎅閂閪靚韞餸骲鬧鬈鵪黐齋"
+# Spoken Cantonese, and fish and places in Hong Kong.
+CANTONESE = "㗎㩒𨋢𠝹𡃁𢫏𥄫𠹌𠺢鰂鱲佢係冇冚凹刁劏咁咗咩咪哋唔唞唥啱啲喎喐喥喺嗌嗮嗰嗱嘅嘈嘞嘢嘥嘩噃噉噏噚嚟嚿孭孻屙嬲屎幪悭慳戙抌拎拃捽掂掅掟揦揸揼搣搲搵摙摷撳擝攞攰攣晏晒枱氹渧煲煀瓹畀痾瘀瞓睇睺瞌瞓砵脷腍膶舂菢蚊蝕衰諗諸趷踎蹺躝邊鎅閂閪靚韞餸骲鬧鬈鵪黐齋"
 # In family and given names, but in none of the lists.
 NAMES = {"sc": "", "tc": "堃喆峯栢衞邨珮燊犇淼", "jp": "𠮷濵﨟桒𣘺𥔎嵜栁槗", "kr": ""}
 
@@ -65,10 +66,13 @@ def han_letters():
 
     han = {
         "sc": listed("kTGH") | decoded("gb2312", 0xB0, 0xF7),
-        "tc": decoded("cp950", 0xA4, 0xC6) | listed("kHKGlyph") | set(map(ord, CANTONESE)),
+        "tc": decoded("cp950", 0xA4, 0xF9) | listed("kHKGlyph") | set(map(ord, CANTONESE)),
         "jp": decoded("cp932", 0x88, 0xFC) | listed("kJoyoKanji") | listed("kJinmeiyoKanji"),
-        "kr": set(),
     }
+    # Korean text takes its Han letters from the Traditional Chinese font. These are only the rest.
+    korean = decoded("cp949", 0xCA, 0xFD) | listed("kKoreanName")
+    # Its second copies of some letters are left out: `composed` in src/fonts.ts swaps them.
+    han["kr"] = korean - han["sc"] - han["tc"] - han["jp"] - span(0xF900, 0xFAFF)
     return {r: set(filter(is_han, han[r])) | set(map(ord, NAMES[r])) for r in REGIONS}
 
 
@@ -82,7 +86,7 @@ def signs():
         typed -= set(TTFont(path).getBestCmap())
     for region in REGIONS:
         typed &= set(TTFont(source / f"NotoSans{region.upper()}.ttf", lazy=True).getBestCmap())
-    ranges = span(0x2000, 0x2BFF) | span(0x3200, 0x33FF) | span(0xFFE0, 0xFFE6)
+    ranges = span(0x2000, 0x2BFF) | span(0x3200, 0x33FF) | span(0xFE30, 0xFE6F) | span(0xFFE0, 0xFFE6)
     return typed & ranges
 
 

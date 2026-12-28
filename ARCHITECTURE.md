@@ -46,7 +46,7 @@ picture at the playhead as a PNG.
 
 Fonts are files in `packages/render/fonts`, each with its licence. The browser fetches only those that
 `fontsUsed(doc)` names; the server and the Docker image have them all, so neither needs a network.
-Simplified Chinese (2.4 MB), Traditional Chinese (1.8 MB), Japanese (2.1 MB), and Korean (1.1 MB)
+Simplified Chinese (2.4 MB), Traditional Chinese (3.9 MB), Japanese (2.1 MB), and Korean (1.3 MB)
 have one file each, made by `scripts/east-fonts.py`. `src/east.ts` picks the one that fits the clip,
 or the project when the clip could be either, because the same letter looks different in each region.
 Rare letters are left out to keep the files small, and `missingFonts(doc)` names them.
