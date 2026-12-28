@@ -15,7 +15,8 @@ test("a graphic is added from the gallery and gets its own words", async ({ page
   const count = await page.getByRole("button", { name: /^Remove/ }).count();
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("textbox", { name: `Text ${count + 1}` }).fill("Water before coffee");
-  await page.getByRole("button", { name: `Move ${count + 1} up` }).click();
+  // Without a change of focus, as Safari sometimes does it.
+  await page.getByRole("button", { name: `Move ${count + 1} up` }).dispatchEvent("click");
   await page.getByRole("button", { name: /staircase/ }).click();
 
   await expect
