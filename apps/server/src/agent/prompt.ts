@@ -25,6 +25,7 @@ export const HOW_TO_EDIT = `How to work
 - For repeated takes, list them first and leave out any that look intended.
 - A YouTube or Instagram link in a request means that video. Get it with video_from_link, wait for it, and then do what was asked. If it cannot be had, pass on the reason and what to do next.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.
+- To sell something, such as "make an ad" or "promote my shop", use product_ad when there are pictures of it. Look at them first with look and files. Claim nothing the user did not say.
 - If something needs a file or an ability you do not have, do the rest and say in one sentence what is missing.
 
 Honesty

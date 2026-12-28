@@ -39,7 +39,7 @@ export const end = template({
   },
 });
 
-function button(s: Stage, label: string, name: Content["icon"], room: Box, at: number) {
+export function button(s: Stage, label: string, name: Content["icon"], room: Box, at: number) {
   const { u, colors, ctx } = s;
   const h = Math.min(room.h, 120 * u);
   const pad = 40 * u;
