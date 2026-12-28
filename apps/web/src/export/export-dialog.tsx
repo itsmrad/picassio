@@ -276,13 +276,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </p>
           )}
           <div className="mt-2 border-line border-t pt-3">
-            <Row label="Project">
-              <Menu items={projectDownloads({ id: projectId, name })}>
-                <Button size="sm" disabled={status !== "saved"}>
-                  Download
-                </Button>
-              </Menu>
-            </Row>
+            <Menu items={projectDownloads({ id: projectId, name })}>
+              <Button size="sm" disabled={status !== "saved"}>
+                Download project
+              </Button>
+            </Menu>
           </div>
         </form>
       )}

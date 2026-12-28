@@ -17,10 +17,7 @@ test("a project is taken out, and opened in another account with its media", asy
 
   // The timeline alone, from the export dialog.
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  const dialogButton = page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Download", exact: true });
-  await dialogButton.click();
+  await page.getByRole("button", { name: "Download project" }).click();
   const timeline = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "OpenTimelineIO (.otio)" }).click();
   expect((await timeline).suggestedFilename()).toBe("Test.otio");
