@@ -42,7 +42,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await expect(item).toBeVisible();
 
   // On a phone everything stays in one row, also during an export.
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 360, height: 844 });
   await page.reload();
   await expect(page.getByRole("button", { name: /^Export/ })).toHaveCount(1);
   const name = page.getByLabel("Project name");

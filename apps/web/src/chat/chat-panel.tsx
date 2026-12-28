@@ -1,4 +1,4 @@
-import { CircleAlert, History, Plus, Trash2, X } from "lucide-react";
+import { CircleAlert, History, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -311,12 +311,12 @@ function PastChats({ chat }: { chat: ChatStore }) {
             ))}
             {chatId && (
               <>
-                <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                <DropdownMenu.Separator className="my-1 h-px bg-bg-3" />
                 <DropdownMenu.Item
-                  className={`${menuRow} flex items-center gap-2`}
+                  className={`${menuRow} text-danger`}
                   onSelect={() => setRemoving(chats.find((c) => c.id === chatId) ?? null)}
                 >
-                  <Trash2 size={14} aria-hidden /> Delete this chat
+                  Delete this chat
                 </DropdownMenu.Item>
               </>
             )}

@@ -137,8 +137,8 @@ export function referencePage(spec: Spec) {
           </p>
           <p>
             To pause, send <code>{"paused": true}</code> to <code>PATCH /api/webhooks/{id}</code>. What
-            happens while paused is not sent later. A message that was already waiting or being tried
-            again still goes out, for up to about 11 minutes, so keep answering until then.
+            happens while paused is not sent later. A message that was already
+            waiting fails, and you can send it again after the pause.
           </p>
           <p><code>POST /api/webhooks/{id}/test</code> sends this once, to try your server:</p>
           <pre tabindex="0"><code>${WEBHOOK_TEST}</code></pre>

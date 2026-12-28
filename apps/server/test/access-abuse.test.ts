@@ -389,6 +389,64 @@ test("a new password from an emailed link works at once, however many guesses ca
   expect(await enter(phone, "a third password"), "a browser that never signed in").toBe(200);
 }, 60_000);
 
+test("a new password makes every browser a stranger, except the one that set it", async () => {
+  const email = `stale-${crypto.randomUUID()}@example.com`;
+  const owner = browser();
+  await owner.post("sign-up/email", { name: "O", email, password });
+  const enter = async (from: ReturnType<typeof browser>, word: string) =>
+    (await from.post("sign-in/email", { email, password: word })).status;
+  const others = [browser(), browser(), browser()];
+  for (const other of others) expect(await enter(other, password)).toBe(200);
+
+  const next = "a second password";
+  const change = { currentPassword: password, newPassword: next };
+  expect((await owner.post("change-password", change)).status).toBe(200);
+  const answers = [];
+  for (const other of others) {
+    for (let i = 0; i < 5; i++) answers.push(await enter(other, `wrong password ${i}`));
+  }
+  expect(answers, "all of them share one count").toEqual([
+    ...Array(10).fill(401),
+    ...Array(5).fill(429),
+  ]);
+  expect(await enter(owner, next)).toBe(200);
+}, 60_000);
+
+test("guessing the current password in a session is slowed, and changing it is not counted", async () => {
+  const email = `session-${crypto.randomUUID()}@example.com`;
+  const owner = browser();
+  await owner.post("sign-up/email", { name: "O", email, password });
+  const session = () => {
+    const thief = browser();
+    for (const [name, value] of owner.cookies) {
+      if (!name.includes("known")) thief.cookies.set(name, value);
+    }
+    return thief;
+  };
+  const change = async (from: ReturnType<typeof browser>, currentPassword: string) =>
+    (await from.post("change-password", { currentPassword, newPassword: password })).status;
+  for (let i = 0; i < 10; i++) expect(await change(session(), `wrong password ${i}`)).toBe(400);
+  expect(await change(session(), "wrong password")).toBe(429);
+  expect(await change(session(), password), "also the right one").toBe(429);
+  for (let i = 0; i < 12; i++) expect(await change(owner, password), "the owner").toBe(200);
+}, 60_000);
+
+test("strangers cannot fill someone's inbox, and guessing does not stop a reset", async () => {
+  const email = `inbox-${crypto.randomUUID()}@example.com`;
+  const owner = browser();
+  await owner.post("sign-up/email", { name: "O", email, password });
+  for (let i = 0; i < 11; i++) await browser().post("sign-in/email", { email, password: "wrong" });
+  for (const path of ["request-password-reset", "send-verification-email"]) {
+    const ask = async (from: ReturnType<typeof browser>, to: string) =>
+      (await from.post(path, { email: to })).status;
+    for (const to of [email, `nobody-${email}`]) {
+      for (let i = 0; i < 10; i++) expect(await ask(browser(), to), path).not.toBe(429);
+      expect(await ask(browser(), to), path).toBe(429);
+    }
+    expect(await ask(owner, email), path).not.toBe(429);
+  }
+}, 60_000);
+
 test("the cookies of a session do nothing after signing out", async () => {
   const person = browser();
   const email = `out-${crypto.randomUUID()}@example.com`;
