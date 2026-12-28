@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   applyEffects,
   applyOps,
-  captionLook,
   type ClipOf,
+  captionLook,
   clipEnd,
   diffDocs,
   emptyProject,
