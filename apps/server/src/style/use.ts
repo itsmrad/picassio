@@ -124,6 +124,8 @@ export class StyleUse {
         ...{ values, looks: { ...looksBefore, ...Object.fromEntries(looks) } },
         ...{ made: plan.made, jobId: job.id, report, updatedAt: new Date() },
       };
+      // Stopped while it was planned. After the commit it is too late.
+      signal.throwIfAborted();
       try {
         const { revision } = await projects.commit({
           ...{ projectId, ownerId, ops, baseRevision: project.revision, commitId: job.id },
