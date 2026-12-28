@@ -42,7 +42,8 @@ This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's 
 
 - **[Your first video](docs/first-video.md)**: from sign-up to the downloaded file
 - [Getting started](docs/getting-started.md) · [Timeline](docs/timeline.md) ·
-  [Captions and text](docs/captions-and-text.md) · [Media](docs/media.md) · [Sharing](docs/sharing.md)
+  [Captions and text](docs/captions-and-text.md) · [Media](docs/media.md) ·
+  [Stock pictures and videos](docs/stock-media.md) · [Sharing](docs/sharing.md)
 - [Keys and spending limits](docs/keys-and-limits.md) ·
   [Connect your own program](docs/connect.md) ·
   [Copy a style from videos](docs/styles.md) ·
