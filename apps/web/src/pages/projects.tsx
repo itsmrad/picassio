@@ -1,8 +1,10 @@
 import { Ellipsis, Film } from "lucide-react";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
+import { projectDownloads } from "../export/project-downloads.ts";
 import { ago, length } from "../lib/format.ts";
+import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -19,12 +21,18 @@ import {
   useProjects,
 } from "./use-projects.ts";
 
+const OpenProjectDialog = lazy(async () => ({
+  default: (await import("./open-project-dialog.tsx")).OpenProjectDialog,
+}));
+
 /** With fewer projects than this, looking is quicker than searching. */
 const SEARCH_FROM = 8;
 
 export function ProjectsPage() {
   const projects = useProjects();
   const create = useCreateProject();
+  const picker = useRef<HTMLInputElement>(null);
+  const [opening, setOpening] = useState<File[] | null>(null);
   const [search, setSearch] = useState("");
   const all = projects.data ?? [];
   const words = search.trim().toLowerCase();
@@ -33,10 +41,14 @@ export function ProjectsPage() {
   const newProject = (
     <Menu
       align="end"
-      items={[MATCH_FIRST, ...FORMATS].map((format) => ({
-        label: format.label,
-        onSelect: () => create.mutate(format),
-      }))}
+      items={[
+        ...[MATCH_FIRST, ...FORMATS].map((format) => ({
+          label: format.label,
+          onSelect: () => create.mutate(format),
+        })),
+        "separator",
+        { label: "Open a project file", onSelect: () => picker.current?.click() },
+      ]}
     >
       <Button look={all.length ? "primary" : "secondary"} busy={create.isPending}>
         New project
@@ -46,6 +58,29 @@ export function ProjectsPage() {
 
   return (
     <Page wide>
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        accept=".zip,.json,video/*,audio/*,image/*"
+        aria-label="Project file"
+        className="hidden"
+        onChange={({ target }) => {
+          if (target.files?.length) setOpening([...target.files]);
+          target.value = "";
+        }}
+      />
+      {opening && (
+        <Boundary>
+          <Suspense>
+            <OpenProjectDialog
+              files={opening}
+              onChooseAgain={() => picker.current?.click()}
+              onClose={() => setOpening(null)}
+            />
+          </Suspense>
+        </Boundary>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Projects
@@ -129,6 +164,8 @@ function ProjectCell({ project }: { project: ProjectItem }) {
   const items: MenuEntry[] = [
     { label: "Rename", movesFocus: true, onSelect: () => setRenaming(true) },
     { label: "Duplicate", onSelect: () => void actions.duplicate(project.id) },
+    "separator",
+    ...projectDownloads(project),
     "separator",
     { label: "Move to bin", danger: true, onSelect: () => setRemoving(true) },
   ];

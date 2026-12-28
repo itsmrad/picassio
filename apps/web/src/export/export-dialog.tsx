@@ -10,8 +10,10 @@ import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { Dialog } from "../ui/dialog.tsx";
+import { Menu } from "../ui/menu.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { ExportList } from "./export-list.tsx";
+import { projectDownloads } from "./project-downloads.ts";
 import { saveFile } from "./save-file.ts";
 import {
   type Choice,
@@ -261,6 +263,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               ))}
             </Row>
           )}
+          <Row label="Project">
+            <Menu items={projectDownloads({ id: projectId, name })}>
+              <Button size="sm" disabled={status !== "saved"}>
+                Download project
+              </Button>
+            </Menu>
+          </Row>
           {!isSound(format) && <MissingLetters doc={doc} />}
           <div className="mt-2 flex items-center gap-3">
             <p className="min-w-0 flex-1 text-sm text-text-2">{about.join(", ")}</p>

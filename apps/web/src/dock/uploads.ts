@@ -73,7 +73,11 @@ export function mediaType(file: Pick<File, "name" | "type">): string | null {
 }
 
 /** Starts uploading. Returns one sentence for each file that could not be added. */
-export async function addFiles(chosen: File[], projectId: string): Promise<string[]> {
+export async function addFiles(
+  chosen: File[],
+  projectId: string | null,
+  onStart?: (assetId: string, file: File) => void,
+): Promise<string[]> {
   const problems: string[] = [];
   for (const file of chosen) {
     const mime = mediaType(file);
@@ -90,6 +94,7 @@ export async function addFiles(chosen: File[], projectId: string): Promise<strin
         api.assets.$post({ json: { name: file.name, mime, sizeBytes: file.size, projectId } }),
       );
       begin(asset.id, file);
+      onStart?.(asset.id, file);
       if (file.size <= MAX_KEPT_BYTES) {
         // A full disk or a private window only means the file must be chosen again after a reload.
         void keepFile(asset.id, file, files)
