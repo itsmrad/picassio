@@ -7,154 +7,161 @@
 </p>
 
 <p align="center">
-  <strong>A studio for making videos by asking for them, and by hand.</strong>
-  <br>
-  Tell the agent what you want, or take the timeline and do it yourself.
-  <br><br>
-  <a href="docs/first-video.md">Your first video</a>
-  &middot;
-  <a href="#documents">Documents</a>
-  &middot;
-  <a href="https://github.com/itsmrad/picassio/issues">Issues</a>
-  &middot;
-  <a href="#roadmap">Roadmap</a>
+  <strong>Make and edit videos in your browser.</strong><br>
+  <a href="#getting-started">Run Picassio</a> ·
+  <a href="docs/first-video.md">Make your first video</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#deployment">Deployment</a> ·
+  <a href="#api-and-mcp">API and MCP</a> ·
+  <a href="#contributing">Contributing</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/itsmrad/picassio/actions/workflows/ci.yml"><img src="https://github.com/itsmrad/picassio/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
-  <img src="https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white" alt="TypeScript 7">
-  <a href="https://github.com/itsmrad/picassio/commits/main"><img src="https://img.shields.io/github/commit-activity/m/itsmrad/picassio" alt="Commits a month"></a>
-  <a href="#contributing"><img src="https://img.shields.io/badge/pull_requests-welcome-brightgreen" alt="Pull requests welcome"></a>
-</p>
+![A chat edit, animated diagram, graphics panel and timeline in Picassio](docs/images/readme/editor.webp)
 
-## Contents
+Start with footage, a script or an idea. Drag clips on the timeline or ask the chat to make a change.
+Both work on the same project. You can review suggestions before you apply them, or undo a whole
+answer in one step.
 
-- [About the project](#about-the-project)
-- [Screenshots](#screenshots)
-- [Built with](#built-with)
-- [Architecture](#architecture)
-- [Engineering facts](#engineering-facts)
-- [Getting started](#getting-started)
-- [Testing](#testing)
-- [Deployment](#deployment)
-- [Repository structure](#repository-structure)
-- [Roadmap](#roadmap)
-- [Contributing](#contributing)
-- [Security](#security)
-- [License](#license)
+Picassio runs on your computer or your server. You can record, edit and export without a cloud
+account or a provider key. Some AI tools cost money. [Choose what to connect](#settings).
 
-## About the project
+The screenshots use a sample project and scripted AI responses.
 
-<p align="center">
-  <img src="docs/images/readme/editor.webp" alt="The editor: the chat on the left, the video in the middle, graphics on the right, and the timeline below" width="900">
-</p>
+## Make a video
 
-Picassio is a video editor in the browser, with an agent that uses the same tools as you. Ask for a
-change in the chat, or drag the clip yourself: both edit one project, you see every change at once, and
-each one can be undone. It runs on your own computer or server. Editing and exporting need no key and no
-cloud account.
+| Review the script | Edit the finished scenes |
+| --- | --- |
+| ![Four scenes with editable headlines and narration](docs/images/readme/script.webp) | ![The opening title, scene list and timed captions](docs/images/readme/whole-video.webp) |
 
-### What it does today
+- **From a topic.** Choose a length and describe the video. Edit the script, then turn it into
+  scenes with graphics, captions and optional narration. Set a budget, resume a stopped run or redo a scene.
+  [Make a whole video](docs/whole-videos.md)
+- **From a long recording.** Choose **Make clips from a long video** on the Projects page.
+  Picassio looks for passages that make sense on their own. Each short clip becomes a separate
+  project. You can also [pick moments yourself](docs/timeline.md#one-click-edits).
+- **From an example.** The API can [read a video](docs/styles.md) up to three minutes long and
+  describe its story, characters, locations, dialogue and shots. Review this recipe, then send it
+  as `recreate.recipe` when you [start a run](docs/whole-videos-api.md) to make a new video with a similar structure.
+- **With a consistent cast.** Give characters and places names and reuse their reference pictures
+  across shots. [Supported models](docs/generate.md#keeping-characters-and-places-the-same) can also
+  use a starting frame, an ending frame or a voice track.
 
-**Edit**
+## Edit picture and sound
 
-- **By asking and by hand.** An answer in the chat is one step to undo, or a suggestion that waits for
-  your yes. [Tools of the agent](apps/server/src/agent/tools) · [first video](docs/first-video.md)
-- **Timeline and preview.** Tracks, trims, transitions, speed, markers, comments, and keyboard shortcuts,
-  on a phone too. The preview and the export are drawn by the same code.
-  [Guide](docs/timeline.md) · [drawing code](packages/render/src/frame.ts)
-- **Captions and edits by words.** Cut a word from the text and it is cut from the video. Captions can be
-  translated, and subtitle files go in and out. [Guide](docs/captions-and-text.md) ·
-  [translation](apps/server/src/smart/translate.ts)
-- **Smart edits.** Cut pauses and filler words, clean up a voice, follow the speaker into a new shape, and
-  find the best moments of a long video, each as its own project.
-  [Guide](docs/timeline.md#one-click-edits)
-- **Graphics.** Animated titles, charts, maps, drawn people, and more, in several themes.
-  [Templates](packages/graphics/README.md)
-- **Green screen.** Make one colour of a video or picture see-through.
-  [Guide](docs/timeline.md#green-screen)
+| Edit the words | Reuse a style |
+| --- | --- |
+| ![Timed words and a highlighted caption in the preview](docs/images/readme/captions.webp) | ![Caption settings and a preview of the selected style](docs/images/readme/style.webp) |
 
-**Make**
+- [Add media](docs/media.md) from your files, camera, microphone or screen. Search
+  [stock media](docs/stock-media.md) or use the built-in music and sound effects.
+- [Trim and arrange clips](docs/timeline.md), change speed, mix audio and add transitions.
+  Mark a moment, leave a comment or go back to a saved version.
+- [Edit by transcript](docs/captions-and-text.md). Cut words to cut the corresponding footage.
+  Translate captions or import and export subtitles. **Clean up and caption** cuts pauses and
+  filler words and adds captions in one step.
+- [Clean a voice, follow a speaker or remove a background](docs/timeline.md#one-click-edits).
+  Keep the people in a picture or up to 60 seconds of video. For a solid backdrop,
+  [remove a colour](docs/timeline.md#green-screen).
+- Add [animated graphics](packages/graphics/README.md) such as titles, maps and charts.
+  [Learn a style](docs/styles.md) from examples or start with a preset. Choose which parts to apply.
+  [Share a style](docs/styles.md#share-a-style) by link. Others can copy the settings without
+  seeing your source videos.
 
-- **A whole video from a topic.** Models write a script, you change it, and the scenes land on your
-  timeline as an ordinary project. [Guide](docs/whole-videos.md)
-- **A style from videos you like.** Picassio measures how they are edited and edits your project that way.
-  It works well for some styles and hardly for others: [what we measured](docs/benchmarks/style.md).
-  [Guide](docs/styles.md)
-- **Pictures, video, voices, music, and sounds with AI.** Each needs a key of
-  its provider, who charges for it, and the price is shown first. Requests to show or speak as a real
-  person are refused. [Guide](docs/generate.md) ·
-  [models](apps/server/src/generate/catalog.ts)
-- **Free stock.** Search Pexels, Pixabay, and Openverse, with the author and licence of each file.
-  [Guide](docs/stock-media.md)
-- **Recording.** Your voice over the video, your camera, or your screen. [Guide](docs/media.md#recording)
+## Work together and share
 
-**Share**
+Invite someone to a project as an **editor** or a **viewer**. Editors can make changes and export.
+Viewers can watch and read comments. Each person has their own chat and spending history.
+You can restore a deleted project from the bin for **7 days**. After that it is permanently removed.
+Media stays in the library of the person who added it.
 
-- **Export.** MP4, WebM, GIF, MP3, WAV, or a picture. The export window also writes a title, a
-  description, tags, and chapters, and makes a cover. It posts nothing.
-  [Guide](docs/first-video.md#5-export-and-download) · [code](apps/server/src/smart/publish.ts)
-- **Public links.** Anyone with the link can watch, and comment if you allow it.
-  [Guide](docs/sharing.md)
-- **Take it with you.** A project leaves as a zip with its media, captions, and timeline files for other
-  editors. [Guide](docs/getting-started.md#4-make-a-project)
+<img src="docs/images/readme/export.webp" width="720" alt="Export settings, subtitle downloads and a cover made from a video frame">
 
-**Control**
+- [Export](docs/first-video.md#5-export-and-download) MP4, WebM, GIF, MP3, WAV or a still picture.
+  Pick a frame for the cover. Ask for a title, description, tags and chapters to use when you publish.
+- [Share a public video link](docs/sharing.md). Anyone with the link can watch without signing in.
+  You decide whether to accept comments. Viewers can report a video.
+- Download a project as a ZIP with the original media, captions and timeline files for other editors.
 
-- **Your own keys and spending limits.** Every paid call sets money aside first and is refused if it could
-  pass a limit. [Guide](docs/keys-and-limits.md)
-- **API keys, MCP, and webhooks.** Your programs use the same routes and tools as the app.
-  [First call](docs/api.md) · [connect a program](docs/connect.md) · [webhooks](docs/webhooks.md)
-- **Claude Code and Codex in the chat**, with your own subscription, on your own computer only. Off until
-  you turn it on. [Guide](docs/connect.md#your-own-program-in-the-chat)
-- **Deleting your account** deletes your projects, files, and links with it.
-  [What goes, and how](ARCHITECTURE.md#deleting-an-account)
+## Getting started
 
-### What is not proven yet
+Install Git, Node.js 24 or newer and Bun. In a terminal, run
 
-- No picture or video was made with a real provider yet, only with a stand-in in the tests. The same goes
-  for music made to order. Voices, sounds, and transcripts did run with the real ones.
-- No real model has made a whole video through the app's own screens yet. The ones we
-  [measured](docs/benchmarks/results.md) were started by a script or through the API.
-- Stock search never ran with real Pexels or Pixabay keys.
-- No real model has translated captions yet, so nobody has judged the translations.
-- Models from OpenAI, Google, and OpenRouter are built from their documents and were never called.
-- There is no public website. Nobody has run Picassio for many people on the internet.
+```sh
+git clone https://github.com/itsmrad/picassio.git
+cd picassio
+bun install
+scripts/install-ffmpeg
+npm run dev
+```
 
-[Blockers](BLOCKERS.md) says what is needed to change this.
+The installer provides FFmpeg and ffprobe on Linux and uses Homebrew on macOS.
+On Windows, [install a full build](docs/getting-started.md#1-install) in place of the installer step.
 
-## Screenshots
+Open the local address printed by the editor (usually `http://localhost:5173`). Create an account
+and choose **Open the sample**. Try changing a title, play it back and export the result.
+The default setup keeps your database and files in `apps/server/data`. Press Ctrl+C to stop.
+Run `npm run dev` again to return. [Troubleshooting](docs/troubleshooting.md)
 
-Made with the app and made-up projects. A script answered in place of a language model.
+## Settings
 
-| | |
-|---|---|
-| <img src="docs/images/readme/script.webp" alt="A script with four scenes in the panel on the left, ready to be changed"> | <img src="docs/images/readme/whole-video.webp" alt="The finished scenes in the panel and on the timeline"> |
-| **A whole video:** the script, before anything is made | **The same video**, on the timeline |
-| <img src="docs/images/readme/captions.webp" alt="The words of the video in the Captions panel, and a caption over the picture"> | <img src="docs/images/readme/style.webp" alt="The values of a style: captions, colours, and pace"> |
-| **Captions and words** | **A style** and its values |
-| <img src="docs/images/readme/export.webp" alt="The export window with the format, the chapters, and a cover"> | <img src="docs/images/graphics/charts.jpg" alt="Four charts in four themes, each at three moments"> |
-| **Export**, and what you need to publish | **Graphics** in four themes, at three moments |
+Open **Settings → Your keys** for your own provider accounts. For server defaults, copy
+[the example settings](.env.example) to `.env.local` in the repository root and restart the server.
+Your own key takes priority. Check **Spending** to see what you used.
 
-More are in the [guides](#documents).
+| To do this | Set up |
+| --- | --- |
+| Chat and write scripts | Anthropic, OpenAI, Google, OpenRouter or a compatible service. The default whole-video setup uses Anthropic. |
+| Transcribe speech | Choose English for local transcription. The first use downloads a model. ElevenLabs and Sarvam offer other languages and voices. |
+| Make media | [Generate pictures, clips, voices, music or effects](docs/generate.md) with a supported provider such as fal or ElevenLabs. |
+| Search stock media | [Configure stock sources](docs/stock-media.md) such as Pexels and Pixabay. |
+| Use a local chat program | Set `LOCAL_AGENTS=true` on a private development machine. [Read the connection guide](docs/connect.md) before enabling it. |
 
-## Built with
+**Free pictures on your server.** On x86-64 Linux, run [scripts/install-pictures](scripts/install-pictures)
+to download about 5.5 GB. Add the `LOCAL_PICTURES` setting it prints and restart.
+The server draws the pictures for free. The check for requests involving real people still needs
+a model from Anthropic, OpenAI or Google and can cost money.
 
-| Area | Technology |
-|---|---|
-| Editor | [React 19](https://react.dev), [Vite](https://vite.dev), [Tailwind CSS 4](https://tailwindcss.com), [Radix UI](https://www.radix-ui.com), [Zustand](https://zustand.docs.pmnd.rs), [TanStack Query](https://tanstack.com/query), [Mediabunny](https://mediabunny.dev) |
-| Server | [Node 24](https://nodejs.org), [Hono](https://hono.dev), [Zod](https://zod.dev), [Better Auth](https://www.better-auth.com), [Pino](https://getpino.io) |
-| Data | [PostgreSQL](https://www.postgresql.org) with [Drizzle](https://orm.drizzle.team), or [PGlite](https://pglite.dev) inside the server. Files in a folder or in S3-compatible storage. [Neon](https://neon.com) if you like |
-| Pictures and sound | [FFmpeg](https://ffmpeg.org), and the canvas of the browser and of [@napi-rs/canvas](https://github.com/Brooooooklyn/canvas) |
-| AI | [AI SDK](https://ai-sdk.dev) for Anthropic, OpenAI, Google, OpenRouter, or a service of your own; [fal](https://fal.ai), [ElevenLabs](https://elevenlabs.io), and [Sarvam](https://www.sarvam.ai) for media; [Transformers.js](https://huggingface.co/docs/transformers.js) for free English transcripts on the server |
-| Programs | [Model Context Protocol](https://modelcontextprotocol.io) |
-| Tests and checks | [Vitest](https://vitest.dev), [Playwright](https://playwright.dev) with axe-core, [Biome](https://biomejs.dev), [TypeScript 7](https://www.typescriptlang.org) |
+**Video on your Modal account.** [Deploy the video service](docs/video-on-modal.md), connect it
+to Picassio and set a budget on Modal. Modal bills your account for compute time.
 
-## Architecture
+Picassio reserves money before each paid call. It refuses a call that could exceed a limit.
+[Set budgets for runs and keys](docs/keys-and-limits.md) and check
+[which providers you need](CREDENTIALS_REQUIRED.md).
 
-The short version. [ARCHITECTURE.md](ARCHITECTURE.md) has the rules and the reasons.
+## Deployment
 
-### System overview
+1. Follow [the server setup](docs/self-hosting.md#start) to create `.env` once and keep a secure copy.
+   Run `docker compose up --build --detach --wait` to start the web server, worker and Postgres.
+2. Open `http://localhost:8787`. Check `/api/ready` for the database, storage and worker.
+3. For other users, [configure HTTPS and the proxy](docs/self-hosting.md#let-other-people-in).
+   Set `APP_URL` to the public address. Configure `SMTP_URL` and `MAIL_FROM` for
+   [email confirmation and password resets](DEPLOYMENT.md#email). With mail enabled, new
+   password accounts must confirm their address before signing in.
+
+See [deployment options](DEPLOYMENT.md) for separate workers, object storage and Neon.
+[Back up your data](docs/backup-and-restore.md) before [updating](docs/updating.md).
+
+## API and MCP
+
+Under **Settings → API keys**, create a key with **Read** access. Save it as
+`PICASSIO_KEY` in your shell. With the local server running, list your projects with
+
+```sh
+curl -fsS http://localhost:8787/api/v1/projects -H "Authorization: Bearer $PICASSIO_KEY"
+```
+
+- **HTTP API.** Open `/docs/api` on your server or read `/api/openapi.json`.
+  [Upload and edit a video](docs/api.md), [export it](docs/export-and-agent.md) and
+  [follow events](docs/events.md). Grant only the permissions each task needs.
+- **MCP.** [Connect a program](docs/connect.md) to `/mcp` with a scoped key.
+  Call `read_project` first. Send the latest revision with each edit. If another edit has
+  changed the project, read it again.
+- **Webhooks.** [Receive signed notifications](docs/webhooks.md) when exports finish or a
+  run needs attention. You can limit a key to one project, an expiry date and a monthly budget.
+
+## How it works
+
+[ARCHITECTURE.md](ARCHITECTURE.md) has the rules and the reasons.
 
 ```mermaid
 flowchart LR
@@ -189,174 +196,44 @@ flowchart LR
   worker -- "signed messages" --> hook
 ```
 
-A project is one JSON document, and only `Op`s change it: the timeline, the agent, and your programs all
-send the same ones. There is no queue service. Jobs are rows in Postgres that a worker holds for a while,
-so another worker takes over when one dies.
+A project is a JSON document. The timeline, chat and connected programs change it through
+the same edit operations. Postgres stores the project history and the job queue. If a worker
+stops, another can take over when the job’s lease expires.
 
-### From a message in the chat to a changed project
-
-```mermaid
-sequenceDiagram
-  autonumber
-  actor P as Person
-  participant B as Browser
-  participant S as Web server
-  participant D as Postgres
-  participant W as Worker
-  participant M as Model
-
-  P->>B: "Make the music quieter"
-  B->>S: POST /api/chats/:id/messages
-  S->>D: Save the message and a chat.turn job
-  W->>D: Take the job
-  loop Up to 16 steps or $0.50
-    W->>D: Set money aside
-    W->>M: The conversation and the tools
-    M-->>W: Words, or a tool to use
-    alt Edit
-      W->>D: Commit Ops as one revision
-      D-->>B: Event: the project changed
-    else Suggest
-      W->>W: Keep the Ops on a draft
-    end
-  end
-  W->>D: Save the answer
-  D-->>B: Event: the answer is ready
-  opt Suggest
-    P->>B: Apply
-    B->>S: Accept
-    S->>D: Commit the Ops
-  end
-```
-
-Events go through the web server, which sends them to the browser. The first edit of an answer saves a
-version of the project, and all its edits are one undo. If somebody else changes the project meanwhile, the
-agent has to read it again before it edits. The code is in
-[`turn.ts`](apps/server/src/agent/turn.ts), [`session.ts`](apps/server/src/agent/session.ts), and
-[`projects/service.ts`](apps/server/src/projects/service.ts).
-
-### A whole video from a topic
-
-```mermaid
-flowchart LR
-  subgraph write["Write"]
-    lead["The lead writes the script.<br/>Over about 5 minutes: an outline,<br/>then a writer for each chapter,<br/>one after another"]
-    person{"You read it<br/>and change it"}
-    lead --> person
-  end
-  subgraph make["Make each scene"]
-    voice["Voice,<br/>if you want one"]
-    draw["Models fill in<br/>the graphics"]
-    picture["AI pictures or clips,<br/>if you asked for them"]
-    voice --> draw --> picture
-  end
-  subgraph finish["Finish"]
-    assemble["Code sets the times and<br/>puts it on the timeline"]
-    review["With a team, another<br/>model watches it"]
-    again["Scenes it named<br/>are drawn again"]
-    assemble --> review --> again
-  end
-  write --> make --> finish
-```
-
-A short video is made by one strong model. From about nine scenes, a team makes it: a strong model writes,
-small ones draw, and a third looks at the result. [Why](docs/benchmarks/swarm-evaluation.md). Code checks
-every answer of a model. Each step is saved, so a run can stop at its limit, go on, or make one scene again.
-The code is in [`studio.ts`](apps/server/src/studio/studio.ts) and
-[`mode.ts`](apps/server/src/studio/mode.ts).
-
-### Export
-
-```mermaid
-flowchart LR
-  ask["Export"] --> snapshot["The project as it is now<br/>is saved, with a job"]
-  snapshot --> fetch["The worker gets the files"]
-  fetch --> sound["Sound is mixed<br/>for the whole length"]
-  fetch --> parts["Pictures are drawn in parts of up to<br/>20 seconds, in several threads"]
-  parts --> join["The parts are joined with the sound,<br/>without encoding the picture again"]
-  sound --> join
-  join --> asset["The file, in your media"]
-  asset --> tell["Event and webhook"]
-```
-
-This is the way of an MP4 or WebM. Finished parts stay on disk, so a second try goes on from them. The code
-is in [`export.ts`](apps/server/src/media/export.ts).
+The browser and worker use the same [drawing code](packages/render/src/frame.ts).
+An export uses the project as it was when you requested it, so you can keep editing.
+The worker mixes the sound and draws the video in parts. It can reuse finished parts on a retry.
 
 ## Engineering facts
 
 <!-- facts -->
-Counted at commit `e8f92d22e` of 2026-12-28.
+Counted at commit `767e3c379` of 2026-12-28.
 
 | What | How many |
 |---|--:|
-| Lines of TypeScript in the app | 94,496 |
-| Lines of tests | 50,001 |
-| Unit and server tests | 1523 in 136 files |
-| Browser tests | 303 in 46 files |
+| Lines of TypeScript in the app | 105,089 |
+| Lines of tests | 56,237 |
+| Unit and server tests | 1686 in 148 files |
+| Browser tests | 316 in 48 files |
 | Kinds of edit (`Op`) | 20 |
-| Tools of the chat agent | 25 |
+| Tools of the chat agent | 26 |
 | Graphic templates and themes | 28 and 8 |
 | Music and effects that come with it | 26 |
 | Things a style can hold, and ready-made styles | 68 and 7 |
 | Languages for translated captions | 31 |
-| Language models and media models offered | 9 and 17 |
-| Database tables | 25 |
-| Agreed size of the start page, compressed | 150 kB |
-| Agreed size of the editor, compressed | 276 kB |
+| Language models and media models offered | 9 and 22 |
+| Database tables | 30 |
+| Agreed size of the start page, compressed | 151 kB |
+| Agreed size of the editor, compressed | 259 kB |
 <!-- /facts -->
 
-`scripts/readme-facts` counts these, and `scripts/readme-facts --write` puts them here. Nothing checks them,
-so they are as old as the commit above. A test that runs for a list of cases counts once. How many people
-one server can serve is in [performance](docs/performance.md).
+`scripts/readme-facts` counts these, and `scripts/readme-facts --write` puts them here. A test with several cases counts once. See the [server performance measurements](docs/performance.md).
 
-## Getting started
+## Contributing
 
-### What you need
-
-- git, [Node](https://nodejs.org) 24 or newer, and [bun](https://bun.sh), which installs packages. On a new
-  Ubuntu, run `sudo apt install git curl unzip xz-utils` first. Open a new terminal after installing Node
-  or bun.
-- FFmpeg, which the steps below install.
-- No database, cloud account, or key.
-
-### Run it
-
-```sh
-git clone https://github.com/itsmrad/picassio.git
-cd picassio
-bun install
-scripts/install-ffmpeg
-npm run dev
-```
-
-On a Mac, `scripts/install-ffmpeg` needs [Homebrew](https://brew.sh). On Windows,
-[install FFmpeg yourself](docs/getting-started.md#1-install).
-
-After a few seconds the terminal shows `Local: http://localhost:5173/`. Open that address, create an
-account, and choose **Open the sample**. Next: [your first video](docs/first-video.md).
-
-- The account and everything you make stay in `apps/server/data` on your computer.
-- `.env.local not found` in the terminal is fine: that file is only for keys and settings.
-- To stop, press Ctrl+C in the terminal. To start again, run `npm run dev`.
-- Something else? See [Troubleshooting](docs/troubleshooting.md).
-
-### Add AI
-
-Copy [`.env.example`](.env.example) to `.env.local`, fill in what you have, and start again. Or add your
-keys in the app, under **Settings**, **Your keys**. You need only the keys for what you want to make:
-
-| Key | For |
-|---|---|
-| Anthropic | The agent in the chat, whole videos, and the check before anything is made |
-| ElevenLabs or Sarvam | Voices, and transcripts in many languages. English transcripts are free without a key |
-| fal | Pictures, video, and music |
-| OpenAI or Google Gemini | Pictures without fal, and other models in the chat |
-| Pexels, Pixabay | Free stock |
-
-[What each key costs and which access to give it](CREDENTIALS_REQUIRED.md).
-
-On your own computer, the chat can also answer with Claude Code or Codex on your own subscription.
-This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's terms allow it.
+Read [the project rules](AGENTS.md) and [architecture](ARCHITECTURE.md). The editor is in
+[apps/web](apps/web), the API and worker in [apps/server](apps/server), and the project document
+and edit operations in [packages/core](packages/core). Use an `Op` for each project change.
 
 ### Scripts
 
@@ -384,48 +261,11 @@ This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's 
 
 The browser tests need a browser once: `cd apps/web && npx playwright install chromium-headless-shell`.
 
-[CI](.github/workflows/ci.yml) runs three jobs on every pull request and on `main`: lint, types, build, page
-size, and all unit and server tests, some of them again on PostgreSQL 17; the browser tests; and a build of
-the Docker image that is then [started and used](scripts/test-image). It never calls a paid provider.
+Run `npm run build`, `npm run check` and `npm test` before opening a pull request.
+Keep the change focused and describe what you tested. See [the CI workflow](.github/workflows/ci.yml)
+for database, browser and container checks.
 
-## Deployment
-
-One Docker image is the web server and the worker. With Docker Compose, it runs on one machine with
-Postgres. Start with [your own server](docs/self-hosting.md), then read
-[backup and restore](docs/backup-and-restore.md) and [updating](docs/updating.md). Email, health checks, more
-workers, and Neon are in [DEPLOYMENT.md](DEPLOYMENT.md).
-
-## Repository structure
-
-```text
-.
-├── apps/
-│   ├── web/                 # The editor and all pages
-│   │   ├── src/             # chat, timeline, preview, dock (side panels), export, styles-ui, ...
-│   │   └── e2e/             # Browser tests, and the stand-ins for AI
-│   └── server/              # API, worker, AI, and media
-│       ├── src/
-│       │   ├── agent/       # The chat agent, its tools, and MCP
-│       │   ├── studio/      # Whole videos from a topic
-│       │   ├── style/       # Learning and using a style
-│       │   ├── smart/       # Reframe, clean voice, best moments, translation, text to publish
-│       │   ├── generate/    # Pictures, video, voices, music, sounds
-│       │   ├── speech/      # Voices and transcripts
-│       │   ├── media/       # FFmpeg, imports, exports
-│       │   ├── access/      # API keys, scopes, limits, deleting an account
-│       │   ├── ai/          # Models, provider keys, spending
-│       │   └── ...          # routes, projects, jobs, assets, stock, share, webhooks, db
-│       ├── drizzle/         # Database migrations
-│       └── library/         # Music and effects that come with it
-├── packages/
-│   ├── core/                # The project document, its edits, and undo
-│   ├── render/              # Draws a frame, in the browser and on the server
-│   └── graphics/            # Animated graphic templates
-├── scripts/                 # Installs FFmpeg and yt-dlp, tests the image, counts the facts above
-└── docs/                    # Guides, measurements, and pictures
-```
-
-### Documents
+## Documents
 
 | For | Read |
 |---|---|
@@ -438,39 +278,6 @@ workers, and Neon are in [DEPLOYMENT.md](DEPLOYMENT.md).
 | Where it stands | [Progress](PROGRESS.md) · [Roadmap](ROADMAP.md) · [What to build next](BACKLOG.md) · [Blockers](BLOCKERS.md) |
 | Measured | [How many people one server can serve](docs/performance.md) · [Models and teams of models](docs/benchmarks/results.md) · [How close a style comes](docs/benchmarks/style.md) |
 
-## Roadmap
+## Licence
 
-None of this is in Picassio yet. A number is an open pull request.
-
-- **Clips from a long video in one press**, on a page of finished clips
-  ([#318](https://github.com/itsmrad/picassio/pull/318), [#322](https://github.com/itsmrad/picassio/pull/322))
-- **A video made like another one**, shot by shot
-  ([#323](https://github.com/itsmrad/picassio/pull/323), [#332](https://github.com/itsmrad/picassio/pull/332))
-- **Working with others:** invitations and roles
-  ([#264](https://github.com/itsmrad/picassio/pull/264), [#274](https://github.com/itsmrad/picassio/pull/274))
-- **The background taken away behind a person** ([#267](https://github.com/itsmrad/picassio/pull/267))
-- **A record of what was made with AI, and reports about public links**
-  ([#268](https://github.com/itsmrad/picassio/pull/268))
-- **Posting to social networks**
-- **Running code that a model wrote**, in an isolated sandbox
-- **A public website**
-
-[ROADMAP.md](ROADMAP.md) has the state of each area, and [BACKLOG.md](BACKLOG.md) the next small things.
-
-## Contributing
-
-Pull requests are welcome. Read [AGENTS.md](AGENTS.md) for the rules and [ARCHITECTURE.md](ARCHITECTURE.md)
-for how it fits together. `npm run build`, `npm run check`, and `npm test` must pass. Keep a pull request to
-one thing, and say what you did not test. [BACKLOG.md](BACKLOG.md) is a good place to find something to do.
-
-## Security
-
-Do not write about a security problem in a public issue. Report it as a
-[private advisory](https://github.com/itsmrad/picassio/security/advisories/new) on GitHub. The owner has
-still to switch this on: until the link works for you, open an issue that only asks how to reach them. How
-Picassio protects keys, files, and accounts is in [ARCHITECTURE.md](ARCHITECTURE.md#security).
-
-## License
-
-There is no licence yet: the owner has still to choose one. Until then, ask before you use the code in
-something of your own. Parts made by others keep their own licences, listed in [NOTICES.md](NOTICES.md).
+The project licence has not been decided.
