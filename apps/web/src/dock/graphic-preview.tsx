@@ -91,6 +91,7 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
   return (
     <canvas
       ref={ref}
+      lang="en"
       aria-hidden
       className="block w-full rounded-clip bg-bg-3"
       style={{ aspectRatio: `${width} / ${height}` }}

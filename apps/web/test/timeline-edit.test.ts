@@ -332,3 +332,23 @@ test("a song dropped on a row for pictures goes to the music track", () => {
   const { ops } = placeAsset(doc, song, { trackId: "trk_main", ms: 0, closeGaps: true });
   expect(ops.find((op) => op.type === "clip.add")).toMatchObject({ trackId: "trk_music" });
 });
+
+test("a short sound gets a row for effects when there is none, and the next one shares it", () => {
+  const at = { trackId: "trk_main", ms: 0, closeGaps: true };
+  const drop = (doc: ProjectDoc, id: string) =>
+    run(doc, placeAsset(doc, asset(id, "audio", 900), at).ops);
+  const both = drop(drop(emptyProject(), "door"), "bell");
+  const effects = both.tracks.filter((t) => t.role === "sfx");
+  expect(effects.map((t) => [t.name, t.clips.length])).toEqual([["Effects", 2]]);
+  expect(places(both, "trk_voice")).toEqual([]);
+});
+
+test("a picture meant for a locked main track goes above it, never to a second main track", () => {
+  const doc = run(emptyProject(), [
+    { type: "track.update", trackId: "trk_main", patch: { locked: true } },
+  ]);
+  const at = { trackId: "trk_main", ms: 0, closeGaps: true };
+  const after = run(doc, placeAsset(doc, asset("pic", "image", null), at).ops);
+  expect(after.tracks).toHaveLength(doc.tracks.length);
+  expect(places(after, "trk_overlay")).toHaveLength(1);
+});
