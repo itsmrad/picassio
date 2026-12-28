@@ -21,9 +21,10 @@ and the sound wave. You can use the file as soon as it shows its picture.
 ## Recording
 
 In the **Library**, choose **Record**, then **Your voice**, and allow the microphone when your browser asks. **Start
-recording** plays the video from the playhead while you speak. Pausing the video, or jumping in it, ends the recording. Choose **Stop**, listen, then **Keep** or
-**Discard**. A recording you keep is uploaded and lands on a Voice track where you spoke it. If the page
-closes before you choose, the recording is offered again when you open the project in the same browser.
+recording** plays the video from the playhead while you speak. Pausing the video, or jumping in it, ends
+the recording. Choose **Stop**, listen, then **Keep** or **Discard**. A recording you keep is uploaded
+and lands on a Voice track where you spoke it. If the page closes before you choose, the recording is
+offered again when you open the project in the same browser.
 
 **Your camera**, **Your screen**, and **Your screen and voice** work the same way, but do not play the
 video, and what you keep goes to your media only. Whether the sound of the screen is recorded depends on

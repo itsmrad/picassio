@@ -79,7 +79,9 @@ export function Recorder() {
           {state.input && <Quiet input={state.input} />}
           {step === "recording" ? (
             state.kind === "voice" && (
-              <p className="text-sm text-text-2">Pausing the video, or jumping in it, also stops the recording.</p>
+              <p className="text-sm text-text-2">
+                Pausing the video, or jumping in it, also stops the recording.
+              </p>
             )
           ) : step === "starting" ? (
             <Waiting>Starting the video</Waiting>
