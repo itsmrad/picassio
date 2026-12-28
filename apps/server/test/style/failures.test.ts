@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { assets, jobs, usage } from "../../src/db/schema.ts";
+import { AppError } from "../../src/errors.ts";
 import { type Look, readLook } from "../../src/style/measure/look.ts";
 import { testServer, until } from "../helpers.ts";
 import { INK, makeReference } from "./references.ts";
@@ -153,6 +154,55 @@ test("a failed video is tried again in its own place, and says what it has cost"
   const bob = await server.signUp("bob");
   const stranger = await bob("POST", `/api/styles/${style}/examples/${id}/retry`);
   expect(stranger.status).toBe(404);
+  expect((await again()).status).toBe(409);
+  await ann("DELETE", `/api/styles/${style}`);
+}, 60_000);
+
+test("pictures that were not described are described later, without the video", async () => {
+  vi.mocked(readLook).mockRejectedValue(new AppError(402, "run_limit", "Stopped at the budget."));
+  const style = await newStyle();
+  const { body } = await add(style, { assetId: await upload() });
+  const url = `/api/styles/${style}/examples/${body.id}`;
+  const shown = async () => (await ann("GET", url)).body;
+  const again = () => ann("POST", `${url}/retry`);
+  const ended = (id: string) =>
+    until(async () => {
+      const job = await server.services.jobs.get(id, ann.userId);
+      return ["succeeded", "failed"].includes(job.status) && job;
+    }, 20_000);
+
+  const before = await settled(style);
+  expect(before.examples).toMatchObject([{ status: "ready", canRetry: true }]);
+  expect(before.examples[0].notes.join()).toContain("could not be described");
+  // Large, and of no use to anyone else.
+  expect((await shown()).analysis.unseen).toBeUndefined();
+  await ended(body.jobId);
+  expect(await references()).toHaveLength(0);
+
+  // Refused again: it says why, once, and what was measured stays.
+  const refused = await again();
+  expect(await ended(refused.body.jobId)).toMatchObject({
+    ...{ status: "failed", error: "Stopped at the budget.", attempts: 1 },
+  });
+  expect(await shown()).toMatchObject({ status: "ready", canRetry: true });
+
+  let answer = () => {};
+  vi.mocked(readLook).mockImplementation(() => new Promise((done) => (answer = () => done(LOOK))));
+  const calls = vi.mocked(readLook).mock.calls.length;
+  const tries = await Promise.all([again(), again()]);
+  expect(tries.map((t) => t.status).sort()).toEqual([202, 409]);
+  await until(async () => vi.mocked(readLook).mock.calls.length > calls, 20_000);
+  answer();
+  await ended(tries.find((t) => t.status === 202)!.body.jobId);
+  const [, context, sheet, about] = vi.mocked(readLook).mock.lastCall!;
+  // The same limit as the first time, and the same pictures.
+  expect(context).toMatchObject({ runId: body.id, runLimitUsd: 0.1 });
+  expect(sheet).toEqual(vi.mocked(readLook).mock.calls[0]![2]);
+  expect(about).toEqual(vi.mocked(readLook).mock.calls[0]![3]);
+  const after = (await ann("GET", `/api/styles/${style}`)).body;
+  expect(after.examples).toMatchObject([{ status: "ready", canRetry: false }]);
+  expect(after.examples[0].notes.join()).not.toContain("could not be described");
+  expect(after.values).toMatchObject({ ...before.values, "frame.layout": "drawings" });
   expect((await again()).status).toBe(409);
   await ann("DELETE", `/api/styles/${style}`);
 }, 60_000);

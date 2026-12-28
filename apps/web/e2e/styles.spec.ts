@@ -99,6 +99,19 @@ test("values stay readable beside a wide picture, and a removed one can come bac
   );
   expect(overlaps).toEqual([]);
 
+  // The whole sample fits on a phone, in the same shape.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sample = page.getByRole("img", { name: "Captions in this style" });
+  await expect
+    .poll(async () => {
+      const { x, width } = (await sample.boundingBox())!;
+      return x + width;
+    })
+    .toBeLessThanOrEqual(390);
+  const { width, height } = (await sample.boundingBox())!;
+  expect(width / height).toBeCloseTo(16 / 9, 1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   const words = rows.filter({ hasText: "Words at a time" });
   const before = await words.getByRole("spinbutton").inputValue();
   await words.getByRole("button", { name: "Remove from this style: Words at a time" }).click();
@@ -123,7 +136,15 @@ test("a failed video is tried again in its place, also when the style is full", 
     },
     ...{ keep: false, status: "failed", error: "We could not read this video.", jobId: null },
     ...{ createdAt: new Date().toISOString(), durationMs: null, costUsd: 0.02, notes: [] },
+    canRetry: true,
   }));
+  const note = "The pictures could not be described.";
+  Object.assign(examples[5]!, { status: "ready", error: null, jobId: "job_5", notes: [note] });
+  await page.route("**/api/jobs/job_5", (route) =>
+    route.fulfill({
+      json: { status: "failed", progress: 0, message: null, error: "The AI model did not answer." },
+    }),
+  );
   await page.route(`**${url}`, async (route) => {
     const real = await (await route.fetch()).json();
     await route.fulfill({ json: { ...real, examples } });
@@ -138,7 +159,13 @@ test("a failed video is tried again in its place, also when the style is full", 
   await expect(row).toContainText("It has cost $0.020.");
   await row.getByRole("button", { name: "Try again" }).click();
   await expect.poll(() => asked).toEqual([`POST ${url}/examples/exm_3/retry`]);
+  const undescribed = page.getByRole("listitem").filter({ hasText: note });
+  await expect(undescribed).toContainText(
+    "The AI model did not answer. It has cost $0.020 of at most $0.10.",
+  );
+  await undescribed.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => asked.at(-1)).toBe(`POST ${url}/examples/exm_5/retry`);
   await row.getByRole("button", { name: "Remove Video 3" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Keep it" }).click();
-  expect(asked).toHaveLength(1);
+  expect(asked).toHaveLength(2);
 });

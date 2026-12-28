@@ -200,8 +200,7 @@ function Video({
   onRemove(): void;
   onAgain(): Promise<unknown>;
 }) {
-  const { name, status, error, notes, jobId, costUsd } = example;
-  const [trying, setTrying] = useState(false);
+  const { name, status, error, notes, jobId, costUsd, canRetry } = example;
   const working = status === "waiting" || status === "analysing";
   return (
     <div className="flex items-start gap-3">
@@ -228,17 +227,7 @@ function Video({
               {error}
               {costUsd > 0 && ` It has cost ${dollars(costUsd)}.`}
             </span>
-            <Button
-              size="sm"
-              busy={trying}
-              onClick={async () => {
-                setTrying(true);
-                await onAgain();
-                setTrying(false);
-              }}
-            >
-              Try again
-            </Button>
+            <TryAgain onAgain={onAgain} />
           </p>
         )}
         {notes.map((note) => (
@@ -246,11 +235,57 @@ function Video({
             {note}
           </p>
         ))}
+        {status === "ready" && canRetry && jobId && (
+          <Undescribed jobId={jobId} name={name} costUsd={costUsd} onAgain={onAgain} />
+        )}
       </div>
       <IconButton size="sm" label={`Remove ${name}`} onClick={onRemove}>
         <Trash2 aria-hidden />
       </IconButton>
     </div>
+  );
+}
+
+function TryAgain({ onAgain }: { onAgain(): Promise<unknown> }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <Button
+      size="sm"
+      busy={trying}
+      onClick={async () => {
+        setTrying(true);
+        await onAgain();
+        setTrying(false);
+      }}
+    >
+      Try again
+    </Button>
+  );
+}
+
+/** Measured, but the model did not describe the pictures. It can be asked again without the video. */
+function Undescribed({
+  jobId,
+  name,
+  costUsd,
+  onAgain,
+}: {
+  jobId: string;
+  name: string;
+  costUsd: number;
+  onAgain(): Promise<unknown>;
+}) {
+  const { data: job } = useJob(jobId);
+  if (job?.status === "queued" || job?.status === "running")
+    return <Working jobId={jobId} name={name} />;
+  return (
+    <p role="status" className="flex items-center gap-2 text-sm">
+      <span className="flex-1">
+        {job?.status === "failed" && `${job.error} `}
+        It has cost {dollars(costUsd)} of at most {dollars(MOST_USD)}.
+      </span>
+      <TryAgain onAgain={onAgain} />
+    </p>
   );
 }
 
