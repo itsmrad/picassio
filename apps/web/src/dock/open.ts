@@ -10,7 +10,10 @@ interface DockState {
   typing: string | null;
 }
 const lastTab = () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library";
-export const useDock = create<DockState>()(() => ({ tab: lastTab(), typing: null }));
+export const useDock = create<DockState>()(() => ({
+  tab: lastTab(),
+  typing: null,
+}));
 
 /** For a project that opens. One without clips starts where they come from. */
 export const startDock = (empty: boolean) =>
