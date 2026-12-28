@@ -51,10 +51,10 @@ export function shownJob(job: typeof jobs.$inferSelect) {
 
 export function shownRun(run: Awaited<ReturnType<Runs["get"]>>) {
   const { id, projectId, status, message, input, plan, budgetUsd, spentUsd, tasks } = run;
-  const { reviewSteps, createdAt, updatedAt, finishedAt } = run;
+  const { reviewSteps, pausedBy, createdAt, updatedAt, finishedAt } = run;
   return {
     ...{ id, projectId, status, message, input, plan, budgetUsd, spentUsd, tasks },
-    ...{ reviewSteps, createdAt, updatedAt, finishedAt },
+    ...{ reviewSteps, pausedBy, createdAt, updatedAt, finishedAt },
   };
 }
 
