@@ -217,7 +217,7 @@ Counted at commit `45f39561e` of 2026-12-28.
 | Unit and server tests | 1693 in 149 files |
 | Browser tests | 316 in 48 files |
 | Kinds of edit (`Op`) | 20 |
-| Tools of the chat agent | 28 |
+| Tools of the chat agent | 29 |
 | Graphic templates and themes | 28 and 8 |
 | Music and effects that come with it | 76 |
 | Things a style can hold, and ready-made styles | 68 and 7 |
