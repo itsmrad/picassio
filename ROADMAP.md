@@ -21,14 +21,19 @@
 | Reframe, clean voice, and cutting pauses, from the inspector | Works |
 | Animated journeys on maps, drawn people who talk, and Chinese, Japanese, and Korean letters | Works |
 | Your own Claude Code or Codex in the chat | Works on your own computer, off by default: see BLOCKERS |
-| Best moments of a long video, each as its own project | Works through the API. It has no screen yet, and the chat agent cannot use it |
+| Best moments of a long video, each as its own project | Works through the API. The chat agent cannot use it. A screen is open in #219 |
+| Search for free pictures, clips, and sounds | Works. Never run with real Pexels or Pixabay keys: see BLOCKERS |
 | Docker image, self-hosting, backup, and restore | Works |
 | A public website | Not deployed |
 
 ## Next
 
-1. A check that stops people from copying a real person's face or voice. Cloning stays off until it exists.
-2. Cut-outs: take the background away behind a person.
-3. Posting to social networks.
-4. Teams, roles, and comments.
-5. Running code a model wrote, in an isolated sandbox.
+"Open" is a pull request that is written but not on `main`.
+
+1. Stop people from copying a real person's face or voice. Voices are checked. Open: #249 for names, #268 for
+   a record and reports.
+2. Deleting an account and everything in it. Open: #217.
+3. Working with others: roles, invitations, and comments. Open: #264, #274, #256.
+4. Cut-outs: take the background away behind a person. Open: #267.
+5. Posting to social networks. Open: #226 writes the title, description, and cover, but posts nothing.
+6. Running code a model wrote, in an isolated sandbox.

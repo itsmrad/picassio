@@ -22,9 +22,9 @@ export function AddTrack() {
     <Menu items={addTrackActions(editor).map(menuItem)}>
       <button
         type="button"
-        className="ml-2 flex h-full items-center gap-1 rounded-control px-1 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
+        className="ml-2 flex h-full items-center gap-1 rounded-control px-1 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1 max-sm:ml-0 max-sm:h-11 max-sm:w-full max-sm:justify-center max-sm:bg-bg-1"
       >
-        <Plus aria-hidden className="size-3.5" /> Add track
+        <Plus aria-hidden className="size-3.5" /> <span className="max-sm:sr-only">Add track</span>
       </button>
     </Menu>
   );
@@ -63,7 +63,7 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
         trigger={
           <button
             type="button"
-            className="mr-auto h-6 touch:h-full min-w-0 touch:min-w-11 truncate rounded-control px-1 text-text-2 hover:bg-bg-3 hover:text-text-1"
+            className="mr-auto h-6 max-sm:w-full max-sm:text-left touch:h-full min-w-0 touch:min-w-11 truncate rounded-control px-1 text-text-2 hover:bg-bg-3 hover:text-text-1"
             title={`${track.name}: name, volume, order`}
           >
             {track.name}
@@ -72,9 +72,12 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
       >
         <TrackSettings track={track} change={change} />
       </Popover>
-      {toggle(mute, !track.muted, [Volume2, VolumeX])}
-      {toggle(hide, !track.hidden, [Eye, EyeOff])}
-      {toggle(lock, !track.locked, [LockOpen, Lock])}
+      {/* On a phone they are in the track's settings only. */}
+      <span className="flex h-full items-center max-sm:hidden">
+        {toggle(mute, !track.muted, [Volume2, VolumeX])}
+        {toggle(hide, !track.hidden, [Eye, EyeOff])}
+        {toggle(lock, !track.locked, [LockOpen, Lock])}
+      </span>
     </div>
   );
 });

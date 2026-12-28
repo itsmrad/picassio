@@ -1,4 +1,11 @@
-import { AssetRef, type ClipOf, newId, type ProjectDoc } from "@picassio/core";
+import {
+  type AnimatableProp,
+  AssetRef,
+  type ClipOf,
+  newId,
+  type ProjectDoc,
+  type Transform,
+} from "@picassio/core";
 import {
   cuesOf,
   describeTemplates,
@@ -9,6 +16,7 @@ import {
   THEMES,
   timeToNarration,
 } from "@picassio/graphics";
+import { animated } from "@picassio/render";
 import { z } from "zod";
 import { type Asset, Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -132,7 +140,14 @@ export const graphic = defineTool({
       draft.do({
         type: "clip.update",
         clipId,
-        patch: { ...clip, ...(retimed && { lengthMs: null }) },
+        patch: {
+          ...clip,
+          ...(retimed && {
+            offsetMs: 0,
+            lengthMs: null,
+            transform: { keyframes: keyframesFrom(old.transform, old.offsetMs) },
+          }),
+        },
       });
     } else {
       if (insert) draft.splitAt(startMs);
@@ -162,6 +177,23 @@ export const graphic = defineTool({
     };
   },
 });
+
+/** For a clip that skipped `offsetMs` and now starts at its beginning: its fades and zooms look the same. */
+function keyframesFrom(transform: Transform, offsetMs: number): Transform["keyframes"] {
+  const moved = Object.entries(transform.keyframes).map(([prop, frames]) => {
+    if (!frames.length) return [prop, frames];
+    const value = animated(transform, prop as AnimatableProp, offsetMs);
+    const later = frames.filter((k) => k.atMs > offsetMs);
+    return [
+      prop,
+      [
+        { atMs: 0, value, ease: "linear" },
+        ...later.map((k) => ({ ...k, atMs: k.atMs - offsetMs })),
+      ],
+    ];
+  });
+  return Object.fromEntries(moved);
+}
 
 function known(id: string) {
   if (Object.hasOwn(TEMPLATES, id)) return TEMPLATES[id]!;

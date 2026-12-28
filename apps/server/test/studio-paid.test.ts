@@ -194,7 +194,9 @@ test("doing one voice again before the video is put together pays for that one",
     return { scenes: idsIn(request).map((id) => good(id)) };
   };
   const { runId } = await start(spoken);
-  await until(async () => (await stateOf(runId, "voice:s04"))?.status === "succeeded");
+  // All four: one that was not ordered before the stop is rightly ordered after it.
+  for (const id of ["s01", "s02", "s03", "s04"])
+    await until(async () => (await stateOf(runId, `voice:${id}`))?.status === "succeeded");
   await ana("POST", `/api/runs/${runId}/cancel`);
   refuse = false;
   provider.voices.length = 0;
