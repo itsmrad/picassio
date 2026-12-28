@@ -86,7 +86,9 @@ with studio green. Press the dropper and click the wall in the picture to take i
 - **Soft edge**: raise it to keep thin hair, lower it for a harder edge.
 - **Less shine**: takes the wall's colour off the edges of the person.
 
-It works for any colour, and for pictures too. An even, well-lit wall gives the best edges.
+It works for pictures too. A strong colour such as green, blue, or pink on an even, well-lit wall gives the
+best edges. White, gray, and black can be removed, but leave a thin pale or dark outline that no setting
+takes off. It shows most when the new background is the opposite: a logo cut from white, over black.
 
 ## One-click edits
 

@@ -96,7 +96,7 @@ export const changeClips = defineTool({
       .nullable()
       .optional()
       .describe(
-        'Makes one colour of a video or picture see-through, such as a green screen: {"color": "#00b140"}. The clips on lower tracks show there, so put the new background below. Take the colour from what `look` shows. Raise amount when some of it is left, lower it when the person gets holes. null puts it back',
+        'Makes one colour of a video or picture see-through, such as a green screen: {"color": "#00b140"}. The clips on lower tracks show there, so put the new background below. Take the colour from what `look` shows. Raise amount when some of it is left, lower it when the person gets holes. White, gray, and black leave a pale or dark outline that no setting takes off, so say so when you remove one. null puts it back',
       ),
   }),
   does: "edit",

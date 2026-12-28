@@ -3,7 +3,11 @@ import { borrowCanvas, type Ctx, type Source, smoothingFor } from "./layers.ts";
 
 /** A colour with less than this between its strongest and weakest channel is treated as gray. */
 const LEAST_COLOR = 40;
-/** How far from a gray one other colours still count as a little of it, in steps of 255. */
+/**
+ * How far from a gray one other colours still count as a little of it, in steps of 255. Edge pixels
+ * further away keep their share of it, which leaves an outline. A wider reach would take that off,
+ * but a gray shirt looks just like black mixed with white, and would become see-through.
+ */
 const GRAY_REACH = 64;
 
 /** Hands `use` the picture with one colour see-through. `width`: canvas pixels it is drawn across. */
