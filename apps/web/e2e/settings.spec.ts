@@ -156,6 +156,39 @@ test("connecting a program puts a new key in the line to paste", async ({ page }
   );
 });
 
+test("a token for Claude Code: refused, saved, checked, never shown again, removed", async ({
+  page,
+}) => {
+  const good = "sk-ant-oat01-made-up-for-this-test-0123456789-Q7xZ";
+  await signUp(page);
+  await page.goto("/settings/connect");
+  await page.getByRole("button", { name: "Add token" }).press("Enter");
+  const form = page.getByRole("form", { name: "Token for Claude Code" });
+  const field = form.getByRole("textbox", { name: "Token" });
+  await expect(field).toBeFocused();
+  await field.press("Enter");
+  await expect(form.getByRole("alert")).toContainText("Paste the token here.");
+  await field.fill("sk-ant-oat01-refused-0123456789-0123456789");
+  await field.press("Enter");
+  await expect(form.getByRole("alert")).toContainText("Claude Code did not accept your token.");
+  await expect(field).toBeFocused();
+  await field.fill(good);
+  await field.press("Enter");
+  await expect(page.getByText("Your token ends in Q7xZ.")).toBeVisible();
+  await expect(page.getByText("Token checked and saved.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Replace" })).toBeFocused();
+  expect(await page.content()).not.toContain(good);
+  await page.reload();
+  await page.getByRole("button", { name: "Check the token" }).click();
+  await expect(page.getByText("Your token works.")).toBeVisible();
+  await expect(page.getByText("5 hours: 75% left")).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "Week, left" })).toBeVisible();
+  await page.getByRole("button", { name: "Remove the token" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove token" }).click();
+  await expect(page.getByText("Token removed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add token" })).toBeFocused();
+});
+
 test("on a phone, the open settings page is in view in the list", async ({ page }) => {
   await signUp(page);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -168,4 +201,23 @@ test("on a phone, the open settings page is in view in the list", async ({ page 
   await page.getByRole("main").getByRole("link", { name: "Your keys" }).last().click();
   await expect(page.getByRole("heading", { name: "Your keys" })).toBeVisible();
   await expect(list.getByRole("link", { name: "Your keys" })).toBeInViewport({ ratio: 1 });
+});
+
+test("in the chat, a model of Claude Code is chosen, and what is left of the plan shows", async ({
+  page,
+}, info) => {
+  await signUp(page);
+  const made = await page.request.post("/api/projects", { data: { name: "Talk" } });
+  await page.goto(`/project/${(await made.json()).id}`);
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("menuitemradio", { name: /^Claude Code: Opus/ }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("menu.png") });
+  await page.getByRole("menuitemradio", { name: /^Claude Code: Opus/ }).click();
+  await expect(page.getByText("shows after the next answer")).toBeVisible();
+  const message = page.getByRole("textbox", { name: "Message" });
+  await message.fill('PLAN[{"used":0.38},{"say":"Hello."}]');
+  await message.press("Enter");
+  await expect(page.getByText("5 hours: 62% left")).toBeVisible();
+  await expect(page.getByText("Week: 60% left")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("left.png") });
 });

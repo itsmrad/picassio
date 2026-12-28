@@ -38,13 +38,16 @@ writeFileSync(
   fetchLinks,
   `#!/bin/sh
 case "$*" in
+  *private*) echo "ERROR: Private video" >&2; exit 1;;
   *retry123456*)
     if mkdir "${dataDir}/first-try" 2>/dev/null; then echo private >&2; exit 1; fi
     "${FFMPEG}" -loglevel error -f lavfi -i testsrc2=s=320x180:r=10:d=8 -pix_fmt yuv420p video.mp4
     exit $?
     ;;
 esac
-"${FFMPEG}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
+echo picassio-progress:20; sleep 2
+"${FFMPEG}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"
+`,
   { mode: 0o755 },
 );
 const services = await createServices(

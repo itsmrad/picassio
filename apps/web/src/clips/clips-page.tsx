@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, useSearchParams } from "wouter";
 import { type Asset, fileUrl, useAssets } from "../dock/assets.ts";
 import { clock } from "../dock/clock.ts";
+import { LinkForm } from "../dock/link-form.tsx";
 import { isLongTalk } from "../dock/smart.ts";
 import { ACCEPT, addFiles, mediaType } from "../dock/uploads.ts";
 import { isActive } from "../dock/use-smart-jobs.ts";
@@ -9,10 +10,9 @@ import { ago } from "../lib/format.ts";
 import { DropToStart } from "../pages/drop-to-start.tsx";
 import { Page } from "../pages/page.tsx";
 import { Button } from "../ui/button.tsx";
-import { Input } from "../ui/input.tsx";
 import { usePageTitle } from "../ui/use-page-title.ts";
 import { Choices } from "./choices.tsx";
-import { type ClipsMade, fetchLink, useRuns } from "./server.ts";
+import { type ClipsMade, useRuns } from "./server.ts";
 
 const TITLE = "Make clips from a long video";
 const VIDEOS = ACCEPT.split(",")
@@ -41,8 +41,7 @@ export function ClipsPage() {
 
 function PickVideo() {
   const [, go] = useLocation();
-  const [link, setLink] = useState("");
-  const [busy, setBusy] = useState<"file" | "link" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const choose = (id: string) => go(`/clips?video=${id}`);
 
@@ -52,21 +51,11 @@ function PickVideo() {
     if (!mediaType(file)?.startsWith("video/")) {
       return setProblem(`${file.name} is not a video. Use MP4, MOV, WebM or MKV.`);
     }
-    setBusy("file");
+    setBusy(true);
     // Its choices can be made while it is on its way.
     const problems = await addFiles([file], null, choose);
-    setBusy(null);
+    setBusy(false);
     if (problems.length) setProblem(problems.join(" "));
-  };
-  const addLink = async () => {
-    setBusy("link");
-    setProblem(null);
-    try {
-      choose((await fetchLink(link.trim())).asset.id);
-    } catch (error) {
-      setProblem((error as Error).message);
-    }
-    setBusy(null);
   };
 
   return (
@@ -84,45 +73,18 @@ function PickVideo() {
             }}
           />
           <span className="font-medium">
-            {busy === "file" ? "Starting the upload" : "Choose a video, or drop it here"}
+            {busy ? "Starting the upload" : "Choose a video, or drop it here"}
           </span>
           <span className="text-sm text-text-2">
             A talk, an interview, a lesson, or a stream. Over a minute, up to three hours.
           </span>
         </label>
-        <form
-          className="flex flex-col gap-1.5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void addLink();
-          }}
-        >
-          <label htmlFor="clips-link" className="font-medium">
-            Or paste a link
-          </label>
-          <div className="flex gap-2">
-            <Input
-              id="clips-link"
-              type="url"
-              size="lg"
-              placeholder="YouTube or Instagram"
-              aria-describedby="clips-link-note"
-              value={link}
-              onChange={(event) => setLink(event.target.value)}
-            />
-            <Button type="submit" size="lg" disabled={!link.trim()} busy={busy === "link"}>
-              Get video
-            </Button>
-          </div>
-          <p id="clips-link-note" className="text-sm text-text-2">
-            Use videos you own or may reuse.
-          </p>
-        </form>
         {problem && (
           <p role="alert" className="text-danger">
             {problem}
           </p>
         )}
+        <LinkForm label="Or paste a link" onAdded={({ id }) => choose(id)} />
       </section>
       <Library onChoose={choose} />
     </div>

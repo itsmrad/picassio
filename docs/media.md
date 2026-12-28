@@ -18,6 +18,16 @@ the page, it continues too. For files over 2 GB you may have to choose the file 
 After the upload, Picassio prepares the file: a small picture, a smaller copy for smooth playback,
 and the sound wave. You can use the file as soon as it shows its picture.
 
+## From a link
+
+In the **Library**, choose the link button next to **Upload**, paste a YouTube or Instagram link, and choose
+**Get video**. Pasting the link in the editor works too, unless you copied a clip there before: then the clip
+is pasted, so use the link button. You can also write the link in the chat: "Put this at the end", with the
+link. The video can be up to 3 hours long. Use only videos you own or may reuse.
+
+Private videos and videos that need an account cannot be fetched. YouTube and Instagram also refuse some
+servers, and then the Library says so. Download the video yourself and upload the file instead.
+
 ## Recording
 
 In the **Library**, choose **Record**, then **Your voice**, and allow the microphone when your browser asks. **Start
