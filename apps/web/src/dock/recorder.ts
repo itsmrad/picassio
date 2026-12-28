@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
 import { type Editor, useEditorStore } from "../editor/store.ts";
 import { options } from "../preview/options.ts";
+import { useDock } from "./open.ts";
 import { addFiles, MAX_KEPT_BYTES, sayProblems } from "./uploads.ts";
 import { placeWhenReady } from "./use-generated.ts";
 
@@ -39,7 +40,7 @@ type State =
   | { step: "asking"; kind: Kind }
   | { step: "refused"; kind: Kind; why: string }
   | ({ step: "ready" | "starting" } & Live)
-  | ({ step: "recording"; startedAt: number } & Live)
+  | ({ step: "recording"; startedAt: number; atMs: Take["atMs"] } & Live)
   | { step: "done"; take: Take; file: File; url: string; lengthMs: number; note?: string };
 
 export const useRecorder = create<State>()(() => ({ step: "closed" }));
@@ -48,7 +49,9 @@ const show = (state: State) => useRecorder.setState(state, true);
 /** How often a piece is kept. */
 const PIECE_MS = 1000;
 /** With less video than this after the playhead, there is nothing to speak to. */
-const LEAST_VIDEO_MS = 200;
+export const LEAST_VIDEO_MS = 200;
+/** When the video is this far from where the voice is, someone moved the playhead. */
+const JUMP_MS = 1000;
 const SOUND_BITS_PER_SECOND = 128_000;
 /** Sharp text at 1080p. About 50 minutes fit in a file that the browser can still keep. */
 const PICTURE_BITS_PER_SECOND = 5_000_000;
@@ -226,14 +229,24 @@ export function start() {
   playback.getState().pause();
   show({ step: "starting", ...live });
   const leftMs = projectDurationMs(editor.getState().doc) - timeMs;
-  if (kind !== "voice" || leftMs < LEAST_VIDEO_MS) return record(live);
+  if (kind !== "voice" || leftMs < LEAST_VIDEO_MS) return tryToRecord(live);
 
   // A loop would start somewhere else, and go back while the voice goes on.
   options.setState({ loop: false });
   const stops = [
     playback.subscribe(
       (s) => s.timeMs,
-      () => useRecorder.getState().step === "starting" && !recording && record(live),
+      (timeMs) => {
+        const state = useRecorder.getState();
+        if (state.step === "starting" && !recording) return tryToRecord(live);
+        if (state.step !== "recording" || state.atMs === null) return;
+        // By the clock, because a hidden page moves the time rarely.
+        const spokenMs = performance.now() - state.startedAt;
+        if (Math.abs(timeMs - state.atMs - spokenMs) > JUMP_MS)
+          stop(
+            "The recording stopped because the video jumped. Keep it, then record the next part.",
+          );
+      },
     ),
     // Whoever stops the video, or changes its speed, stops the voice that goes with it. After the
     // end of the video the voice may go on.
@@ -252,6 +265,17 @@ export function start() {
     options.setState({ loop });
   };
   playback.getState().play(1);
+}
+
+function tryToRecord(live: Live) {
+  try {
+    record(live);
+  } catch (error) {
+    recording = null;
+    tidy();
+    letGo();
+    show({ step: "refused", kind: live.kind, why: whyNot(error as Error, live.kind) });
+  }
 }
 
 function record(live: Live) {
@@ -294,7 +318,7 @@ function record(live: Live) {
     if (isVoice) take.atMs = playback.getState().timeMs;
     save(take.id, take);
     if (useRecorder.getState().step !== "starting") return;
-    show({ step: "recording", ...live, startedAt });
+    show({ step: "recording", ...live, startedAt, atMs: take.atMs });
     editor?.getState().tell("Recording");
   };
   recorder.ondataavailable = ({ data }) => {
@@ -400,7 +424,14 @@ export function useRecordings() {
   useEffect(() => {
     editor = opened;
     void offerUnsaved();
+    // Out of sight, nothing would say that the microphone is on.
+    const unsubscribe = useDock.subscribe(({ tab }, before) => {
+      const { step } = useRecorder.getState();
+      const isWaiting = step === "asking" || step === "ready";
+      if (tab !== before.tab && tab !== "library" && isWaiting) closeRecorder();
+    });
     return () => {
+      unsubscribe();
       editor = null;
       closeRecorder();
     };

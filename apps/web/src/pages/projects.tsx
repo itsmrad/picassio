@@ -57,6 +57,11 @@ export function ProjectsPage() {
     group: "Projects",
     run: () => create.mutate(format),
   }));
+  const fromWords = {
+    label: "New project: From words",
+    group: "Projects",
+    run: () => create.mutate({ ...FORMATS[1]!, brief: true }),
+  };
   const fromFiles = {
     label: "New project: From my files",
     group: "Projects",
@@ -67,13 +72,14 @@ export function ProjectsPage() {
     group: "Projects",
     run: () => projectPicker.current?.click(),
   };
-  useActions([...formats, fromFiles, fromProjectFile]);
+  useActions([...formats, fromWords, fromFiles, fromProjectFile]);
   const newProject = (
     <Menu
       align="end"
       items={[
         ...formats.map((action, i) => ({ ...menuItem(action), label: shapes[i]!.label })),
         "separator",
+        { ...menuItem(fromWords), label: "From words" },
         { ...menuItem(fromFiles), label: "From my files" },
         { ...menuItem(fromProjectFile), label: "Open a project file" },
       ]}
@@ -163,15 +169,20 @@ export function ProjectsPage() {
         <EmptyState
           className="py-24"
           title="Make your first video"
-          hint="Open the sample to see how the editor works, or drop your videos, pictures, and music here."
+          hint="Open the sample to see how the editor works, write what your video is about, or drop your videos, pictures, and music here."
           action={
-            <Button
-              look="primary"
-              busy={create.isPending}
-              onClick={() => create.mutate({ ...FORMATS[0]!, sample: true })}
-            >
-              Open the sample
-            </Button>
+            <>
+              <Button
+                look="primary"
+                busy={create.isPending}
+                onClick={() => create.mutate({ ...FORMATS[0]!, sample: true })}
+              >
+                Open the sample
+              </Button>
+              <Button busy={create.isPending} onClick={fromWords.run}>
+                Start from words
+              </Button>
+            </>
           }
         />
       )}

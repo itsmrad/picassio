@@ -26,11 +26,13 @@ with too many clips, is refused.
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
 what you changed by hand afterwards. If a clip it would move or trim was itself moved or trimmed
-since, the undo is refused. Commits with the same `groupId` are undone together. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+since, the undo is refused. Commits with the same `groupId` are undone together. With an
+API key, undo without a choice takes back only what programs or the chat did, never an edit by hand. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
-after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+after a lost answer is saved once. What an edit from outside says about files and revisions is checked
+first (`projects/check-edit.ts`), and `valid` refuses JSON with fields it does not know. The server is the judge: if it refuses, the browser goes back to
 the server's document.
 
 Each server process remembers the projects it used last (`projects/recent.ts`), because reading and
@@ -42,6 +44,8 @@ differs, the content is read again. So nothing may write to `projects.doc` witho
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
+A colour made see-through (`removeColor` of a clip) is worked out pixel by pixel in ordinary code, in
+`remove-color.ts`, and not on the graphics chip, so that it too is the same in both.
 A graphic that this version cannot read is drawn as nothing. `lostGraphics(doc)` names those, and the
 editor and the export window warn about them.
 For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
@@ -157,7 +161,9 @@ behind these choices.
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
-limit, and no secrets in its environment. `scripts/install-ffmpeg` installs the version we test with.
+limit, and no secrets in its environment. When it reads an upload on Linux, each program gets at most
+half of the memory. `scripts/install-ffmpeg` installs the version we test with. `hostile-files.test.ts`
+uploads files made to do harm: add one there when you accept a new kind of file.
 
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
 is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
@@ -167,7 +173,10 @@ and in the export.
 
 Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
-`apps/web/src/preview/original.ts`. For other files it says how far the copy is.
+`apps/web/src/preview/original.ts`. Of other videos it plays the parts of the copy that are finished:
+the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
+An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
+preview says how far the copy is.
 
 A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
 then is an ordinary upload.
@@ -249,7 +258,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
   marked part it sees only short ids. All of it is cut to a length, because a project can come from
   anybody. Tools take no project, owner, address, or command, so a hostile video can at worst spoil the
-  open project, and spend what one message may.
+  open project, and spend what one message may. A new name from the chat leaves public titles alone,
+  and a link in an answer shows its site.
 - `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
   job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
@@ -358,6 +368,35 @@ searches a day with a key that everybody shares.
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
 
+## Deleting an account
+
+`access/accounts.ts`. People prove it with their password. Those without one need a sign-in from the last
+10 minutes, and type their email address. The person is out at once: one transaction deletes sessions,
+passwords, API keys, saved provider keys, webhooks, and public links, and takes the name and address off
+the `user` row. That row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web
+server goes on with such rows, so a crash or a storage that is away only delays it:
+
+1. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
+   `spending` refuses every call for them. Nothing is deleted while a job runs or is about to,
+   because it may store a file.
+2. Files go before the rows that name them.
+3. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
+   Postgres then deletes every row that belongs to it.
+
+| What | How it goes |
+|---|---|
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
+| `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
+| `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
+| Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
+| `work/<what>-<person>-*`, which a crash left behind | After the files, on the machine that deletes the account. On a worker with a disk of its own, the daily sweep takes them |
+| `usage` paid with the person's own key | Deleted |
+| `usage` paid with the server's key | Kept without person, project, run, job, or key. `PLATFORM_LIMIT_USD` counts it, or a new account would bring new money |
+
+No file is shared between accounts: each key in the storage holds the id of one asset or job. The sound
+library belongs to the server and stays. `delete-account.test.ts` fills every table for two people and
+compares all rows and files, so a new table fails it until somebody has thought about this.
+
 ## Limits
 
 `access/limits.ts` counts requests for each address, person, and key in the memory of the process:
@@ -369,7 +408,7 @@ scope have a lower limit without being told. The password limits are in `auth.ts
 ## Webhooks
 
 `services.webhooks.tell` queues a signed message to each address a person has added, for exports
-and runs that have finished. The address is checked when connecting, after the name is looked up.
+and runs that have finished, and for runs that wait for their person. The address is checked when connecting, after the name is looked up.
 
 ## Neon
 

@@ -9,7 +9,7 @@ import { Textarea } from "../ui/textarea.tsx";
 import { useAttachmentName } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
 import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
-import { countChanges, dollars, lasted, tooLong } from "./words.ts";
+import { countChanges, dollars, lasted, siteOf, tooLong } from "./words.ts";
 
 export interface TurnActions {
   stop(turn: Turn): void;
@@ -173,7 +173,7 @@ const Prose = memo(({ text }: { text: string }) => (
       components={{
         a: ({ href, children }) => (
           <a href={href} target="_blank" rel="noreferrer">
-            {children}
+            {children} <bdi>({siteOf(href)})</bdi>
           </a>
         ),
         // The text comes from a model: a picture in it could call out to any address.

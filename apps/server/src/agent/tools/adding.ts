@@ -61,8 +61,7 @@ export const addMedia = defineTool({
   }),
   does: "edit",
   async run(session, input, signal = new AbortController().signal) {
-    const id = session.assets.find(input.file);
-    const asset = session.library.find((a) => a.id === id)!;
+    const asset = await session.file(input.file);
     if (asset.status !== "ready") {
       throw new AppError(
         422,
