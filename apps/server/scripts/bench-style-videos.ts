@@ -112,7 +112,7 @@ function table() {
   for (const { name, style, before, after, parts } of results) {
     const cells = parts.map(({ part, result }) => {
       const [was, is] = [before, after].map((v) => partDistance(part, style, v)?.toFixed(2) ?? "-");
-      return result === "closer"
+      return result === "closer" || result === "changed"
         ? `${was} to ${is}`
         : result === "left"
           ? "left alone"
@@ -165,8 +165,9 @@ function draw(to: string) {
         `<text x="${left + 140}" y="${y + 43}" font-size="11">${facts}</text>`,
       ];
     });
+    const title = `The style, the video before, and the video after: ${name}`;
     const size = `viewBox="0 0 ${left + wide} 186" width="${left + wide}" height="186"`;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" ${size} font-family="sans-serif" fill="#777">\n${body.join("\n")}\n</svg>\n`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" ${size} font-family="sans-serif" fill="#777">\n<title>${title}</title>\n${body.join("\n")}\n</svg>\n`;
     writeFileSync(join(to, `style-${name}.svg`), svg);
   }
 }

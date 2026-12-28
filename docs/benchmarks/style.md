@@ -98,8 +98,8 @@ Old cartoon
 
 ### What goes wrong
 
-- **Shots.** The report said "closer" for shots seven times, going by the project's settings. The film
-  agreed twice. A style with a new picture every two seconds needs footage that is not there, and the
+- **Shots.** By the project's settings they came closer seven times. The film agreed twice. So Picassio
+  tells the person what it did, such as "12 cuts added", and not that it is closer. A style with a new picture every two seconds needs footage that is not there, and the
   notes say so.
 - **Five results are closer to another style than to their own**, each time the old cartoon or the
   stories. Those two are the closest to the plain footage as well.

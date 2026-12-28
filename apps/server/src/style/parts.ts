@@ -25,6 +25,8 @@ interface About {
   one?: true;
   /** What tells whether a video came closer. */
   shows: FieldKey[];
+  /** In finished films this was wrong too often, or never tried. So nobody is told "closer". */
+  unproven?: true;
 }
 export const ABOUT: Record<Part, About> = {
   pauses: {
@@ -39,6 +41,7 @@ export const ABOUT: Record<Part, About> = {
       ...(["pace.shotMs", "pace.longShotMs", "pace.variety", "pace.curve", "cuts.jump"] as const),
       ...(["zoom.punchesPerMin", "zoom.driftShare", "zoom.drift"] as const),
     ],
+    unproven: true,
   },
   transitions: {
     name: "Transitions",
@@ -64,6 +67,7 @@ export const ABOUT: Record<Part, About> = {
     needs: ["color.palette", "text.face"],
     one: true,
     shows: ["text.size"],
+    unproven: true,
   },
   music: {
     name: "Music level",
@@ -99,10 +103,12 @@ export const partsOf = (values: StyleValues, guesses: StyleValues): PartState[] 
 export interface PartReport {
   part: Part;
   name: string;
-  /** "left" was not changed, for the reason in `why`. */
-  result: "closer" | "same" | "left";
+  /** "changed" does not say whether it came closer. "left" was not changed, for the reason in `why`. */
+  result: "closer" | "changed" | "same" | "left";
   why: string | null;
-  /** Distance to the style by the project's settings, 0 to 1. */
+  /** What was done, when it is not known to be closer. */
+  done: string | null;
+  /** Distance to the style by the project's settings, 0 to 1. Null when that does not tell. */
   before: number | null;
   after: number | null;
 }

@@ -703,7 +703,7 @@ export const NOTES: Record<string, Note> = {
   "POST /styles/:id/apply": {
     title: "Edit a project in a style",
     about:
-      "One edit that can be undone. The job's result has the new revision, and for each part whether the project came closer to the style, or why the part was left alone. Without parts, all parts that are ready are changed. A part you name is changed even when the style is unsure of it.",
+      "One edit that can be undone. The job's result has the new revision, and for each part what happened: closer to the style by the project's settings, changed (what was done, without a claim that it is closer), the same, or left alone and why. Without parts, all parts that are ready are changed. A part you name is changed even when the style is unsure of it.",
     answer: Job,
   },
   "GET /styles/:id/corrections": {

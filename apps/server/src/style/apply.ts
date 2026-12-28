@@ -130,7 +130,7 @@ function* planParts(
   const states = partsOf(style, guesses).filter(({ part }) => chosen.includes(part));
   const parts: PartReport[] = [];
   for (const { part, name, ready, why } of states) {
-    const about = { part, name, before: null, after: null };
+    const about = { part, name, done: null, before: null, after: null };
     if (ready) parts.push({ ...about, ...attempt(edit, part, steps[part]) });
     else parts.push({ ...about, result: "left", why });
     yield;
@@ -159,14 +159,21 @@ function attempt(edit: Edit, part: Part, step: () => void) {
     return partDistance(part, style, readProject(edit.doc, style, { ...context, words }));
   };
   const [doc, done, made, before] = [edit.doc, edit.ops.length, { ...edit.made }, far()];
+  edit.did = [];
   step();
   const after = far();
   const distances = { before: upTo1(before), after: upTo1(after) };
   const closer = before === null || after === null || after < before - 0.005;
-  if (closer && edit.ops.length > done)
-    return { result: "closer" as const, why: null, ...distances };
+  if (closer && edit.ops.length > done) {
+    edit.notes.push(...edit.did);
+    if (!ABOUT[part].unproven && before !== null && after !== null)
+      return { result: "closer" as const, why: null, ...distances };
+    const did = whatChanged(doc, edit.doc) || many(edit.ops.length - done, "change");
+    return { result: "changed" as const, why: null, done: did, before: null, after: null };
+  }
   Object.assign(edit, { doc, made });
   edit.ops.length = done;
+  if (ABOUT[part].unproven) Object.assign(distances, { before: null, after: null });
   if (before === null || after === null || after <= before + 0.01) {
     return { result: "same" as const, why: null, ...distances, after: distances.before };
   }
@@ -174,6 +181,38 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   return { result: "left" as const, why, ...distances };
 }
 const upTo1 = (far: number | null) => far && Math.min(1, far);
+
+/** The difference in shots and titles, in words: "12 cuts added, 2 titles changed". */
+function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
+  const shots = (doc: ProjectDoc) =>
+    doc.tracks.filter((t) => t.role === "main").flatMap((t) => t.clips.filter(isShot));
+  const cuts = (doc: ProjectDoc) =>
+    shots(doc).map((c) => `${c.assetId} ${c.type === "video" ? c.inMs : c.id}`);
+  const zooms = (doc: ProjectDoc) =>
+    shots(doc).flatMap((c) => {
+      const moves = c.transform.keyframes.scale;
+      return moves?.length ? [`${c.id} ${JSON.stringify(moves)}`] : [];
+    });
+  const clips = (type: Clip["type"]) => (doc: ProjectDoc) =>
+    doc.tracks.flatMap((t) => t.clips.filter((c) => c.type === type).map((c) => JSON.stringify(c)));
+  const compare = (what: string, read: (doc: ProjectDoc) => string[]) => {
+    const [was, is] = [new Set(read(before)), new Set(read(after))];
+    const count = (some: Set<string>, others: Set<string>) =>
+      [...some].filter((one) => !others.has(one)).length;
+    return { what, added: count(is, was), removed: count(was, is) };
+  };
+  const cutsAndZooms = [compare("cut", cuts), compare("slow zoom", zooms)];
+  const written = [compare("title", clips("text")), compare("graphic", clips("graphic"))];
+  return [
+    ...cutsAndZooms.flatMap(({ what, added, removed }) => [
+      added && `${many(added, what)} added`,
+      removed && `${many(removed, what)} removed`,
+    ]),
+    ...written.map(({ what, added }) => added && `${many(added, what)} changed`),
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 type Kept = Exclude<Setting, "framing"> | "piece";
 const KEPT: Record<Kept, string> = {
@@ -193,6 +232,8 @@ class Edit {
   readonly context: StyleContext;
   readonly ops: Op[] = [];
   readonly notes: string[] = [];
+  /** Notes on what the current part did. They go when it is taken back. */
+  did: string[] = [];
   made: Made;
   private heard: { doc: ProjectDoc; words: SpokenWord[] } | null = null;
   /** What was left because it was set by hand: the setting and the clip. */
@@ -264,14 +305,17 @@ function cutPauses(edit: Edit) {
   const leaveMs = Math.max(100, Math.min(usual ?? 300, longest ?? 1e9));
   const pausesOverMs = Math.max(leaveMs + 100, longest ?? leaveMs * 1.8);
   const quick = pausesOverMs < 600;
+  // Pictures under a voiceover are on the main track, and say nothing.
+  const talking = new Set(words.map((w) => w.clipId));
   const placed = edit.doc.tracks
-    .filter((t) => !["main", "captions", "music"].includes(t.role))
-    .flatMap((t) => t.clips);
+    .filter((t) => !["captions", "music"].includes(t.role))
+    .flatMap((t) => t.clips.filter((c) => t.role !== "main" || !talking.has(c.id)));
   // Cutting where something begins or ends would take a piece of it.
   const holds = (from: number, to: number) =>
     placed.some((c) => {
       const [start, end] = [c.startMs, clipEnd(c)];
-      return (start > from && start < to) || (end > from && end < to);
+      const inside = start >= from && end <= to;
+      return inside || (start > from && start < to) || (end > from && end < to);
     });
   const [busy, silent] = [{ count: 0 }, { count: 0 }];
   let fillers = 0;
@@ -296,7 +340,7 @@ function cutPauses(edit: Edit) {
       `${many(busy.count, "pause")} stayed, because a title, picture, or sound begins or ends there.`,
     );
   }
-  if (fillers) edit.notes.push(`${many(fillers, "filler word")} such as "um" went too.`);
+  if (fillers) edit.did.push(`${many(fillers, "filler word")} such as "um" went too.`);
   // From the end, so that the times of the others stay right.
   edit.do(
     ...cuts.reverse().map(({ startMs, endMs }): Op => ({ type: "range.delete", startMs, endMs })),
@@ -576,7 +620,7 @@ function setCaptions(edit: Edit) {
       clips = captionCues(words, ++wordsPerCue);
     }
     if (wordsPerCue > captionStyle.wordsPerCue) {
-      edit.notes.push(`This video is long, so captions show up to ${wordsPerCue} words at a time.`);
+      edit.did.push(`This video is long, so captions show up to ${wordsPerCue} words at a time.`);
     }
     edit.do({ type: "captions.set", trackId: track.id, clips: clips.slice(0, MOST_CAPTIONS) });
   } else {

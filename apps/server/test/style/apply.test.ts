@@ -190,6 +190,44 @@ describe("applying a style", () => {
     expect(notes.join(" ")).toContain("1 pause stayed, because a title");
   });
 
+  test("a picture shown in a pause of a voiceover stays", () => {
+    const doc = project();
+    const pictures = main(doc).filter((c) => c.id !== "a");
+    const lone = spoken.findIndex((w, i) => (spoken[i + 1]?.startMs ?? 0) - w.endMs > 1500);
+    const gap = [spoken[lone]!.endMs, spoken[lone + 1]!.startMs] as const;
+    const edges = [0, gap[0] + 700, gap[1] - 700, TALK];
+    track(doc, "trk_main").clips = pictures.slice(0, 3).map((c, i) => ({
+      ...c,
+      ...{ startMs: edges[i]!, durationMs: edges[i + 1]! - edges[i]! },
+    }));
+    const voice = { type: "audio", id: "v", assetId: "talk", startMs: 0, durationMs: TALK };
+    doc.tracks.push(
+      Track.parse({ id: "trk_v", name: "Voice", kind: "audio", role: "voice", clips: [voice] }),
+    );
+    for (const { id, values } of PRESETS) {
+      const { doc: after } = planStyle(doc, values, { ...context, parts: ["pauses"] });
+      const shown = new Map(main(after).map((c) => [c.id, c.durationMs]));
+      expect([...shown.keys()], id).toEqual(expect.arrayContaining(["b0", "b1", "b2"]));
+      expect(shown.get("b1"), id).toBe(edges[2]! - edges[1]!);
+    }
+    const { notes, parts } = planStyle(doc, fast, { ...context, parts: ["pauses"] });
+    expect(parts[0]!.result).toBe("closer");
+    expect(notes.join(" ")).toContain("1 pause stayed");
+  });
+
+  test("filler words that came back are not said to be gone", () => {
+    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, text: "um" } : w));
+    const cut = { ...context, transcripts: new Map([["talk", um]]), parts: ["pauses"] as const };
+    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "um" went too');
+
+    const even = um.map((w, i) => ({ ...w, startMs: i * 500, endMs: i * 500 + 350 }));
+    const same = { ...cut, transcripts: new Map([["talk", even]]) };
+    const values: StyleValues = { "voice.pauseMs": 150, "voice.longPauseMs": 150 };
+    const { ops, notes } = planStyle(project(), values, same);
+    expect(ops).toEqual([]);
+    expect(notes.join(" ")).not.toContain("went too");
+  });
+
   test("applying again keeps what was changed by hand since, and says so", () => {
     const first = planStyle(project(), fast, context);
     const pieces = main(first.doc).filter((c) => c.id.includes("~"));
@@ -354,9 +392,8 @@ describe("applying a style", () => {
   test("says for each part whether it came closer, and takes back what did not", () => {
     const { parts } = planStyle(project(), fast, context);
     const result = Object.fromEntries(parts.map((p) => [p.part, p.result]));
-    expect(result).toMatchObject({ pauses: "closer", shots: "closer", captions: "closer" });
-    for (const p of parts)
-      if (p.result === "closer" && p.before) expect(p.after).toBeLessThan(p.before);
+    expect(result).toMatchObject({ pauses: "closer", shots: "changed", captions: "closer" });
+    for (const p of parts) if (p.result === "closer") expect(p.after!).toBeLessThan(p.before!);
 
     // Two of three changes of scene are cuts already, so one more crossfade is one too many.
     const doc = project();
@@ -366,6 +403,19 @@ describe("applying a style", () => {
     for (const { result, before, after } of [...first.parts, ...again.parts]) {
       if (result !== "left") expect(after!).toBeLessThanOrEqual(before! + 0.01);
     }
+  });
+
+  test("shots and titles say what was done, not that it is closer", () => {
+    const parts = ["shots", "titles"] as const;
+    const first = planStyle(project(), fast, { ...context, parts });
+    const added = main(first.doc).length - main(project()).length;
+    expect(first.parts).toMatchObject([
+      { result: "changed", done: `${added} cuts added`, before: null, after: null },
+      { result: "changed", done: "1 title changed, 1 graphic changed", before: null },
+    ]);
+    const { made } = first;
+    const [next] = planStyle(first.doc, calm, { ...context, parts: ["shots"], made }).parts;
+    expect(next!.done).toBe(`${added} cuts removed, 3 slow zooms added`);
   });
 
   test("locked tracks stay as they are, and notes say what is missing", () => {
