@@ -143,6 +143,9 @@ export function useApply(work: { jobId: string; projectId: string } | null) {
   return useQuery({
     queryKey: ["style-apply", jobId],
     enabled: !!jobId,
+    // The news may be cut off too, so nothing else would say how it went.
+    refetchInterval: ({ state }) =>
+      (state.errorUpdateCount && !state.data) || state.error ? 5000 : false,
     queryFn: async () => {
       const job = await read(api.jobs[":id"].$get({ param: { id: jobId! } }));
       return job as Omit<Job, "result"> & { result: Applied | null };

@@ -144,17 +144,13 @@ export function ApplyDialog({ style, open, onClose }: Props) {
       </Dialog>
     );
   }
-  if (status === "failed" || status === "cancelled" || job.error)
+  if (status === "failed" || status === "cancelled")
     return (
       <Dialog
         open={open}
         onClose={onClose}
         title={status === "cancelled" ? "Stopped" : "The project was not edited"}
-        description={
-          status === "cancelled"
-            ? "The project stays as it was."
-            : (job.data?.error ?? job.error?.message)
-        }
+        description={status === "cancelled" ? "The project stays as it was." : job.data?.error}
         footer={
           <>
             <Button onClick={onClose}>Close</Button>
@@ -166,6 +162,10 @@ export function ApplyDialog({ style, open, onClose }: Props) {
       />
     );
   const progress = job.data?.progress ?? 0;
+  // A new try clears the error before its answer is there.
+  const unseen = job.error || (!job.data && job.errorUpdateCount > 0);
+  const doing =
+    job.data?.message ?? (status === "running" ? "Watching your footage" : "Waiting to start");
   return (
     <Dialog
       open={open}
@@ -181,7 +181,7 @@ export function ApplyDialog({ style, open, onClose }: Props) {
       <div className="flex flex-col gap-1.5">
         <Progress value={progress} label="Editing the project" />
         <span role="status" className="text-sm text-text-2">
-          {job.data?.message ?? "Waiting to start"}
+          {unseen ? "Can't see how it is going. Looking again in a moment." : doing}
         </span>
         {problem}
       </div>
