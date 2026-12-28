@@ -114,9 +114,10 @@ async function tooSmall(area: Locator) {
     all.flatMap((control) => {
       // A small mark can have a larger, invisible part around it that takes the press.
       const around = getComputedStyle(control, "::after");
-      // A number is chosen by a press anywhere on its field, also on its unit.
+      // A number takes a press anywhere on its field, also on its unit, and a checkbox on its row.
       const isNumber = control.getAttribute("role") === "spinbutton";
-      const box = (isNumber ? control.parentElement! : control).getBoundingClientRect();
+      const whole = isNumber ? control.parentElement! : (control.closest("label") ?? control);
+      const box = whole.getBoundingClientRect();
       const width = Math.max(box.width, Number.parseFloat(around.width) || 0);
       const height = Math.max(box.height, Number.parseFloat(around.height) || 0);
       // Less than a pixel can be lost to rounding.
