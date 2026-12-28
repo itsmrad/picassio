@@ -411,3 +411,96 @@ export function weather(s: Stage, land: Land, along: number) {
   }
   ctx.fill();
 }
+
+/** The colour of the wall in a room, for words that are written on it. */
+export const wallOf = (s: Stage, land: Land) =>
+  isDark(land.sky) ? mix(land.sky, land.light, 0.08) : mix(land.sky, s.colors.accent, 0.1);
+
+/** A room with a window on the world, and books and a plant under it, around `middle`. */
+export function room(s: Stage, land: Land, middle: number) {
+  const { ctx, w, h, u, colors } = s;
+  const night = isDark(land.sky);
+  const wall = wallOf(s, land);
+  const wood = mix(wall, land.dark, night ? 0.45 : 0.55);
+  ctx.fillStyle = wall;
+  ctx.fillRect(0, 0, w, h);
+
+  const [ww, wh] = [s.pick(560, 640, 520) * u, s.pick(500, 560, 440) * u];
+  const top = h * s.pick(0.2, 0.3, 0.24);
+  const pane = { x: middle - ww / 2, y: top, w: ww, h: wh };
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(pane.x, pane.y, ww, wh);
+  ctx.clip();
+  const sky = night ? mix(land.sky, colors.accent2, 0.3) : mix(land.sky, land.light, 0.6);
+  const view = { ...land, sky, hills: land.hills.map((c) => mix(c, land.leaf, 0.3)) };
+  distance(s, view, {
+    along: s.realMs * 0.004 * u,
+    horizon: pane.y + wh * 0.86,
+    sun: { x: pane.x + ww * 0.7, y: pane.y + wh * 0.34 },
+  });
+  ctx.restore();
+  const frame = night ? mix(wall, land.light, 0.3) : land.light;
+  ctx.fillStyle = frame;
+  const bar = 20 * u;
+  for (const [x, y, bw, bh] of [
+    [pane.x - bar, pane.y - bar, ww + bar * 2, bar],
+    [pane.x - bar * 2, pane.y + wh, ww + bar * 4, bar * 1.6],
+    [pane.x - bar, pane.y, bar, wh],
+    [pane.x + ww, pane.y, bar, wh],
+    [middle - bar * 0.4, pane.y, bar * 0.8, wh],
+    [pane.x, pane.y + wh * 0.42, ww, bar * 0.8],
+  ] as const)
+    ctx.fillRect(x, y, bw, bh);
+
+  // A low cupboard along the wall, with books, a lamp, and a plant.
+  const shelfAt = pane.y + wh + 150 * u;
+  ctx.fillStyle = wood;
+  ctx.fillRect(0, shelfAt, w, h - shelfAt);
+  ctx.fillStyle = mix(wood, land.light, 0.14);
+  ctx.fillRect(0, shelfAt, w, 18 * u);
+  shelf(s, land, middle, shelfAt);
+}
+
+/** Books and a plant that stand on something at `y`. */
+export function shelf(s: Stage, land: Land, middle: number, y: number) {
+  const { ctx, u, colors } = s;
+  const wall = wallOf(s, land);
+  const next = s.random("books");
+  let x = middle - 250 * u;
+  while (x < middle - 60 * u) {
+    const [bw, bh] = [(20 + next() * 18) * u, (76 + next() * 44) * u];
+    const palette = [colors.accent, land.leaf, land.light, mix(colors.accent, land.dark, 0.35)];
+    ctx.fillStyle = mix(palette[Math.floor(next() * 4)]!, wall, 0.2);
+    ctx.fillRect(x, y - bh, bw, bh);
+    x += bw + 3 * u;
+  }
+  const pot = middle + 170 * u;
+  const sway = Math.sin(s.realMs / 1400) * 0.03;
+  ctx.fillStyle = land.leaf;
+  for (let i = -3; i <= 3; i++) {
+    const angle = i * 0.34 + sway * (1 + Math.abs(i) * 0.4);
+    const long = (150 - Math.abs(i) * 14) * u;
+    ctx.save();
+    ctx.translate(pot, y - 60 * u);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(32 * u, -long * 0.6, 0, -long);
+    ctx.quadraticCurveTo(-32 * u, -long * 0.6, 0, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+  trace(
+    ctx,
+    [
+      { x: pot - 48 * u, y: y - 72 * u },
+      { x: pot + 48 * u, y: y - 72 * u },
+      { x: pot + 36 * u, y },
+      { x: pot - 36 * u, y },
+    ],
+    true,
+  );
+  ctx.fillStyle = colors.accent;
+  ctx.fill();
+}
