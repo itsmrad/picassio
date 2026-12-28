@@ -961,6 +961,73 @@ test("a transcript that may have been made is counted, and never made twice", as
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
 }, 30_000);
 
+test("asking for the same transcript many times at once is paid for once", async () => {
+  const { assets, config, database, ffmpeg, jobs, storage } = server.services;
+  const sound = join(config.DATA_DIR, "twice.wav");
+  await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
+  await storage.putFile("test/twice", sound, "audio/wav");
+  const { id } = await assets.create({
+    ...{ ownerId: ana.userId, kind: "audio", name: "Tone", status: "ready", source: "upload" },
+    ...{ mime: "audio/wav", durationMs: 1000, files: { original: "test/twice" } },
+  });
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  answers["POST https://api.elevenlabs.io/v1/speech-to-text"] = async () => {
+    await asked;
+    return json({
+      language_code: "eng",
+      words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }],
+    });
+  };
+  await database.db.delete(usage);
+  const ask = (body = {}) => ana("POST", `/api/generate/${id}/transcript`, body);
+  const all = await Promise.all(Array.from({ length: 5 }, () => ask()));
+  const ids = new Set(all.map(({ body }) => body.id));
+  expect(ids.size).toBe(1);
+  // Another language is another wish.
+  const hindi = (await ask({ language: "hi" })).body.id;
+  expect(ids.has(hindi)).toBe(false);
+  await ana("POST", `/api/jobs/${hindi}/cancel`);
+  const done = (jobId: string) =>
+    until(async () => (await jobs.get(jobId, ana.userId)).finishedAt, 20_000);
+  answer();
+  await done(all[0]!.body.id);
+  await done(hindi);
+  const books = await database.db.select().from(usage);
+  expect(books.filter((row) => row.jobId === all[0]!.body.id)).toHaveLength(1);
+  // Once it is over, it can be done again.
+  const again = (await ask()).body.id;
+  expect(ids.has(again)).toBe(false);
+  await done(again);
+}, 60_000);
+
+test("one person's slow videos do not hold up what others wait for", async () => {
+  answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
+  const bob = await server.signUp("bob");
+  const { jobs, spending } = server.services;
+  Object.assign(spending, { platformLimit: 100 });
+  let ran = false;
+  jobs.handle(
+    "test.urgent",
+    async () => {
+      ran = true;
+      return {};
+    },
+    { waits: true },
+  );
+  const made = await Promise.all(
+    Array.from({ length: 18 }, () => generate({ kind: "image", prompt: "x" })),
+  );
+  expect(made.map(({ status }) => status)).toEqual(Array(18).fill(201));
+  await until(async () => calls.filter((c) => c.url === ticket.status_url).length > 8);
+  await jobs.enqueue({ type: "test.urgent", ownerId: bob.userId, payload: {}, priority: 20 });
+  await until(async () => ran, 5000);
+  answers = falPicture();
+  await Promise.all(made.map(({ body }) => settled(body.id)));
+}, 60_000);
+
 test.each(["before it is written down", "right before sending"])(
   "a transcript is sent once when a worker stands still %s",
   async (where) => {
