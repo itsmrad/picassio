@@ -14,6 +14,8 @@ export const Colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, "use a colour such a
 const place = z.number().min(-60).max(60);
 const Point = z.tuple([place, place, place]);
 const Spot = z.tuple([place, place]);
+/** A place on the floor is read as the air above it, about as high as a face. */
+const Aim = z.union([Point, Spot.transform(([x, z]): z.infer<typeof Point> => [x, 1.8, z])]);
 const time = z.number().min(0).max(MAX_SECONDS);
 const degrees = z.number().min(-360).max(360);
 /** One or more words that are spoken, such as "hat" or "the last hat". It begins on the first of them. */
@@ -220,7 +222,7 @@ export const Prop = z.strictObject({
 });
 export type Prop = z.infer<typeof Prop>;
 
-const Facing = z.union([degrees, z.string().max(31)]);
+const Facing = z.union([degrees, z.string().max(31), Spot]);
 export const FEELINGS = [
   ...([
     "calm",
@@ -240,7 +242,7 @@ const Standing = z.strictObject({
   at: Spot.optional(),
   /** How high the floor is under them. */
   up: z.number().min(-5).max(40).optional(),
-  /** Degrees, or whom or what they look towards: a name, "camera", or "away". 0 looks at the viewer. */
+  /** Degrees, or whom or what they look towards: a name, a point, "camera", or "away". 0 looks at the viewer. */
   facing: Facing.optional(),
   pose: z.enum(["stand", "sit", "crouch", "lie"]).optional(),
   feeling: z.enum(FEELINGS).optional(),
@@ -383,7 +385,7 @@ export const MOVES = [
 ] as const;
 export const Camera = z.strictObject({
   /** One or more names, a prop, or a point. Without it, everybody in the shot. */
-  on: z.union([Name, z.array(Name).min(1).max(8), Point]).optional(),
+  on: z.union([Name, z.array(Name).min(1).max(8), Aim]).optional(),
   /** "place" is the usual one: from above the heads, with a wide lens, the place and its people. */
   size: z.enum(SIZES).default("place"),
   /** Degrees around the subject. 0 is in front of the face, 90 their left side, 180 behind. */
@@ -411,7 +413,7 @@ export const Camera = z.strictObject({
   /** A fast cut to a thing or a face, and back. */
   glimpse: z
     .strictObject({
-      on: z.union([Name, Point]),
+      on: z.union([Name, Aim]),
       at: time,
       for: z.number().min(0.2).max(3).default(0.6),
       size: z.enum(SIZES).default("close"),
@@ -468,7 +470,7 @@ export const EFFECTS = [
 export const Effect = z.strictObject({
   show: z.enum(EFFECTS),
   /** Whom or what it belongs to: a name, or a point. */
-  to: z.union([Name, Point]).optional(),
+  to: z.union([Name, Aim]).optional(),
   /** Seconds from the start of the shot, or from the word. */
   at: time.default(0),
   /** A word that is spoken in the shot. It begins with it. */

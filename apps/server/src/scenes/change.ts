@@ -4,10 +4,12 @@ import {
   type FilmInput,
   type FilmPlan,
   Film as FilmSchema,
+  FPS,
   Place,
   planFilm,
   Shot,
   type Voices,
+  wordsIn,
 } from "@picassio/scenes";
 import { checkFilm } from "@picassio/scenes/check";
 import { checkPace, tooSlow } from "@picassio/scenes/pace";
@@ -146,12 +148,44 @@ export function check(input: FilmInput, voices: Voices = {}): Checked {
   const { data: film, error } = FilmSchema.safeParse(input);
   if (error)
     return { ...NONE, problems: error.issues.map((i) => `${i.path.join(".")}: ${plain(i)}`) };
-  const { plan, problems } = planFilm(film, voices);
+  const ids = new Set(film.shots.map(({ id }) => id));
+  const parts = film.score?.parts ?? [];
+  const late = parts.filter(({ shot }) => !ids.has(shot)).map(({ shot }) => shot);
+  const { plan, problems } = planFilm(
+    late.length
+      ? { ...film, score: { ...film.score!, parts: parts.filter((one) => ids.has(one.shot)) } }
+      : film,
+    voices,
+  );
   if (problems.length) return { ...NONE, film, problems };
   const { faults, flaws } = checkFilm(plan);
+  const rest = wordsWithoutShots(film, plan);
+  if (rest) {
+    // What is wrong with the last shot, or with the film as a whole, says nothing before all shots are there.
+    const last = `shot ${plan.shots.at(-1)!.id}:`;
+    const [bad, poor] = [faults, flaws].map((all) =>
+      all.filter((one) => one.startsWith("shot ") && !one.startsWith(last)),
+    ) as [string[], string[]];
+    bad.push(`The words from "${rest}" on have no shots yet. Send those.`);
+    return { film, plan, problems, faults: bad, flaws: poor, pace: [] };
+  }
+  if (late.length) faults.push(`score: there is no shot ${late.join(", ")}.`);
   const slow = film.way && tooSlow(plan, film.way);
   if (slow) faults.push(slow);
   return { film, plan, problems, faults, flaws, pace: film.way ? checkPace(plan, film.way) : [] };
+}
+
+/** The last shot goes on until all is said. With this many words in it, others are still to come. */
+const TOO_MANY_WORDS = 16;
+const ENOUGH_TO_FIND = 6;
+/** Where the words begin that no shot was written for yet, when a story is sent in parts. */
+function wordsWithoutShots(film: Film, { shots, sound }: FilmPlan): string | undefined {
+  const start = shots.at(-1)!.from / FPS;
+  const said = sound.lines.flatMap(({ words }) => words).filter(({ from }) => from >= start);
+  if (!film.narration?.length || said.length < TOO_MANY_WORDS) return;
+  const own = wordsIn(film.shots.at(-1)!.on ?? "").length;
+  const rest = said.slice(own, own + ENOUGH_TO_FIND);
+  return rest.map(({ text }) => text).join(" ");
 }
 
 function plain(issue: z.core.$ZodIssue): string {

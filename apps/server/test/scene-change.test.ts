@@ -71,3 +71,27 @@ test("somebody known from an earlier scene comes along by name", () => {
   expect(Object.keys(film.cast)).toEqual(["ivy"]);
   expect(check(film).problems).toEqual([]);
 });
+
+test("a story that comes in parts hears only what is wrong with the part that is there", () => {
+  const text =
+    "Ivy sells one bun. Then she sells two more buns to a man with a tall hat. He eats them all at once, and asks for twenty more.";
+  const film = changed(
+    undefined,
+    {
+      ...story,
+      way: "town",
+      narration: [{ text }],
+      score: { parts: [{ shot: "a", chords: "C F" }, { shot: "eats" }] },
+      shots: [{ id: "a", place: "bakery", on: "Ivy sells", camera: { on: "ivy", size: "medium" } }],
+    },
+    nobody,
+  ).film;
+  const { plan, problems, faults, pace } = check(film);
+  expect(plan?.score?.parts).toHaveLength(1);
+  expect({ problems, pace }).toEqual({ problems: [], pace: [] });
+  expect(faults).toEqual([
+    'The words from "one bun. Then she sells two" on have no shots yet. Send those.',
+  ]);
+  const whole = check({ ...film, narration: [{ who: "narrator", text: "Ivy sells one bun." }] });
+  expect(whole.faults).toContain("score: there is no shot eats.");
+});
