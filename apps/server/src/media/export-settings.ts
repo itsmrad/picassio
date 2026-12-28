@@ -85,7 +85,16 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings): ExportPla
   return { size, fps, from, to };
 }
 
-/** About how large the file gets. Measured on real footage; busy pictures need more. */
+/**
+ * Bits for each pixel at 720p: the mean of twelve films, from drawings to handheld nature shots.
+ * The export dialog shows the same numbers.
+ */
+const PIXEL_BITS = {
+  mp4: { small: 0.03, standard: 0.08, high: 0.125 },
+  webm: { small: 0.037, standard: 0.06, high: 0.11 },
+};
+
+/** About how large the file gets. Busy pictures need up to four times as much. */
 export function expectedBytes(plan: ExportPlan, { format, quality }: ExportSettings): number {
   const pixels = plan.size.width * plan.size.height;
   const seconds = (plan.to - plan.from) / plan.fps;
@@ -93,13 +102,14 @@ export function expectedBytes(plan: ExportPlan, { format, quality }: ExportSetti
   if (format === "wav") return seconds * 192_000;
   const sound = (Number.parseInt(BITRATE[quality], 10) * 1000 * seconds) / 8;
   if (format === "mp3") return sound;
-  if (format === "gif") return pixels * (plan.to - plan.from) * 0.3;
-  const bits = { small: 0.02, standard: 0.05, high: 0.08 }[quality];
+  if (format === "gif") return pixels * (plan.to - plan.from) * 0.36;
+  // Larger frames need fewer bits for each pixel.
+  const bits = PIXEL_BITS[format][quality] * ((1280 * 720) / pixels) ** 0.3;
   return (pixels * (plan.to - plan.from) * bits) / 8 + sound;
 }
 
 const CRF = {
-  h264: { small: "27", standard: "18", high: "16" },
+  h264: { small: "27", standard: "19", high: "16" },
   vp9: { small: "37", standard: "30", high: "22" },
 };
 
