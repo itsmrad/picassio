@@ -20,16 +20,19 @@ can lie between two, so that cutting a fast or slow clip does not move its pictu
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
-Nothing else writes to a document.
+Nothing else writes to a document. An edit after which the project could not be read again, such as one
+with too many clips, is refused.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
 what you changed by hand afterwards. If a clip it would move or trim was itself moved or trimmed
-since, the undo is refused. Commits with the same `groupId` are undone together. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+since, the undo is refused. Commits with the same `groupId` are undone together. With an
+API key, undo without a choice takes back only what programs or the chat did, never an edit by hand. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
-after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+after a lost answer is saved once. What an edit from outside says about files and revisions is checked
+first (`projects/check-edit.ts`), and `valid` refuses JSON with fields it does not know. The server is the judge: if it refuses, the browser goes back to
 the server's document.
 
 Each server process remembers the projects it used last (`projects/recent.ts`), because reading and
@@ -41,6 +44,10 @@ differs, the content is read again. So nothing may write to `projects.doc` witho
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
+A colour made see-through (`removeColor` of a clip) is worked out pixel by pixel in ordinary code, in
+`remove-color.ts`, and not on the graphics chip, so that it too is the same in both.
+A graphic that this version cannot read is drawn as nothing. `lostGraphics(doc)` names those, and the
+editor and the export window warn about them.
 For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
 same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
 
@@ -70,6 +77,12 @@ The side panels follow once the project is open, so import a panel in `dock.tsx`
 `npm run size --workspace @picassio/web` fails when a page is more than a tenth over
 `apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
 
+## Help
+
+The guides in `docs/*.md` and their pictures are built into the app (`apps/web/src/help`), so their
+text has one home. A link from one guide to another stays in the app; a link to a source file is
+shown as plain text.
+
 ## Sound library
 
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
@@ -82,8 +95,7 @@ the video needs.
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
-A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
-and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
+`stopped` cleans up after a job that failed or was cancelled.
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
@@ -130,6 +142,8 @@ becomes a plain title, which the run says.
 
 A person approves a script by its version, so a change made in another tab is never approved unread,
 and a run that was stopped before anyone read its script goes back to that script.
+`cast` first has the whole narration read for real people, once, because a quote alone does not say whose
+words it is. A script that speaks as one goes back to its reader before a voice is paid for.
 When a limit stops a run, `pausedBy` says whose limit it was.
 
 Voices and generated pictures are paid for by the piece. The step saves the id of the asset before it
@@ -147,7 +161,9 @@ behind these choices.
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
-limit, and no secrets in its environment. `scripts/install-ffmpeg` installs the version we test with.
+limit, and no secrets in its environment. When it reads an upload on Linux, each program gets at most
+half of the memory. `scripts/install-ffmpeg` installs the version we test with. `hostile-files.test.ts`
+uploads files made to do harm: add one there when you accept a new kind of file.
 
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
 is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
@@ -157,12 +173,25 @@ and in the export.
 
 Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
-`apps/web/src/preview/original.ts`. For other files it says how far the copy is.
+`apps/web/src/preview/original.ts`. Of other videos it plays the parts of the copy that are finished:
+the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
+An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
+preview says how far the copy is.
+
+A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
+then is an ordinary upload.
+Each second is kept in IndexedDB while it records. A lock says which tab has a take, so that another
+tab, or the next visit, only offers one whose page is gone.
 
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. Exports of one person run one after the other. The result is an asset with the source `export`.
+
+A PNG with a `cover` is drawn from `withCover(doc, title, atMs)`: no captions, and the title graphic on
+top. The export window draws its preview from the same. The text to publish with is a `publish.write` job
+(`smart/publish.ts`). The model names lines of what is said, never times, and `chaptersFrom` in
+`packages/core` keeps only chapters that video sites accept.
 
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
@@ -194,6 +223,11 @@ After a style is applied, `readCorrections` finds what the person changed by han
 could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
 how close edited footage comes to its reference.
 
+`media/hardware.ts` looks at start for a video encoder in the graphics chip, by encoding one frame. MP4
+exports above 1080p, or of high quality, use it, because there the software encoder is slower than the
+drawing. If it fails, software makes the video from the start. `HARDWARE_ENCODING=off` turns it off.
+Only encoders that have made exports on a real chip are tried. `HARDWARE_ENCODING=all` tries the others too.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. The message
@@ -216,8 +250,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 
 - Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
-- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit.
-  To propose instead, the same tools build on a draft, and the edits wait for a yes.
+- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit
+  or undo. To propose instead, the same tools build on a draft, and the edits wait for a yes.
 - When somebody else changes the project during an answer, further edits are refused until the agent
   has read it again, even if the change had nothing to do with the edit before.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
@@ -227,22 +261,31 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   takes its edits back but keeps what was paid for. The new try is told to use that, and has a budget of
   its own.
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
-  marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
-  video can at worst spoil the open project, and spend what one message may.
+  marked part it sees only short ids. All of it is cut to a length, because a project can come from
+  anybody. Tools take no project, owner, address, or command, so a hostile video can at worst spoil the
+  open project, and spend what one message may. A new name from the chat leaves public titles alone,
+  and a link in an answer shows its site.
 - `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
-  job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
+  job and returns, and `progress` waits. When suggestions are asked for, nothing is made, translated,
+  or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
+  costs counts towards the same $1.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
+  answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
+  the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
+  calls it goes on to its end, and what was found is kept for the next time. Each person has one at a time.
 - What a tool `does` is the scope that a key needs for it.
 
 ## Pages
 
-`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
-picture of a stock library, is refused by the browser until it is added there. The browser tests fail
-when a page asks for something that is not allowed.
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address is refused
+by the browser until it is added there. For search results of stock media that is `STOCK_HOSTS` in
+`stock/sources.ts`. The browser tests fail when a page asks for something that is not allowed.
 
 ## Connected programs
 
@@ -302,12 +345,30 @@ keeps the request, so it can be repeated or varied. Once a provider has taken a 
 written down before anything else happens, so a second worker asks for the result instead of paying
 again. Money goes back only when the provider cannot have charged.
 
+A voice must be on our list, or, with a person's own key, be a professional clone that ElevenLabs says
+is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
+
+Before each paid try, a cheap model reads the words of the request (`generate/people.ts`) and refuses
+those that ask to show, or speak as, a real person. Only Anthropic, OpenAI, or Google may answer, each
+when the one before it cannot, never a service of the person's own or one of their fallback models.
+Without a clear answer nothing is made. `estimate` includes the most that one answer can cost. Without a
+key for the check it refuses, and so does a run with a voice or media, before its script is paid for.
+Faces in the pictures a request starts from are not looked at yet; that check belongs in
+`refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
+
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
 base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
 file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
+
+`smart/translate.ts` translates captions. It asks for whole sentences, because words change places
+between languages, and then shares the translation out over the captions the sentence was in, so the
+times stay. Code checks that no line or number is lost and that there is time to read each line. If the
+project changes meanwhile, only new sentences are asked for. With both languages, the translation is on
+a track of its own, called "Hindi captions", which the next translation replaces. A subtitle file has one
+language.
 
 `speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
 before anything is paid for.
@@ -320,6 +381,35 @@ searches a day with a key that everybody shares.
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
 
+## Deleting an account
+
+`access/accounts.ts`. People prove it with their password. Those without one need a sign-in from the last
+10 minutes, and type their email address. The person is out at once: one transaction deletes sessions,
+passwords, API keys, saved provider keys, webhooks, and public links, and takes the name and address off
+the `user` row. That row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web
+server goes on with such rows, so a crash or a storage that is away only delays it:
+
+1. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
+   `spending` refuses every call for them. Nothing is deleted while a job runs or is about to,
+   because it may store a file.
+2. Files go before the rows that name them.
+3. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
+   Postgres then deletes every row that belongs to it.
+
+| What | How it goes |
+|---|---|
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
+| `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
+| `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
+| Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
+| `work/<what>-<person>-*`, which a crash left behind | After the files, on the machine that deletes the account. On a worker with a disk of its own, the daily sweep takes them |
+| `usage` paid with the person's own key | Deleted |
+| `usage` paid with the server's key | Kept without person, project, run, job, or key. `PLATFORM_LIMIT_USD` counts it, or a new account would bring new money |
+
+No file is shared between accounts: each key in the storage holds the id of one asset or job. The sound
+library belongs to the server and stays. `delete-account.test.ts` fills every table for two people and
+compares all rows and files, so a new table fails it until somebody has thought about this.
+
 ## Limits
 
 `access/limits.ts` counts requests for each address, person, and key in the memory of the process:
@@ -331,7 +421,7 @@ scope have a lower limit without being told. The password limits are in `auth.ts
 ## Webhooks
 
 `services.webhooks.tell` queues a signed message to each address a person has added, for exports
-and runs that have finished. The address is checked when connecting, after the name is looked up.
+and runs that have finished, and for runs that wait for their person. The address is checked when connecting, after the name is looked up.
 
 ## Neon
 

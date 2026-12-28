@@ -44,7 +44,7 @@ export const ACCEPT = Object.keys(TYPE_BY_ENDING)
 
 const AT_ONCE = 2;
 /** Copying a bigger file into the browser takes long and may not fit. Those are chosen again. */
-const MAX_KEPT_BYTES = 2 * 1024 ** 3;
+export const MAX_KEPT_BYTES = 2 * 1024 ** 3;
 
 const files = openFiles("picassio-uploads", "files");
 /** Files of this visit, by asset. */
@@ -75,11 +75,14 @@ export function mediaType(file: Pick<File, "name" | "type">): string | null {
   return Object.values(TYPE_BY_ENDING).includes(file.type) ? file.type : null;
 }
 
-/** Starts uploading. Returns one sentence for each file that could not be added. */
+/**
+ * Starts uploading. Returns one sentence for each file that could not be added. `kept` ends when this
+ * browser has its copy, or could not make one.
+ */
 export async function addFiles(
   chosen: File[],
   projectId: string | null,
-  onStart?: (assetId: string, file: File) => void,
+  onStart?: (assetId: string, file: File, kept: Promise<void>) => void,
 ): Promise<string[]> {
   const problems: string[] = [];
   for (const file of chosen) {
@@ -93,11 +96,7 @@ export async function addFiles(
       continue;
     }
     // A folder can be named like a video. Only reading it tells.
-    const readable = await file
-      .slice(0, 1)
-      .arrayBuffer()
-      .then(Boolean, () => false);
-    if (!readable) {
+    if (!(await canRead(file))) {
       problems.push(`We can't open ${file.name}. If it is a folder, add the files in it.`);
       continue;
     }
@@ -110,15 +109,16 @@ export async function addFiles(
         api.assets.$post({ json: { name: file.name, mime, sizeBytes: file.size, projectId } }),
       );
       begin(asset.id, file);
-      onStart?.(asset.id, file);
-      if (file.size <= MAX_KEPT_BYTES) {
-        // A full disk or a private window only means the file must be chosen again after a reload.
-        void keepFile(asset.id, file, files)
-          .then(() => {
-            if (!uploadOf(asset.id)) return del(asset.id, files);
-          })
-          .catch(() => {});
-      }
+      const kept =
+        file.size > MAX_KEPT_BYTES
+          ? Promise.resolve()
+          : keepFile(asset.id, file, files)
+              .then(() => {
+                if (!uploadOf(asset.id)) return del(asset.id, files);
+              })
+              // A full disk or a private window only means the file must be chosen again after a reload.
+              .catch(() => {});
+      onStart?.(asset.id, file, kept);
     } catch (error) {
       problems.push(`${file.name} was not uploaded. ${(error as Error).message}`);
     }
@@ -161,6 +161,12 @@ export async function resumeUploads(unfinished: { id: string; sizeBytes: number 
       (r) => r.received,
       () => 0,
     );
+    // Asked last: the upload may have finished, here or in another tab, since the list was read.
+    const status = await read(api.assets[":id"].$get({ param: { id } })).then(
+      (asset) => asset.status,
+      () => "uploading",
+    );
+    if (uploadOf(id) || status !== "uploading") continue;
     useUploads.setState(({ uploads }) => ({
       uploads: {
         [id]: { assetId: id, sentBytes: received, totalBytes: sizeBytes, state: "lost" },
@@ -223,6 +229,12 @@ function startNext() {
 const onlyHere = (assetId: string, task: () => Promise<void>) =>
   navigator.locks ? navigator.locks.request(`upload:${assetId}`, task) : task();
 
+const canRead = (file: File) =>
+  file
+    .slice(0, 1)
+    .arrayBuffer()
+    .then(Boolean, () => false);
+
 async function send(assetId: string, file: File, signal: AbortSignal) {
   const param = { id: assetId };
   for (let wait = 1000; !signal.aborted; ) {
@@ -246,6 +258,8 @@ async function send(assetId: string, file: File, signal: AbortSignal) {
       // 409: the server has a different amount than we thought. Ask it again.
       const temporary = status === 0 || status === 409 || status === 429 || status >= 500;
       if (!temporary) return change(assetId, { state: "failed", error: message });
+      // One that was changed, moved, or unplugged fails like a lost connection, but waiting is no use.
+      if (!(await canRead(file))) return change(assetId, { state: "lost" });
       change(assetId, { state: "offline" });
       await connection(wait, signal);
       wait = Math.min(wait * 2, 15_000);

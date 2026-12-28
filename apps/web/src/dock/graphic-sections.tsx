@@ -13,8 +13,10 @@ import { ContentFields } from "./content-fields.tsx";
 import { ChoiceRow, Row, Section, shared, useClipEdit, useEdits } from "./fields.tsx";
 import {
   type Content,
+  canLeaveOut,
   followRows,
   goesOver,
+  peopleIn,
   readable,
   setAt,
   shapeOf,
@@ -99,9 +101,13 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
   };
   const change = (path: string, value: unknown, done: boolean, first?: OpInput[]) => {
     const accepted = apply((content) => setAt(content, path, value), done, first);
-    setTyped(({ [path]: _, ...others }) =>
-      accepted && done ? others : { ...others, [path]: value },
-    );
+    setTyped((typed) => {
+      // What was typed inside a value goes when the whole value changes.
+      const others = Object.fromEntries(
+        Object.entries(typed).filter(([p]) => p !== path && !p.startsWith(`${path}.`)),
+      );
+      return accepted && done ? others : { ...others, [path]: value };
+    });
   };
   const leave = (path: string) => path in typed && change(path, typed[path], true);
 
@@ -109,15 +115,8 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
   leaveAll.current = () => Object.keys(typed).forEach(leave);
   useEffect(() => () => leaveAll.current(), []);
 
-  if (!Object.hasOwn(TEMPLATES, clip.graphic.template as string)) {
-    return (
-      <Section title="Content">
-        <p className="text-sm text-text-2">
-          This graphic was made with a newer version. Reload the page to edit it.
-        </p>
-      </Section>
-    );
-  }
+  // The dock says above that this version does not know it.
+  if (!Object.hasOwn(TEMPLATES, clip.graphic.template as string)) return null;
 
   return (
     <>
@@ -128,6 +127,9 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
             shape={shapeOf(clip.graphic.template as string)}
             value={content}
             path="content"
+            template={clip.graphic.template as string}
+            people={peopleIn(content)}
+            canLeaveOut={(path) => canLeaveOut(clip.graphic, path)}
             problems={checked.ok ? [] : checked.problems}
             onChange={change}
             onLeave={leave}
@@ -157,14 +159,17 @@ function Advice({ spec, durationMs }: { spec: GraphicSpec; durationMs: number })
   const { width, height } = useEditor((s) => s.doc.canvas);
   const settled = useDeferredValue(spec);
   const problems = useMemo(
-    () => lintGraphic(settled, { width, height, durationMs }),
+    () =>
+      lintGraphic(settled, { width, height, durationMs })
+        // When each item arrives is set with the narration, and has no field here.
+        .filter((problem) => !problem.startsWith("beats: ")),
     [settled, width, height, durationMs],
   );
   if (!problems.length) return null;
   return (
     <ul className="flex flex-col gap-1 text-sm text-warn" aria-label="Advice">
       {problems.slice(0, 3).map((problem) => (
-        <li key={problem}>{readable(problem)}</li>
+        <li key={problem}>{readable(problem, spec.template)}</li>
       ))}
     </ul>
   );

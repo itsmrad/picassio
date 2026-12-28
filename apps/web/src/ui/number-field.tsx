@@ -1,7 +1,7 @@
 import { type PointerEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { cx, field } from "./cx.ts";
-import { readNumber } from "./number-text.ts";
+import { readNumber, readSeconds } from "./number-text.ts";
 
 interface Props {
   /** null shows "Mixed", for several things with different values. Then only typing sets it. */
@@ -14,7 +14,7 @@ interface Props {
   label: string;
   /** Short text inside the field, such as "X". */
   prefix?: string;
-  /** Such as "%" or "px". */
+  /** Such as "%" or "px". With "s", a time such as 12:30 can be typed too. */
   unit?: string;
   min?: number;
   max?: number;
@@ -23,7 +23,6 @@ interface Props {
   /** Ctrl or Cmd + click goes back to this. */
   reset?: number;
   disabled?: boolean;
-  id?: string;
   className?: string;
 }
 
@@ -41,13 +40,14 @@ export function NumberField(props: Props) {
   const decimals = Math.max(0, (String(step).split(".")[1] ?? "").length);
   const tidy = (n: number) => Number(Math.min(max, Math.max(min, n)).toFixed(decimals));
   const shown = dragged ?? value;
+  const readTyped = unit === "s" ? readSeconds : readNumber;
   const save = (next: number) => {
     if (next !== value) onChange(next);
   };
 
   const finish = () => {
     if (typed === null) return;
-    const next = readNumber(typed, value ?? 0);
+    const next = readTyped(typed, value ?? 0);
     setTyped(null);
     if (next !== null) save(tidy(next));
   };
@@ -99,7 +99,6 @@ export function NumberField(props: Props) {
       {prefix && <span className="select-none text-text-3">{prefix}</span>}
       <input
         ref={input}
-        id={props.id}
         role="spinbutton"
         aria-label={label}
         aria-valuenow={shown ?? undefined}
@@ -123,7 +122,7 @@ export function NumberField(props: Props) {
             input.current?.blur();
           } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
-            const from = (typed === null ? null : readNumber(typed, value ?? 0)) ?? value;
+            const from = (typed === null ? null : readTyped(typed, value ?? 0)) ?? value;
             if (from === null) return;
             const by = step * (event.shiftKey ? 10 : 1) * (event.key === "ArrowUp" ? 1 : -1);
             setTyped(null);

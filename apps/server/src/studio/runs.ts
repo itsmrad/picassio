@@ -20,7 +20,7 @@ import type { SpendContext, Spending } from "../ai/spending.ts";
 import { type Database, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError } from "../errors.ts";
 import type { Events } from "../events.ts";
 import {
   allUnlessFinished,
@@ -62,6 +62,8 @@ export interface TaskResult {
   plan?: Data;
   /** Stops the run here until the person continues it. The text tells them what to do. */
   review?: string;
+  /** With `review`: this step is not done, and starts again when the person continues. */
+  unfinished?: boolean;
   /** Something the person should know when the run is done. */
   note?: string;
 }
@@ -106,7 +108,7 @@ const RUNS_PER_PERSON = 3;
 const LATER = "later";
 
 export class Runs {
-  private readonly finishListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
+  private readonly stopListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
   private readonly handlers = new Map<string, Kind>();
   private readonly deps: {
     database: Database;
@@ -131,9 +133,9 @@ export class Runs {
     return this.deps.database.db;
   }
 
-  /** Called when a run succeeds or fails, in the transaction that ends it. */
-  onFinish(listener: (run: Run, tx: Tx) => Promise<void>) {
-    this.finishListeners.push(listener);
+  /** Called when a run succeeds, fails, or starts to wait for its person, in that transaction. */
+  onStop(listener: (run: Run, tx: Tx) => Promise<void>) {
+    this.stopListeners.push(listener);
   }
 
   handle(kind: string, handler: TaskHandler, options: Omit<Kind, "handler"> = {}) {
@@ -303,7 +305,11 @@ export class Runs {
       // Here too, so that no step goes on paying if this server dies before it stops them below.
       if (stopped.length)
         await tx.update(jobRows).set({ cancelRequested: true }).where(inArray(jobRows.id, stopped));
-      if (tasks.some(isLater)) return this.dropLater(tx, runId, "Stopped. The video is as it was.");
+      if (tasks.some(isLater))
+        return {
+          ...(await this.dropLater(tx, runId, "Stopped. The video is as it was.")),
+          stopped: true,
+        };
       return {
         patch: {
           status: "cancelled",
@@ -467,7 +473,8 @@ export class Runs {
     await this.change(runId, async (_tx, run) => {
       if (run.status !== "review")
         throw new AppError(409, "not_in_review", "The script can be changed while the run waits.");
-      return { patch: { plan: edit(run.plan) } };
+      // The message was about the script as it was written.
+      return { patch: { plan: edit(run.plan), message: null } };
     });
     return this.get(runId, ownerId);
   }
@@ -534,11 +541,15 @@ export class Runs {
 
   /**
    * The only way a run changes. Locks it, makes the edit, starts what can start, and tells
-   * browsers.
+   * browsers. `stopped` says that the person ended it, so `onStop` is not called.
    */
   private async change(
     runId: string,
-    edit: (tx: Tx, run: Run, tasks: TaskState[]) => Promise<{ patch?: Partial<Run> }>,
+    edit: (
+      tx: Tx,
+      run: Run,
+      tasks: TaskState[],
+    ) => Promise<{ patch?: Partial<Run>; stopped?: boolean }>,
   ) {
     await this.db.transaction((tx) => this.changeIn(tx, runId, edit));
   }
@@ -547,7 +558,7 @@ export class Runs {
     const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for("update");
     if (!run) return;
     const before = await this.tasksOf(tx, runId);
-    const { patch } = await edit(tx, run, before);
+    const { patch, stopped } = await edit(tx, run, before);
     if (patch?.status === "active" && run.status !== "active") await this.checkRoom(tx, run);
     const next = await this.advance(tx, { ...run, ...patch });
     const [after] = await tx
@@ -557,8 +568,9 @@ export class Runs {
       .returning();
     await this.announce(tx, after!, before);
     const { status } = after!;
-    if (status !== run.status && (status === "succeeded" || status === "failed"))
-      for (const listener of this.finishListeners) await listener(after!, tx);
+    const tell = !stopped && status !== "active" && status !== "cancelled";
+    if (tell && status !== run.status)
+      for (const listener of this.stopListeners) await listener(after!, tx);
   }
 
   /** Starts every task that is ready, up to the run's limit, or ends the run. */
@@ -683,7 +695,7 @@ export class Runs {
         return { waitingForBudget: true };
       }
       if (known && known.status < 429) throw new PermanentError(known.message);
-      throw withoutSql(error);
+      throw withoutSql(known ?? error);
     }
     await this.save(signal, () => this.complete(job.id, task.runId, clean(result ?? {})));
     return {};
@@ -741,7 +753,11 @@ export class Runs {
       await this.add(tx, runId, tasks, result.spawn ?? [], task.key);
       await tx
         .update(runTasks)
-        .set({ status: "succeeded", output: result.output ?? {}, finishedAt: NOW })
+        .set(
+          result.unfinished
+            ? { status: "pending", jobId: null }
+            : { status: "succeeded", output: result.output ?? {}, finishedAt: NOW },
+        )
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
       return {
         patch: {
@@ -843,7 +859,7 @@ function databaseCode(error: unknown): string | undefined {
 /** Errors from the database quote the query, which tells a person nothing. */
 const withoutSql = (error: unknown) =>
   error instanceof DrizzleQueryError
-    ? new Error("The database could not be reached.", { cause: error })
+    ? new PlainError("The database could not be reached. Try again.", { cause: error })
     : error;
 
 /** The scenes a task is about, so that a page can show its progress next to them. */

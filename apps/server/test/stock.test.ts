@@ -1,6 +1,7 @@
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { MockAgent } from "undici";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { jobs as jobTable } from "../src/db/schema.ts";
@@ -85,6 +86,14 @@ const rain = {
 };
 const openverse = (results: object[]) => () => json({ page_count: 1, results });
 
+/** Stands in for the media worker, which begins once `before` has ended. */
+const importsWait = (before?: Promise<void>) =>
+  server.services.jobs.handle("asset.ingest", async ({ job }) => {
+    await before;
+    await server.services.assets.update(String(job.payload.assetId), { status: "ready" });
+    return {};
+  });
+
 beforeAll(async () => {
   server = await testServer();
   ana = await server.signUp("ana");
@@ -95,11 +104,7 @@ beforeAll(async () => {
     if (!answer) throw new Error(`Unexpected call: ${url}`);
     return answer();
   });
-  // Stands in for the media worker.
-  server.services.jobs.handle("asset.ingest", async ({ job }) => {
-    await server.services.assets.update(String(job.payload.assetId), { status: "ready" });
-    return {};
-  });
+  importsWait();
   await server.services.jobs.start(1);
 });
 afterAll(async () => {
@@ -152,8 +157,27 @@ test("Pexels: photos and clips, with who made them", async () => {
   answers["https://videos.pexels.com/1080.mp4"] = () =>
     new Response(MP4, { headers: { "content-type": "video/mp4" } });
   const { body } = await add("pexels", "video", "2499611");
+  expect(body.attribution).toMatchObject({ source: "pexels", id: "2499611" });
   expect(body).toMatchObject({ status: "processing", source: "stock", kind: "video" });
   expect(await settled(body.id)).toMatchObject({ status: "ready", sizeBytes: MP4.length });
+});
+
+test("a source that needs a key is named, and an unsafe page address is left out", async () => {
+  answers[`${PEXELS}/search`] = () =>
+    json({
+      photos: [
+        { ...photo, url: "javascript:alert(1)" },
+        { ...photo, id: 2 },
+      ],
+    });
+  const { body } = await search({ query: "unsafe", kind: "image", source: "pexels" });
+  expect(body.items.map((item: { id: string }) => item.id)).toEqual(["2"]);
+  server.services.config.PIXABAY_API_KEY = undefined;
+  const refused = await search({ query: "hill", kind: "image", source: "pixabay" });
+  expect(refused.body.error).toMatchObject({
+    code: "no_key",
+    message: "Add a free Pixabay key in Settings to search there.",
+  });
 });
 
 test("Pixabay: the same search is asked once a day, and the key stays here", async () => {
@@ -220,15 +244,14 @@ test("Openverse: an account is used when there is one, and a full day is explain
 test("the author and the licence come from the source, not from the browser", async () => {
   answers[`${OPENVERSE}/audio/${rain.id}/`] = () => json(rain);
   answers[rain.url] = () => new Response(MP3, { headers: { "content-type": "audio/mpeg" } });
-  const { status, body } = await ana("POST", "/api/stock", {
-    source: "openverse",
-    kind: "audio",
-    id: rain.id,
-    author: "Me",
-    license: "CC0",
-  });
+  const sound = { source: "openverse", kind: "audio", id: rain.id };
+  const claims = { ...sound, author: "Me", license: "CC0" };
+  expect((await ana("POST", "/api/stock", claims)).status).toBe(400);
+  const { status, body } = await ana("POST", "/api/stock", sound);
   expect(status).toBe(201);
   expect((await settled(body.id)).attribution).toEqual({
+    source: "openverse",
+    id: rain.id,
     title: "Rain on a roof",
     author: "Asha",
     license: "CC BY 4.0",
@@ -296,12 +319,110 @@ test("a file that is gone, or is a page, fails with a reason", async () => {
 
   // "Try again" on the job works.
   const { jobs, database } = server.services;
-  const [failed] = await database.db.select().from(jobTable).where(eq(jobTable.status, "failed"));
+  const hers = and(eq(jobTable.ownerId, ana.userId), eq(jobTable.status, "failed"));
+  const [failed] = await database.db.select().from(jobTable).where(hers);
   answers[photo.src.original] = () =>
     new Response(PNG, { headers: { "content-type": "image/png" } });
   await jobs.retry(failed!.id, ana.userId);
   const id = String(failed!.payload.assetId);
   await until(async () => (await ana("GET", `/api/assets/${id}`)).body.status === "ready");
+});
+
+test("a file is never left waiting for a job that was not made", async () => {
+  const { assets, jobs } = server.services;
+  answers[`${PEXELS}/photos/2014422`] = () => json(photo);
+  const before = await assets.list(ana.userId, {});
+  const stops = vi.spyOn(jobs, "enqueue").mockRejectedValueOnce(new Error("It stopped here."));
+  expect((await add("pexels", "image", "2014422")).status).toBe(500);
+  stops.mockRestore();
+  expect(await assets.list(ana.userId, {})).toHaveLength(before.length);
+});
+
+test("a second try does not touch a file that is being imported", async () => {
+  const { assets, database } = server.services;
+  let goOn = () => {};
+  importsWait(
+    new Promise((resolve) => {
+      goOn = resolve;
+    }),
+  );
+  try {
+    answers[`${PEXELS}/photos/2014422`] = () => json(photo);
+    answers[photo.src.original] = () =>
+      new Response(PNG, { headers: { "content-type": "image/png" } });
+    const { id } = (await add("pexels", "image", "2014422")).body;
+    const done = async () => {
+      const [job] = await database.db
+        .select()
+        .from(jobTable)
+        .where(
+          sql`${eq(jobTable.type, "asset.stock")} and ${jobTable.payload}->>'assetId' = ${id}`,
+        );
+      return job!.status === "succeeded" && job;
+    };
+    const job = await until(done);
+    // Its worker died after it had handed the file over, and before it could say so.
+    await database.db
+      .update(jobTable)
+      .set({ status: "running", workerId: "gone", leaseUntil: new Date(0), finishedAt: null })
+      .where(eq(jobTable.id, job.id));
+    calls = [];
+    // Asking again would fail, and take the file away.
+    answers[photo.src.original] = () => new Response("", { status: 404 });
+    expect((await until(done)).attempts).toBe(2);
+    expect(calls).toEqual([]);
+    expect(existsSync(assets.uploadPath(id))).toBe(true);
+    goOn();
+    expect((await settled(id)).status).toBe("ready");
+    const { ownerId } = job;
+    const imports = await database.db.$count(
+      jobTable,
+      sql`${eq(jobTable.ownerId, ownerId)} and ${eq(jobTable.type, "asset.ingest")}
+        and ${jobTable.payload}->>'assetId' = ${id}`,
+    );
+    expect(imports).toBe(1);
+  } finally {
+    goOn();
+    importsWait();
+  }
+});
+
+test("files that arrive together cannot pass the storage limit together", async () => {
+  const { assets, config, jobs, stock } = server.services;
+  const eve = await server.signUp("eve");
+  const file = Buffer.concat([PNG, Buffer.alloc(60_000 - PNG.length)]);
+  let waiting = 0;
+  let open = () => {};
+  const allHere = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  stock.fetch = async () => {
+    if (++waiting === 6) open();
+    await allHere;
+    return new Response(file, { headers: { "content-type": "image/png" } });
+  };
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 100_000 / 1024 ** 3;
+  try {
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const { id } = await assets.create({
+        ...{ ownerId: eve.userId, kind: "image", name: `${i}`, mime: "image/png" },
+        ...{ status: "processing", source: "stock" },
+      });
+      const payload = { assetId: id, url: "https://images.pexels.com/a.png" };
+      await jobs.enqueue({ type: "asset.stock", ownerId: eve.userId, payload });
+      ids.push(id);
+    }
+    const all = await until(async () => {
+      const found = await assets.getMany(ids, eve.userId);
+      return found.every(({ status }) => status !== "processing") && found;
+    }, 20_000);
+    expect(all.filter(({ status }) => status === "ready")).toHaveLength(1);
+    expect(await assets.usedBytes(eve.userId)).toBe(file.length);
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
 });
 
 test("a file can never come from inside our network", async () => {

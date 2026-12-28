@@ -4,12 +4,16 @@ import { create } from "zustand";
 import { cx, floating } from "./cx.ts";
 import { IconButton } from "./icon-button.tsx";
 
+interface Action {
+  label: string;
+  run(): void;
+}
 interface Message {
   id: number;
   text: string;
   kind: "info" | "error";
   /** Such as Undo. */
-  action?: { label: string; run(): void };
+  action?: Action | Action[];
   open: boolean;
 }
 
@@ -18,6 +22,7 @@ let last = 0;
 
 /**
  * A short message at the bottom of the screen, for things not visible where the person is looking.
+ * On a phone it is over the picture, because the button to send a message is at the bottom.
  * `toast("Project deleted", { action: { label: "Undo", run: restore } })`
  */
 export function toast(text: string, options: Partial<Pick<Message, "kind" | "action">> = {}) {
@@ -52,15 +57,16 @@ export function Toasts() {
           >
             {message.text}
           </Radix.Description>
-          {message.action && (
+          {[message.action ?? []].flat().map(({ label, run }) => (
             <Radix.Action
-              altText={message.action.label}
-              onClick={message.action.run}
+              key={label}
+              altText={label}
+              onClick={run}
               className="h-7 rounded-control px-2 font-semibold hover:bg-bg-3 touch:h-11"
             >
-              {message.action.label}
+              {label}
             </Radix.Action>
-          )}
+          ))}
           <Radix.Close asChild>
             <IconButton label="Dismiss" size="sm">
               <X />
@@ -68,7 +74,7 @@ export function Toasts() {
           </Radix.Close>
         </Radix.Root>
       ))}
-      <Radix.Viewport className="fixed bottom-4 left-1/2 z-60 flex w-max max-w-[min(440px,calc(100vw-32px))] -translate-x-1/2 flex-col gap-2 outline-none" />
+      <Radix.Viewport className="fixed bottom-4 max-sm:top-13 max-sm:bottom-auto left-1/2 z-60 flex w-max max-w-[min(440px,calc(100vw-32px))] -translate-x-1/2 flex-col gap-2 outline-none" />
     </Radix.Provider>
   );
 }

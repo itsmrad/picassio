@@ -1,5 +1,6 @@
 import {
   type Clip,
+  ColorAdjust,
   clipAt,
   type ProjectDoc,
   projectDurationMs,
@@ -10,7 +11,7 @@ import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import { view } from "../timeline/view.ts";
 import { Files } from "./files.ts";
-import type { Picture, Stream } from "./media.ts";
+import type { Picture, SourceFile, Stream } from "./media.ts";
 import { options, status } from "./options.ts";
 import { Mixer, type Timing } from "./sound.ts";
 
@@ -50,7 +51,7 @@ class Round {
   readonly endMs: number;
   readonly mixer: Mixer | null;
   private readonly files: Files;
-  private readonly streams = new Map<string, Stream>();
+  private readonly streams = new Map<string, { file: SourceFile; stream: Stream }>();
   private closed = false;
 
   constructor(context: AudioContext | null, files: Files, timing: Timing, endMs: number) {
@@ -79,7 +80,7 @@ class Round {
       if (clip.type === "image") this.files.stills.ready(clip.assetId)?.catch(() => {});
       else this.streamOf(clip, sourceMs);
     }
-    for (const [id, stream] of this.streams) {
+    for (const [id, { stream }] of this.streams) {
       if (showing.has(id)) continue;
       stream.close();
       this.streams.delete(id);
@@ -87,17 +88,19 @@ class Round {
   }
 
   private streamOf(clip: PictureClip, sourceMs: number): Stream | null {
-    let stream = this.streams.get(clip.id);
-    if (stream) return stream;
+    const { media } = this.files;
+    const before = this.streams.get(clip.id);
+    // The parts of a copy are deleted some time after it is whole. Then the copy goes on.
+    const isGone = before?.stream.failed && media.get(clip.assetId) !== before.file;
+    if (before && !isGone) return before.stream;
     if (this.closed) return null;
-    const file = this.files.media.get(clip.assetId);
-    if (!file) {
-      this.files.media.ready(clip.assetId)?.catch(() => {});
-      return null;
-    }
+    media.ready(clip.assetId)?.catch(() => {});
+    const file = media.get(clip.assetId);
+    if (!file) return null;
+    before?.stream.close();
     const speed = clip.type === "video" ? clip.speed * this.timing.rate : 1;
-    stream = file.stream(Math.max(0, sourceMs), speed);
-    this.streams.set(clip.id, stream);
+    const stream = file.stream(Math.max(0, sourceMs), speed);
+    this.streams.set(clip.id, { file, stream });
     return stream;
   }
 
@@ -120,7 +123,7 @@ class Round {
   close() {
     this.closed = true;
     this.mixer?.stop();
-    for (const stream of this.streams.values()) stream.close();
+    for (const { stream } of this.streams.values()) stream.close();
     this.streams.clear();
   }
 }
@@ -161,6 +164,7 @@ export class Player {
   private animation = 0;
   private timer = 0;
   private shownFrame = -1;
+  private filmed: { doc: ProjectDoc; picking: string; alone: ProjectDoc } | null = null;
   private alone: { doc: ProjectDoc; solo: string | null; heard: ProjectDoc } | null = null;
   /** The time this player set itself. Any other change of the time is somebody seeking. */
   private ownMs = -1;
@@ -211,6 +215,10 @@ export class Player {
         { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
       ),
       options.subscribe(
+        (s) => s.picking,
+        () => this.redraw(),
+      ),
+      options.subscribe(
         (s) => s.solo,
         () => this.sound(),
       ),
@@ -224,8 +232,29 @@ export class Player {
     else this.redraw();
   }
 
-  private get doc() {
-    return this.editor.getState().doc;
+  private get doc(): ProjectDoc {
+    const { doc } = this.editor.getState();
+    const { picking } = options.getState();
+    if (!picking) return doc;
+    if (this.filmed?.doc !== doc || this.filmed.picking !== picking) {
+      this.filmed = { doc, picking, alone: asFilmed(doc, picking) };
+    }
+    return this.filmed.alone;
+  }
+
+  /** The colour on the screen at a place, as fractions of the picture. */
+  colorAt(x: number, y: number): string {
+    const { width, height } = this.canvas;
+    // The middle of a few pixels, because film has specks. A copy, so that the canvas stays fast.
+    const size = 7;
+    const copy = new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true })!;
+    const from = (at: number, length: number) =>
+      Math.min(Math.max(0, length - size), Math.max(0, Math.round(at * length - size / 2)));
+    copy.drawImage(this.canvas, -from(x, width), -from(y, height));
+    const { data } = copy.getImageData(0, 0, size, size);
+    const middle = (channel: number) =>
+      data.filter((_, i) => i % 4 === channel).sort()[(size * size) >> 1]!;
+    return `#${[0, 1, 2].map((c) => middle(c).toString(16).padStart(2, "0")).join("")}`;
   }
 
   /** The project with every track but one silent while someone listens to just that one. */
@@ -249,6 +278,8 @@ export class Player {
     Promise.all(loads).catch(() => {
       if (this.closed || doc !== this.doc) return;
       if (!navigator.onLine || retryMs > LONGEST_FONT_RETRY_MS) return;
+      // An earlier round that was still loading may have set one.
+      clearTimeout(this.fontRetry);
       this.fontRetry = window.setTimeout(() => this.loadFonts(doc, retryMs * 2), retryMs);
     });
   }
@@ -265,6 +296,7 @@ export class Player {
   /** Call with every change to the files of the project. What is made by now is opened. */
   know(assets: Files["known"]) {
     this.files.known = assets;
+    this.files.media.leaveParts();
     this.sound();
     this.redraw();
   }
@@ -296,7 +328,8 @@ export class Player {
         clearTimeout(slow);
         if (this.closed || this.round) break;
         status.setState({ waiting: false });
-        if (loads.some((l) => l.status === "rejected")) this.tryAgain();
+        const isMissing = wanted.some((w) => !this.stillOf(w.clip, w.sourceMs));
+        if (isMissing || loads.some((l) => l.status === "rejected")) this.tryAgain();
       }
       // While someone scrubs, a newer moment may be waiting. Show this one anyway: it is on the way.
       this.draw(doc, ms, frame, this.stillOf);
@@ -314,19 +347,24 @@ export class Player {
 
   /** The picture at the playhead as a PNG, at the size of the project. */
   async snapshot(): Promise<Blob | null> {
-    const { doc } = this;
-    if (projectDurationMs(doc) === 0) return null;
-    const { ms } = this.frameOn(playback.getState().timeMs);
+    const still = await this.stillAt(this.doc, playback.getState().timeMs);
+    return still?.convertToBlob({ type: "image/png" }) ?? null;
+  }
+
+  /** One moment of this project, or of a project made from it, such as its cover. */
+  async stillAt(doc: ProjectDoc, atMs: number): Promise<OffscreenCanvas | null> {
+    if (projectDurationMs(this.doc) === 0) return null;
+    const { ms } = this.frameOn(atMs);
     await loadFonts(projectFonts(doc));
     const pictures = picturesAt(doc, ms);
     const failed = (await this.loadStills(pictures)).find((l) => l.status === "rejected");
     if (failed) throw failed.reason;
     if (pictures.some((w) => !this.stillOf(w.clip, w.sourceMs))) {
-      throw new Error("A file for this picture is not here yet");
+      throw new NotHereYet();
     }
     const canvas = new OffscreenCanvas(doc.canvas.width, doc.canvas.height);
     drawFrame(canvas.getContext("2d")!, doc, ms, { picture: this.stillOf });
-    return canvas.convertToBlob({ type: "image/png" });
+    return canvas;
   }
 
   /**
@@ -359,21 +397,29 @@ export class Player {
   }
 
   private draw(doc: ProjectDoc, ms: number, frame: number, picture: FrameMedia["picture"]) {
-    drawFrame(this.context, doc, ms, { picture });
-    const problem = this.problemAt(doc, ms);
+    const missing = new Set<string>();
+    drawFrame(this.context, doc, ms, {
+      picture: (clip, sourceMs) => {
+        const found = picture(clip, sourceMs);
+        if (!found) missing.add(clip.assetId);
+        return found;
+      },
+    });
+    const problem = this.problemAt(doc, ms, missing);
     if (problem !== status.getState().problem) status.setState({ problem });
     this.shownFrame = frame;
     this.canvas.dataset.frame = String(frame);
   }
 
   /** What to tell people when something at this moment cannot be shown or heard. */
-  private problemAt(doc: ProjectDoc, ms: number): string | null {
+  private problemAt(doc: ProjectDoc, ms: number, missing: Set<string>): string | null {
     const used = [
       ...picturesAt(doc, ms).map((w) => w.clip),
       ...doc.tracks.flatMap((t) => (t.muted ? [] : (clipAt(t, ms) ?? []))),
     ];
     for (const clip of used) {
-      const problem = "assetId" in clip && this.files.problemOf(clip.assetId);
+      const problem =
+        "assetId" in clip && this.files.problemOf(clip.assetId, missing.has(clip.assetId));
       if (problem) return problem;
     }
     return null;
@@ -512,6 +558,8 @@ export class Player {
   }
 
   private tick = (pageMs: number) => {
+    // A hidden tab comes here from a timer, while an older request still waits for the screen.
+    cancelAnimationFrame(this.animation);
     this.animation = requestAnimationFrame(this.tick);
     const { doc } = this;
     const heard = this.heardAt(pageMs + SCREEN_MS);
@@ -610,5 +658,28 @@ let onScreen: Player | null = null;
  * `null` when the project is empty. Fails when a file for it cannot be opened.
  */
 export const currentFrame = async (): Promise<Blob | null> => onScreen?.snapshot() ?? null;
+
+/** A file is still being uploaded or prepared. */
+export class NotHereYet extends Error {}
+
+/** The same for another moment, and for a project made from the open one. */
+export const stillAt = async (doc: ProjectDoc, atMs: number) =>
+  (await onScreen?.stillAt(doc, atMs)) ?? null;
+
+export const colorAt = (x: number, y: number) => onScreen?.colorAt(x, y) ?? null;
+
+/** The project with nothing but one clip, without what was done to its colours. */
+function asFilmed(doc: ProjectDoc, clipId: string): ProjectDoc {
+  const tracks = doc.tracks.flatMap((track) => {
+    const clip = track.clips.find((c) => c.id === clipId);
+    if (clip?.type !== "video" && clip?.type !== "image") return [];
+    const { opacity: _, ...keyframes } = clip.transform.keyframes;
+    const transform = { ...clip.transform, opacity: 1, keyframes };
+    const color = ColorAdjust.parse({});
+    const plain = { ...clip, transform, color, removeColor: null, transitionIn: null };
+    return [{ ...track, hidden: false, clips: [plain] }];
+  });
+  return { ...doc, tracks };
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

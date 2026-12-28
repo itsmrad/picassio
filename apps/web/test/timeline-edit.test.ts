@@ -8,6 +8,7 @@ import {
   type ProjectDoc,
 } from "@picassio/core";
 import { expect, test } from "vitest";
+import { speedOps } from "../src/dock/clip-edits.ts";
 import {
   closeGapAt,
   copyClips,
@@ -17,8 +18,6 @@ import {
   moveClips,
   placeAsset,
   removeClips,
-  setSpeed,
-  setSpeeds,
   splitClips,
   trimClip,
 } from "../src/timeline/edit.ts";
@@ -223,23 +222,23 @@ test("split cuts the selected clip, or else the main one", () => {
 
 test("speed keeps the same part of the source and moves what follows", () => {
   const doc = project();
-  const fast = run(doc, setSpeed(doc, "a", 2, true));
+  const fast = run(doc, speedOps(doc, ["a"], 2, true));
   expect(places(fast, "trk_main")).toEqual(["a 0-2000", "b 2000-4000", "c 4000-7000"]);
-  const slow = run(fast, setSpeed(fast, "a", 0.5, true));
+  const slow = run(fast, speedOps(fast, ["a"], 0.5, true));
   expect(places(slow, "trk_main")).toEqual(["a 0-8000", "b 8000-10000", "c 10000-13000"]);
   expect(clip(slow, "a")).toMatchObject({ inMs: 2000, speed: 0.5 });
-  const crowded = run(doc, setSpeed(doc, "b", 0.5, false));
+  const crowded = run(doc, speedOps(doc, ["b"], 0.5, false));
   expect(places(crowded, "trk_main")).toEqual(["a 0-4000", "b 4000-8000", "c 8000-11000"]);
 });
 
 test("speed on several clips keeps the source of each", () => {
   const doc = project();
-  const fast = run(doc, setSpeeds(doc, ["a", "b", "c"], 2, true));
+  const fast = run(doc, speedOps(doc, ["a", "b", "c"], 2, true));
   expect(places(fast, "trk_main")).toEqual(["a 0-2000", "b 2000-3000", "c 3000-4500"]);
-  const slow = run(doc, setSpeeds(doc, ["c", "a", "b"], 0.5, true));
+  const slow = run(doc, speedOps(doc, ["c", "a", "b"], 0.5, true));
   expect(places(slow, "trk_main")).toEqual(["a 0-8000", "b 8000-12000", "c 12000-18000"]);
   // Shorter first, on a track where the others stay where they are.
-  const free = run(doc, setSpeeds(doc, ["a", "b"], 2, false));
+  const free = run(doc, speedOps(doc, ["a", "b"], 2, false));
   expect(places(free, "trk_main")).toEqual(["a 0-2000", "b 4000-5000", "c 6000-9000"]);
 });
 
@@ -340,6 +339,55 @@ test("closing a gap never leaves captions behind, whatever stands over it", () =
   expect(close(caption("in", 4600, 700), ...later)).toEqual({ after: moved, lost: 1 });
   expect(close(caption("in", 3000, 2000), ...later).after).toEqual(["in 3000-4000", ...moved]);
   expect(close(caption("in", 5600, 800), ...later).after).toEqual(["in 4000-4400", ...moved]);
+});
+
+test("a locked clip that plays across a gap counts as left behind, music does not", () => {
+  const lock = (trackId: string): OpInput => ({
+    type: "track.update",
+    trackId,
+    patch: { locked: true },
+  });
+  const doc = run(project(), [
+    { type: "clip.remove", clipIds: ["b", "over-b", "over-c"], ripple: "none" },
+    text("long", 3000, 4000),
+    lock("trk_overlay"),
+    lock("trk_music"),
+  ]);
+  const { behind } = closeGapAt(doc, "trk_main", 5000);
+  expect(behind.map((t) => t.id)).toEqual(["trk_overlay"]);
+});
+
+test("captions in a gap keep their order, and the one that would come after a later one goes", () => {
+  const caption = (id: string, startMs: number, durationMs: number) => ({
+    type: "caption" as const,
+    id,
+    startMs,
+    durationMs,
+    words: [{ text: id, startMs: 0, endMs: durationMs }],
+  });
+  const doc = run(project(), [
+    { type: "clip.remove", clipIds: ["b", "over-b"], ripple: "none" },
+    {
+      type: "captions.set",
+      trackId: "trk_captions",
+      clips: [
+        caption("one", 4000, 150),
+        caption("two", 4150, 150),
+        caption("three", 5000, 500),
+        caption("four", 6300, 400),
+        caption("five", 8000, 500),
+      ],
+    },
+  ]);
+  const { ops, lost } = closeGapAt(doc, "trk_main", 5000);
+  // There is room for "three" at 5000, but "four" is said after it.
+  expect(places(run(doc, ops), "trk_captions")).toEqual([
+    "one 4000-4150",
+    "two 4150-4300",
+    "four 4300-4700",
+    "five 6000-6500",
+  ]);
+  expect(lost).toBe(1);
 });
 
 test("with a voice of its own, closing a gap moves the pictures only", () => {

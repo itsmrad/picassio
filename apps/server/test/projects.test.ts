@@ -282,6 +282,23 @@ test("an edit sent again after its answer got lost is saved once", async () => {
   expect((await open(id)).doc.tracks[1].clips[1].startMs).toBe(4000);
 });
 
+test("an undo or redo that is sent again is done once", async () => {
+  const id = await newProject();
+  await after(id, commit(id, [text("clp_a", 0)]));
+  await after(id, commit(id, [text("clp_b", 5000)]));
+  const send = (what: "undo" | "redo", commitId: string) =>
+    ana("POST", `/api/projects/${id}/${what}`, { commitId });
+  for (const [what, commitId, left] of [
+    ["undo", "undo_1", ["clp_a"]],
+    ["undo", "undo_1", ["clp_a"]],
+    ["undo", "undo_2", []],
+    ["redo", "redo_1", ["clp_a"]],
+    ["redo", "redo_1", ["clp_a"]],
+  ] as const) {
+    expect(clipIds(await after(id, send(what, commitId)))).toEqual(left);
+  }
+});
+
 test("refuses an empty id for an edit, however often it is sent", async () => {
   const id = await newProject();
   for (const start of [0, 5000]) {
@@ -347,6 +364,13 @@ test("removes, restores, and duplicates projects", async () => {
   ).toContain(id);
   await ana("POST", `/api/projects/${id}/restore`);
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(200);
+});
+
+test("a copy of a project with the longest name has a name that is allowed", async () => {
+  const name = `${"a".repeat(194)}😀${"b".repeat(4)}`;
+  const { id } = (await ana("POST", "/api/projects", { name })).body;
+  const copy = (await ana("POST", `/api/projects/${id}/duplicate`)).body;
+  expect(copy.name).toBe(`${"a".repeat(194)} copy`);
 });
 
 test("two servers edit one project, and neither works on what it remembers", async () => {
@@ -427,6 +451,12 @@ test("the list shows the first picture of each project", async () => {
       clip: { id: `clp_${name}`, type: "image", assetId: name, startMs, durationMs: 1000 },
     },
   ];
+  for (const name of ["ast_late", "ast_early"]) {
+    await server.services.assets.create({
+      ...{ id: name, ownerId: ana.userId, kind: "image", name, status: "ready" },
+      ...{ source: "upload", mime: "image/png" },
+    });
+  }
   await commit(id, [text("clp_title", 0)]);
   expect(await cover()).toBeNull();
   await commit(id, picture("ast_late", 5000));

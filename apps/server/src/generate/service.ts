@@ -8,20 +8,22 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
+import { lockAsker } from "../access/asker.ts";
+import { currentAsker } from "../access/current.ts";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
-import type { SpendContext, Spending } from "../ai/spending.ts";
+import { checkJob, type SpendContext, type Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
-import { AppError } from "../errors.ts";
+import { AppError, inQuotes } from "../errors.ts";
 import type { Job, JobContext, Jobs } from "../jobs/queue.ts";
 import { PermanentError } from "../jobs/queue.ts";
-import { convert } from "../media/convert.ts";
+import { convert, isSeeThrough } from "../media/convert.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
-import { elevenlabsVoice } from "../speech/elevenlabs.ts";
+import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
 import { sarvamVoice } from "../speech/sarvam.ts";
 import type { Voicer } from "../speech/types.ts";
 import type { Storage } from "../storage.ts";
@@ -29,6 +31,8 @@ import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
+import { tryFor } from "./once.ts";
+import { priceOfCheck, refuseRealPeople } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
 import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
 
@@ -37,6 +41,8 @@ type PricedModel = (typeof MEDIA_MODELS)[number];
 /** Stored on the asset: what was asked for, and where the work stands. */
 export interface Generation {
   request: FinalRequest;
+  /** Its words were found to be fine as part of a longer text, see `checkScript`. */
+  checked?: true;
   context: Omit<SpendContext, "ownerId" | "jobId" | "workerId">;
   costUsd: number;
   usageId: string;
@@ -47,7 +53,12 @@ export interface Generation {
   sent: Record<string, string> | null;
   /** The one job, or call to `makeNow`, that may work on this now. */
   tryId: string;
+  /** Tells whether a request that comes with the same key is the same one. */
+  asked?: string;
 }
+
+/** The id that a new asset must have, chosen by whoever asks, and what they asked for. */
+export type Order = Pick<Generation, "asked"> & { id: string };
 
 /** fal keeps files for a day. Leave an hour to fetch them. */
 const TICKET_LASTS_MS = 23 * 3600_000;
@@ -93,16 +104,31 @@ export class Generate {
     );
   }
 
-  /** What a request would cost, and how long it usually takes. */
+  /** The most a request would cost with its check, and how long it usually takes. */
   async estimate(input: GenerateRequest, ownerId?: string) {
+    const { model, usd, seconds, check } = await this.price(input, ownerId);
+    return { model, usd: usd + check.mostUsd, seconds };
+  }
+
+  /** The same, with the price of the check by itself. */
+  async price(input: GenerateRequest, ownerId?: string) {
     const { model, request } = await this.check(input, ownerId);
-    return { model: model.id, usd: model.cost(request), seconds: model.seconds };
+    const check = await priceOfCheck(this.deps.ai, request, ownerId);
+    return { model: model.id, usd: model.cost(request), seconds: model.seconds, check };
+  }
+
+  /**
+   * Refuses a script in which the narrator speaks as a real person. Its parts can then be spoken as
+   * `checked`: read alone, a quote does not say whose words it is.
+   */
+  async checkScript(context: SpendContext, prompt: string) {
+    await refuseRealPeople(this.deps.ai, context, { kind: "voice", prompt, params: {} });
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
-  async start(context: SpendContext, input: GenerateRequest): Promise<Asset> {
+  async start(context: SpendContext, input: GenerateRequest, order?: Order): Promise<Asset> {
     // It has a job of its own, and goes on when the one that asked for it has ended.
-    return this.prepare({ ...context, jobId: undefined }, input, true);
+    return this.prepare({ ...context, jobId: undefined }, input, true, order);
   }
 
   /**
@@ -110,8 +136,16 @@ export class Generate {
    * A caller that may be stopped chooses the `id` and writes it down first, and then finds with
    * `pickUp` what became of it. Under that id, nothing is sent twice.
    */
-  async makeNow(context: SpendContext, input: GenerateRequest, id?: string): Promise<Asset> {
-    return this.finish(await this.prepare(context, input, false, id), !!id);
+  async makeNow(
+    context: SpendContext,
+    input: GenerateRequest,
+    id?: string,
+    checked = false,
+  ): Promise<Asset> {
+    return this.finish(
+      await this.prepare(context, input, false, id ? { id } : undefined, checked),
+      !!id,
+    );
   }
 
   private async finish(asset: Asset, keepPaid: boolean): Promise<Asset> {
@@ -191,14 +225,19 @@ export class Generate {
     return rows.length > 0;
   }
 
-  /** Tries again to make an asset that failed. */
-  async retry(assetId: string, ownerId: string): Promise<Asset> {
-    const asset = await this.deps.assets.get(assetId, ownerId);
-    const again = await this.claim(asset, newId("tsk"), true);
-    if (!again) {
-      throw new AppError(409, "not_failed", "Only something that failed can be tried again.");
-    }
-    return again;
+  /** Tries again to make an asset that failed. With the same key, only once. */
+  async retry(assetId: string, ownerId: string, key?: string): Promise<Asset> {
+    const { assets } = this.deps;
+    const tryId = key === undefined ? newId("tsk") : tryFor(assetId, ownerId, key);
+    const isThisTry = (asset: Asset) => asset.generation?.tryId === tryId;
+    const asset = await assets.get(assetId, ownerId);
+    if (isThisTry(asset)) return asset;
+    const again = await this.claim(asset, tryId, true);
+    if (again) return again;
+    // The same request may have been a moment faster.
+    const now = await assets.get(assetId, ownerId);
+    if (isThisTry(now)) return now;
+    throw new AppError(409, "not_failed", "Only something that failed can be tried again.");
   }
 
   /** Puts a failed asset back to work for one new try. Null if someone else was first. */
@@ -221,14 +260,20 @@ export class Generate {
       this.markOf(key) === old.sentWith &&
       Date.now() - Date.parse(sent.at!) < TICKET_LASTS_MS;
     if (!reuse && !mayPay) return null;
-    // Checked again, because a voice or a picture may not be theirs to use any more.
-    const generation = reuse
-      ? { ...old, tryId }
-      : await this.setAside(
-          { ...old.context, ownerId },
-          (await this.check(old.request, ownerId)).request,
-          tryId,
-        );
+    let generation: Generation = { ...old, tryId };
+    if (!reuse) {
+      // Checked again, because a voice or a picture may not be theirs to use any more.
+      const { request } = await this.check(old.request, ownerId);
+      // The person asks for it now, so it is not held to the budget of the message or run before.
+      const { projectId, purpose } = old.context;
+      const paid = await this.setAside(
+        { ownerId, projectId, purpose },
+        request,
+        tryId,
+        old.checked,
+      );
+      generation = { ...paid, context: old.context, asked: old.asked };
+    }
     let claimed: Asset | null = null;
     try {
       claimed = await database.db.transaction(async (tx) => {
@@ -249,13 +294,19 @@ export class Generate {
   }
 
   /** Makes another version of an asset, with the same settings except for `changes`. */
-  async vary(assetId: string, ownerId: string, changes: Partial<GenerateRequest>): Promise<Asset> {
+  async vary(
+    assetId: string,
+    ownerId: string,
+    changes: Partial<GenerateRequest>,
+    order?: Order,
+  ): Promise<Asset> {
     const { request, context } = generationOf(await this.deps.assets.get(assetId, ownerId));
     const { seed, ...params } = request.params;
     return this.start(
       // A new wish of the person, so it is not held to the budget of the run that came first.
       { ownerId, projectId: context.projectId, purpose: request.kind },
       { ...request, ...changes, params: { ...params, ...changes.params } },
+      order,
     );
   }
 
@@ -263,7 +314,8 @@ export class Generate {
     context: SpendContext,
     input: GenerateRequest,
     enqueue: boolean,
-    id?: string,
+    order?: Order,
+    checked = false,
   ): Promise<Asset> {
     const { ownerId } = context;
     const projectId = input.projectId ?? context.projectId ?? undefined;
@@ -273,19 +325,26 @@ export class Generate {
     if (canvas && model.aspects && !input.aspect && fromScratch) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
     }
-    return this.reserve({ ...context, projectId }, request, enqueue, id);
+    return this.reserve({ ...context, projectId }, request, enqueue, order, checked);
   }
 
-  /** Sets the money aside for one try. */
+  /** Checks one try for real people, and sets its money aside. */
   private async setAside(
     context: SpendContext,
     request: FinalRequest,
     tryId: string,
+    checked = false,
   ): Promise<Generation> {
-    const { ai, spending } = this.deps;
+    const { ai, assets, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
+    // The size is not known yet. Refused only when nothing fits, because a paid file is always kept.
+    await assets.checkRoom(ownerId, 1);
     const model = findModel(request.model);
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
+    // The check costs money too, so whoever holds a request open is asked for here already.
+    const asker = currentAsker();
+    if (asker) await this.deps.database.db.transaction((tx) => lockAsker(tx, asker));
+    if (!checked) await refuseRealPeople(ai, context, request);
     const costUsd = model.cost(request);
     const { id: usageId } = await spending.reserve(context, {
       provider: model.provider,
@@ -293,7 +352,8 @@ export class Generate {
       paidBy,
       maxUsd: model.mostCost?.(request) ?? costUsd,
     });
-    return { request, context: rest, costUsd, usageId, paidBy, sent: null, tryId };
+    const about = { request, ...(checked && { checked }), context: rest };
+    return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
   }
 
   /** The money, the asset, and its job: all of them, or none. */
@@ -301,12 +361,19 @@ export class Generate {
     context: SpendContext,
     request: FinalRequest,
     enqueue: boolean,
-    id = newId("ast"),
+    { id, asked }: Order = { id: newId("ast") },
+    checked = false,
   ) {
     const { assets, database, spending } = this.deps;
-    const generation = await this.setAside(context, request, newId("tsk"));
+    const generation = {
+      ...(await this.setAside(context, request, newId("tsk"), checked)),
+      asked,
+    };
     try {
       return await database.db.transaction(async (tx) => {
+        // Again, in the step that makes the asset. Whoever takes over after a stop looks for it, and
+        // orders another when it is not there yet.
+        if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
         const asset = await assets.create(
           {
             id,
@@ -382,7 +449,11 @@ export class Generate {
     if (paidBy !== generation.paidBy) {
       throw new AppError(409, "key_changed", "The key for this model changed. Try again.");
     }
-    if (!generation.sent) generation.sentWith = this.markOf(key);
+    if (!generation.sent) {
+      generation.sentWith = this.markOf(key);
+      // Again, because it can have waited in the queue since it was asked for.
+      await this.checkVoice(model, request, asset.ownerId);
+    }
     const reservation = spending.resume(generation.usageId);
     const save = async (sent: Generation["sent"]) => {
       if (sent && !generation.sent) await reservation.sent();
@@ -435,6 +506,8 @@ export class Generate {
       // From here on it is paid for, so no error may lose the request that leads to the file.
       progress(0.92, "Saving");
       await mkdir(dirname(path), { recursive: true });
+      // An earlier try may have stored this very file, and writing would change the stored one too.
+      await rm(path, { force: true });
       const mime = await this.saveFile(made.source, path, signal);
       // Refuses when another try has taken over, or both would hand in the file.
       await save(generation.sent);
@@ -548,15 +621,22 @@ export class Generate {
     request.aspect = ids.length ? input.aspect && shape : shape;
     request.durationMs = length && fitLength(label, length, input, video);
     request.voice = model.voices && (input.voice ?? model.voices[0]!.id);
-    if (model.voices && !model.voices.some((v) => v.id === request.voice)) {
-      // People can use voices they made themselves, but only with their own key.
-      const own =
-        model.provider === "elevenlabs" &&
-        ownerId &&
-        (await this.deps.ai.keyFor(ownerId, model.provider)).paidBy === "user";
-      if (!own) refuse(`${label} has no voice called ${request.voice}.`);
-    }
+    await this.checkVoice(model, request, ownerId);
     return { model, request };
+  }
+
+  /** Allows the voices we list, and with a person's own key their own voice. */
+  private async checkVoice(model: MediaModel, { voice }: FinalRequest, ownerId?: string) {
+    if (!model.voices || !voice || model.voices.some((v) => v.id === voice)) return;
+    const mayHaveOwn = model.provider === "elevenlabs" && ownerId;
+    const found = mayHaveOwn ? await this.deps.ai.keyFor(ownerId, model.provider) : null;
+    if (found?.paidBy !== "user") {
+      return refuse(`${model.label} has no voice called ${voice}.`);
+    }
+    if (await isVerifiedOwnVoice(found.key, voice)) return;
+    const message =
+      "This voice cannot be used. Choose one from the list, or a professional clone of your own voice that ElevenLabs has verified.";
+    throw new AppError(422, "voice_not_verified", message);
   }
 
   private async references(ids: string[], ownerId: string): Promise<Asset[]> {
@@ -564,8 +644,8 @@ export class Generate {
     return ids.map((id) => {
       const asset = found.find((a) => a.id === id);
       if (!asset) throw new AppError(404, "not_found", `There is no asset ${id}.`);
-      if (asset.status !== "ready") refuse(`"${asset.name}" is not ready yet.`);
-      if (asset.kind === "audio") refuse(`"${asset.name}" is not a picture or a video.`);
+      if (asset.status !== "ready") refuse(`${inQuotes(asset.name)} is not ready yet.`);
+      if (asset.kind === "audio") refuse(`${inQuotes(asset.name)} is not a picture or a video.`);
       return asset;
     });
   }
@@ -607,9 +687,8 @@ export class Generate {
         await convert(ffmpeg, [...at, "-i", original, "-vf", size, ...format, path], signal);
         made.push({ role: "video", path, mime: "video/mp4" });
       } else {
-        const seeThrough =
-          ["image/png", "image/webp"].includes(asset.mime) &&
-          (await isSeeThrough(ffmpeg, original, signal));
+        // Without see-through parts, a JPEG is many times smaller.
+        const seeThrough = await isSeeThrough(ffmpeg, original, asset.mime, signal);
         const path = join(folder, `${index}.${seeThrough ? "png" : "jpg"}`);
         const share = "min(1,sqrt(2097152/(iw*ih)))";
         const size = `scale=w='trunc(iw*${share})':h='trunc(ih*${share})'`;
@@ -621,15 +700,6 @@ export class Generate {
     }
     return made;
   }
-}
-
-/** Whether any part of a picture is. Without that, a JPEG is many times smaller. */
-async function isSeeThrough(ffmpeg: Ffmpeg, path: string, signal: AbortSignal) {
-  const lowest = "metadata=print:key=lavfi.signalstats.YMIN:file=-";
-  const filter = `format=rgba,alphaextract,signalstats,${lowest}`;
-  const args = ["-i", path, "-vf", filter, "-frames:v", "1", "-f", "null", "-"];
-  const said = await convert(ffmpeg, args, signal);
-  return !/YMIN=255\b/.test(said.toString());
 }
 
 async function runMaker(making: Making, model: MediaModel): Promise<Made> {

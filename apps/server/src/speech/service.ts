@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TranscriptWord } from "@picassio/core";
+import { PEAKS_PER_SECOND, type TranscriptWord } from "@picassio/core";
 import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { callProvider, cutShort, wasFree } from "../ai/http.ts";
@@ -15,7 +15,7 @@ import { AppError, notFound } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import { convert } from "../media/convert.ts";
-import type { Ffmpeg } from "../media/ffmpeg.ts";
+import { type Ffmpeg, FROM_ZERO } from "../media/ffmpeg.ts";
 import type { Storage } from "../storage.ts";
 import { elevenlabsListener } from "./elevenlabs.ts";
 import { openRecording, type Recording } from "./pcm.ts";
@@ -28,11 +28,17 @@ const LISTENERS: Partial<Record<ProviderId, Listener>> = {
   elevenlabs: elevenlabsListener,
   sarvam: sarvamListener,
 };
-/** What a transcript job carries. */
-interface TranscribeWork {
-  assetId: string;
+interface Wish {
   language?: string;
+  /** Listen even though the words are known. */
+  again?: boolean;
+}
+/** What a transcript job carries. */
+interface TranscribeWork extends Wish {
+  assetId: string;
   runId?: string;
+  /** The most that everything in `runId` may cost. */
+  runLimitUsd?: number;
   /** Chosen when it was asked for, so that it cannot move to another key while it waits. */
   provider: ProviderId | null;
   paidBy: "user" | "platform" | null;
@@ -40,8 +46,17 @@ interface TranscribeWork {
   sent?: boolean;
 }
 const costOf = (listener: Listener, seconds: number) => (listener.usdPerMinute * seconds) / 60;
+/** The words are known already, so nobody has to listen, or pay. */
+const isWritten = ({ transcript }: Asset, { language, again }: Wish) =>
+  !!transcript && !again && (!language || language === transcript.language);
 const RATE = 16_000;
 const LONGEST_MS = 3 * 3600_000;
+/** What a finished transcript job answers. */
+const wrote = (assetId: string, { language, words }: Transcript) => ({
+  assetId,
+  language,
+  words: words.length,
+});
 
 /** Transcripts of a file that are waiting or being made. */
 const underWay = (assetId: string, ownerId: string) =>
@@ -88,28 +103,34 @@ export class Speech {
     context: SpendContext,
     input: { text: string; voice?: string; model?: string; language?: string; name?: string },
     id?: string,
+    checked?: boolean,
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
     const { text, language, ...rest } = input;
     const request = { kind: "voice" as const, prompt: text, params: { language }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request, id);
+    const asset = await this.deps.generate.makeNow(context, request, id, checked);
     return { asset, words: asset.transcript?.words ?? [] };
   }
 
   /**
    * Writes down what is said in an asset, with the time of every word. Asked again while that is
    * still going on, it answers with the same job, so that a double click is not paid for twice.
+   * Asked later, the job ends at once with the words that are there, unless it is to listen `again`.
    */
   async transcribe(
     assetId: string,
     ownerId: string,
-    options: { language?: string; runId?: string } = {},
+    options: Wish & Pick<TranscribeWork, "runId" | "runLimitUsd"> = {},
   ): Promise<Job> {
     const { database, jobs } = this.deps;
     const { asset, provider } = await this.checkSound(assetId, ownerId, options.language);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
-      await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("update");
+      await tx
+        .select({ id: assetTable.id })
+        .from(assetTable)
+        .where(eq(assetTable.id, assetId))
+        .for("no key update");
       const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
       if (onItsWay) {
         const { language } = onItsWay.payload as { language?: string };
@@ -136,10 +157,14 @@ export class Speech {
   }
 
   /** What a transcript would cost, and about how long it takes. No provider: here, for free. */
-  async estimate(assetId: string, ownerId: string, language?: string) {
-    const { asset, provider } = await this.checkSound(assetId, ownerId, language);
+  async estimate(assetId: string, ownerId: string, wish: Wish = {}) {
+    const { asset, provider } = await this.checkSound(assetId, ownerId, wish.language);
     const listener = provider ? LISTENERS[provider]! : this.local!;
-    const long = (asset.durationMs ?? 0) / 1000;
+    if (isWritten(asset, wish)) return { provider, model: listener.model, usd: 0, seconds: 1 };
+    // Only the sound is paid for, and it can end before the picture does. The waveform knows its length.
+    const { peaks } = asset.files;
+    const buckets = peaks && (await this.deps.storage.size(peaks));
+    const long = buckets ? buckets / PEAKS_PER_SECOND : (asset.durationMs ?? 0) / 1000;
     const seconds = Math.ceil(5 + long * (provider ? 0.1 : 0.5));
     return { provider, model: listener.model, usd: costOf(listener, long), seconds };
   }
@@ -188,6 +213,12 @@ export class Speech {
   private async runJob({ job, signal, progress }: JobContext) {
     const payload = job.payload as unknown as TranscribeWork;
     const { assets, ffmpeg, storage } = this.deps;
+    const asset = await assets.get(payload.assetId, job.ownerId);
+    // Looked at here and not when it was asked for, so that "try again" is not paid for either.
+    if (isWritten(asset, payload)) {
+      await assets.giveWordsToCopies(asset, asset.transcript!);
+      return wrote(asset.id, asset.transcript!);
+    }
     // An earlier try stopped while listening. Its answer is lost, but may have to be paid for.
     if (payload.sent) throw new PermanentError("The server stopped while listening. Try again.");
     const { db } = this.deps.database;
@@ -201,7 +232,6 @@ export class Speech {
     if ((await db.select().from(jobTable).where(newer)).length) {
       throw new PermanentError("Another transcript of this file is being made.");
     }
-    const asset = await assets.get(payload.assetId, job.ownerId);
     const folder = await mkdtemp(join(tmpdir(), "picassio-listen-"));
     try {
       progress(0.05, "Reading the sound");
@@ -209,8 +239,9 @@ export class Speech {
       const key = assets.fileKey(asset, asset.files.proxy ? "proxy" : "original");
       await storage.getFile(key, file, signal);
       const plain = join(folder, "sound");
-      const format = ["-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", plain];
-      await convert(ffmpeg, ["-i", file, ...format], signal);
+      // Sound that starts after the picture would be written down too early.
+      const mono = ["-vn", "-af", FROM_ZERO, "-ac", "1", "-ar", String(RATE)];
+      await convert(ffmpeg, ["-i", file, ...mono, "-f", "s16le", plain], signal);
       const sound = await openRecording(plain, RATE);
       return await this.listen(job, asset, sound, { signal, progress });
     } catch (error) {
@@ -234,7 +265,7 @@ export class Speech {
     { signal, progress }: Pick<JobContext, "signal" | "progress">,
   ) {
     const work = job.payload as unknown as TranscribeWork;
-    const { language, runId, provider } = work;
+    const { language, runId, runLimitUsd, provider } = work;
     const { ai, assets, spending } = this.deps;
     const { ownerId, id: jobId, workerId } = job;
     const done = async (transcript: Transcript) => {
@@ -242,12 +273,12 @@ export class Speech {
       // keeps what was paid for.
       if (signal.reason !== "shutdown") signal.throwIfAborted();
       await assets.update(asset.id, { transcript });
-      const { language, words } = transcript;
-      return { assetId: asset.id, language, words: words.length };
+      await assets.giveWordsToCopies(asset, transcript);
+      return wrote(asset.id, transcript);
     };
     if (provider === null) {
       if (!this.local) throw new AppError(422, "no_key", "Add a key for ElevenLabs in Settings.");
-      const say = (message: string) => progress(0.3, message);
+      const say = (message: string, done = 0) => progress(done, message);
       // Free, so there is nothing to set aside or to count.
       return done(await this.local.listen("", sound, { signal, say }));
     }
@@ -262,7 +293,10 @@ export class Speech {
     const units = { seconds };
     const costUsd = costOf(listener, seconds);
     const reservation = await spending.reserve(
-      { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId, workerId },
+      {
+        ...{ ownerId, projectId: asset.projectId, purpose: "transcript" },
+        ...{ runId, runLimitUsd, jobId, workerId },
+      },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
     );
     if (!(await this.remember(job, true))) {

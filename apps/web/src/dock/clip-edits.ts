@@ -4,6 +4,7 @@ import {
   type CaptionWord,
   type Clip,
   type ClipOf,
+  captionCues,
   clipEnd,
   findClip,
   frameMs,
@@ -16,10 +17,12 @@ import {
   type OpInput,
   type ProjectDoc,
   type SourcedClip,
+  type SpokenWord,
   snapToFrame,
   type Track,
   type Transform,
 } from "@picassio/core";
+import { animated } from "@picassio/render/animate";
 
 /** What the inspector's controls do to a project. Kept apart from the controls so it can be tested. */
 
@@ -59,13 +62,8 @@ export function setValues(
   return { transform: { ...transform, ...(Object.keys(keyframes).length && { keyframes }) } };
 }
 
-/** Adds a keyframe at the playhead, or removes the one that is there. */
-export function toggleKeyframe(
-  clip: AnimatedClip,
-  props: AnimatableProp[],
-  current: Record<string, number>,
-  timeMs: number,
-) {
+/** Adds a keyframe at the playhead, or removes the one that is there. The picture stays as it is. */
+export function toggleKeyframe(clip: AnimatedClip, props: AnimatableProp[], timeMs: number) {
   const atMs = animationTime(clip, timeMs);
   const all = clip.transform.keyframes;
   const remove = props.some((p) => keyframeAt(all[p], atMs));
@@ -73,18 +71,22 @@ export function toggleKeyframe(
   const still: Record<string, number> = {};
   for (const prop of props) {
     const keys = all[prop] ?? [];
+    const now = animated(clip.transform, prop, atMs);
     keyframes[prop] = remove
       ? keys.filter((k) => k !== keyframeAt(keys, atMs))
-      : withKeyframe(keys, atMs, current[prop]!);
+      : withKeyframe(keys, atMs, now);
     // Without keyframes the clip rests where it is now.
-    if (!keyframes[prop].length) still[prop] = current[prop]!;
+    if (!keyframes[prop].length) still[prop] = now;
   }
   return { transform: { ...still, keyframes } };
 }
 
-export const clearKeyframes = (props: AnimatableProp[], current: Record<string, number>) => ({
+/** Removes all keyframes. The clip rests where it is at the playhead. */
+export const clearKeyframes = (clip: AnimatedClip, props: AnimatableProp[], timeMs: number) => ({
   transform: {
-    ...Object.fromEntries(props.map((p) => [p, current[p]])),
+    ...Object.fromEntries(
+      props.map((p) => [p, animated(clip.transform, p, animationTime(clip, timeMs))]),
+    ),
     keyframes: Object.fromEntries(props.map((p) => [p, []])),
   },
 });
@@ -132,13 +134,19 @@ const DAY_MS = 86_400_000;
 
 /**
  * Plays the same part of the source faster or slower, so the clip gets shorter or longer and its
- * keyframes stay on the same pictures. On the main track what follows moves along. Elsewhere clips
- * only move when they would be in the way.
+ * keyframes stay on the same pictures. On the main track what follows moves along, if gaps close
+ * there. Elsewhere clips only move when they would be in the way. Captions stay on their words.
  */
-export function speedOps(doc: ProjectDoc, clips: SourcedClip[], speed: number): OpInput[] {
+export function speedOps(
+  doc: ProjectDoc,
+  clipIds: readonly string[],
+  speed: number,
+  closeGaps = true,
+): OpInput[] {
   const ops: OpInput[] = [];
   let now = doc;
-  for (const { id } of [...clips].sort((a, b) => a.startMs - b.startMs)) {
+  const inOrder = doc.tracks.flatMap((t) => t.clips).sort((a, b) => a.startMs - b.startMs);
+  for (const { id } of inOrder.filter((c) => clipIds.includes(c.id))) {
     const found = findClip(now, id);
     // An earlier clip on the main track may have cut this one away.
     if (!found || !isSourced(found.clip) || found.clip.speed === speed) continue;
@@ -148,7 +156,8 @@ export function speedOps(doc: ProjectDoc, clips: SourcedClip[], speed: number): 
     const durationMs = Math.max(frame, snapToFrame(clip.durationMs * stretch, now.canvas));
     const room =
       durationMs <= clip.durationMs || isFree(track, clip.startMs, durationMs, new Set([id]));
-    const ripple = track.role === "main" ? reach(now, track) : room ? "none" : "track";
+    const packed = closeGaps && track.role === "main";
+    const ripple = packed ? reach(now, track) : room ? "none" : "track";
     const toMs = clip.startMs + durationMs;
     const change: OpInput = {
       type: "clip.update",
@@ -157,7 +166,23 @@ export function speedOps(doc: ProjectDoc, clips: SourcedClip[], speed: number): 
     };
     const resize: OpInput = { type: "clip.trim", clipId: id, edge: "end", toMs, ripple };
     // Slower first shows less of the source, faster first needs less time: either way it fits.
-    const step = durationMs > clip.durationMs ? [change, resize] : [resize, change];
+    const resized = durationMs > clip.durationMs ? [change, resize] : [resize, change];
+    const captions = captionsOver(now, found);
+    const lock = (locked: boolean) =>
+      captions.map(({ id }): OpInput => ({ type: "track.update", trackId: id, patch: { locked } }));
+    const step: OpInput[] = [
+      // Locked, because the resize would cut the captions over the end of the clip.
+      ...lock(true),
+      ...resized,
+      ...lock(false),
+      ...captions.map(
+        ({ id, clips }): OpInput => ({
+          type: "captions.set",
+          trackId: id,
+          clips: captionsAfter(clips, clip, durationMs, ripple !== "none"),
+        }),
+      ),
+    ];
     ops.push(...step);
     try {
       now = applyOps(
@@ -173,6 +198,49 @@ export function speedOps(doc: ProjectDoc, clips: SourcedClip[], speed: number): 
   return ops;
 }
 
+/** The captions tracks that a new speed of this clip changes. Captions belong to what is spoken. */
+function captionsOver(doc: ProjectDoc, { clip, track }: { clip: Clip; track: Track }) {
+  const main = doc.tracks.find((t) => t.role === "main");
+  const spoken = main && reach(doc, main) === "all" ? "main" : "voice";
+  if (track.role !== spoken) return [];
+  return doc.tracks.flatMap(({ id, role, locked, clips }) => {
+    const cues = clips.filter((c) => c.type === "caption");
+    const changes = role === "captions" && !locked && cues.some((c) => clipEnd(c) > clip.startMs);
+    return changes ? [{ id, clips: cues }] : [];
+  });
+}
+
+/** Captions once a clip lasts `durationMs`: those over it keep to its words, later ones may follow. */
+function captionsAfter(
+  cues: ClipOf<"caption">[],
+  clip: SourcedClip,
+  durationMs: number,
+  follow: boolean,
+): ClipOf<"caption">[] {
+  const end = clipEnd(clip);
+  const longer = durationMs - clip.durationMs;
+  const moved = (ms: number) => {
+    if (ms <= clip.startMs) return ms;
+    if (ms >= end) return ms + longer;
+    return Math.round(clip.startMs + ((ms - clip.startMs) * durationMs) / clip.durationMs);
+  };
+  let free = 0;
+  return cues.map((cue) => {
+    const later = cue.startMs >= end;
+    const startMs = Math.max(free, later && !follow ? cue.startMs : moved(cue.startMs));
+    const lastsMs = later ? cue.durationMs : Math.max(1, moved(clipEnd(cue)) - startMs);
+    free = startMs + lastsMs;
+    if (later) return { ...cue, startMs };
+    const inCue = (ms: number) => Math.max(0, moved(cue.startMs + ms) - startMs);
+    const words = cue.words.map((w) => ({
+      ...w,
+      startMs: inCue(w.startMs),
+      endMs: Math.max(inCue(w.startMs) + 1, inCue(w.endMs)),
+    }));
+    return { ...cue, startMs, durationMs: lastsMs, words };
+  });
+}
+
 function stretched(clip: AnimatedClip, by: number) {
   const keyframes = Object.fromEntries(
     Object.entries(clip.transform.keyframes).map(([prop, keys]) => [
@@ -182,6 +250,27 @@ function stretched(clip: AnimatedClip, by: number) {
   );
   return { offsetMs: Math.round(clip.offsetMs * by), transform: { keyframes } };
 }
+
+/** What one track can hold. */
+const MOST_CUES = 5000;
+const MOST_AT_ONCE = 12;
+
+/**
+ * Captions that show this many words at once. In a long video that can be more captions than a track
+ * holds: then each shows as few words more as will do, and `notice` says so. null: nothing fits.
+ */
+export function cuesThatFit(words: SpokenWord[], asked: number) {
+  for (let wordsPerCue = asked; wordsPerCue <= MOST_AT_ONCE; wordsPerCue++) {
+    const clips = captionCues(words, wordsPerCue);
+    if (clips.length > MOST_CUES) continue;
+    const notice =
+      wordsPerCue > asked &&
+      `This video is too long to show so few words at once. It shows ${wordsPerCue}.`;
+    return { clips, wordsPerCue, notice };
+  }
+  return null;
+}
+export const TOO_MANY_CUES = "This video is too long for captions. Split it into shorter projects.";
 
 export const MOST_WORDS = 60;
 const MOST_LETTERS = 80;

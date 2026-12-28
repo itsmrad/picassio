@@ -1,7 +1,8 @@
-import { applyOps, Op, OpError, type OpInput, type ProjectDoc } from "@picassio/core";
+import { applyOps, OpError, type OpInput, type ProjectDoc, readOps } from "@picassio/core";
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
-import { ApiError, api, auth, read } from "../lib/api.ts";
+import { ApiError, api, auth, read, unreachable } from "../lib/api.ts";
+import { toast } from "../ui/toast.tsx";
 import { ProjectSync, type Remote, type SyncStatus } from "./sync.ts";
 
 export interface EditorState {
@@ -47,7 +48,19 @@ export interface EditorState {
 }
 
 const GONE = "This clip or track was just deleted.";
-const isGone = (error: Error) => (error as { code?: string }).code === "not_found";
+/** A 404 is about the whole project. Its own message says so. */
+const isGone = (error: Error & { code?: string; status?: number }) =>
+  error.code === "not_found" && error.status !== 404;
+
+/** Long enough for a slow connection. Every request is safe to send again. */
+const LONGEST_REQUEST_MS = 30_000;
+/**
+ * shortcut: a save that needs more than this stays unsaved, and the top bar says so. 2 MB, a project
+ * of two hours, fits from 9 KB a second. For more, raise the server's own limit of five minutes too.
+ */
+const LONGEST_PATIENCE_MS = 240_000;
+/** Someone else has signed in since. */
+const OTHER_PERSON = "other_person";
 
 export function createEditor(
   project: { id: string; ownerId: string; name: string; doc: ProjectDoc; revision: number },
@@ -57,6 +70,7 @@ export function createEditor(
     let dragging = false;
     /** Set when an undo was refused, so that the next one passes over that edit. */
     let skip = false;
+    let closed = false;
     const sync = new ProjectSync(project, remote, {
       onDoc(doc, revision) {
         const clips = new Set(doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
@@ -70,8 +84,15 @@ export function createEditor(
         }));
       },
       onStatus: (status) => set({ status }),
-      onRefused: (error, label) =>
-        get().say(`"${label}" was not saved. ${isGone(error) ? GONE : error.message}`, "error"),
+      onRefused(error, label, more) {
+        const what = more ? `"${label}" and ${more} more were` : `"${label}" was`;
+        const text = `${what} not saved. ${isGone(error) ? GONE : error.message}`;
+        // The project's name and the edit are not for whoever is here now.
+        if (closed && (error as { code?: string }).code === OTHER_PERSON) return;
+        // After leaving, the editor that would show it is gone.
+        if (closed) toast(`${get().name}: ${text}`, { kind: "error" });
+        else get().say(text, "error");
+      },
       onRemoved(clipIds) {
         // Whoever has a clip selected was working on it.
         const mine = get().selection.filter((id) => clipIds.includes(id)).length;
@@ -127,12 +148,7 @@ export function createEditor(
           return true;
         }
         try {
-          set({
-            doc: applyOps(
-              get().settled,
-              ops.map((op) => Op.parse(op)),
-            ),
-          });
+          set({ doc: applyOps(get().settled, readOps(ops)) });
           return true;
         } catch (error) {
           // Not a valid place. The last valid one stays on screen.
@@ -167,7 +183,18 @@ export function createEditor(
       setName: (name) => set({ name }),
       catchUp: (revision) => sync.catchUp(revision),
       retry: sync.retry,
-      close: () => sync.close(),
+      async close() {
+        closed = true;
+        const done = sync.close();
+        if (!sync.unsaved) return done;
+        // The editor's own warning went away with its screen.
+        const warn = (event: Event) => event.preventDefault();
+        window.addEventListener("beforeunload", warn);
+        window.addEventListener("online", sync.retry);
+        await done;
+        window.removeEventListener("beforeunload", warn);
+        window.removeEventListener("online", sync.retry);
+      },
     };
   });
 }
@@ -187,24 +214,46 @@ export const useEditor = <T>(select: (state: EditorState) => T): T =>
 function serverRemote({ id, ownerId }: { id: string; ownerId: string }): Remote {
   const project = api.projects[":id"];
   const param = { id };
+  // Later edits wait for each request, so none may go unanswered for ever.
+  const limited = (ms = LONGEST_REQUEST_MS) => ({ init: { signal: AbortSignal.timeout(ms) } });
+  let patience = LONGEST_REQUEST_MS;
+  /** Gives the next try longer when this one runs out of time, for much data on a slow connection. */
+  const patiently = async <T>(ask: (options: ReturnType<typeof limited>) => Promise<T>) => {
+    const options = limited(patience);
+    try {
+      const answer = await ask(options);
+      patience = LONGEST_REQUEST_MS;
+      return answer;
+    } catch (error) {
+      if (options.init.signal.aborted) patience = Math.min(patience * 2, LONGEST_PATIENCE_MS);
+      throw error;
+    }
+  };
   return {
     commit: async (json) => {
-      const send = () => read(project.commits.$post({ param, json }));
+      const send = () =>
+        patiently((options) => read(project.commits.$post({ param, json }, options)));
       try {
         return await send();
       } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+        if (!(error instanceof ApiError)) throw error;
+        // Our server always names a code, so something on the way answered in its place.
+        if (error.code === "unknown" && [403, 408].includes(error.status)) throw unreachable();
+        if (error.status !== 404) throw error;
         // Another tab may have signed in as someone else, who cannot see this project.
         const session = await auth.getSession().catch(() => ({ data: null, error: true }));
         if (session.error) throw new ApiError(0, "offline", error.message);
         // The owner may have come back since the refusal, so only a second one counts.
         if (session.data?.user.id === ownerId) return send();
         auth.$store.notify("$sessionSignal");
-        throw new ApiError(401, "signed_out", "Sign in again to save this.");
+        throw new ApiError(401, OTHER_PERSON, "Sign in again to save this.");
       }
     },
-    undo: (json) => read(project.undo.$post({ param, json })),
-    redo: (json) => read(project.redo.$post({ param, json })),
-    changes: (after) => read(project.changes.$get({ param, query: { after: String(after) } })),
+    undo: (json) => read(project.undo.$post({ param, json }, limited())),
+    redo: (json) => read(project.redo.$post({ param, json }, limited())),
+    changes: (after) =>
+      patiently((options) =>
+        read(project.changes.$get({ param, query: { after: String(after) } }, options)),
+      ),
   };
 }

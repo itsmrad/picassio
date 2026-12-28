@@ -94,7 +94,8 @@ test.each([
   ["*東京*、*大阪*で会う", "東京大阪"],
   ["Learn *this today* please", "thistoday"],
   ["今天 *Hello 世界* 你好", "Hello世界"],
-  ["数量是5*3倍", ""],
+  ["数量*很大", ""],
+  ["The *new*-style bridge opens", "new-style"],
 ])("stresses the starred words of %s", (title, strong) => {
   const theme = Object.entries(THEMES).find(([, t]) => t.emphasis === "color")![0];
   const plain = written({
@@ -107,6 +108,18 @@ test.each([
   expect(same(seen)).toBe(same(plain));
   const colors = new Set(plain.map((s) => s.color));
   expect(same(seen.filter((s) => !colors.has(s.color)))).toBe(strong);
+});
+
+test.each([
+  ["3*4 = 12", "3×4 = 12"],
+  ["3 * 4 = 12", "3 × 4 = 12"],
+  ["数量是5*3倍", "数量是5×3倍"],
+  ["In 2024 *3 things* changed", "In 2024 3 things changed"],
+])("a star between two numbers is a times sign: %s", (title, shown) => {
+  const theme = Object.entries(THEMES).find(([, t]) => t.emphasis === "color")![0];
+  const seen = written({ template: "title", theme, content: { title } });
+  const drawn = seen.map((s) => s.text).join("");
+  expect(drawn.toLowerCase()).toBe(shown.replaceAll(" ", "").toLowerCase());
 });
 
 test("problems stay short however long the input is", () => {
@@ -559,6 +572,10 @@ describe("while an item waits for its word", () => {
     expect(texts({}, 2000)).toEqual(["to cross the street"]);
     expect(texts({ from: 7 }, 2000)).toContain("7.0");
     expect(texts({}, 6000)).toContain("9.4");
+    // It counts up to its landing at 5 seconds, but a time does not.
+    const time = { value: 12, suffix: " h 25 min" };
+    expect(texts({ value: 12, suffix: " h" }, 3700)).not.toContain("12 h");
+    expect(texts(time, 3700)).toContain("12 h 25 min");
   });
 });
 
@@ -586,7 +603,7 @@ test("a long word gets smaller before it is cut, and lint tells when it is cut",
   );
 });
 
-test("a source has no English word beside other scripts, and stands under its title", () => {
+test("a source has no English word beside it in any language, and stands under its title", () => {
   const { ctx } = context(480, 270);
   const draw = (template: string, content: object) => {
     const spec = { template, theme: "nocturne", seed: 1, content } as GraphicSpec;
@@ -602,8 +619,8 @@ test("a source has no English word beside other scripts, and stands under its ti
   }
   const number = { value: 7, label: "कप पानी", source: "प्रति कप पानी" };
   expect(draw("number", number).some((r) => r.text === number.source)).toBe(true);
-  const english = { value: 7, label: "5 µg a day", source: "City survey" };
-  expect(draw("number", english).some((r) => r.text === "Source: City survey")).toBe(true);
+  const german = { value: 7, label: "Tassen am Tag", source: "Statistisches Bundesamt" };
+  expect(draw("number", german).some((r) => r.text === german.source)).toBe(true);
 });
 
 test("Arabic runs from right to left", () => {

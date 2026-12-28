@@ -30,6 +30,9 @@ async function tabTo(page: Page, control: Locator, key = "Tab") {
 async function typeTo(page: Page, name: string | RegExp, word: string, role = "menuitem") {
   await expect(page.locator(`[role=${role}]:focus`)).toBeVisible();
   await page.keyboard.type(word);
+  // Each letter moves the focus a moment later. One that is still to come would take the focus back
+  // from a menu that the next key opens. Nobody types that fast, but a test does.
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
   await expect(page.getByRole(role as "menuitem", { name })).toBeFocused();
 }
 
@@ -258,6 +261,39 @@ inProject("a button that goes off or away leaves the focus near it", async ({ pa
   await page.getByRole("button", { name: "Delete track and its clips" }).press("Enter");
   await expect.poll(effects).toBe(1);
   await expectFocusIn(page, "Timeline");
+});
+
+inProject("a popover stays open when another one has just closed", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Library" }).click();
+  await page.getByRole("radio", { name: "Effects" }).click();
+  await page.getByRole("button", { name: "Add Pop to the timeline" }).click();
+  await expect
+    .poll(async () => (await project.doc()).tracks.some((t) => t.role === "sfx"))
+    .toBe(true);
+  const { name } = (await project.doc()).tracks.find((t) => t.role === "sfx")!;
+  const settings = page.getByRole("button", { name, exact: true });
+  await expect(settings).toBeVisible();
+
+  await page.getByRole("button", { name: "History" }).press("Enter");
+  const history = page.getByRole("dialog", { name: "History" });
+  await expect(history.locator(":focus")).toBeVisible();
+  // At once, as on a busy computer: the first is gone, but gives the focus back only after this.
+  await settings.evaluate((button: HTMLElement) => {
+    const first = document.querySelector("[role=dialog]")!;
+    new MutationObserver((_, observer) => {
+      if (first.isConnected) return;
+      observer.disconnect();
+      button.focus();
+      button.click();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  const opened = page.getByRole("dialog", { name: `${name} settings` });
+  await expect(opened.locator(":focus")).toBeVisible();
+  // Long enough for the first to have given the focus back.
+  await page.waitForTimeout(300);
+  await expect(opened.locator(":focus")).toBeVisible();
 });
 
 inProject(

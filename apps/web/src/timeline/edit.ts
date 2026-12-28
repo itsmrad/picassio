@@ -4,16 +4,19 @@ import {
   type Clip,
   type ClipInput,
   clipEnd,
+  cutThrough,
   findClip,
   frameMs,
   isFree,
   isSourced,
+  leftBehind,
   maxDurationMs,
   newId,
   Op,
   OpError,
   type OpInput,
   type ProjectDoc,
+  readOps,
   snapToFrame,
   sourceAfter,
   Track,
@@ -33,10 +36,7 @@ type Move = Extract<OpInput, { type: "clip.move" }>["moves"][number];
 /** All operations, or null when the project would refuse them. */
 export function tryOps(doc: ProjectDoc, ops: OpInput[]): ProjectDoc | null {
   try {
-    return applyOps(
-      doc,
-      ops.map((op) => Op.parse(op)),
-    );
+    return applyOps(doc, readOps(ops));
   } catch (error) {
     if (error instanceof OpError) return null;
     throw error;
@@ -301,24 +301,26 @@ export function gapAt(track: Track, atMs: number): { startMs: number; endMs: num
 /**
  * Moves what follows a gap back over it. What belongs to the main clips goes along. What stands over
  * the gap itself stays, as long as there is room before the next clip; `lost` counts what had none.
+ * `cut` counts videos and sounds that lose their middle, so that the rest stays in step.
  */
 export function closeGapAt(
   doc: ProjectDoc,
   trackId: string,
   atMs: number,
-): { ops: OpInput[]; lost: number } {
+): { ops: OpInput[]; lost: number; cut: number; behind: Track[] } {
+  const nothing = { ops: [], lost: 0, cut: 0, behind: [] };
   const track = doc.tracks.find((t) => t.id === trackId);
   const gap = track && !track.locked && gapAt(track, atMs);
-  if (!gap) return { ops: [], lost: 0 };
+  if (!gap) return nothing;
   if (reach(doc, track) === "track") {
     const by = gap.startMs - gap.endMs;
     const later = track.clips.filter((c) => c.startMs >= gap.endMs);
     const moves = later.map((c) => ({ clipId: c.id, trackId, startMs: c.startMs + by }));
-    return { ops: [{ type: "clip.move", moves }], lost: 0 };
+    return { ...nothing, ops: [{ type: "clip.move", moves }] };
   }
   const ops: OpInput[] = [{ type: "range.delete", ...gap }];
   const closed = tryOps(doc, ops);
-  if (!closed) return { ops: [], lost: 0 };
+  if (!closed) return nothing;
   let now: ProjectDoc = closed;
   let lost = 0;
   for (const { id, clips } of doc.tracks) {
@@ -333,12 +335,14 @@ export function closeGapAt(
       } else lost++;
     }
   }
-  return { ops, lost };
+  return { ops, lost, cut: cutThrough(doc, gap).length, behind: leftBehind(doc, gap) };
 }
 
-/** The clip as it was in `doc`, ending where the next one on `track` begins. Null without room. */
+/** The clip as it was in `doc`, ending where what came after it now begins. Null without room. */
 function shortenedToFit(doc: ProjectDoc, track: Track, clip: Clip): Clip | null {
-  const next = track.clips.find((c) => clipEnd(c) > clip.startMs)?.startMs ?? Infinity;
+  const { clips } = findClip(doc, clip.id)!.track;
+  const later = new Set(clips.slice(clips.indexOf(clip) + 1).map((c) => c.id));
+  const next = track.clips.find((c) => later.has(c.id))?.startMs ?? Infinity;
   if (next >= clipEnd(clip)) return clip;
   if (next - clip.startMs < frameMs(doc.canvas)) return null;
   const trim: OpInput = { type: "clip.trim", clipId: clip.id, edge: "end", toMs: next };
@@ -362,49 +366,6 @@ export function splitClips(doc: ProjectDoc, ids: readonly string[], atMs: number
     atMs,
     newClipId: newId("clip"),
   }));
-}
-
-export function setSpeed(
-  doc: ProjectDoc,
-  clipId: string,
-  speed: number,
-  closeGaps: boolean,
-): OpInput[] {
-  const found = findClip(doc, clipId);
-  if (!found || !isSourced(found.clip) || found.clip.speed === speed) return [];
-  const { clip, track } = found;
-  const wanted = (clip.durationMs * clip.speed) / speed;
-  const durationMs = Math.max(snapToFrame(wanted, doc.canvas), Math.ceil(frameMs(doc.canvas)));
-  const toMs = clip.startMs + durationMs;
-  const packed = isPacked(track, closeGaps);
-  const room =
-    durationMs <= clip.durationMs || isFree(track, clip.startMs, durationMs, new Set([clip.id]));
-  const ripple = packed ? reach(doc, track) : room ? "none" : "track";
-  const change: OpInput = { type: "clip.update", clipId, patch: { speed } };
-  const resize: OpInput = { type: "clip.trim", clipId, edge: "end", toMs, ripple };
-  // Slower first shows less of the source, faster first needs less time: either way it always fits.
-  if (durationMs === clip.durationMs) return [change];
-  return durationMs > clip.durationMs ? [change, resize] : [resize, change];
-}
-
-/** Changes the speed of several clips. Each one starts from where the ones before it left things. */
-export function setSpeeds(
-  doc: ProjectDoc,
-  ids: readonly string[],
-  speed: number,
-  closeGaps: boolean,
-): OpInput[] {
-  const all: OpInput[] = [];
-  let now = doc;
-  for (const id of ids) {
-    const ops = setSpeed(now, id, speed, closeGaps);
-    all.push(...ops);
-    const next = tryOps(now, ops);
-    // Saving them will say why it is not possible.
-    if (!next) break;
-    now = next;
-  }
-  return all;
 }
 
 export interface Copied {

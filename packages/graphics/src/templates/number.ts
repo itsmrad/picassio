@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { backdrop, plate } from "../art.ts";
 import { alpha, mix } from "../color.ts";
-import { decimalsIn, sourceWords, writer } from "../data.ts";
+import { decimalsIn, writer } from "../data.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
@@ -37,7 +37,8 @@ const labelAt = (s: Stage, c: Content, landsAt: number) =>
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
 function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
   const show = writerOf(c);
-  const start = c.from ?? 0;
+  // A time such as "12 h 25 min" stands still: "3 h 25 min" was never true.
+  const start = c.from ?? (/\d/.test(c.suffix ?? "") ? c.value : 0);
   const length = countMs(landsAt);
   const p = clamp01((s.realMs - (landsAt - length)) / length);
   const eased = EASE.out(p);
@@ -127,7 +128,7 @@ export const number = template({
     if (c.source)
       text(
         s,
-        sourceWords(c.source, c.label),
+        c.source,
         {
           ...words,
           y: (dots ? safe.y + safe.h : words.y + words.h) + 8 * u,

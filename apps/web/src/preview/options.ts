@@ -14,10 +14,12 @@ interface PreviewOptions {
   zoom: number | null;
   /** The only track to hear, without muting the others in the project. */
   solo: string | null;
+  /** The clip in which a colour is being pointed at. It then shows alone, as it was filmed. */
+  picking: string | null;
 }
 
 /** What starts afresh with every project. */
-const FRESH = { loop: false, range: null, zoom: null, solo: null };
+const FRESH = { loop: false, range: null, zoom: null, solo: null, picking: null };
 
 export const options = createStore<PreviewOptions>()(
   subscribeWithSelector(

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { useProjects } from "../pages/use-projects.ts";
 import { Button } from "../ui/button.tsx";
@@ -7,24 +7,42 @@ import { Dialog } from "../ui/dialog.tsx";
 import { Field } from "../ui/field.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { Select } from "../ui/select.tsx";
-import { applyStyle, type Part, type PartReport, type Style, stopJob, useApply } from "./server.ts";
+import { type Applying, forget, hasEnded, useApplying } from "./apply-news.tsx";
+import {
+  applyStyle,
+  type Part,
+  type PartReport,
+  type Saved,
+  type Style,
+  stopJob,
+  useApply,
+} from "./server.ts";
 
 interface Props {
   style: Style;
   open: boolean;
   onClose(): void;
+  onSaved: Saved;
 }
 
 /** Edits a project in this style, then says what became of each part. */
-export function ApplyDialog({ style, open, onClose }: Props) {
+export function ApplyDialog({ style, open, onClose, onSaved }: Props) {
   const [, go] = useLocation();
   const { data: projects, error: noProjects, refetch } = useProjects(open);
   const [chosen, setChosen] = useState<string | null>(null);
   const [changed, setChanged] = useState<Partial<Record<Part, boolean>>>({});
-  const [work, setWork] = useState<{ jobId: string; projectId: string } | null>(null);
+  const [work, setWork] = useState<Applying | null>(null);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const job = useApply(work);
+  const ended = hasEnded(job.data?.status);
+  // While this is closed, a message says how it ended.
+  useEffect(() => {
+    if (!work || !open) return;
+    if (ended) forget(work.jobId);
+    useApplying.setState({ shown: work.jobId });
+    return () => useApplying.setState({ shown: null });
+  }, [work, open, ended]);
 
   // One that was deleted since is not in the list any more.
   const known = projects?.find((p) => p.id === chosen) ?? (projects?.length === 1 && projects[0]);
@@ -44,8 +62,11 @@ export function ApplyDialog({ style, open, onClose }: Props) {
   };
   const start = () =>
     attempt(async () => {
-      const { id } = await applyStyle(style.id, project!.id, parts);
-      setWork({ jobId: id, projectId: project!.id });
+      const { id } = await onSaved((id) => applyStyle(id, project!.id, parts));
+      const { id: projectId, name } = project!;
+      const started = { jobId: id, projectId, project: name, style: style.name };
+      useApplying.setState((s) => ({ running: [...s.running, started] }));
+      setWork(started);
     });
   const problem = refused && (
     <p role="alert" className="text-danger text-sm">
@@ -144,17 +165,13 @@ export function ApplyDialog({ style, open, onClose }: Props) {
       </Dialog>
     );
   }
-  if (status === "failed" || status === "cancelled" || job.error)
+  if (status === "failed" || status === "cancelled")
     return (
       <Dialog
         open={open}
         onClose={onClose}
         title={status === "cancelled" ? "Stopped" : "The project was not edited"}
-        description={
-          status === "cancelled"
-            ? "The project stays as it was."
-            : (job.data?.error ?? job.error?.message)
-        }
+        description={status === "cancelled" ? "The project stays as it was." : job.data?.error}
         footer={
           <>
             <Button onClick={onClose}>Close</Button>
@@ -166,6 +183,10 @@ export function ApplyDialog({ style, open, onClose }: Props) {
       />
     );
   const progress = job.data?.progress ?? 0;
+  // A new try clears the error before its answer is there.
+  const unseen = job.error || (!job.data && job.errorUpdateCount > 0);
+  const doing =
+    job.data?.message ?? (status === "running" ? "Watching your footage" : "Waiting to start");
   return (
     <Dialog
       open={open}
@@ -181,7 +202,7 @@ export function ApplyDialog({ style, open, onClose }: Props) {
       <div className="flex flex-col gap-1.5">
         <Progress value={progress} label="Editing the project" />
         <span role="status" className="text-sm text-text-2">
-          {job.data?.message ?? "Waiting to start"}
+          {unseen ? "Can't see how it is going. Looking again in a moment." : doing}
         </span>
         {problem}
       </div>

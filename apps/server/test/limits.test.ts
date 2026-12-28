@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Limits, network, PER_MINUTE } from "../src/access/limits.ts";
 import { requireScope } from "../src/access/scope.ts";
@@ -13,7 +13,7 @@ import {
 import { loadConfig } from "../src/env.ts";
 import { createLog } from "../src/log.ts";
 import { lookKeys } from "../src/smart/stored.ts";
-import { testServer } from "./helpers.ts";
+import { saveKey, testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 let server: Server;
@@ -161,6 +161,28 @@ test("many uploads at once cannot pass the storage limit together", async () => 
   expect((await eve("POST", "/api/assets", { ...file, sizeBytes: size })).status).toBe(201);
 });
 
+test("many exports at once cannot pass the storage limit together", async () => {
+  const eve = await server.signUp("eve");
+  const { config } = server.services;
+  const { id } = (await eve("POST", "/api/projects", { name: "p" })).body;
+  const clip = { type: "text", id: "clip_a", startMs: 0, durationMs: 4000, text: "Hello" };
+  const ops = [{ type: "clip.add", trackId: "trk_main", clip }];
+  await eve("POST", `/api/projects/${id}/commits`, { label: "x", ops });
+  const ask = () => eve("POST", `/api/projects/${id}/exports`, { format: "png" });
+  const [{ bytes }] = [(await server.services.jobs.get((await ask()).body.id, eve.userId)).payload];
+  const usual = config.STORAGE_LIMIT_GB;
+  // Room for the first and one more.
+  config.STORAGE_LIMIT_GB = (2.5 * Number(bytes)) / 1024 ** 3;
+  try {
+    const all = await Promise.all(Array.from({ length: 6 }, ask));
+    expect(all.map(({ status }) => status).sort()).toEqual([201, 413, 413, 413, 413, 413]);
+    // The project as it was is kept only for the two that will run.
+    expect(readdirSync(join(config.DATA_DIR, "files", "exports"))).toHaveLength(2);
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
+});
+
 test("each person has room for so much media, and removing it frees room later", async () => {
   const { assets, storage, config, database } = server.services;
   const half = 600 * 1024 ** 2;
@@ -178,11 +200,11 @@ test("each person has room for so much media, and removing it frees room later",
   await assets.update(id, { status: "ready", durationMs: 70_000, files });
   const project = (await ana("POST", "/api/projects", { name: "p" })).body.id;
   const asset = {
-    ...{ id, kind: "video", name: "a", durationMs: 1000, width: 10, height: 10, hasAudio: false },
+    ...{ id, kind: "video", name: "a", durationMs: 70_000, width: 10, height: 10, hasAudio: false },
   };
   const commit = (op: object) =>
     ana("POST", `/api/projects/${project}/commits`, { label: "x", ops: [op] });
-  await commit({ type: "asset.add", asset });
+  expect((await commit({ type: "asset.add", asset })).status).toBe(200);
   const version = (await ana("POST", `/api/projects/${project}/versions`, { name: "v" })).body;
   await ana("DELETE", `/api/assets/${id}`);
   const age = (days: number) =>
@@ -215,7 +237,8 @@ test("media stays as long as a project that people can open or restore uses it",
   const stored = (id: string) => existsSync(join(config.DATA_DIR, "files", id, "original"));
   const makeProject = async (used: string[]) => {
     const { id } = (await eve("POST", "/api/projects", { name: "p" })).body;
-    const about = { kind: "video", name: "a", durationMs: 1, width: 1, height: 1, hasAudio: false };
+    const size = { durationMs: null, width: 1, height: 1 };
+    const about = { kind: "video", name: "a", hasAudio: false, ...size };
     const ops = used.map((asset) => ({ type: "asset.add", asset: { id: asset, ...about } }));
     const saved = await eve("POST", `/api/projects/${id}/commits`, { label: "x", ops });
     expect(saved.status).toBe(200);
@@ -266,6 +289,56 @@ test("media stays as long as a project that people can open or restore uses it",
   failing.mockRestore();
   expect(await assets.purge()).toBe(1);
   expect(Object.values(media).map(stored)).toEqual([true, true, true, false, false]);
+});
+
+test("a person whose projects cannot be read holds up nobody else's files", async () => {
+  const { assets, database } = server.services;
+  const { db } = database;
+  const people = [await server.signUp("eve"), await server.signUp("bob")];
+  const media: string[] = [];
+  for (const person of people) {
+    const { id } = await assets.create({
+      ...{ ownerId: person.userId, kind: "video", name: "a", mime: "video/mp4" },
+      ...{ status: "ready", source: "upload", deletedAt: new Date(Date.now() - 8 * DAY) },
+    });
+    media.push(id);
+  }
+  const { id: broken } = (await people[0]!("POST", "/api/projects", { name: "p" })).body;
+  await db
+    .update(projectTable)
+    .set({ doc: sql`jsonb_set(${projectTable.doc}, '{assets}', '5')` })
+    .where(eq(projectTable.id, broken));
+  await expect(assets.purge()).rejects.toThrow("could not go");
+  const left = async () =>
+    (await db.select().from(assetTable).where(inArray(assetTable.id, media))).map((a) => a.id);
+  expect(await left()).toEqual([media[0]]);
+  await db.delete(projectTable).where(eq(projectTable.id, broken));
+  await assets.purge();
+  expect(await left()).toEqual([]);
+});
+
+test("lists say that there is a transcript without reading its words", async () => {
+  const { assets } = server.services;
+  const eve = await server.signUp("eve");
+  const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
+  const add = (name: string, transcript: { language: string; words: typeof words } | null) =>
+    assets.create({
+      ...{ ownerId: eve.userId, kind: "video", name, mime: "video/mp4", transcript },
+      ...{ status: "ready", source: "upload" },
+    });
+  const talk = await add("talk", { language: "en", words });
+  await add("silent", null);
+  const listed = (await eve("GET", "/api/assets")).body;
+  const said = listed.map((a: { name: string; hasTranscript: boolean }) => [
+    a.name,
+    a.hasTranscript,
+  ]);
+  expect(Object.fromEntries(said)).toEqual({ talk: true, silent: false });
+  const light = await assets.getKept(talk.id, eve.userId, { words: false });
+  expect(light).toEqual({ ...talk, transcript: { language: "", words: [] } });
+  // The chat reads the words from the whole list.
+  const whole = await assets.list(eve.userId, {});
+  expect(whole.find((a) => a.id === talk.id)?.transcript?.words).toEqual(words);
 });
 
 test("ready says what is missing, and health answers regardless", async () => {
@@ -420,3 +493,50 @@ test("the log does not say which public link was opened", async () => {
   expect(JSON.stringify(info.mock.calls)).not.toContain("LINKID123");
   expect(JSON.stringify(info.mock.calls)).toContain("/s/[link]");
 });
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be written down and shared at once",
+  async () => {
+    const { services } = server;
+    const { userId: ownerId } = ana;
+    await saveKey(services, ownerId, "elevenlabs", "key");
+    const file = { name: "a", mime: "video/mp4", hasAudio: true, durationMs: 1000 };
+    for (let i = 0; i < 20; i++) {
+      const asset = await services.assets.create({
+        ...{ ...file, ownerId, kind: "video", status: "ready", source: "upload" },
+      });
+      const both = await Promise.all([
+        ana("POST", `/api/generate/${asset.id}/transcript`, {}),
+        ana("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+  },
+  60_000,
+);
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be searched for clips and shared at once",
+  async () => {
+    const { ai, assets } = server.services;
+    // Someone new, because a person can only share so often in a minute.
+    const eve = await server.signUp("eve");
+    const { userId: ownerId } = eve;
+    await saveKey(server.services, ownerId, "anthropic", "key");
+    // It stays, because the jobs go on after this test.
+    vi.spyOn(ai, "model").mockRejectedValue(new Error("Nobody is asked here."));
+    const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
+    for (let i = 0; i < 20; i++) {
+      const asset = await assets.create({
+        ...{ ownerId, kind: "video", name: "a", mime: "video/mp4", source: "upload" },
+        ...{ status: "ready", durationMs: 65_000, transcript: { language: "en", words } },
+      });
+      const both = await Promise.all([
+        eve("POST", "/api/smart/highlights", { assetId: asset.id }),
+        eve("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+  },
+  60_000,
+);

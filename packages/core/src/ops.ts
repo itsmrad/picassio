@@ -9,6 +9,10 @@ import {
   type CaptionWord,
   Clip,
   Ducking,
+  MAX_CLIPS,
+  MAX_MARKERS,
+  MAX_MS,
+  MAX_TRACKS,
   Marker,
   ProjectDoc,
   Track,
@@ -47,13 +51,20 @@ const Overwrite = z
   .default(false)
   .describe("Cut away whatever is in the way. Otherwise a collision is an error");
 
+/**
+ * One edit must not keep the server busy for long. An hour with captions needs about 5000 operations,
+ * and the pauses of a talk of two hours about 2400.
+ */
+export const MAX_OPS = 10_000;
+export const TOO_MANY_OPS = "That is too much for one edit. Do it in smaller parts.";
+
 export const Op = z.discriminatedUnion("type", [
-  z.object({
+  z.strictObject({
     type: z.literal("project.update"),
-    canvas: Canvas.partial().optional(),
+    canvas: Canvas.partial().strict().optional(),
     masterGainDb: z.number().min(-60).max(24).optional(),
     ducking: z
-      .object({
+      .strictObject({
         enabled: z.boolean(),
         amountDb: Ducking.shape.amountDb.unwrap(),
         attackMs: Ducking.shape.attackMs.unwrap(),
@@ -62,18 +73,18 @@ export const Op = z.discriminatedUnion("type", [
       .partial()
       .optional(),
   }),
-  z.object({ type: z.literal("asset.add"), asset: AssetRef }),
-  z.object({ type: z.literal("asset.remove"), assetId: id }),
-  z.object({
+  z.strictObject({ type: z.literal("asset.add"), asset: AssetRef }),
+  z.strictObject({ type: z.literal("asset.remove"), assetId: id }),
+  z.strictObject({
     type: z.literal("track.add"),
     track: Track,
     index: z.number().int().min(0).optional(),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("track.update"),
     trackId: id,
     patch: z
-      .object({
+      .strictObject({
         name: z.string().max(100),
         role: TrackRole,
         muted: z.boolean(),
@@ -84,64 +95,68 @@ export const Op = z.discriminatedUnion("type", [
       })
       .partial(),
   }),
-  z.object({ type: z.literal("track.move"), trackId: id, index: z.number().int().min(0) }),
-  z.object({ type: z.literal("track.remove"), trackId: id }),
-  z.object({
+  z.strictObject({ type: z.literal("track.move"), trackId: id, index: z.number().int().min(0) }),
+  z.strictObject({ type: z.literal("track.remove"), trackId: id }),
+  z.strictObject({
     type: z.literal("clip.add"),
     trackId: id,
     clip: Clip,
     ripple: Ripple,
     overwrite: Overwrite,
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.update"),
     clipId: id,
     /** Fields of the clip to change. Nested objects are merged, arrays are replaced. */
     patch: z.record(z.string(), z.unknown()),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.move"),
     moves: z
-      .array(z.object({ clipId: id, trackId: id, startMs: at }))
+      .array(z.strictObject({ clipId: id, trackId: id, startMs: at }))
       .min(1)
       .max(5000),
     overwrite: Overwrite,
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.reorder"),
     clipId: id,
     index: z.number().int().min(0),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.trim"),
     clipId: id,
     edge: z.enum(["start", "end"]),
     toMs: at,
     ripple: Ripple,
   }),
-  z.object({ type: z.literal("clip.split"), clipId: id, atMs: at, newClipId: id }),
-  z.object({
+  z.strictObject({ type: z.literal("clip.split"), clipId: id, atMs: at, newClipId: id }),
+  z.strictObject({
     type: z.literal("clip.duplicate"),
     clipId: id,
     newClipId: id,
     trackId: id.optional(),
     startMs: at.optional(),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.detachAudio"),
     clipId: id,
     newClipId: id,
     trackId: id,
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.remove"),
     clipIds: z.array(id).min(1).max(5000),
     ripple: Ripple,
   }),
-  z.object({ type: z.literal("range.delete"), startMs: at, endMs: at }),
-  z.object({ type: z.literal("captions.set"), trackId: id, clips: z.array(CaptionClip).max(5000) }),
-  z.object({ type: z.literal("markers.set"), markers: z.array(Marker).max(1000) }),
-  z.object({ type: z.literal("doc.restore"), doc: ProjectDoc }),
+  z.strictObject({ type: z.literal("range.delete"), startMs: at, endMs: at }),
+  z.strictObject({
+    type: z.literal("captions.set"),
+    trackId: id,
+    clips: z.array(CaptionClip).max(5000),
+  }),
+  z.strictObject({ type: z.literal("markers.set"), markers: z.array(Marker).max(MAX_MARKERS) }),
+  z.strictObject({ type: z.literal("doc.restore"), doc: ProjectDoc }),
 ]);
 export type Op = z.infer<typeof Op>;
 export type OpInput = z.input<typeof Op>;
@@ -167,14 +182,63 @@ export class OpError extends Error {
   }
 }
 
+/** Checks an edit that a person makes. Throws OpError with a message that can be shown to them. */
+export function readOps(input: readonly OpInput[]): Op[] {
+  if (input.length > MAX_OPS) throw new OpError("invalid", TOO_MANY_OPS);
+  try {
+    return input.map((op) => Op.parse(op));
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    // The lists of an operation itself, such as its clips. Lists inside a clip are something else.
+    const full = error.issues.find((issue) => issue.code === "too_big" && issue.path.length === 1);
+    const message =
+      full?.code === "too_big" && full.origin === "array"
+        ? `One edit can hold ${full.maximum} parts, and this has more. Choose fewer, or split the video into shorter projects.`
+        : "One of the values is not possible here, so nothing was changed. Try another one.";
+    throw new OpError("invalid", message);
+  }
+}
+
 /** Applies all operations or none. Throws OpError. What did not change is the same object as before. */
 export function applyOps(doc: ProjectDoc, ops: readonly Op[]): ProjectDoc {
   // Drafts cost nothing for what an edit leaves alone, but a lot for each thing it looks at. That
   // suits a step of a drag. Copying everything once suits an agent that makes a thousand cuts.
-  if (size(ops) <= SMALL) return produce(doc, (draft: ProjectDoc) => applyAll(draft, ops));
+  if (size(ops) <= SMALL) {
+    const next = produce(doc, (draft: ProjectDoc) => applyAll(draft, ops));
+    assertWithinLimits(doc, next);
+    return next;
+  }
   const work = workingCopy(doc);
   applyAll(work, ops);
-  return freeze(keepUnchanged(doc, work), true);
+  const next = keepUnchanged(doc, work);
+  assertWithinLimits(doc, next);
+  return freeze(next, true);
+}
+
+/** Many small edits can add up to a project that is too large to be read again. */
+export function assertWithinLimits(before: ProjectDoc, after: ProjectDoc) {
+  if (after.tracks.length > MAX_TRACKS) {
+    throw new OpError("invalid", `A project can have ${MAX_TRACKS} tracks. Use one that is there.`);
+  }
+  const known = new Set(before.tracks);
+  for (const track of after.tracks) {
+    if (known.has(track)) continue;
+    if (track.clips.length > MAX_CLIPS) {
+      throw new OpError(
+        "invalid",
+        `Track "${track.name}" would have ${track.clips.length} clips. It can have ${MAX_CLIPS}. Use another track.`,
+      );
+    }
+    if (track.clips.some((clip) => clip.startMs > MAX_MS || clip.durationMs > MAX_MS)) {
+      throw new OpError("invalid", `"${track.name}" would be longer than 24 hours. Remove a part.`);
+    }
+  }
+  if (after.markers.length > MAX_MARKERS) {
+    throw new OpError("invalid", `A project can have ${MAX_MARKERS} markers. Remove some first.`);
+  }
+  if (after.markers.some((marker) => marker.atMs > MAX_MS)) {
+    throw new OpError("invalid", "A marker would be later than 24 hours. Remove it first.");
+  }
 }
 
 const SMALL = 3;
@@ -344,6 +408,22 @@ function assertNewClipIds(doc: ProjectDoc, clips: readonly Clip[]) {
     if (taken.has(id)) throw new OpError("duplicate_id", `Clip id "${id}" already exists.`);
     taken.add(id);
   }
+}
+
+/** The media a clip shows or plays, with the images inside a graphic. */
+export function assetsOf(clip: Clip): string[] {
+  if ("assetId" in clip) return [clip.assetId];
+  if (clip.type !== "graphic") return [];
+  const found: string[] = [];
+  const walk = (value: unknown, key: string) => {
+    if (typeof value === "string") {
+      if (key === "image") found.push(value);
+    } else if (Array.isArray(value)) for (const item of value) walk(item, key);
+    else if (value && typeof value === "object")
+      for (const [name, item] of Object.entries(value)) walk(item, name);
+  };
+  walk(clip.graphic, "");
+  return found;
 }
 
 /** Which clips a track takes. */
@@ -541,18 +621,40 @@ function cutBack(clip: Clip, durationMs: number) {
   if (clip.type === "text") clip.animateOut = "none";
 }
 
+/** Time to read a title or see a picture. A cut inside a longer one shortens it down to this. */
+const SEEN_MS = 5000;
+
+/** Titles and pictures. One that is animated has moments of its own, so a cut takes a piece out. */
+const isStill = (clip: Clip) =>
+  (clip.type === "text" || clip.type === "image") &&
+  Object.keys(clip.transform.keyframes).length === 0;
+
 /** Removes a span of time from every unlocked track and closes the gap. */
 function deleteRange(doc: ProjectDoc, from: number, to: number) {
   const length = to - from;
+  const main = doc.tracks.find((t) => t.role === "main");
+  const videoEnd = Math.max(
+    0,
+    ...doc.tracks
+      .filter((t) => !t.locked && t.role !== "music")
+      .flatMap((t) => t.clips.slice(-1).map(clipEnd)),
+  );
   for (const track of doc.tracks) {
     if (track.locked) continue;
     const first = firstEndingAfter(track.clips, from);
     const kept = track.clips.slice(0, first);
     const removed: string[] = [];
-    for (const clip of track.clips.slice(first)) {
+    for (const [i, clip] of track.clips.slice(first).entries()) {
       const end = clipEnd(clip);
       if (clip.startMs >= to) {
         clip.startMs -= length;
+        kept.push(clip);
+      } else if (track !== main && clip.startMs < from && end > to && isStill(clip)) {
+        // Stays one clip, for as long as before if nothing comes after it too soon.
+        const next = track.clips[first + i + 1]?.startMs ?? Number.POSITIVE_INFINITY;
+        const until = Math.min(next, Math.max(end, videoEnd)) - length;
+        const seenMs = Math.min(clip.durationMs, SEEN_MS, until - clip.startMs);
+        clip.durationMs = Math.max(clip.durationMs - length, seenMs);
         kept.push(clip);
       } else if (track.role === "music") {
         // Music plays on through a cut; it only gets shorter.
@@ -583,19 +685,30 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
     for (const id of removed) namesInUse.get(doc)?.free(id);
     assertNoOverlap(track);
   }
+  moveMarkers(doc, from, to);
+}
+
+/** After a span of time is gone. A scene that was all inside it takes its marker along. */
+function moveMarkers(doc: ProjectDoc, from: number, to: number) {
+  const goesOn = doc.tracks.some((t) => t.clips.some((clip) => clipEnd(clip) > from));
+  doc.markers = doc.markers.filter((marker, i, all) => {
+    if (marker.atMs < from || marker.atMs >= to) return true;
+    const next = all[i + 1];
+    return next ? next.atMs > to : goesOn;
+  });
   for (const marker of doc.markers) {
-    if (marker.atMs >= to) marker.atMs -= length;
+    if (marker.atMs >= to) marker.atMs -= to - from;
     else if (marker.atMs > from) marker.atMs = from;
   }
 }
 
-/** Moves everything that starts at or after `atMs` later. */
+/** Moves what starts at or after `atMs` later. A marker at 0 stays: the first scene begins there. */
 function insertGap(doc: ProjectDoc, atMs: number, lengthMs: number, only?: Track) {
   for (const track of only ? [only] : doc.tracks) {
     if (track.locked) continue;
     for (const clip of track.clips) if (clip.startMs >= atMs) clip.startMs += lengthMs;
   }
-  if (!only) for (const m of doc.markers) if (m.atMs >= atMs && atMs > 0) m.atMs += lengthMs;
+  if (!only) for (const m of doc.markers) if (m.atMs >= atMs && m.atMs > 0) m.atMs += lengthMs;
 }
 
 function closeGap(track: Track, from: number, to: number) {
@@ -652,9 +765,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "asset.remove": {
-      const user = doc.tracks.find((t) =>
-        t.clips.some((c) => "assetId" in c && c.assetId === op.assetId),
-      );
+      const user = doc.tracks.find((t) => t.clips.some((c) => assetsOf(c).includes(op.assetId)));
       if (user)
         throw new OpError(
           "in_use",
@@ -963,9 +1074,16 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "doc.restore": {
+      const { tracks, markers } = op.doc;
+      assertUniqueIds(tracks, "Track");
+      assertUniqueIds(markers, "Marker");
+      assertUniqueIds(
+        tracks.flatMap((track) => track.clips),
+        "Clip",
+      );
       Object.assign(doc, copy(op.doc));
       // Cuts look for clips in order, and a project saved elsewhere may not be.
-      for (const track of doc.tracks) track.clips.sort(byStart);
+      for (const track of doc.tracks) assertNoOverlap(track);
       return;
     }
   }

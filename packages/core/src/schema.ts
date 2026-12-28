@@ -7,9 +7,15 @@ import { z } from "zod";
  * Times are integer milliseconds on the timeline. Clips on one track never overlap.
  */
 
+/** A project beyond one of these cannot be read again, so every edit is held to them. */
+export const MAX_MS = 86_400_000;
+export const MAX_CLIPS = 5000;
+export const MAX_TRACKS = 100;
+export const MAX_MARKERS = 1000;
+
 const id = z.string().min(1).max(64);
-const ms = z.number().int().min(0).max(86_400_000);
-const durationMs = z.number().int().min(1).max(86_400_000);
+const ms = z.number().int().min(0).max(MAX_MS);
+const durationMs = z.number().int().min(1).max(MAX_MS);
 const unit = z.number().min(0).max(1);
 export const Color = z
   .string()
@@ -71,6 +77,19 @@ export const ColorAdjust = z.object({
   blur: z.number().min(0).max(100).default(0),
 });
 export type ColorAdjust = z.infer<typeof ColorAdjust>;
+
+/** Makes one colour of a picture see-through, such as the green behind a person. */
+export const RemoveColor = z.object({
+  /** The usual green of a studio wall. */
+  color: Color.default("#00b140"),
+  /** How far a colour may be from the chosen one and still go completely. */
+  amount: unit.default(0.4),
+  /** 0 cuts hard. Higher keeps more of thin hair and blurred movement, half see-through. */
+  softness: unit.default(0.5),
+  /** How much of the colour's shine is taken off what stays. */
+  spill: unit.default(1),
+});
+export type RemoveColor = z.infer<typeof RemoveColor>;
 
 export const TransitionType = z.enum([
   "crossfade",
@@ -166,6 +185,10 @@ const visual = {
   color: ColorAdjust.prefault({}),
   transitionIn: Transition.nullable().default(null),
 };
+const picture = {
+  ...visual,
+  removeColor: RemoveColor.nullable().default(null),
+};
 const audible = {
   gainDb: z.number().min(-60).max(24).default(0),
   muted: z.boolean().default(false),
@@ -186,14 +209,14 @@ export const VideoClip = z.object({
   type: z.literal("video"),
   ...clipBase,
   ...sourced,
-  ...visual,
+  ...picture,
   ...audible,
 });
 export const ImageClip = z.object({
   type: z.literal("image"),
   ...clipBase,
   assetId: id,
-  ...visual,
+  ...picture,
 });
 export const AudioClip = z.object({
   type: z.literal("audio"),
@@ -258,7 +281,7 @@ export const Track = z.object({
   gainDb: z.number().min(-60).max(24).default(0),
   captionStyle: CaptionStyle.nullable().default(null),
   /** Sorted by startMs, never overlapping. */
-  clips: z.array(Clip).max(5000).default([]),
+  clips: z.array(Clip).max(MAX_CLIPS).default([]),
 });
 export type Track = z.infer<typeof Track>;
 export type TrackInput = z.input<typeof Track>;
@@ -311,9 +334,9 @@ export const ProjectDoc = z.object({
   schema: z.literal(1),
   canvas: Canvas,
   /** Drawn first to last: the last track is on top. */
-  tracks: z.array(Track).max(100),
+  tracks: z.array(Track).max(MAX_TRACKS),
   assets: z.record(z.string(), AssetRef),
-  markers: z.array(Marker).max(1000),
+  markers: z.array(Marker).max(MAX_MARKERS),
   audio: z.object({ masterGainDb: z.number().min(-60).max(24), ducking: Ducking }),
 });
 export type ProjectDoc = z.infer<typeof ProjectDoc>;

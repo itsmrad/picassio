@@ -9,6 +9,7 @@ import {
   type Track,
   type Transition,
 } from "@picassio/core";
+import { speedOps } from "../dock/clip-edits.ts";
 import { typeInto } from "../dock/open.ts";
 import { placeClip } from "../dock/place.ts";
 import { playback } from "../editor/playback.ts";
@@ -24,7 +25,6 @@ import {
   mainTrack,
   moveClips,
   removeClips,
-  setSpeeds,
   splitClips,
   trimClip,
 } from "./edit.ts";
@@ -120,10 +120,17 @@ export function mainGap(editor: Editor): Track | null {
 
 export function closeGap(editor: Editor, trackId: string) {
   const { doc, commit, say } = editor.getState();
-  const { ops, lost } = closeGapAt(doc, trackId, playheadFrame(doc));
-  if (!ops.length || !commit("Close gap", ops) || !lost) return;
+  const { ops, lost, cut, behind } = closeGapAt(doc, trackId, playheadFrame(doc));
+  if (!ops.length || !commit("Close gap", ops)) return;
+  const facts = [
+    lost && `${plural(lost, "1 clip")} over it had no room and went too.`,
+    cut && `The middle of ${plural(cut, "1 clip")} over it was cut out.`,
+    behind.length &&
+      `Locked tracks stayed behind: ${behind.map((t) => t.name).join(", ")}. To move them too, undo, unlock them, and close the gap again.`,
+  ].filter(Boolean);
+  if (!facts.length) return;
   say(
-    `Gap closed. ${plural(lost, "1 clip")} over it had no room and went too. Undo brings it back.`,
+    ["Gap closed.", ...facts, !behind.length && "Undo brings it back."].filter(Boolean).join(" "),
   );
 }
 
@@ -218,7 +225,10 @@ function firstSelected(editor: Editor) {
 export function cannotNudge(editor: Editor, shiftMs: number): string | null {
   if (firstSelected(editor)?.track.role === "main" && closeGaps())
     return "These clips stay together. Turn off Close gaps to move one by a frame.";
-  return nudgeBy(editor, shiftMs) ? null : "It cannot go further.";
+  const by = nudgeBy(editor, shiftMs);
+  if (!by) return "It cannot go further.";
+  if (moveOps(editor, firstSelected(editor)!, by).length) return null;
+  return `It touches the clip ${by > 0 ? "after" : "before"} it. Move or trim that one first.`;
 }
 
 /** Moves the selection by a time, or one place along the main track. */
@@ -242,16 +252,20 @@ export function nudgeBy(editor: Editor, shiftMs: number): number {
   return Math.max(0, toMs) - clip.startMs;
 }
 
-function moveBy(editor: Editor, { clip, track }: { clip: Clip; track: Track }, shiftMs: number) {
-  const { doc, selection, commit } = editor.getState();
-  const ops = moveClips(doc, {
+function moveOps(editor: Editor, { clip, track }: Found, shiftMs: number) {
+  const { doc, selection } = editor.getState();
+  return moveClips(doc, {
     ids: selection,
     grabbed: clip.id,
     trackId: track.id,
     shiftMs,
     closeGaps: closeGaps(),
   });
-  if (ops.length) commit("Move", ops);
+}
+
+function moveBy(editor: Editor, found: Found, shiftMs: number) {
+  const ops = moveOps(editor, found, shiftMs);
+  if (ops.length) editor.getState().commit("Move", ops);
 }
 
 export function moveToPlayhead(editor: Editor) {
@@ -288,7 +302,7 @@ export function changeTrack(editor: Editor, direction: 1 | -1) {
 
 export function changeSpeed(editor: Editor, speed: number) {
   const { selection, doc, commit } = editor.getState();
-  const ops = setSpeeds(doc, selection, speed, closeGaps());
+  const ops = speedOps(doc, selection, speed, closeGaps());
   if (ops.length) commit("Change speed", ops);
 }
 

@@ -1,6 +1,8 @@
 import { onLayer, stamp } from "@picassio/render/layers";
 import { alpha, isDark, mix } from "./color.ts";
+import { type Art, MORE } from "./decor.ts";
 import { clamp01, EASE, lerp, noise } from "./ease.ts";
+import { cloud, halftone, hill, leaf } from "./motifs.ts";
 import {
   arcPoints,
   circle,
@@ -37,7 +39,8 @@ export function backdrop(s: Stage, art?: Box | "plain", photo?: Picture | null) 
   leave(s);
   if (photo || s.overlay || art === "plain") return;
   ctx.save();
-  ART[s.theme.art](s, free ?? edge(s), !free);
+  const looks = [ART[s.theme.art], ...MORE[s.theme.art]];
+  looks[s.look % looks.length]!(s, free ?? edge(s), !free);
   ctx.restore();
 }
 
@@ -125,27 +128,6 @@ export function texture(s: Stage) {
 
 const centre = (b: Box): Point => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 
-/** Printed dots that shrink from one side to the other. */
-export function halftone(s: Stage, x: number, y: number, r: number, color: string, angle = 0.4) {
-  const { ctx } = s;
-  const gap = Math.max(24 * s.u, r / 10);
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  for (let i = -r; i <= r; i += gap)
-    for (let j = -r; j <= r; j += gap) {
-      if (i * i + j * j > r * r) continue;
-      const px = x + i * cos - j * sin;
-      const py = y + i * sin + j * cos;
-      const size = gap * 0.62 * clamp01(1 - (j + r) / (r * 2.05));
-      if (size < 0.8 || px < -size || py < -size || px > s.w + size || py > s.h + size) continue;
-      ctx.moveTo(px + size, py);
-      ctx.arc(px, py, size, 0, Math.PI * 2);
-    }
-  ctx.fill();
-}
-
 function grid(s: Stage) {
   const { ctx, w, h, u } = s;
   const gap = 54 * u;
@@ -165,8 +147,6 @@ function glow(s: Stage, free?: Box) {
   ctx.fillStyle = light;
   ctx.fillRect(at.x - r, at.y - r, r * 2, r * 2);
 }
-
-type Art = (s: Stage, area: Box, quiet: boolean) => void;
 
 const press: Art = (s, area, quiet) => {
   const { ctx, colors, u } = s;
@@ -311,36 +291,6 @@ const botanic: Art = (s, area, quiet) => {
   }
 };
 
-function leaf(
-  s: Stage,
-  at: Point,
-  angle: number,
-  size: number,
-  look: { fill: string | null; stroke: string },
-) {
-  const { ctx } = s;
-  ctx.save();
-  ctx.translate(at.x, at.y);
-  ctx.rotate(angle);
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.bezierCurveTo(size * 0.3, -size * 0.36, size * 0.75, -size * 0.28, size, 0);
-  ctx.bezierCurveTo(size * 0.75, size * 0.28, size * 0.3, size * 0.36, 0, 0);
-  if (look.fill) {
-    ctx.fillStyle = look.fill;
-    ctx.fill();
-  } else {
-    ctx.strokeStyle = look.stroke;
-    ctx.lineWidth = 2.6 * s.u;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(size * 0.82, 0);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 const discs: Art = (s, area, quiet) => {
   const { ctx, colors } = s;
   const c = centre(area);
@@ -442,49 +392,6 @@ const orbit: Art = (s, area, quiet) => {
   }
 };
 
-/** One layer of paper hills across the frame. */
-export function hill(s: Stage, y: number, height: number, color: string, seed: number, shift = 0) {
-  const { ctx, w, h } = s;
-  const crest = (x: number) =>
-    y -
-    height * (0.5 + 0.5 * Math.sin((x / w) * 4.2 + seed * 2.1) * Math.cos((x / w) * 2.3 + seed));
-  const path = () => {
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (let i = 0; i <= 32; i++) ctx.lineTo((w * i) / 32, crest((w * i) / 32 + shift));
-    ctx.lineTo(w, h);
-    ctx.closePath();
-  };
-  ctx.save();
-  // The paper edge: a darker copy just above.
-  ctx.translate(0, -5 * s.u);
-  path();
-  ctx.fillStyle = "rgba(40,20,50,0.13)";
-  ctx.fill();
-  ctx.translate(0, 5 * s.u);
-  path();
-  ctx.fillStyle = color;
-  ctx.fill();
-  ctx.restore();
-}
-
-export function cloud(s: Stage, x: number, y: number, size: number, color: string) {
-  const { ctx } = s;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  for (const [dx, dy, r] of [
-    [-0.55, 0.05, 0.28],
-    [-0.15, -0.14, 0.4],
-    [0.32, -0.02, 0.32],
-    [0.66, 0.1, 0.2],
-  ] as const) {
-    ctx.moveTo(x + dx * size + r * size, y + dy * size);
-    ctx.arc(x + dx * size, y + dy * size, r * size, 0, Math.PI * 2);
-  }
-  ctx.rect(x - size * 0.7, y + size * 0.02, size * 1.45, size * 0.28);
-  ctx.fill();
-}
-
 const hills: Art = (s, area, quiet) => {
   const { ctx, colors, h, u } = s;
   const drift = s.realMs / 1000;
@@ -499,8 +406,9 @@ const hills: Art = (s, area, quiet) => {
     cloud(s, c.x - r * 1.3 + drift * 7 * u, c.y + r * 0.35, r * 0.5, colors.surface);
   }
   const lift = (i: number) => (1 - s.arrive(i * 90, 700)) * 0.12 * h;
-  const base = quiet ? 0.985 : s.shape === "tall" ? 0.86 : 0.9;
-  const size = quiet ? 0.045 : 0.13;
+  // Tall frames have a lot of room under their words.
+  const base = quiet ? s.pick(0.985, 0.92, 0.985) : s.pick(0.9, 0.86, 0.9);
+  const size = quiet ? s.pick(0.045, 0.085, 0.045) : 0.13;
   hill(
     s,
     h * (base - (quiet ? 0.03 : 0.09)) + lift(0),

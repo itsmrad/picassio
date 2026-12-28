@@ -1,5 +1,6 @@
 import {
   type Clip,
+  Color,
   clipEnd,
   isSourced,
   isVisual,
@@ -16,7 +17,7 @@ import { retime } from "../retime.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { clipLine } from "../view.ts";
-import { withTheirSound } from "./cutting.ts";
+import { sideEffects, withTheirSound } from "./cutting.ts";
 import { defineTool } from "./tool.ts";
 
 const Clips = z
@@ -84,6 +85,19 @@ export const changeClips = defineTool({
       .partial()
       .optional()
       .describe("0 is unchanged. 0.1 is gentle, 0.3 strong"),
+    remove_color: z
+      .object({
+        color: Color,
+        amount: z.number().min(0).max(1).describe("Normally 0.4"),
+        softness: z.number().min(0).max(1).describe("Of the edge. Normally 0.5, more for hair"),
+        spill: z.number().min(0).max(1).describe("1 takes all of the green shine off the edges"),
+      })
+      .partial()
+      .nullable()
+      .optional()
+      .describe(
+        'Makes one colour of a video or picture see-through, such as a green screen: {"color": "#00b140"}. The clips on lower tracks show there, so put the new background below. Take the colour from what `look` shows. Raise amount when some of it is left, lower it when the person gets holes. White, gray, and black leave a pale or dark outline that no setting takes off, so say so when you remove one. null puts it back',
+      ),
   }),
   does: "edit",
   async run(session, input) {
@@ -112,6 +126,13 @@ export const changeClips = defineTool({
       setSpeed(session, draft, moving, speed);
     }
     trimClips(draft, picked, input);
+    if (input.remove_color !== undefined && !clips.some(hasPicture)) {
+      throw new AppError(
+        422,
+        "no_picture",
+        "Only video and picture clips can have a colour removed.",
+      );
+    }
 
     const doing = [
       input.speed !== undefined && `speed ${input.speed}x`,
@@ -127,6 +148,8 @@ export const changeClips = defineTool({
       input.corner_radius !== undefined && "corners",
       input.slow_zoom !== undefined && "slow zoom",
       input.color && "colour",
+      input.remove_color !== undefined &&
+        (input.remove_color ? "remove a colour" : "put colour back"),
     ].filter(Boolean);
     if (!doing.length && !draft.ops.length) {
       throw new AppError(422, "nothing_given", "Say what to change about the clips.");
@@ -159,7 +182,10 @@ type Changes = {
   corner_radius?: number;
   slow_zoom?: "in" | "out" | "none";
   color?: object;
+  remove_color?: object | null;
 };
+
+const hasPicture = (clip: Clip) => clip.type === "video" || clip.type === "image";
 
 /** The parts of a change that a clip of this type has. A picture has no volume, a song no colour. */
 function appearance(clip: Clip, input: Changes): Record<string, unknown> {
@@ -198,6 +224,7 @@ function appearance(clip: Clip, input: Changes): Record<string, unknown> {
   if (Object.keys(keyframes).length) transform.keyframes = keyframes;
   if (Object.keys(transform).length) change.transform = transform;
   if (input.color) change.color = input.color;
+  if (input.remove_color !== undefined && hasPicture(clip)) change.removeColor = input.remove_color;
   return change;
 }
 
@@ -355,14 +382,18 @@ export const arrange = defineTool({
       }
       case "delete": {
         need(input.clips, "clips");
+        let also = "";
         for (const close of [true, false]) {
-          const ids = picked
+          const chosen = picked
             .filter(({ track }) => (input.close_gap ?? leads(track.role)) === close)
-            .map((p) => p.clip.id);
-          if (!ids.length) continue;
-          draft.do({ type: "clip.remove", clipIds: ids, ripple: close ? "all" : "none" });
+            .map((p) => p.clip);
+          if (!chosen.length) continue;
+          const spans = chosen.map((c): Range => [c.startMs, clipEnd(c)]);
+          if (close) also = sideEffects(session, spans, chosen);
+          const clipIds = chosen.map((c) => c.id);
+          draft.do({ type: "clip.remove", clipIds, ripple: close ? "all" : "none" });
         }
-        return finish(`Delete ${names}`, `Deleted ${names}.`);
+        return finish(`Delete ${names}`, `Deleted ${names}.${also}`);
       }
       case "duplicate": {
         need(input.clips, "clips");

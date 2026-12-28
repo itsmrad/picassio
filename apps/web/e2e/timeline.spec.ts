@@ -616,6 +616,9 @@ test("empty places: under the tracks, between clips, and with a right-click", as
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000"]);
   await page.keyboard.press(`${mod}+z`);
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 8000-12000"]);
+  // The server has it a moment before the screen.
+  const c = project.clip("c");
+  await expect.poll(async () => (await c.boundingBox())!.x).toBeGreaterThan(b.x + b.width - 1);
   await page.mouse.click(b.x + b.width / 2, b.y + 30, { button: "right" });
   await page.getByRole("menuitem", { name: "Close this gap" }).click();
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000"]);
@@ -778,4 +781,78 @@ test("the menu of a clip out of sight opens at the clip, and gives the focus bac
   await expect(project.clip("long")).toHaveCount(0);
   await page.waitForTimeout(100);
   await expect(menu).toBeVisible();
+});
+
+test("a comment is written at the playhead, shown by a pin, marked as done, and deleted", async ({
+  project,
+}) => {
+  const { page, open, saved } = project;
+  await open(three(project));
+  const before = await saved();
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("c");
+  const field = page.getByRole("textbox", { name: "New comment at 0:04.00" });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Shorter, please");
+  // Closing it by accident loses nothing.
+  await page.keyboard.press("Escape");
+  await expect(field).toBeHidden();
+  const add = timeline.getByRole("button", { name: "Add comment" });
+  await add.click();
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await add.click();
+  await field.click();
+  await expect(field).toHaveValue("Shorter, please");
+  await page.keyboard.press(`${mod}+Enter`);
+  await expect(field).toBeHidden();
+  const told = page.locator("[data-told]");
+  await expect(told).toHaveText("Comment added");
+
+  await page.keyboard.press("End");
+  await page.reload();
+  await timeline.getByRole("button", { name: "Comment at 0:04.00: Shorter, please" }).click();
+  const popover = page.getByRole("dialog", { name: "Comments at 0:04.00" });
+  await popover.getByRole("button", { name: "Mark as done" }).click();
+  await expect(
+    timeline.getByRole("button", { name: "Comment at 0:04.00, done: Shorter, please" }),
+  ).toBeVisible();
+  const pins = timeline.getByRole("button", { name: /^Comment at/ });
+  await popover.getByRole("button", { name: "Delete" }).click();
+  await expect(told).toHaveText("Press again to delete for good");
+  await expect(pins).toBeVisible();
+  await popover.getByRole("button", { name: "Delete for good" }).click();
+  await expect(pins).toBeHidden();
+  await expect(told).toHaveText("Comment deleted");
+
+  // Three at one moment share a pin. Deleting one leaves the others open.
+  for (const text of ["Louder", "Slower", "Faster"]) {
+    await page.keyboard.press("c");
+    await field.fill(text);
+    await page.keyboard.press(`${mod}+Enter`);
+    await expect(field).toBeHidden();
+  }
+  await timeline.getByRole("button", { name: "3 comments at 0:04.00" }).click();
+  const first = popover.getByRole("listitem").filter({ hasText: "Louder" });
+  await first.getByRole("button", { name: "Delete" }).click();
+  await first.getByRole("button", { name: "Delete for good" }).click();
+  await expect(first).toBeHidden();
+  await expect(popover).toContainText("Slower");
+  // With the keyboard, the focus stays near what is gone: in the popover, then on the timeline.
+  const deleteByKey = async (text: string) => {
+    const comment = popover.getByRole("listitem").filter({ hasText: text });
+    await comment.getByRole("button", { name: "Delete" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(comment).toBeHidden();
+  };
+  await deleteByKey("Faster");
+  await expect(popover).toBeFocused();
+  await deleteByKey("Slower");
+  await expect(popover).toBeHidden();
+  await expect(timeline).toBeFocused();
+  // Not one edit of the project.
+  expect(await saved()).toEqual(before);
 });

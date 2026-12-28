@@ -6,7 +6,7 @@ import { hash } from "./ease.ts";
 import { ICON_NAMES } from "./icons.ts";
 import { emptyUntil, judge, measuringCanvas, type Sample } from "./lint.ts";
 import { EXIT_MS, type Picture, type Speech, Stage, type TextRecord } from "./stage.ts";
-import { cut, type GraphicTemplate } from "./template.ts";
+import { cut, type GraphicTemplate, timesSigns } from "./template.ts";
 import { album } from "./templates/album.ts";
 import { bars } from "./templates/bars.ts";
 import { beforeAfter } from "./templates/before-after.ts";
@@ -84,8 +84,10 @@ export interface GraphicSpec {
   content: Record<string, unknown>;
   /** When the narrator reaches each item, in milliseconds from the start of the clip. */
   beats?: number[];
-  /** Gives clips variety: variant, entrance, and artwork follow from it. */
+  /** Gives clips variety: variant, entrance, and small details follow from it. */
   seed?: number;
+  /** Which of the theme's backgrounds it has. The first one if not given. Count up from scene to scene. */
+  look?: number;
   /** `none` is transparent, for graphics over footage. */
   ground?: Ground;
   /** Keeps the caption area free, for drawing and lint on their own. In a video its captions decide. */
@@ -101,6 +103,7 @@ const Spec = z.strictObject({
   content: z.record(z.string(), z.unknown()),
   beats: z.array(z.number().min(0)).max(60).optional(),
   seed: z.number().int().min(0).optional(),
+  look: z.number().int().min(0).optional(),
   ground: z.enum(["base", "alt", "accent", "none"]).optional(),
   captions: z.boolean().optional(),
   speech: z
@@ -182,7 +185,7 @@ function parseSaved(graphic: Record<string, unknown>) {
   for (const issue of checked.error.issues) {
     const most = issue.code === "custom" && issue.params?.mostLetters;
     if (!most) continue;
-    const full = at(content, issue.path) as string;
+    const full = timesSigns(at(content, issue.path) as string);
     const cut = full.replaceAll("*", "").trim().slice(0, most).trim();
     put(short, issue.path, cut);
     swapped.push({ path: issue.path, full: full.trim(), cut });
@@ -246,9 +249,15 @@ function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
   return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
 }
 
+/** Fields that are never drawn as words: ids, fixed choices such as `"from":"them"`, and cues. */
+const UNREAD =
+  /"(?:borders|country|cue|flow|from|icon|image|look|mood|of|place|thing|winner)":"(?:[^"\\]|\\.)*"/g;
+
 /** Whether most letters are Arabic or Hebrew. */
 function readsRightToLeft(content: unknown): boolean {
-  const values = JSON.stringify(content).replace(/"\w+":/g, "");
+  const values = JSON.stringify(content)
+    .replace(UNREAD, "")
+    .replace(/"\w+":/g, "");
   const count = (letters: RegExp) => values.match(letters)?.length ?? 0;
   return count(/[\p{Script=Arabic}\p{Script=Hebrew}]/gu) > count(/\p{L}/gu) / 2;
 }
@@ -288,6 +297,7 @@ function drawInto(
     width: options.width,
     height: options.height,
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
+    look: spec.look ?? 0,
     variant: chooseVariant(template, spec),
     captions: options.captions ?? spec.captions ?? false,
     rtl: readsRightToLeft(spec.content),
@@ -348,7 +358,7 @@ export function lintGraphic(
   const problems: string[] = [];
   if (durationMs < template.minMs)
     problems.push(
-      `durationMs: ${template.id} needs at least ${template.minMs} ms, this has ${durationMs}`,
+      `durationMs: ${template.title} needs at least ${template.minMs} ms, this has ${durationMs}`,
     );
   problems.push(...(template.thin?.(spec.content) ?? []));
   const items = template.items?.(spec.content).length ?? 0;

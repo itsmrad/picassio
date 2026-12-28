@@ -4,7 +4,7 @@ import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
 import { shownExample, shownJob, shownStyle } from "../shown.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
-import { PARTS } from "../style/parts.ts";
+import { PARTS, partsOf } from "../style/parts.ts";
 import { PRESETS } from "../style/presets.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
@@ -17,13 +17,14 @@ const FIELD_LIST = FIELD_KEYS.map((key) => {
   return { key, label: FIELDS[key].label, accepts };
 });
 
+const PRESET_LIST = PRESETS.map((p) => ({ ...p, parts: partsOf(p.values, {}) }));
 const PresetId = z.enum(PRESETS.map((p) => p.id));
 
 export const styleRoutes = ({ styles, styleUse }: Services) =>
   new Hono<AppEnv>()
     .get("/", requireScope("read"), async (c) => c.json(await styles.list(c.get("userId"))))
     .get("/fields", requireScope("read"), (c) => c.json(FIELD_LIST))
-    .get("/presets", requireScope("read"), (c) => c.json(PRESETS))
+    .get("/presets", requireScope("read"), (c) => c.json(PRESET_LIST))
     .post(
       "/",
       requireScope("edit"),
@@ -66,7 +67,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     /** Edits a project in this style, as one step that can be undone. */
     .post(
       "/:id/apply",
-      requireScope("edit"),
+      requireScope("edit", { body: "projectId" }),
       valid(
         "json",
         z.object({ projectId: z.string(), parts: z.array(z.enum(PARTS)).min(1).optional() }),
@@ -80,7 +81,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     /** What was changed by hand since. Send the ones to keep back as `chosen`. */
     .get(
       "/:id/corrections",
-      requireScope("read"),
+      requireScope("read", { query: "projectId" }),
       valid("query", z.object({ projectId: z.string() })),
       async (c) => {
         const { projectId } = c.req.valid("query");
@@ -105,8 +106,8 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       valid(
         "json",
         z.union([
-          z.object({ assetId: z.string(), keep: z.boolean().default(false) }),
-          z.object({ url: z.string().max(2000), keep: z.boolean().default(false) }),
+          z.strictObject({ assetId: z.string(), keep: z.boolean().default(false) }),
+          z.strictObject({ url: z.string().max(2000), keep: z.boolean().default(false) }),
         ]),
       ),
       async (c) => {

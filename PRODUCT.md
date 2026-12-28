@@ -30,10 +30,12 @@ timeline, so nothing an AI does is hidden, final, or out of reach.
   scenes in parallel, and code checks every scene. One bad scene is redone alone.
 - **Any agent can edit.** The built-in chat, your own Claude Code or Codex, and your scripts use the
   same operations as the timeline.
-- **Works without any key.** Local voice, local transcription, motion graphics, and editing are free.
+- **Works without any key.** Editing, motion graphics, music, English transcripts, and export are free.
 
 ## What it does not do
 
-- It does not clone a real person's face or voice. That needs an identity check first.
+- It does not clone a face or a voice. With your own ElevenLabs key you can use the clone of your own
+  voice, once ElevenLabs has verified that it is yours.
+- It does not make a picture, a video, or a voice of a real person whom you name.
 - It does not post to social networks yet.
 - It does not run code that a model wrote on the server.

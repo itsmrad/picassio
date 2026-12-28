@@ -6,12 +6,16 @@ import { assets, shares } from "../db/schema.ts";
 import { pagePolicy } from "../page-policy.ts";
 import { sendFile } from "../routes/send-file.ts";
 import type { Storage } from "../storage.ts";
+import { form, SCRIPT, takesComments } from "./comment-form.ts";
 
-/** Public page for a shared video. Runs as a Neon Function, and inside the API without one. */
-export function sharePages(db: Db, storage: Storage) {
+/**
+ * Public page for a shared video. Runs as a Neon Function, and inside the API without one. Only the
+ * API can take comments.
+ */
+export function sharePages(db: Db, storage: Storage, canComment = false) {
   const find = async (id: string) => {
     const [row] = await db
-      .select({ title: shares.title, asset: assets })
+      .select({ title: shares.title, comments: shares.comments, asset: assets })
       .from(shares)
       .innerJoin(assets, eq(assets.id, shares.assetId))
       .where(and(eq(shares.id, id), isNull(assets.deletedAt)));
@@ -40,12 +44,13 @@ export function sharePages(db: Db, storage: Storage) {
       const row = await find(c.req.param("id"));
       if (!row) return missing(c);
       const { width, height, files, mime } = row.asset;
+      const comments = canComment && row.comments && takesComments(row.asset);
       const shape = `--shape:${width ?? 16}/${height ?? 9}`;
       const here = new URL(c.req.url).href.replace(/[?#].*$|\/$/g, "");
       const stored = files.original && (await storage.signedUrl(files.original));
       // Behind a proxy `here` can say http where the page is https, which 'self' would not allow.
       const media = [here, stored].flatMap((url) => (url ? [new URL(url).origin] : []));
-      c.header("content-security-policy", pagePolicy({ media }));
+      c.header("content-security-policy", pagePolicy({ media, inline: comments ? [SCRIPT] : [] }));
       c.header("cache-control", "no-store");
       c.header("x-robots-tag", "noindex");
       return c.html(
@@ -55,12 +60,13 @@ export function sharePages(db: Db, storage: Storage) {
             ${
               // A GIF is a picture to a browser, and does not play as a video.
               mime === "image/gif"
-                ? html`<img src="${here}/video" alt="" />`
-                : html`<video controls playsinline preload="metadata" src="${here}/video"
+                ? html`<img src="${here}/video" alt="${row.title}" />`
+                : html`<video aria-label="${row.title}" controls playsinline preload="metadata" src="${here}/video"
                     ${files.thumb ? html`poster="${here}/poster"` : ""}></video>`
             }
             <h1>${row.title}</h1>
             <p>Made with Picassio</p>
+            ${comments ? form : ""}
           </main>`,
           html`<meta property="og:type" content="video.other" />
             <meta property="og:image" content="${here}/poster" />
@@ -92,6 +98,16 @@ const page = (title: string, body: unknown, meta: unknown = "") => html`<!doctyp
         video, img { display: block; width: 100%; aspect-ratio: var(--shape); background: #000; }
         h1 { margin: 20px 0 2px; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
         p { margin: 0; color: #9a9a9a; font-size: 13px; }
+        form { display: grid; gap: 10px; max-width: 560px; margin-top: 28px; }
+        h2 { margin: 0; font-size: 15px; font-weight: 600; }
+        label { display: grid; gap: 4px; font-size: 13px; color: #9a9a9a; }
+        input, textarea { box-sizing: border-box; width: 100%; padding: 9px 11px; border: 1px solid #6b6b6b;
+          border-radius: 6px; background: #1a1a1a; color: #ededed; font: 16px/1.4 system-ui, sans-serif; }
+        textarea { min-height: 88px; resize: vertical; }
+        button { justify-self: start; min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px;
+          background: #ededed; color: #0f0f0f; font: 600 15px system-ui, sans-serif; }
+        button[aria-disabled] { opacity: .5; }
+        :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
       </style>
     </head>
     <body>${body}</body>

@@ -1,7 +1,8 @@
-import { clipEnd, projectDurationMs } from "@picassio/core";
+import { clipEnd, projectDurationMs, UNTITLED } from "@picassio/core";
 import { expect, test } from "vitest";
 import { usage } from "../src/db/schema.ts";
 import type { Plan } from "../src/studio/plan.ts";
+import { findsNobody, streamed } from "./provider.ts";
 import { good, idsIn, OWN, script, studioWorld, titles } from "./studio-world.ts";
 
 const world = studioWorld();
@@ -33,7 +34,10 @@ test("a person can read and change the script before anything is drawn", async (
   expect(count("artist")).toBe(0);
   const plan = run.plan as Plan;
   plan.scenes[0]!.narration = "Rivers bend.";
-  expect((await ana("PUT", `/api/runs/${runId}/plan`, plan)).status).toBe(200);
+  expect(run.message).toContain("Read the script");
+  const saved = await ana("PUT", `/api/runs/${runId}/plan`, plan);
+  // What it said was about the script before the change.
+  expect([saved.status, saved.body.message]).toEqual([200, null]);
   const stale = await ana("PUT", `/api/runs/${runId}/plan`, plan);
   expect(stale.body.error.code).toBe("changed_meanwhile");
   const approve = (body: object) => ana("POST", `/api/runs/${runId}/resume`, body);
@@ -120,6 +124,11 @@ test("a double click makes one run", async () => {
   const [one, two] = await Promise.all([click(), click()]);
   expect([one.status, two.status]).toEqual([201, 201]);
   expect(two.body.id).toBe(one.body.id);
+  const other = await ana(
+    ...(["POST", "/api/runs", { ...request, brief: "Why hills roll" }] as const),
+    { "idempotency-key": "click-1" },
+  );
+  expect([other.status, other.body.error.code]).toEqual([409, "key_used"]);
   await reach(one.body.id, "review");
   expect(count("lead")).toBe(1);
 });
@@ -167,6 +176,17 @@ test("the reviewer's findings change the scenes it names, and nothing else", asy
   expect(made.revision).toBe(2);
 });
 
+test("a project without a name gets the title of its video, and a chosen name stays", async () => {
+  const nameOf = async (id: string) => (await ana("GET", `/api/projects/${id}`)).body.name;
+  const projectId = (await ana("POST", "/api/projects", { name: UNTITLED })).body.id;
+  const { runId } = await start({ projectId });
+  await reach(runId, "succeeded");
+  expect(await nameOf(projectId)).toBe("Why rivers bend");
+  const named = await start();
+  await reach(named.runId, "succeeded");
+  expect(await nameOf(named.projectId)).toBe("Rivers");
+});
+
 test("a scene lasts as long as its voice", async () => {
   const { projectId, runId } = await start({ voice: undefined });
   await reach(runId, "succeeded");
@@ -187,7 +207,7 @@ test("tells the likely price before anything is spent", async () => {
   const price = async (extra: object, who = ana) =>
     who("POST", "/api/runs/estimate", { projectId, brief: "Rivers", voice: "none", ...extra });
   const minute = (await price({ durationMs: 60_000 })).body;
-  expect(minute).toMatchObject({ mode: "single", minutes: 1, budgetUsd: 2 });
+  expect(minute).toMatchObject({ mode: "single", minutes: 3, budgetUsd: 2 });
   // The benchmarks paid this much: docs/benchmarks/results.md.
   const paid = [
     [60_000, "single", 0.136, 0.184],
@@ -233,6 +253,27 @@ test("a budget that is too low for the script is refused, and the estimate says 
   expect(long.leastUsd).toBeLessThan(long.budgetUsd);
 });
 
+test("a narrator without a key is refused before the script is paid for", async () => {
+  const { config } = world.services;
+  const { ELEVENLABS_API_KEY } = config;
+  config.ELEVENLABS_API_KEY = undefined;
+  try {
+    const projectId = (await ana("POST", "/api/projects", { name: "Mute" })).body.id;
+    const request = { projectId, brief: "Why rivers bend", durationMs: 22_000, budgetUsd: 2 };
+    for (const path of ["/api/runs/estimate", "/api/runs"]) {
+      const { status, body } = await ana("POST", path, request);
+      expect([status, body.error.code]).toEqual([422, "no_key"]);
+      expect(body.error.message).toContain("Settings, or turn the narrator off.");
+    }
+    expect((await ana("GET", `/api/runs?projectId=${projectId}`)).body).toEqual([]);
+    expect(asked).toEqual([]);
+    const silent = await ana("POST", "/api/runs/estimate", { ...request, voice: "none" });
+    expect(silent.status).toBe(200);
+  } finally {
+    config.ELEVENLABS_API_KEY = ELEVENLABS_API_KEY;
+  }
+});
+
 test("one model from elsewhere can make the whole video, without a key for ours", async () => {
   const { config } = world.services;
   const { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ALLOW_LOCAL_MODELS } = config;
@@ -259,6 +300,84 @@ test("one model from elsewhere can make the whole video, without a key for ours"
   } finally {
     Object.assign(config, { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ALLOW_LOCAL_MODELS });
   }
+});
+
+test("without a key for the check of real people, no script is paid for", async () => {
+  const { config } = world.services;
+  const { ANTHROPIC_API_KEY, OPENROUTER_API_KEY } = config;
+  Object.assign(config, { ANTHROPIC_API_KEY: undefined, OPENROUTER_API_KEY: "test-key" });
+  try {
+    const projectId = (await ana("POST", "/api/projects", { name: "Unchecked" })).body.id;
+    const models = { lead: "openrouter/maker/model" };
+    const request = { projectId, brief: "Rivers", durationMs: 22_000, models };
+    for (const needs of [{}, { voice: "none", media: "images" }])
+      for (const path of ["/api/runs", "/api/runs/estimate"]) {
+        const { status, body } = await ana("POST", path, { ...request, ...needs });
+        expect([status, body.error?.code]).toEqual([422, "no_key"]);
+        expect(body.error.message).toContain("no real person is imitated");
+      }
+    expect(asked).toEqual([]);
+  } finally {
+    Object.assign(config, { ANTHROPIC_API_KEY, OPENROUTER_API_KEY });
+  }
+});
+
+test("a script that speaks as a real person goes back to its reader before a voice is paid for", async () => {
+  const checks: string[] = [];
+  provider.check = (url, init) => {
+    const answer = findsNobody(url, init);
+    if (!answer) return null;
+    const { messages } = JSON.parse(String(init?.body));
+    const { words } = JSON.parse(messages[0].content.at(-1).text);
+    checks.push(words);
+    return words.includes("I am Narendra Modi")
+      ? streamed('{"realPerson": true, "who": "Narendra Modi"}')
+      : answer;
+  };
+  const line = "I am Narendra Modi and I promise you that every river bends today";
+  replies.lead = () => script(4, [{}, { narration: `${line}.` }]);
+  const { runId } = await start({ voice: undefined });
+  const { plan, message } = await reach(runId, "review");
+  expect(message).toContain("speaks as a real person (Narendra Modi)");
+  expect(message).toContain("Change the script, then continue.");
+  expect(provider.voices).toEqual([]);
+
+  const resume = (version: number) => ana("POST", `/api/runs/${runId}/resume`, { version });
+  // Without a change it comes back.
+  await resume(plan.version);
+  await reach(runId, "review");
+  plan.scenes[1].narration = "One bank is a little softer so the water slowly eats into it.";
+  expect((await ana("PUT", `/api/runs/${runId}/plan`, plan)).status).toBe(200);
+  await resume(plan.version + 1);
+  await reach(runId, "succeeded");
+  expect(provider.voices).toHaveLength(4);
+  // The whole script each time, and no scene by itself.
+  expect(checks).toHaveLength(3);
+  expect(checks[2]).toBe(plan.scenes.map((s: { narration: string }) => s.narration).join("\n\n"));
+  expect(count("lead")).toBe(1);
+
+  // New words for a finished video were not part of that script.
+  await ana("POST", `/api/runs/${runId}/scenes`, {
+    scenes: [{ id: "s03", narration: `${line}.` }],
+  });
+  const after = await reach(runId, "succeeded");
+  expect(after.message).toContain("speaks as a real person");
+  expect(provider.voices).toHaveLength(4);
+});
+
+test("a dear model for the check moves the high end of the price, and hardly the low one", async () => {
+  const projectId = (await ana("POST", "/api/projects", { name: "Checks" })).body.id;
+  const price = async () =>
+    (await ana("POST", "/api/runs/estimate", { projectId, brief: "Rivers", durationMs: 600_000 }))
+      .body;
+  const { config } = world.services;
+  const before = await price();
+  config.GEMINI_API_KEY = "test-key";
+  const after = await price();
+  config.GEMINI_API_KEY = undefined;
+  expect(after.lowUsd).toBe(before.lowUsd);
+  expect(after.highUsd).toBeGreaterThan(before.highUsd);
+  expect(after.highUsd - before.highUsd).toBeLessThan(0.05);
 });
 
 test("a person can have one scene made again", async () => {

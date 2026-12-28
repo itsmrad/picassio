@@ -1,3 +1,6 @@
+import { findsNobody, streamed } from "../../server/test/provider.ts";
+import { answerForStudio } from "./script-studio.ts";
+
 type Block = string | { tool: string; input: unknown };
 interface Message {
   role: string;
@@ -37,7 +40,20 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     ],
   },
 ];
+const PUBLISH = {
+  titles: ["Our new kitchen", "What we changed", "Counter tops, one year on"],
+  description: "A walk through the kitchen.\n\nSee what we changed, and why.",
+  tags: ["kitchen", "counter tops", "home"],
+  chapters: [
+    { line: 0, title: "The door" },
+    { line: 1, title: "The sink" },
+    { line: 2, title: "The oven" },
+  ],
+};
 const OTHER = { steps: [["Tell me what to change, for example the length or the sound."]] };
+
+const textOf = (content: Message["content"]) =>
+  typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -45,7 +61,17 @@ export function scriptModel() {
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     if (!String(url).startsWith("https://api.anthropic.com/")) return real(url, init);
-    const { messages } = JSON.parse(String(init?.body)) as { messages: Message[] };
+    const checked = findsNobody(String(url), init);
+    if (checked) return checked;
+    const { messages, system } = JSON.parse(String(init?.body)) as {
+      messages: Message[];
+      system?: Message["content"];
+    };
+    if (textOf(system ?? "").startsWith("You write the text a person needs to publish")) {
+      return streamed(JSON.stringify(PUBLISH));
+    }
+    const forStudio = await answerForStudio(textOf(system ?? ""), textOf(messages.at(-1)!.content));
+    if (forStudio) return forStudio;
     // The request is the last thing in the last message a person wrote; tool results follow it.
     const asked = messages.findLastIndex(
       (m) => m.role === "user" && (typeof m.content === "string" || m.content.some((c) => c.text)),

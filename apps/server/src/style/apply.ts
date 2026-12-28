@@ -169,29 +169,39 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   };
   const [doc, done, made, before] = [edit.doc, edit.ops.length, { ...edit.made }, far()];
   edit.did = [];
-  edit.locked = null;
+  edit.stopped = null;
+  edit.turnedOff = null;
   const kept = edit.kept.size;
   step();
   const after = far();
   const distances = { before: upTo1(before), after: upTo1(after) };
   const closer = before === null || after === null || after < before - 0.005;
-  if (closer && !isDeepStrictEqual(edit.doc, doc)) {
+  if (!closer || isDeepStrictEqual(edit.doc, doc)) {
+    Object.assign(edit, { doc, made });
+    edit.ops.length = done;
+    // What the style never asked for goes in any case, also when the distance cannot show it.
+    if (part === "shots") dropFramings(edit);
+    if (part === "shots" && !edit.style["zoom.driftShare"]) setSlowZooms(edit);
+  }
+  if (!isDeepStrictEqual(edit.doc, doc)) {
     edit.notes.push(...edit.did);
     if (!ABOUT[part].unproven && before !== null && after !== null)
-      return { result: "closer" as const, why: null, ...distances };
+      return { result: "closer" as const, why: null, done: edit.turnedOff, ...distances };
     const did = whatChanged(doc, edit.doc) || many(edit.ops.length - done, "change");
     return { result: "changed" as const, why: null, done: did, before: null, after: null };
   }
-  const unchanged = isDeepStrictEqual(edit.doc, doc);
-  Object.assign(edit, { doc, made });
-  edit.ops.length = done;
   if (ABOUT[part].unproven) Object.assign(distances, { before: null, after: null });
-  const held = edit.locked ?? (edit.kept.size > kept ? "You set this by hand, so it stays." : null);
-  if (unchanged && held) return { result: "left" as const, why: held, ...distances };
-  if (before === null || after === null || after <= before + 0.01) {
+  const held =
+    edit.stopped ?? (edit.kept.size > kept ? "You set this by hand, so it stays." : null);
+  if (held) return { result: "left" as const, why: held, ...distances };
+  const further = before !== null && after !== null && after > before + 0.01;
+  // Only what was measured can be said to be like the style.
+  if (!further && distances.before !== null) {
     return { result: "same" as const, why: null, ...distances, after: distances.before };
   }
-  const why = "Changing it would have moved your video further from the style.";
+  const why = further
+    ? "Changing it would have moved your video further from the style."
+    : "Nothing was found to change.";
   return { result: "left" as const, why, ...distances };
 }
 const upTo1 = (far: number | null) => far && Math.min(1, far);
@@ -202,10 +212,19 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
     doc.tracks.filter((t) => t.role === "main").flatMap((t) => t.clips.filter(isShot));
   const cuts = (doc: ProjectDoc) =>
     shots(doc).map((c) => `${c.assetId} ${c.type === "video" ? c.inMs : c.id}`);
+  const framings = (doc: ProjectDoc) =>
+    shots(doc).flatMap((c, i, all) =>
+      i && sameTake(all[i - 1]!, c) && c.transform.scale > all[i - 1]!.transform.scale * 1.05
+        ? [`${c.assetId} ${c.type === "video" ? c.inMs : c.id}`]
+        : [],
+    );
   const zooms = (doc: ProjectDoc) =>
     shots(doc).flatMap((c) => {
-      const moves = c.transform.keyframes.scale;
-      return moves?.length ? [`${c.id} ${JSON.stringify(moves)}`] : [];
+      // Against the size of the shot: the same zoom in a wider framing is not another zoom.
+      const moves = c.transform.keyframes.scale?.map(
+        (k) => `${k.atMs}=${round(k.value / c.transform.scale, 2)}${k.ease}`,
+      );
+      return moves?.length ? [`${c.id} ${moves}`] : [];
     });
   const clips = (type: Clip["type"]) => (doc: ProjectDoc) =>
     doc.tracks.flatMap((t) => t.clips.filter((c) => c.type === type).map((c) => JSON.stringify(c)));
@@ -215,7 +234,11 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
       [...some].filter((one) => !others.has(one)).length;
     return { what, added: count(is, was), removed: count(was, is) };
   };
-  const cutsAndZooms = [compare("cut", cuts), compare("slow zoom", zooms)];
+  const cutsAndZooms = [
+    compare("cut", cuts),
+    compare("closer framing", framings),
+    compare("slow zoom", zooms),
+  ];
   const written = [compare("title", clips("text")), compare("graphic", clips("graphic"))];
   return [
     ...cutsAndZooms.flatMap(({ what, added, removed }) => [
@@ -228,9 +251,9 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
     .join(", ");
 }
 
-type Kept = Exclude<Setting, "framing"> | "piece" | Look;
+type Kept = Setting | "piece" | Look;
 const KEPT: Record<Kept, string> = {
-  ...{ color: "colour", transition: "transition", zoom: "zoom" },
+  ...{ color: "colour", transition: "transition", zoom: "zoom", framing: "framing" },
   piece: "piece of a take",
   ...{ captions: "caption look", hidden: "hidden caption track", title: "title", theme: "graphic" },
   ...{ muted: "muted music track", level: "music level", ducking: "level of music under speech" },
@@ -250,8 +273,10 @@ class Edit {
   readonly notes: string[] = [];
   /** Notes on what the current part did. They go when it is taken back. */
   did: string[] = [];
-  /** Why the current part could not be changed at all, when its track is locked. */
-  locked: string | null = null;
+  /** Why some or all of the current part stays as it is. */
+  stopped: string | null = null;
+  /** What the current part no longer shows or plays, and how to bring it back. */
+  turnedOff: string | null = null;
   made: Made;
   private heard: { doc: ProjectDoc; words: SpokenWord[] } | null = null;
   /** What was left because it was set by hand: the setting and the clip. */
@@ -281,7 +306,7 @@ class Edit {
     return this.tracks("main").flatMap((t) => t.clips.filter(isShot));
   }
   /** Whether a person set this. Then it stays, and the notes say so. */
-  keeps(clip: Clip, setting: Exclude<Setting, "framing">): boolean {
+  keeps(clip: Clip, setting: Setting): boolean {
     if (!isShot(clip) || !byHand(this.made, clip, setting)) return false;
     this.kept.add(`${setting} ${clip.id}`);
     return true;
@@ -291,6 +316,18 @@ class Edit {
     if (isDeepStrictEqual(value, atStart) || madeLook(this.made, look, value)) return false;
     this.kept.add(`${look} ${id}`);
     return true;
+  }
+  /** The reason when the whole part is left, and a note when the rest of it changed. */
+  stop(why: string) {
+    if (this.did.includes(why)) return;
+    this.did.push(why);
+    this.stopped = this.stopped ? `${this.stopped} ${why}` : why;
+  }
+  /** Says so when there are none of the clips that a part is about, or when their track is locked. */
+  look(none: string, isOne: (clip: Clip) => boolean, ...roles: Track["role"][]) {
+    const tracks = this.doc.tracks.filter((t) => roles.includes(t.role) && t.clips.some(isOne));
+    if (!tracks.length) this.stop(none);
+    else if (tracks.some((t) => t.locked)) this.stop(LOCKED);
   }
   tracks(...roles: Track["role"][]) {
     return this.doc.tracks.filter((t) => roles.includes(t.role) && !t.locked);
@@ -319,11 +356,11 @@ function cutPauses(edit: Edit) {
   if (usual === undefined && longest === undefined) return;
   const { words } = edit;
   if (!words.length) {
-    edit.notes.push("Pauses were not changed, because the speech is not written down yet.");
+    edit.stop("The speech is not written down yet.");
     return;
   }
   if (edit.doc.tracks.some((t) => t.locked && t.clips.length)) {
-    edit.notes.push("Pauses were not cut, because a locked track would fall out of step.");
+    edit.stop("A locked track would fall out of step.");
     return;
   }
   const leaveMs = Math.max(100, Math.min(usual ?? 300, longest ?? 1e9));
@@ -355,16 +392,16 @@ function cutPauses(edit: Edit) {
     },
   );
   if (silent.count) {
-    edit.notes.push(
+    edit.stop(
       `${many(silent.count, "silent part")} longer than ${LONGEST_PAUSE_MS / 1000} seconds stayed, because something may be shown there.`,
     );
   }
   if (busy.count) {
-    edit.notes.push(
+    edit.stop(
       `${many(busy.count, "pause")} stayed, because a title, picture, or sound begins or ends there.`,
     );
   }
-  if (fillers) edit.did.push(`${many(fillers, "filler word")} such as "um" went too.`);
+  if (fillers) edit.did.push(`${many(fillers, "filler word")} such as "uh" went too.`);
   // From the end, so that the times of the others stay right.
   edit.do(
     ...cuts.reverse().map(({ startMs, endMs }): Op => ({ type: "range.delete", startMs, endMs })),
@@ -418,19 +455,42 @@ function goesOn(edit: Edit, before: Clip, piece: Clip): boolean {
   return false;
 }
 
+/** Splitting one take makes jump cuts and punch-ins, so it is done no more often than in the style. */
+function splitsPerMinute(style: StyleValues): number {
+  const jumps =
+    (style["cuts.jump"] ?? 0) * (60_000 / Math.max(300, style["pace.shotMs"] ?? 60_000));
+  return Math.max(2 * (style["zoom.punchesPerMin"] ?? 0), jumps);
+}
+const FEWEST_SPLITS = 2;
+
+/** Takes back the closer framings of an earlier style, when this one has none. */
+function dropFramings(edit: Edit) {
+  if (splitsPerMinute(edit.style) >= FEWEST_SPLITS) return;
+  const wide = edit.shots().flatMap((clip) => {
+    const { scale: near, keyframes } = clip.transform;
+    const scale = sizeBefore(edit.made, clip);
+    if (scale === near || edit.keeps(clip, "zoom")) return [];
+    // A slow zoom decides what shows, so it moves out as far as the shot does.
+    const zoom = keyframes.scale?.map((k) => ({ ...k, value: round((k.value * scale) / near, 4) }));
+    const patch = { scale, ...(zoom?.length && { keyframes: { scale: zoom } }) };
+    return [update(clip, { transform: patch })];
+  });
+  edit.set("zoom", wide);
+}
+
 /**
- * Splits long takes at the style's pace and changes the framing at each split, which is how one
- * take gets a rhythm. Splits go between words, after sentences when one ends nearby, or on beats.
+ * Splits long takes at the style's pace and changes the framing at each cut inside a take, which is
+ * how one take gets a rhythm. Splits go between words, after sentences when one ends nearby, or on beats.
  */
 function setShots(edit: Edit) {
   const { style } = edit;
+  dropFramings(edit);
   if (!style["pace.shotMs"]) return;
+  edit.look(NO_FOOTAGE, isShot, "main");
   const usual = Math.max(300, style["pace.shotMs"]);
-  // Splitting one take makes jump cuts and punch-ins, so there are no more splits than the style has
-  // of those. Its other cuts go to another shot, which takes footage that is not here.
-  const jumpsPerMin = (style["cuts.jump"] ?? 0) * (60_000 / usual);
-  const splitsPerMin = Math.max(2 * (style["zoom.punchesPerMin"] ?? 0), jumpsPerMin);
-  const reframes = splitsPerMin >= 2;
+  // The style's other cuts go to another shot, which takes footage that is not here.
+  const splitsPerMin = splitsPerMinute(style);
+  const reframes = splitsPerMin >= FEWEST_SPLITS;
   const allowed = 60_000 / splitsPerMin;
   const apart = allowed < usual * 1.5 ? usual : allowed;
   const closer = clamp(style["zoom.punchScale"] ?? 1.18, 1.1, 1.5);
@@ -452,9 +512,29 @@ function setShots(edit: Edit) {
   let tooLong = 0;
 
   for (const track of edit.tracks("main")) {
-    for (const clip of track.clips) {
-      if (clip.type !== "video" || clip.durationMs < usual * 1.5) continue;
-      if (edit.keeps(clip, "zoom")) continue;
+    // Whether the shot is closer, and since when.
+    let [near, since] = [false, 0];
+    for (const [i, clip] of track.clips.entries()) {
+      const goesOn = i > 0 && sameTake(track.clips[i - 1]!, clip);
+      // The cuts of the style's own pauses, or of the person, can come more often than it reframes.
+      if (goesOn && clip.startMs - since < apart * 0.6) near = near && reframes;
+      else [near, since] = [goesOn && reframes && !near, clip.startMs];
+      if (
+        clip.type !== "video" ||
+        edit.keeps(clip, "zoom") ||
+        (near && edit.keeps(clip, "framing"))
+      ) {
+        near = false;
+        continue;
+      }
+      const base = sizeBefore(edit.made, clip);
+      const sizes = [base, round(base * closer)];
+      const scale = sizes[+near]!;
+      if (scale !== clip.transform.scale) {
+        splits.push(update(clip, { transform: { scale } }));
+        if (near) bases.set(clip.id, base);
+      }
+      if (clip.durationMs < usual * 1.5) continue;
       if (clip.durationMs > usual * 3 && (!reframes || apart > usual)) tooLong++;
       if (!reframes) continue;
       const inside = (t: number) => t > clip.startMs + 300 && t < clipEnd(clip) - 300;
@@ -466,21 +546,24 @@ function setShots(edit: Edit) {
         const ideal = from + length;
         if (ideal > clipEnd(clip) - Math.max(300, length * 0.5)) break;
         const score = (p: (typeof places)[number]) => Math.abs(p.atMs - ideal) / length - p.bonus;
-        const near = places
+        const place = places
           .filter((p) => p.atMs > from + 300 && Math.abs(p.atMs - ideal) < length * 0.45)
           .sort((a, b) => score(a) - score(b))[0];
-        from = snapToFrame(near?.atMs ?? ideal, edit.doc.canvas);
+        from = snapToFrame(place?.atMs ?? ideal, edit.doc.canvas);
         times.push(from);
       }
-      const base = sizeBefore(edit.made, clip);
+      const starts = near;
+      if (times.length % 2) near = !near;
+      since = times.at(-1) ?? since;
       // From the end, so that the clip being split always keeps its id.
       times.reverse().forEach((atMs, i) => {
         const n = times.length - i;
         const newClipId = pieceId(taken, clip.id, n);
-        const scale = n % 2 ? round(base * closer) : base;
+        const isNear = n % 2 ? !starts : starts;
+        const scale = sizes[+isNear]!;
         splits.push({ type: "clip.split", clipId: clip.id, atMs, newClipId });
         splits.push({ type: "clip.update", clipId: newClipId, patch: { transform: { scale } } });
-        if (n % 2) bases.set(newClipId, base);
+        if (isNear) bases.set(newClipId, base);
       });
     }
   }
@@ -490,7 +573,7 @@ function setShots(edit: Edit) {
     if (base) remember(edit.made, clip, "framing", base);
   }
   if (tooLong) {
-    edit.notes.push(
+    edit.stop(
       `This style changes the picture about every ${seconds(usual)}. ${tooLong === 1 ? "One shot is" : `${tooLong} shots are`} much longer: add more footage or pictures.`,
     );
   }
@@ -523,8 +606,8 @@ const vary = (style: StyleValues, n: number) =>
   1 + [0, 1, -0.8, 0.4, -1.1, 0.6][n % 6]! * clamp(style["pace.variety"] ?? 0.2, 0, 0.6);
 
 function setSlowZooms(edit: Edit) {
-  const share = edit.style["zoom.driftShare"];
-  if (share === undefined) return;
+  // Without it, only the slow zooms of an earlier style go.
+  const share = edit.style["zoom.driftShare"] ?? 0;
   const speed = clamp(edit.style["zoom.drift"] ?? 2, -FASTEST_ZOOM, FASTEST_ZOOM);
   const zooms: Op[] = [];
   let due = 0.5;
@@ -556,6 +639,7 @@ function setTransitions(edit: Edit) {
   const mix = edit.style["cuts.mix"];
   const kinds = Object.entries(mix ?? {}) as Array<[CutKind, number]>;
   if (!mix || !kinds.length) return;
+  edit.look(NO_FOOTAGE, isShot, "main");
   const changes: Op[] = [];
   const due = new Map(kinds.map(([kind]) => [kind, 0]));
   let scenes = 0;
@@ -578,8 +662,8 @@ function setTransitions(edit: Edit) {
     });
   }
   edit.set("transition", changes);
-  if (!scenes && (mix.cut ?? 0) < 0.7) {
-    edit.notes.push(
+  if (!scenes && edit.shots().length && (mix.cut ?? 0) < 0.7) {
+    edit.stop(
       "This style moves between scenes with transitions, and this project has only one scene.",
     );
   }
@@ -589,13 +673,15 @@ function setTransitions(edit: Edit) {
 
 function setColors(edit: Edit) {
   const { style, context } = edit;
-  if (style["color.brightness"] === undefined && style["color.saturation"] === undefined) return;
   if (style["look.kind"] === "animated" || style["look.kind"] === "screen") {
-    edit.notes.push(
-      "The style is drawn, so its colours go to titles and graphics, not to footage.",
-    );
+    edit.stop("The style is drawn, so its colours go to titles and graphics, not to footage.");
     return;
   }
+  if (style["color.brightness"] === undefined && style["color.saturation"] === undefined) {
+    edit.stop("The style does not say how light or colourful its footage is.");
+    return;
+  }
+  edit.look(NO_FOOTAGE, isShot, "main");
   let unknown = 0;
   const grades: Op[] = [];
   for (const clip of edit.shots()) {
@@ -605,8 +691,7 @@ function setColors(edit: Edit) {
     else unknown++;
   }
   edit.set("color", grades);
-  if (unknown)
-    edit.notes.push("Some colours were not changed, because the footage was not measured.");
+  if (unknown) edit.stop("Some colours stay, because the footage was not measured.");
 }
 
 function setCaptions(edit: Edit) {
@@ -615,7 +700,7 @@ function setCaptions(edit: Edit) {
   if (on === undefined) return;
   let track = edit.tracks("captions")[0];
   if (!track && doc.tracks.some((t) => t.role === "captions" && (on || !t.hidden))) {
-    edit.locked = "Their track is locked.";
+    edit.stop("Their track is locked.");
     return;
   }
   const yours = (look: CaptionStyle | null) =>
@@ -623,6 +708,7 @@ function setCaptions(edit: Edit) {
   if (!on) {
     if (!track || track.hidden || (track.clips.length && yours(track.captionStyle))) return;
     hide(edit, track, true);
+    edit.turnedOff = `Your captions are hidden, as in the style. "Show ${track.name}" in the timeline brings them back.`;
     return;
   }
   if (!track) {
@@ -663,7 +749,7 @@ function setCaptions(edit: Edit) {
     }
     edit.do({ type: "captions.set", trackId: track.id, clips: clips.slice(0, MOST_CAPTIONS) });
   } else {
-    edit.notes.push("Captions appear once the speech is written down.");
+    edit.stop("Captions appear once the speech is written down.");
   }
 }
 
@@ -675,10 +761,15 @@ function hide(edit: Edit, track: Track, hidden: boolean) {
   if (hidden) rememberLook(edit.made, "hidden", true);
 }
 
+const NO_FOOTAGE = "There is no footage yet.";
+const LOCKED = "What is on a locked track stays as it is.";
+
 /** Titles take the style's lettering, and graphics its whole theme. */
 function setTitles(edit: Edit) {
   const { style } = edit;
   if (!style["text.face"] && !style["color.palette"]) return;
+  const isWritten = ({ type }: Clip) => type === "text" || type === "graphic";
+  edit.look("There are no titles or graphics yet.", isWritten, "main", "overlay");
   const theme = themeFor(style);
   const { family, weight } = lettering(style).title;
   const clips = edit.tracks("main", "overlay").flatMap((t) => t.clips);
@@ -694,7 +785,11 @@ function setTitles(edit: Edit) {
       before.push(now);
       return [update(clip, { graphic: { ...clip.graphic, theme } })];
     }
-    if (clip.type !== "text" || !style["text.face"]) return [];
+    if (clip.type !== "text") return [];
+    if (!style["text.face"]) {
+      edit.stop("The style does not say what lettering its titles have.");
+      return [];
+    }
     const now = [clip.style.font, clip.style.weight];
     if (edit.keepsLook("title", now, [plain.font, plain.weight], clip.id)) return [];
     return [update(clip, { style: { font: family, weight } })];
@@ -710,19 +805,24 @@ function setTitles(edit: Edit) {
 function setMusic(edit: Edit) {
   const { style, context } = edit;
   const on = style["music.on"];
-  if (on === undefined) return;
-  const tracks = edit.tracks("music").filter((t) => t.clips.length);
-  if (!tracks.length) {
-    if (edit.doc.tracks.some((t) => t.role === "music" && t.clips.length))
-      edit.locked = "Its track is locked.";
-    else if (on)
-      edit.notes.push(`This style has music${tempo(style)}. Add a track to get its sound.`);
+  if (on === undefined) {
+    edit.stop("The style does not say whether it has music.");
     return;
   }
-  for (const { id, muted } of tracks) {
+  const all = edit.doc.tracks.filter((t) => t.role === "music" && t.clips.length);
+  const tracks = all.filter((t) => !t.locked);
+  if (all.some((t) => t.locked && (on || !t.muted))) edit.stop(LOCKED);
+  if (!tracks.length) {
+    if (on && !all.length)
+      edit.stop(`This style has music${tempo(style)}. Add a track to get its sound.`);
+    return;
+  }
+  for (const { id, muted, name } of tracks) {
     if (muted !== on || edit.keepsLook("muted", muted && id, false, id)) continue;
     edit.do({ type: "track.update", trackId: id, patch: { muted: !on } });
-    if (!on) rememberLook(edit.made, "muted", id);
+    if (on) continue;
+    rememberLook(edit.made, "muted", id);
+    edit.turnedOff = `Your music is off, as in the style. "Unmute ${name}" in the timeline brings it back.`;
   }
   const heard = edit.tracks("music").filter((t) => t.clips.length && !t.muted);
   if (!on || !heard.length) return;
@@ -748,7 +848,7 @@ function setMusic(edit: Edit) {
     if (edit.keepsLook("level", track.gainDb, 0, track.id)) continue;
     const music = usualLevel(edit.doc, edit.words, ["music"], context.levels, track);
     if (voice === null || music === null) {
-      edit.notes.push("The music's level was not changed, because the sound was not measured.");
+      edit.stop("The music's level stays, because the sound was not measured.");
       return;
     }
     const { enabled, amountDb } = edit.doc.audio.ducking;

@@ -152,10 +152,12 @@ export class Ai {
 
   /**
    * A model for the AI SDK's `generateText` and `streamText`. If it cannot answer, the user's
-   * fallback models are tried, but never once it has started to answer.
+   * fallback models are tried, but never once it has started to answer. `fallbacks` names
+   * other models to try instead, for an answer that nobody else may give.
    */
-  async model(context: SpendContext, modelId: string) {
-    const others = (await this.fallbacks(context.ownerId)).filter((id) => id !== modelId);
+  async model(context: SpendContext, modelId: string, options: { fallbacks?: string[] } = {}) {
+    const chosen = options.fallbacks ?? (await this.fallbacks(context.ownerId));
+    const others = chosen.filter((id) => id !== modelId);
     const queue = [modelId, ...others];
     const next = async (): Promise<Connected> => {
       for (let problem: unknown; ; ) {
@@ -319,7 +321,8 @@ export function openrouterPrice({ overrides = [], ...usual }: OpenRouterModel["p
   const perMillion = (price: OpenRouterPrice): TokenPrice => ({
     input: Number(price.prompt) * 1e6,
     cacheRead: Number(price.input_cache_read ?? price.prompt) * 1e6,
-    cacheWrite: Number(price.input_cache_write ?? price.prompt) * 1e6,
+    // Some list only what storing costs, on top of the prompt. A prompt never costs less than its price.
+    cacheWrite: Math.max(Number(price.prompt), Number(price.input_cache_write ?? 0)) * 1e6,
     output: Number(price.completion) * 1e6,
   });
   const dearest = (a: TokenPrice, b: TokenPrice): TokenPrice => ({
@@ -470,7 +473,10 @@ function metered(
     wrapGenerate: async ({ doGenerate, params }) => {
       const call = () => patiently(provider, key, params, doGenerate);
       const { reservation, result } = await send(params, call);
-      await settle(reservation, readUsage(result.usage));
+      // Somebody's own service may not say what it used. That does not make the call free.
+      if (result.usage.outputTokens.total === undefined)
+        await reservation.writeOff().catch(() => {});
+      else await settle(reservation, readUsage(result.usage));
       return result;
     },
     wrapStream: async ({ doStream, params }) => {

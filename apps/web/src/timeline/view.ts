@@ -21,6 +21,8 @@ export interface ViewState {
   moreBelow: number;
   /** Width of the visible part of the lanes. */
   width: number;
+  /** Too narrow for the buttons of a track, and used with a finger. */
+  phone: boolean;
   snapping: boolean;
   closeGaps: boolean;
   /** Playing moves the view along until someone scrolls away. */
@@ -39,6 +41,8 @@ export interface ViewState {
   /** Files dropped from the computer that still have to arrive. */
   arriving: Arriving[];
   dragging: boolean;
+  /** The open comment, or the time of a new one. */
+  comment: string | number | null;
 }
 
 export const view = createStore<ViewState>()(
@@ -50,6 +54,7 @@ export const view = createStore<ViewState>()(
       scrollLeft: 0,
       moreBelow: 0,
       width: 1000,
+      phone: false,
       snapping: true,
       closeGaps: true,
       following: true,
@@ -61,6 +66,7 @@ export const view = createStore<ViewState>()(
       peekMs: null,
       arriving: [],
       dragging: false,
+      comment: null,
     }),
   ),
 );
@@ -77,7 +83,11 @@ export const endDrag = () =>
     dragging: false,
   });
 
-export const HEADER_PX = 152;
+/** As `sm`. */
+export const NOT_PHONE = "(min-width: 640px)";
+
+/** Width of the track names. */
+export const headerPx = ({ phone } = view.getState()) => (phone ? 76 : 152);
 export const RULER_PX = 22;
 export const MARKERS_PX = 24;
 export const ROW_GAP_PX = 3;
@@ -95,7 +105,9 @@ const ROW_PX: Record<Track["role"], number> = {
   music: 36,
   sfx: 30,
 };
-export const rowHeight = (track: Track) => ROW_PX[track.role];
+const FINGER_PX = 44;
+export const rowHeight = (track: Track) =>
+  Math.max(ROW_PX[track.role], view.getState().phone ? FINGER_PX : 0);
 
 /** Top layer first, as on the screen, then sound. */
 export const rowsOf = (doc: ProjectDoc): Track[] => [
@@ -144,7 +156,7 @@ export function zoomToFit(doc: ProjectDoc) {
 
 // Time as text ------------------------------------------------------------------------------------
 
-/** 14 s 6 frames at 30 fps is 0:14:06. */
+/** 14 s 6 frames at 30 fps is 0:14.06. */
 export function timecode(ms: number, fps: number): string {
   const frames = Math.round((Math.abs(ms) * fps) / 1000);
   const seconds = Math.floor(frames / fps);
@@ -152,7 +164,7 @@ export function timecode(ms: number, fps: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;
   const start = hours ? `${hours}:${two(minutes)}` : `${minutes}`;
-  return `${start}:${two(seconds % 60)}:${two(frames % fps)}`;
+  return `${start}:${two(seconds % 60)}.${two(frames % fps)}`;
 }
 
 export function spoken(ms: number, fps: number): string {

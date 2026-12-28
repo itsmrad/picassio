@@ -9,20 +9,25 @@ import { Select } from "../ui/select.tsx";
 import { useAssets } from "./assets.ts";
 import { Section } from "./fields.tsx";
 import { openTab, useDock } from "./open.ts";
-import { hasVoice, SMART, type SmartName } from "./smart.ts";
+import { hasVoice, longTalk, SMART, type SmartName } from "./smart.ts";
 import { type Found, speaks } from "./transcript.ts";
 import type { Job } from "./use-generated.ts";
-import { isActive, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
+import { isActive, resultOf, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
 import { useTranscripts } from "./use-transcripts.ts";
 
-const SHAPES = [
+export const SHAPES = [
   { value: "9:16", label: "Vertical 9:16" },
   { value: "4:5", label: "Portrait 4:5" },
   { value: "1:1", label: "Square 1:1" },
   { value: "4:3", label: "Classic 4:3" },
   { value: "16:9", label: "Wide 16:9" },
 ] as const;
-type Shape = (typeof SHAPES)[number]["value"];
+export type Shape = (typeof SHAPES)[number]["value"];
+/** Sizes are whole pixels, so a canvas is only nearly in shape. */
+const hasShape = (canvas: { width: number; height: number }, shape: Shape) => {
+  const [width = 1, height = 1] = shape.split(":").map(Number);
+  return Math.abs(canvas.width / canvas.height - width / height) < 0.02;
+};
 const PEOPLE = [
   {
     value: "speaker",
@@ -48,12 +53,13 @@ export function SmartEdits({ found, locked }: { found: Found[]; locked: boolean 
   const reframe = !!reframing || SMART.reframe.fits(doc, found);
   const cleanVoice = !!cleaning || SMART.cleanVoice.fits(doc, found);
   const cut = SMART.cut.fits(doc, found);
+  const long = longTalk(doc, found);
   const wanted = useDock((s) => s.wanted);
-  const absent = wanted && !{ reframe, cleanVoice, cut }[wanted];
+  const absent = wanted && !{ reframe, cleanVoice, cut, moments: long }[wanted];
   useEffect(() => {
     if (absent) useDock.setState({ wanted: null });
   }, [absent]);
-  if (!reframe && !cleanVoice && !cut) return null;
+  if (!reframe && !cleanVoice && !cut && !long) return null;
   return (
     <Section title="Smart edits">
       <div className="flex flex-col gap-3">
@@ -62,6 +68,20 @@ export function SmartEdits({ found, locked }: { found: Found[]; locked: boolean 
           <CleanVoice found={found} job={cleaning ?? cleanings?.[0]} locked={locked} />
         )}
         {cut && <CutPauses found={found} locked={locked} />}
+        {long && (
+          <Edit
+            name="moments"
+            line="Picks parts of this video that work as short clips, and makes each one its own project."
+            action={
+              <EditButton
+                name="moments"
+                onClick={() => useDock.setState({ moments: { id: long.id, name: long.name } })}
+              >
+                Open
+              </EditButton>
+            }
+          />
+        )}
       </div>
     </Section>
   );
@@ -131,22 +151,34 @@ function Working({ name, job }: { name: ServerEdit; job: Job }) {
 
 function Reframe({ job, locked }: { job?: Job; locked: boolean }) {
   const { asking, start } = useServerEdit("reframe");
-  const { width, height } = useEditor((s) => s.doc.canvas);
-  const [shape, setShape] = useState<Shape>(width < height ? "16:9" : "9:16");
+  const canvas = useEditor((s) => s.doc.canvas);
+  const [shape, setShape] = useState<Shape>(canvas.width < canvas.height ? "16:9" : "9:16");
   const [people, setPeople] = useState<People>("speaker");
+  /** The one asked for here. How an older one went is old news. */
+  const [asked, setAsked] = useState<{ job?: string; shape: Shape }>();
 
   if (job && isActive(job)) return <Working name="reframe" job={job} />;
+  // An undo takes the shape back, and then there is nothing to explain.
+  // shortcut: a reframe to the shape the video already had keeps its note after an undo, until
+  // the project tells which edits a job made.
+  const note =
+    job?.status === "succeeded" &&
+    job.id === asked?.job &&
+    hasShape(canvas, asked.shape) &&
+    resultOf(job).note;
   return (
     <Edit
       name="reframe"
-      line="Changes the shape of the whole video."
+      line={note || "Changes the shape of the whole video."}
       problem={job?.status === "failed" && job.error}
       action={
         <EditButton
           name="reframe"
           disabled={locked}
           busy={asking}
-          onClick={() => start({ aspect: shape, people })}
+          onClick={async () =>
+            setAsked({ job: (await start({ aspect: shape, people }))?.id, shape })
+          }
         >
           Reframe
         </EditButton>

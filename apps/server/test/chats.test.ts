@@ -186,6 +186,55 @@ test("the next answer knows what was said and done before, and sees the project 
   expect(sent.match(/<project>/g)).toHaveLength(1);
 });
 
+test("what was said before is cached for the next message, and what was only read is not told", async () => {
+  const { ask, answered } = await newChat();
+  claude.will([{ tool: "read_transcript", input: {} }, cut(0, 3)], ["Done."]);
+  await ask("Remove the first three seconds");
+  await answered();
+  claude.will(["Seven seconds."]);
+  await ask("How long is it?");
+  await answered();
+  const { messages } = claude.requests[0]!;
+  const isMarked = messages.map((m) => JSON.stringify(m).includes("cache_control"));
+  // The question, its answer, and the new question.
+  expect(isMarked).toEqual([false, true, true]);
+  const [, actions] = /<your_last_actions>(.*?)<\/your_last_actions>/.exec(claude.lastRequest())!;
+  expect(actions).toContain("now 7s");
+  expect(actions).not.toContain("transcript");
+});
+
+test("a large selection is told by name, and only its first clips in full", async () => {
+  const { project, ask, answered } = await newChat();
+  const splits = Array.from({ length: 40 }, (_, i) => ({
+    ...{ type: "clip.split", clipId: i ? `clip_piece${i - 1}` : "clip_aaa111" },
+    ...{ atMs: (i + 1) * 200, newClipId: `clip_piece${i}` },
+  }));
+  await server.services.projects.commit({
+    ...{ projectId: project.id, ownerId: ana.userId, author: "user", label: "Split" },
+    ops: splits.map((op) => Op.parse(op)),
+  });
+  claude.will(["Yes."]);
+  await ask("Are these all?", { context: { clipIds: splits.map((op) => op.newClipId) } });
+  await answered();
+  const text = claude.requests[0]!.messages.at(-1)!
+    .content.map((c) => c.text)
+    .join("");
+  expect(/The user selected: (.*)\./.exec(text)![1]!.split(", ")).toHaveLength(40);
+  const [, full] = /\nSelected:\n([\s\S]*?)\n<\/project>/.exec(text)!;
+  expect(full!.split("\n")).toHaveLength(20);
+});
+
+test("a time from the preview reaches the model as parts of a second", async () => {
+  const { ask, answered, project } = await newChat();
+  claude.will(["Yes."]);
+  await ask('Cut at 0:02.12 and write "0:02.12" on it');
+  await answered();
+  const { doc } = await server.services.projects.get(project.id, ana.userId);
+  const decimals = Math.round((12 * 1000) / doc.canvas.fps);
+  expect(claude.lastRequest()).toContain(`Cut at 0:02.${decimals} and write`);
+  expect(claude.lastRequest()).toMatch(/write \\*"0:02\.12/);
+});
+
 test("a tool that fails tells the model why, and the answer goes on", async () => {
   const { ask, answered, seconds } = await newChat();
   claude.will(
@@ -242,6 +291,45 @@ test("proposed edits wait for a yes, and cannot be made twice", async () => {
   );
   expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
   expect(await seconds()).toBe(6);
+});
+
+test("a proposal is accepted together with its edits, wherever the server stops", async () => {
+  const { ask, answered, last, seconds, url } = await newChat();
+  const { projects, events } = server.services;
+  claude.will([cut(0, 3)], ["I propose a cut."]);
+  await ask("Trim it", { mode: "propose" });
+  const { id } = await answered();
+  const accept = () => ana("POST", url(id, "proposal"), { accept: true });
+  const untouched = async () => {
+    expect((await last()).proposal.status).toBe("open");
+    expect(await seconds()).toBe(10);
+  };
+
+  // It stops right before the edits: nothing after this ever happens.
+  const commit = vi.spyOn(projects, "commit").mockImplementationOnce(() => new Promise(() => {}));
+  void accept();
+  await until(async () => commit.mock.calls.length > 0);
+  commit.mockRestore();
+  await untouched();
+
+  // It stops while they are being saved.
+  const publish = events.publish.bind(events);
+  const seen: string[] = [];
+  const news = vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
+    seen.push(event.type);
+    if (event.type === "project.revision") throw new Error("The server stopped here.");
+    return publish(event, tx);
+  });
+  expect((await accept()).status).toBe(500);
+  news.mockRestore();
+  expect(seen).toContain("chat.message");
+  await untouched();
+
+  const accepted = await accept();
+  expect([accepted.status, accepted.body.proposal.status]).toEqual([200, "applied"]);
+  expect(await seconds()).toBe(7);
+  expect((await accept()).body.error.code).toBe("not_open");
+  expect(await seconds()).toBe(7);
 });
 
 test("a proposal that no longer fits is refused and stays open", async () => {

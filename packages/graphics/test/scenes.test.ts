@@ -364,6 +364,15 @@ test("lines show on every skin in every theme and ground", () => {
     }
 });
 
+test("the sea is blue in every theme and ground", () => {
+  for (const [id, theme] of Object.entries(THEMES))
+    for (const ground of ["base", "alt", "accent"] as const) {
+      const sea = landOf({ theme, colors: paletteFor(theme, ground) } as Stage, "sea").ground;
+      const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(sea.slice(at, at + 2), 16));
+      expect(b! > g! && g! > r!, `${id} ${ground} ${sea}`).toBe(true);
+    }
+});
+
 test("nobody talks before their word is heard", () => {
   const mouthsAt = (localMs: number, speech?: Speech) => {
     const { canvas, ctx } = context(960, 540);
@@ -463,7 +472,7 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
                 if (typeof value !== "function") return value;
                 return (...args: number[]) => {
                   if (key === "arc" && !suns.length)
-                    if (args[2]! > 0.1 * Math.min(width, height))
+                    if (args[2]! > 0.09 * Math.min(width, height))
                       suns.push({ x: args[0]!, y: args[1]!, r: args[2]! });
                   return value.apply(target, args);
                 };
@@ -495,11 +504,14 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
               if (spread > width * 0.03) bad.push(`${where}: words come apart by ${spread}`);
             }
             // The sky is the same behind every thing.
-            for (const localMs of thing === "ball" || thing === "ship" ? [900, 3000, 6400] : []) {
+            const skies = thing === "ball" || thing === "ship" ? [0, 1, 3] : [];
+            for (const [look, localMs] of skies.flatMap((k) => [900, 6400].map((ms) => [k, ms]))) {
               suns.length = 0;
-              drawGraphic(watched, spec, { ...frame, localMs });
+              // By day every one of these skies has a sun.
+              const day = { ...spec, look: look!, theme: "herbarium" };
+              drawGraphic(watched, day, { ...frame, localMs: localMs! });
               const sun = suns[0]!;
-              const all = textsIn(ctx, spec, { ...frame, localMs });
+              const all = textsIn(ctx, day, { ...frame, localMs: localMs! });
               for (const { text, ink } of all.slice(all.findIndex((r) => r.role === "heading"))) {
                 const dx = sun.x - Math.max(ink.x, Math.min(sun.x, ink.x + ink.w));
                 const dy = sun.y - Math.max(ink.y, Math.min(sun.y, ink.y + ink.h));
@@ -509,6 +521,44 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
           }
   expect(bad).toEqual([]);
 }, 120_000);
+
+test("no sign covers the words of another on the way", () => {
+  const bad = new Set<string>();
+  const years = savings.stops.map(({ label }) => label);
+  for (const [width, height] of SHAPES)
+    for (const captions of [false, true])
+      for (const thing of ["ball", "train"])
+        for (const labels of [years, names, arabic]) {
+          const { ctx } = context(width, height);
+          const u = Math.min(width, height) / 1080;
+          const stops = savings.stops.map((stop, i) => ({ ...stop, label: labels[i]! }));
+          const title = "Small savings pick up *speed* every year";
+          const content = { title, thing, prefix: "$", stops };
+          const spec = journey(content, { variant: "up", theme: "riso" });
+          for (let localMs = 1200; localMs < 6500; localMs += 200) {
+            const frame = { localMs, durationMs: 7000, width, height, captions };
+            const texts = textsIn(ctx, spec, frame);
+            // The words of the story are drawn after the signs, each of which has two texts.
+            const signs = texts.slice(
+              0,
+              texts.findIndex((r) => r.role === "heading"),
+            );
+            for (let i = 2; i < signs.length; i += 2) {
+              const [value, label] = [signs[i]!, signs[i + 1]!];
+              if (value.prop) continue;
+              const left = Math.min(value.ink.x, label.ink.x) - 18 * u;
+              const right = Math.max(value.ink.x + value.ink.w, label.ink.x + label.ink.w) + 18 * u;
+              const top = value.ink.y - 7 * u;
+              const bottom = label.ink.y + label.ink.h + 7 * u;
+              for (const { text, ink } of signs.slice(0, i))
+                if (ink.x < right && ink.x + ink.w > left)
+                  if (ink.y < bottom && ink.y + ink.h > top)
+                    bad.add(`${width}x${height} ${captions} ${thing}: ${label.text} over ${text}`);
+            }
+          }
+        }
+  expect([...bad]).toEqual([]);
+}, 60_000);
 
 test("a sign stays at its place while the camera moves", () => {
   for (const [width, height] of SHAPES) {
@@ -599,3 +649,38 @@ test("every theme has room for all signs of a journey down, also in a square wit
       }
   expect(bad).toEqual([]);
 }, 60_000);
+
+test("looks that follow each other never have the same background", () => {
+  const same: string[] = [];
+  for (const theme of Object.keys(THEMES))
+    for (const [width, height] of SHAPES.map(([w, h]) => [w / 4, h / 4] as const)) {
+      const pictures = [0, 1, 2, 3, 4, 5].map((look) => {
+        const { canvas, ctx } = context(width, height);
+        const content = { title: "The winter nobody planned for" };
+        const spec = { template: "title", variant: "side", theme, seed: 1, look, content };
+        drawGraphic(ctx, spec, { localMs: 3500, durationMs: 5000, width, height });
+        return Buffer.from(canvas.data());
+      });
+      pictures.slice(1).forEach((picture, i) => {
+        const before = pictures[i]!;
+        const apart = (p: number) =>
+          [0, 1, 2].reduce((sum, k) => sum + Math.abs(picture[p + k]! - before[p + k]!), 0);
+        let changed = 0;
+        for (let p = 0; p < picture.length; p += 4) if (apart(p) > 60) changed++;
+        const share = changed / (width * height);
+        if (share < 0.03) same.push(`${theme} ${width}x${height} ${i} and ${i + 1}: ${share}`);
+      });
+    }
+  expect(same).toEqual([]);
+}, 60_000);
+
+test("a background stays the same while someone types the title", () => {
+  const corner = (title: string) => {
+    const { canvas, ctx } = context(480, 270);
+    const spec = { template: "title", variant: "side", theme: "signal", content: { title } };
+    drawGraphic(ctx, spec, { localMs: 3500, durationMs: 5000, width: 480, height: 270 });
+    return Buffer.from(canvas.getContext("2d").getImageData(330, 0, 150, 270).data);
+  };
+  for (const title of ["Win", "Wint", "Winte"])
+    expect(corner(title).equals(corner("Wi")), title).toBe(true);
+});

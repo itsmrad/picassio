@@ -2,9 +2,10 @@
 
 The timeline is at the bottom of the editor. To change the look or sound of a selected clip, use the
 **Inspect** tab on the right ([more](captions-and-text.md)). Time goes from left to right. Each row is a **track**.
-On a phone the video stays at the top, with **Chat**, **Inspect**, **Library**, **Captions**,
-**Graphics**, and **Generate** as tabs below it. You can upload in **Library** and add a file to the
-video with the button on it. A phone has no timeline; a window at least 640 pixels wide does.
+On a phone the video stays at the top, with **Chat**, **Timeline**, **Inspect**, **Library**,
+**Captions**, **Graphics**, and **Generate** as tabs below it. You can upload in **Library** and add a
+file to the video with the button on it. Drag the line under the picture to go to a moment. The buttons
+beside it split, delete, and add text.
 
 ## With the mouse
 
@@ -21,6 +22,20 @@ video with the button on it. A phone has no timeline; a window at least 640 pixe
 | Zoom | Ctrl or ⌘ and the scroll wheel |
 | More actions | Right-click: speed, mute, fades, detach audio, transitions |
 
+## With a finger
+
+| To | Do this |
+|---|---|
+| Move the playhead | Tap or drag on the time ruler |
+| Look along the timeline | Swipe. Two fingers zoom |
+| Select a clip | Tap it |
+| Move the selected clip | Drag it |
+| Trim the selected clip | Drag one of its ends |
+| More actions | Hold a clip |
+
+On a phone, tap a track's name to mute, hide, or lock it. Volume, fades, and transitions of a clip are
+under **Inspect**.
+
 ## Keyboard shortcuts
 
 On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list.
@@ -33,6 +48,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Shift+← Shift+→ | Back or forward ten frames |
 | ↑ ↓ | Previous or next cut |
 | Home, End | Go to the start or the end |
+| T | Add text at the playhead |
 | S or Ctrl+B | Split at the playhead |
 | Q, W | Trim the start or the end to the playhead |
 | Delete or Backspace | Delete |
@@ -40,8 +56,10 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+D | Duplicate |
 | Ctrl+A | Select all |
+| Shift+A | Select everything from here on |
 | Shift+M | Mute the clip |
 | M | Add a marker (double-click a marker to rename it) |
+| C | Write a comment at the playhead |
 | N | Snapping on or off |
 | P | Close gaps on or off |
 | , and . | Move the clip one frame earlier or later |
@@ -69,12 +87,36 @@ With **Close gaps** on, the clips on the main track stay together: when you dele
 the later clips move left. Turn it off to leave an empty space.
 
 To close an empty space later, right-click it and choose **Close this gap**. Titles, captions, and
-sounds of the later clips move with them. What stands over the space stays if there is room.
+sounds of the later clips move with them. What stands over the space stays if there is room. A video or
+sound that runs across the whole space loses the part over it. Locked tracks do not move. A message
+says when any of this happened.
 
 ## Tracks
 
 Each track has buttons to mute, hide, and lock it. Click the track name to rename it, change its
 volume, move it up or down, or delete it.
+
+## Green screen
+
+Put the new background on the main track and the video with the green wall on a track above it. Select
+the video, open **Inspect**, then **Remove a colour**, and tick **Make one colour see-through**. It starts
+with studio green. Press the dropper and click the wall in the picture to take its exact colour.
+
+- **Amount**: raise it when some of the wall is left, lower it when the person gets holes.
+- **Soft edge**: raise it to keep thin hair, lower it for a harder edge.
+- **Less shine**: takes the wall's colour off the edges of the person.
+
+It works for pictures too. A strong colour such as green, blue, or pink on an even, well-lit wall gives the
+best edges. White, gray, and black can be removed, but leave a thin pale or dark outline that no setting
+takes off. It shows most when the new background is the opposite: a logo cut from white, over black.
+
+## Comments
+
+Press **C** to write a comment at the playhead. A pin beside the markers shows where it is: click it to
+read the comment, mark it as done, or delete it. Comments that are close together share a pin until you
+zoom in. People who watch through a [public link](sharing.md#comments-from-viewers) can comment too, if
+you allow it. No export, copy, or saved version of a project has its comments. A comment keeps its time when
+you cut the video before it.
 
 ## One-click edits
 
@@ -85,3 +127,9 @@ words** needs a transcript ([Captions](captions-and-text.md)): press **Choose pa
 want to keep, then cut. **Clean voice** has a **Clean** button for a clip with speech: it lowers noise
 and evens out loudness, and takes music out too. A copy of the file is made, and **Use original** brings
 the first sound back. All three are free, and one undo takes any of them back.
+
+**Find the best moments** is for a video over a minute long. It is also in the video's menu in the
+library. The video needs a transcript. Press **Find moments**, which shows its price first: an AI model
+reads what is said and picks up to 8 parts that work as short clips, each with a reason and its length.
+Play them, tick the ones you want, choose a shape, and press **Make a project**. Each one becomes a new
+project with captions, free of charge. Your long video and the open project stay as they are.

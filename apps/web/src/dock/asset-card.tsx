@@ -13,8 +13,10 @@ import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { type Asset, applyAsset, fileUrl } from "./assets.ts";
 import { clock } from "./clock.ts";
-import { FilePicker, useAddToTimeline } from "./library.tsx";
+import { FilePicker, useAddOnTop, useAddToTimeline } from "./library.tsx";
 import { Listen } from "./listen.tsx";
+import { useDock } from "./open.ts";
+import { isLongTalk, SMART } from "./smart.ts";
 import { cancelUpload, continueWith, retryUpload, type Upload, useUploads } from "./uploads.ts";
 import { Waveform } from "./waveform.tsx";
 
@@ -58,12 +60,28 @@ export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
 
 export const KIND_ICON = { video: Video, image: Image, audio: AudioLines };
 
+type Credit = NonNullable<Asset["attribution"]>;
+
 function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const add = useAddToTimeline();
+  const addOnTop = useAddOnTop();
   const { remove } = useAssetActions(asset);
+  const editor = useEditorStore();
   const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
   const audio = asset.kind === "audio";
   const close = () => setDialog(null);
+  const copyCredit = async ({ title, author, license, licenseUrl, sourceUrl }: Credit) => {
+    const { say } = editor.getState();
+    const by = author ? ` by ${author}` : "";
+    try {
+      await navigator.clipboard.writeText(
+        [`"${title}"${by}, ${sourceUrl}`, license, licenseUrl].filter(Boolean).join(", "),
+      );
+      say("Credit copied. Paste it where you publish the video.");
+    } catch {
+      say("The credit could not be copied. Allow this page to use the clipboard.", "error");
+    }
+  };
 
   return (
     <li className="group relative min-w-0">
@@ -124,13 +142,24 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
                   { label: "Add as music", onSelect: () => add(asset, "music") },
                   { label: "Add as sound effect", onSelect: () => add(asset, "sfx") },
                 ]
-              : [{ label: "Add to timeline", onSelect: () => add(asset) }]),
+              : [
+                  { label: "Add to timeline", onSelect: () => add(asset) },
+                  { label: "Add on top", onSelect: () => void addOnTop(asset) },
+                ]),
+            isLongTalk(asset) && {
+              label: SMART.moments.title,
+              onSelect: () => useDock.setState({ moments: { id: asset.id, name: asset.name } }),
+            },
             "separator",
             { label: "Rename", onSelect: () => setDialog("rename") },
             { label: "Tags", onSelect: () => setDialog("tags") },
             {
               label: "Download",
               onSelect: () => window.location.assign(`/api/assets/${asset.id}/download`),
+            },
+            asset.attribution && {
+              label: "Copy credit",
+              onSelect: () => void copyCredit(asset.attribution!),
             },
             "separator",
             { label: "Delete", danger: true, onSelect: () => setDialog("delete") },
@@ -163,6 +192,8 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
           }
         >
           It leaves your library. Clips already on a timeline keep working.
+          {asset.source === "export" &&
+            " If it has a public link, the link stops working, and comments sent through it are deleted in 7 days."}
         </Dialog>
       )}
     </li>

@@ -47,6 +47,8 @@ test("an export is named by what sets it apart", () => {
     "MP3 sound, 0:02 to 1:05",
   );
   expect(describe({ format: "png", startMs: 2000 })).toEqual("PNG picture");
+  expect(describe({ format: "png", startMs: 2000, cover: "" })).toEqual("Cover picture");
+  expect(describe({ format: "mp4", cover: "Only for a picture" })).toEqual("MP4 video");
 });
 
 test("a place is recognised until one of its settings is changed", () => {

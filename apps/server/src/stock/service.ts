@@ -4,9 +4,10 @@ import type { AssetKind } from "@picassio/core";
 import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS } from "../ai/providers.ts";
 import { ACCEPTED_TYPES, type Asset, type Assets } from "../assets/service.ts";
+import { type Database, lockOwner } from "../db/client.ts";
 import { saveTo } from "../download.ts";
 import type { Config } from "../env.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError } from "../errors.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import { followPublic, publicFetch } from "../public-fetch.ts";
 import {
@@ -33,7 +34,13 @@ const BEGINNINGS: Record<AssetKind, RegExp> = {
 
 /** Free pictures, clips, and sounds made by others, kept with their author and licence. */
 export class Stock {
-  private readonly deps: { ai: Ai; assets: Assets; config: Config; jobs: Jobs };
+  private readonly deps: {
+    ai: Ai;
+    assets: Assets;
+    config: Config;
+    database: Database;
+    jobs: Jobs;
+  };
   private readonly sources;
   // shortcut: every process remembers for itself. Move to the database when several share a key.
   private readonly remembered = new Map<string, { page: Page; until: number }>();
@@ -80,7 +87,7 @@ export class Stock {
     ownerId: string,
     input: { source: StockSource; kind: AssetKind; id: string; projectId?: string | null },
   ): Promise<Asset> {
-    const { assets, jobs } = this.deps;
+    const { assets, database, jobs } = this.deps;
     const { source, key, shared } = await this.choose(ownerId, input.kind, input.source);
     // The address, author, and licence come from the source, and never from the browser.
     let item = this.seen(source, input.kind, input.id);
@@ -90,7 +97,8 @@ export class Stock {
     }
     if (!item) throw notFound("Stock file");
     const { title, author, license, licenseUrl, sourceUrl } = item;
-    const asset = await assets.create({
+    const url = item.fileUrl;
+    const values = {
       ownerId,
       projectId: input.projectId,
       kind: item.kind,
@@ -98,16 +106,16 @@ export class Stock {
       status: "processing",
       source: "stock",
       mime: item.mime,
-      attribution: { title, author, license, licenseUrl, sourceUrl },
+      attribution: { source, id: item.id, title, author, license, licenseUrl, sourceUrl },
+    } as const;
+    // Together, because an asset that is "processing" without a job would stay so for ever.
+    return database.db.transaction(async (tx) => {
+      const asset = await assets.create(values, tx);
+      const { id: assetId, projectId } = asset;
+      const payload = { assetId, url };
+      await jobs.enqueue({ type: "asset.stock", ownerId, projectId, payload, priority: 5 }, tx);
+      return asset;
     });
-    await jobs.enqueue({
-      type: "asset.stock",
-      ownerId,
-      projectId: asset.projectId,
-      payload: { assetId: asset.id, url: item.fileUrl },
-      priority: 5,
-    });
-    return asset;
   }
 
   private seen(source: StockSource, kind: AssetKind, id: string): StockFile | undefined {
@@ -152,24 +160,28 @@ export class Stock {
     if (wanted && !this.sources[wanted].kinds.includes(kind)) {
       throw new AppError(422, "wrong_kind", "This source does not have that kind of file.");
     }
-    throw new AppError(
-      422,
-      "no_key",
-      "Add a free Pexels or Pixabay key in Settings to search there.",
-    );
+    const provider = wanted && this.sources[wanted].provider;
+    const which = provider ? PROVIDERS[provider].label : "Pexels or Pixabay";
+    throw new AppError(422, "no_key", `Add a free ${which} key in Settings to search there.`);
   }
 
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, url } = job.payload as { assetId: string; url: string };
-    const { assets } = this.deps;
-    const asset = await assets.get(assetId, job.ownerId);
-    // Already on its way: this job was stopped just before it could say so.
+    const { assets, database, jobs } = this.deps;
+    // Already on its way: this job was stopped just before it could say so. An import that goes on
+    // reads the file, so it must stay as it is. Asked first, because that import may end meanwhile.
+    const { ownerId } = job;
+    if (await jobs.unfinished({ type: "asset.ingest", ownerId, payload: { assetId } }))
+      return { assetId };
+    const asset = await assets.get(assetId, ownerId);
     if (asset.status === "ready") return { assetId };
     if (asset.status === "failed")
       await assets.update(assetId, { status: "processing", error: null });
     progress(0.1, "Downloading");
     const path = assets.uploadPath(assetId);
     await mkdir(dirname(path), { recursive: true });
+    // An earlier try may have stored this very file, and writing would change the stored one too.
+    await rm(path, { force: true });
     try {
       const mime = await this.download(url, path, signal);
       const matches = ACCEPTED_TYPES.includes(mime) && mime.startsWith(asset.kind);
@@ -181,8 +193,13 @@ export class Stock {
         );
       }
       const { size } = await stat(path);
-      await assets.checkRoom(job.ownerId, size);
-      await assets.update(assetId, { sizeBytes: size, ...(matches && { mime }) });
+      await database.db.transaction(async (tx) => {
+        // Several files that arrive together must not all see the same free room.
+        await lockOwner(tx, job.ownerId);
+        // An earlier try may have counted this file already.
+        await assets.checkRoom(job.ownerId, size - asset.sizeBytes, tx);
+        await assets.update(assetId, { sizeBytes: size, ...(matches && { mime }) }, tx);
+      });
     } catch (error) {
       await rm(path, { force: true });
       if (error instanceof AppError) {
@@ -200,13 +217,13 @@ export class Stock {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(600_000)]);
     const response = await followPublic(url, this.fetch, { signal }).catch((cause) => {
       if (cause instanceof AppError) throw cause;
-      throw new Error("The file could not be downloaded. Try again.", { cause });
+      throw new PlainError("The file could not be downloaded. Try again.", { cause });
     });
     if (!response.ok) {
       await response.body?.cancel();
       const { status } = response;
       if (status === 429 || status >= 500) {
-        throw new Error("The website with this file is busy. Try again.");
+        throw new PlainError("The website with this file is busy. Try again.");
       }
       throw new AppError(502, "gone", "This file is no longer there. Choose another one.");
     }

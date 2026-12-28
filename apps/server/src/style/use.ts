@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Transcripts } from "@picassio/core";
+import { type Transcripts, wordsOf } from "@picassio/core";
 import { and, asc, eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import type { Asset, Assets } from "../assets/service.ts";
@@ -10,8 +10,9 @@ import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
-import type { Projects } from "../projects/service.ts";
+import { author, type Projects } from "../projects/service.ts";
 import type { Storage } from "../storage.ts";
+import { newWork } from "../work.ts";
 import { analyse } from "./analyse.ts";
 import { planStyleInTurns } from "./apply.ts";
 import { readCorrections } from "./corrections.ts";
@@ -91,7 +92,7 @@ export class StyleUse {
       const looksBefore = earlier.find((use) => use.styleId === styleId)?.looks;
       const assets = await this.needs.assets.getMany(Object.keys(project.doc.assets), ownerId);
       for (const { id, transcript } of assets)
-        if (transcript) transcripts.set(id, transcript.words);
+        if (transcript) transcripts.set(id, wordsOf(transcript));
       const missing = assets.filter((a) => watches && a.status === "ready" && !known.has(a.id));
       await this.withFiles(missing, signal, async (asset, open) => {
         const words = transcripts.get(asset.id) ?? null;
@@ -124,10 +125,14 @@ export class StyleUse {
         ...{ values, looks: { ...looksBefore, ...Object.fromEntries(looks) } },
         ...{ made: plan.made, jobId: job.id, report, updatedAt: new Date() },
       };
+      // Stopped while it was planned. After the commit it is too late.
+      signal.throwIfAborted();
       try {
         const { revision } = await projects.commit({
           ...{ projectId, ownerId, ops, baseRevision: project.revision, commitId: job.id },
-          ...{ label: `Style "${style.name}"`, author: "user" },
+          ...{ label: `Style "${style.name}"`, author: author() },
+          // By this name it can be undone also after later edits.
+          groupId: job.id,
           // Without it, the style's own work would later look like the person's.
           together: (tx) =>
             tx
@@ -210,9 +215,9 @@ export class StyleUse {
     signal: AbortSignal,
     use: (asset: Asset, open: () => Promise<string>) => Promise<void>,
   ) {
+    if (!assets[0]) return;
     const { config, storage } = this.needs;
-    await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-    const work = await mkdtemp(join(config.DATA_DIR, "work", "style-"));
+    const work = await newWork(config.DATA_DIR, "style", assets[0].ownerId);
     const waiting = [...assets];
     const next = async () => {
       for (let asset = waiting.shift(); asset; asset = waiting.shift()) {

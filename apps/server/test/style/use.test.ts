@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId, type ProjectDoc } from "@picassio/core";
 import { eq, inArray } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { assets as assetTable, jobs as jobTable } from "../../src/db/schema.ts";
 import { testServer, until } from "../helpers.ts";
 import { plainFootage } from "./proof.ts";
@@ -79,6 +79,7 @@ test("starts from a built-in style, edits a project in it, and undoes it in one 
   const preset = presets[0].id;
   const { body: mine } = await ann("POST", "/api/styles", { name: "Mine", preset });
   expect(mine.values).toEqual(presets[0].values);
+  expect(mine.parts).toEqual(presets[0].parts);
   expect((await ann("POST", "/api/styles", { name: "x", preset: "nope" })).status).toBe(400);
 
   const url = `/api/styles/${mine.id}`;
@@ -111,9 +112,21 @@ test("starts from a built-in style, edits a project in it, and undoes it in one 
   expect(taught.body.values["captions.color"]).toBe("#33ff66");
 
   await ann("POST", `/api/projects/${projectId}/undo`, {});
-  await ann("POST", `/api/projects/${projectId}/undo`, {});
+  // By its job, so never something else.
+  const undo = () => ann("POST", `/api/projects/${projectId}/undo`, { groupId: started.body.id });
+  expect((await undo()).status).toBe(200);
   expect((await read()).doc).toEqual(before.doc);
-}, 90_000);
+  expect((await undo()).status).toBe(409);
+
+  // A program undoes only what programs did, and a style that it asked for is one of those.
+  const { key } = (await ann("POST", "/api/api-keys", { name: "k", scopes: ["edit"] })).body;
+  const program = { authorization: `Bearer ${key}` };
+  await done((await ann("POST", `${url}/apply`, { projectId }, program)).body.id);
+  expect((await read()).doc).not.toEqual(before.doc);
+  const undone = await ann("POST", `/api/projects/${projectId}/undo`, {}, program);
+  expect(undone.status).toBe(200);
+  expect((await read()).doc).toEqual(before.doc);
+}, 120_000);
 
 test("an unreadable file does not stop the rest, and a repeated job reports what it did", async () => {
   const { styles, styleUse, assets, projects, storage } = server.services;
@@ -166,6 +179,28 @@ test("applies only the parts asked for", async () => {
   expect(now.length).toBe(was.length);
   expect(now[0]!.color).not.toEqual(was[0]!.color);
 }, 60_000);
+
+test("stopped in its last step, it does not edit the project", async () => {
+  const { styleUse, projects, database } = server.services;
+  const { body: style } = await ann("POST", "/api/styles", {
+    name: "Stop",
+    preset: "loud-challenge",
+  });
+  const { ownerId } = (await database.db.query.projects.findFirst())!;
+  const before = await read();
+  const stop = new AbortController();
+  // The project is read just before the plan is made.
+  const get = vi.spyOn(projects, "get").mockImplementationOnce(async () => {
+    stop.abort("cancelled");
+    return before;
+  });
+  const payload = { styleId: style.id, parts: ["captions"] };
+  const job = { id: "job_stop", ownerId, projectId, payload } as never;
+  const run = styleUse["runApply"]({ job, signal: stop.signal, progress: () => {} } as never);
+  await expect(run).rejects.toBe("cancelled");
+  get.mockRestore();
+  expect((await read()).revision).toBe(before.revision);
+});
 
 test("says how close a finished video came", async () => {
   const { body: style } = await ann("POST", "/api/styles", { name: "C", preset: "loud-challenge" });

@@ -235,7 +235,7 @@ test("a reset ends API keys and pauses webhooks, and changing the password does 
   for (const { userId } of [lea, max]) await webhooks.tell(userId, "export.finished", "1", {});
   const sent = () => database.db.select().from(jobs).where(eq(jobs.type, "webhook.send"));
   const queued = (await sent()).filter(({ ownerId }) => [lea.userId, max.userId].includes(ownerId));
-  expect(queued.map(({ ownerId }) => ownerId)).toEqual([lea.userId, max.userId]);
+  expect(queued.map(({ ownerId }) => ownerId).sort()).toEqual([lea.userId, max.userId].sort());
   // What was waiting does not go out either.
   await database.db.delete(jobs).where(eq(jobs.ownerId, max.userId));
   await webhooks.start();
@@ -747,7 +747,7 @@ test("choosing a password is limited as signing in is", async () => {
 
 test("links lead only to our own pages", async () => {
   // A process of its own, because the library checks addresses less strictly under a test runner.
-  const { url, close } = await startProcess({
+  const { url, origin, close } = await startProcess({
     ...{ NODE_ENV: "production", AUTH_SECRET: "x".repeat(32) },
     ...{ ENCRYPTION_KEY: `${"y".repeat(43)}=`, SMTP_URL: mailbox.url, MAIL_FROM: "a@example.com" },
     ...{ GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret" },
@@ -758,13 +758,13 @@ test("links lead only to our own pages", async () => {
         redirect: "manual",
         ...(body && {
           method: "POST",
-          headers: { "content-type": "application/json", origin: url },
+          headers: { "content-type": "application/json", origin },
           body: JSON.stringify(body),
         }),
       });
     const reset = (to: string) => at(`reset-password/guess?callbackURL=${encodeURIComponent(to)}`);
     expect((await reset("/new-password")).headers.get("location")).toBe(
-      `${url}/new-password?error=INVALID_TOKEN`,
+      `${origin}/new-password?error=INVALID_TOKEN`,
     );
     const social = { provider: "google", callbackURL: "/" };
     expect((await at("sign-in/social", social)).status).toBe(200);

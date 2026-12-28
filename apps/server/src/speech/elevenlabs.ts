@@ -1,5 +1,6 @@
 import { openAsBlob } from "node:fs";
-import { callProvider } from "../ai/http.ts";
+import { callProvider, cutShort, ProviderError } from "../ai/http.ts";
+import { AppError } from "../errors.ts";
 import { type Recording, wavHeader } from "./pcm.ts";
 import type { Listener, SpeakInput, Voicer } from "./types.ts";
 import { wordsFromCharacters } from "./words.ts";
@@ -47,6 +48,38 @@ export const elevenlabsVoice: Voicer = {
   },
 };
 
+/**
+ * Whether ElevenLabs says that a voice is a copy of the key's owner, and that they have proved it.
+ * Quick clones need only a tick in a box, and shared voices belong to others, so both are refused.
+ * Fields as in https://elevenlabs.io/docs/api-reference/voices/get, read on 2026-12-28.
+ */
+export async function isVerifiedOwnVoice(key: string, voice: string): Promise<boolean> {
+  try {
+    const response = await callProvider(
+      "elevenlabs",
+      `${BASE}/voices/${encodeURIComponent(voice)}`,
+      { headers: { "xi-api-key": key }, timeoutMs: 15_000 },
+    );
+    const about = (await cutShort(response).json()) as {
+      voice_id?: string;
+      is_owner?: boolean | null;
+      category?: string;
+      voice_verification?: { is_verified: boolean } | null;
+    };
+    return (
+      about.voice_id === voice &&
+      about.is_owner === true &&
+      about.category === "professional" &&
+      about.voice_verification?.is_verified === true
+    );
+  } catch (error) {
+    // It has no such voice.
+    if (error instanceof ProviderError && error.reason === "invalid") return false;
+    if (error instanceof AppError) throw error;
+    throw new AppError(502, "unavailable", "This voice could not be checked. Try again.");
+  }
+}
+
 export const elevenlabsListener: Listener = {
   usdPerMinute: 0.2 / 60,
   model: "scribe_v3",
@@ -71,7 +104,8 @@ export const elevenlabsListener: Listener = {
       words: { text: string; start: number; end: number; type: string }[];
     };
     return {
-      language: shortCode(result.language_code),
+      // As it was asked for, so that asking for it again finds it.
+      language: language ?? shortCode(result.language_code),
       words: result.words
         .filter((word) => word.type === "word")
         .map((word) => ({
@@ -108,6 +142,6 @@ const SCRIPTS: [RegExp, string][] = [
   [/\p{Script=Han}/u, "zh"],
   [/\p{Script=Cyrillic}/u, "ru"],
 ];
-// shortcut: any text in Latin letters counts as English, until captions need to know better.
+/** From the letters alone. Many languages share the Latin ones, so those are "und": undetermined. */
 export const guessLanguage = (text: string) =>
-  SCRIPTS.find(([script]) => script.test(text))?.[1] ?? "en";
+  SCRIPTS.find(([script]) => script.test(text))?.[1] ?? "und";

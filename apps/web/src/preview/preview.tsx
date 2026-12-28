@@ -16,6 +16,8 @@ import { Spinner } from "../ui/spinner.tsx";
 import { Handles } from "./handles.tsx";
 import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
+import { PhoneBar } from "./phone-bar.tsx";
+import { PickColor } from "./pick-color.tsx";
 import { frameAt, Player } from "./player.ts";
 import { usePreparing } from "./preparing.ts";
 
@@ -23,11 +25,12 @@ const MARGIN = 16;
 const LEAST_ZOOM = 0.1;
 const MOST_ZOOM = 8;
 
-export function Preview() {
+export function Preview({ phone = false }: { phone?: boolean }) {
   const editor = useEditorStore();
   const project = useEditor((s) => s.doc.canvas);
   const empty = useEditor((s) => projectDurationMs(s.doc) === 0);
   const guides = useOptions((s) => s.guides);
+  const picking = useOptions((s) => s.picking);
   const zoom = useOptions((s) => s.zoom);
   const root = useRef<HTMLDivElement>(null);
   const space = useRef<HTMLDivElement>(null);
@@ -99,7 +102,11 @@ export function Preview() {
                 aria-label="Picture at the playhead"
                 className="block size-full"
               />
-              {!full && <Handles scale={scale} guides={guides} />}
+              {picking ? (
+                <PickColor clipId={picking} />
+              ) : (
+                !full && <Handles scale={scale} guides={guides} />
+              )}
               {empty && (
                 <p
                   style={{ color: inkOn(project.background) }}
@@ -113,6 +120,7 @@ export function Preview() {
         </div>
         <Notes />
       </div>
+      {phone && !full && <PhoneBar />}
       <Transport vertical={isTall(project)} full={full} />
     </div>
   );
@@ -285,7 +293,7 @@ function Clock() {
   return (
     <div className="truncate text-sm text-text-3 tabular-nums">
       <span ref={now} data-testid="time" className="text-text-1" />
-      <span className="ml-2 @max-md:hidden">{timecode(durationMs, fps)}</span>
+      <span className="ml-2 @max-xs:hidden touch:@max-md:hidden">{timecode(durationMs, fps)}</span>
     </div>
   );
 }

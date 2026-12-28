@@ -11,10 +11,11 @@ import {
   type OpInput,
   type ProjectDoc,
   rangeOfWords,
+  shownWords,
   spokenWords,
 } from "@picassio/core";
 import { expect, test } from "vitest";
-import { readSubtitles, writeSrt } from "../src/dock/subtitles.ts";
+import { readSubtitles, srtToVtt, subtitleText, writeSrt } from "../src/dock/subtitles.ts";
 import {
   captionTrack,
   cutName,
@@ -23,7 +24,6 @@ import {
   follow,
   joinOps,
   rewordOps,
-  shownWords,
   splitOps,
   staysBehind,
   talkingAssets,
@@ -39,6 +39,7 @@ const said = "Water um goes in slowly. Then we wait.".split(" ").map((text, i) =
   text,
   startMs: 500 + i * 500,
   endMs: 900 + i * 500,
+  language: "en",
 }));
 const transcripts = new Map([["ast_talk", said]]);
 
@@ -199,7 +200,40 @@ test("subtitle files are read and written with the same times", () => {
     [1000, 2000, "Two lines"],
     [3000, 1000, "late"],
   ]);
+  const signs = "WEBVTT\n\n00:01.000 --> 00:03.000\nR&amp;B &lt;3&nbsp;you &amp;lt;\n";
+  expect(textOf((readSubtitles(signs)[0] as ClipOf<"caption">).words)).toBe("R&B <3 you &lt;");
   expect(() => readSubtitles("hello")).toThrow("no subtitles");
+  expect(srtToVtt("1\n00:00:01,000 --> 00:00:02,500\nR&D, <now>\n")).toBe(
+    "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nR&amp;D, &lt;now&gt;\n",
+  );
+  const [cue] = cues;
+  const words = ["今天", "我们", "学", "，", "iPhone"].map((text) => ({ ...cue!.words[0]!, text }));
+  expect(writeSrt([{ ...cue!, words }])).toContain("\n今天我们学，iPhone\n");
+});
+
+test("subtitles of two people at once are shown together", () => {
+  const at = (from: number, to: number, text: string) =>
+    `00:00:0${from},000 --> 00:00:0${to},000\n${text}\n\n`;
+  const file =
+    at(1, 3, "- Where are you?") + at(1, 3, "- At home.") + at(4, 9, "Long") + at(5, 6, "Inside");
+  const cues = readSubtitles(file) as ClipOf<"caption">[];
+  expect(cues.map((c) => [c.startMs, c.durationMs, textOf(c.words)])).toEqual([
+    [1000, 2000, "- Where are you? - At home."],
+    [4000, 5000, "Long Inside"],
+  ]);
+  const late = "1\n25:00:00,000 --> 25:00:01,000\nlate\n";
+  expect(() => readSubtitles(late)).toThrow("times after 24 hours");
+});
+
+test("subtitle files are read in the letters they were saved in, or refused", () => {
+  const text = "Über die Straße";
+  const bytes = (data: number[] | Uint8Array) => new Uint8Array(data).buffer;
+  const utf16 = Array.from(`\uFEFF${text}`, (c) => c.charCodeAt(0));
+  expect(subtitleText(bytes(new TextEncoder().encode(`\uFEFF${text}`)))).toBe(text);
+  expect(subtitleText(bytes(utf16.flatMap((c) => [c & 255, c >> 8])))).toBe(text);
+  expect(subtitleText(bytes(utf16.flatMap((c) => [c >> 8, c & 255])))).toBe(text);
+  // As older programs save it, with one byte for each letter.
+  expect(() => subtitleText(bytes(utf16.slice(1)))).toThrow("Save it as UTF-8");
 });
 
 test("words keep their names when the video is cut before them or a word is corrected", () => {

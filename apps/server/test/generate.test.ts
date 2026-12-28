@@ -2,13 +2,15 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { currentAsker } from "../src/access/current.ts";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
 import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
 import { localWhisper } from "../src/speech/whisper.ts";
-import { testServer, until } from "./helpers.ts";
+import { saveKey, testServer, until } from "./helpers.ts";
+import { findsNobody } from "./provider.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -41,11 +43,14 @@ beforeAll(async () => {
   server = await testServer();
   const { config, jobs, assets } = server.services;
   config.FAL_KEY = "fal-secret";
+  config.ANTHROPIC_API_KEY = "claude-secret";
   config.ELEVENLABS_API_KEY = "eleven-secret";
   ana = await server.signUp("ana");
   vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
     const method = init.method ?? "GET";
+    const checked = findsNobody(url, init);
+    if (checked) return checked;
     const file = init.body instanceof Blob ? init.body : null;
     calls.push({ method, url, body: String(init.body ?? ""), file });
     const answer = answers[`${method} ${url.split("?")[0]}`];
@@ -108,6 +113,30 @@ test("makes a picture, stores it, and books what it cost", async () => {
   expect(sent.image_size.height).toBeGreaterThan(sent.image_size.width);
   expect(sent.image_size.height * sent.image_size.width).toBeLessThanOrEqual(2 * 1024 * 1024);
   expect(await booked(asset)).toMatchObject({ status: "spent", costUsd: 0.006 });
+});
+
+test("with no storage left, nothing is ordered and no money is set aside", async () => {
+  const { assets, config, database } = server.services;
+  const eve = await server.signUp("eve");
+  const wish = { kind: "image", prompt: "a red bicycle" };
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 1000 / 1024 ** 3;
+  try {
+    const { id } = await assets.create({
+      ...{ ownerId: eve.userId, kind: "image", name: "full", mime: "image/png", sizeBytes: 1000 },
+      ...{ status: "ready", source: "upload" },
+    });
+    const refused = await eve("POST", "/api/generate", wish);
+    expect([refused.status, refused.body.error.code]).toEqual([413, "storage_full"]);
+    expect(calls).toEqual([]);
+    expect(await database.db.$count(usage, eq(usage.ownerId, eve.userId))).toBe(0);
+    // One byte is enough to begin, because the size is known only at the end.
+    await assets.update(id, { sizeBytes: 999 });
+    expect((await eve("POST", "/api/generate", wish)).status).toBe(201);
+    await until(async () => (await eve("GET", "/api/assets")).body[0].status === "ready");
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
 });
 
 test("the shape follows the project, unless the request names one", async () => {
@@ -320,13 +349,16 @@ function standstill() {
   };
   return { pass, takeOver, goOn };
 }
-/** Stands still right before the money is marked as sent, which is right before sending. */
+/** Stands still in a job, right before the money is marked as sent, which is right before sending. */
 function stallBeforeSending(pass: () => Promise<void>) {
   const { spending } = server.services;
   const resume = spending.resume.bind(spending);
   return vi.spyOn(spending, "resume").mockImplementation((id) => {
     const reservation = resume(id);
-    return { ...reservation, sent: () => pass().then(reservation.sent) };
+    return {
+      ...reservation,
+      sent: () => (currentAsker() ? reservation.sent() : pass().then(reservation.sent)),
+    };
   });
 }
 
@@ -411,12 +443,33 @@ test("when looking for a result has to stop, it is counted, and retry finds it w
   expect((await booked(found))!.units).toEqual({ count: 1 });
 });
 
+test("trying again is a new wish, so the budget of the message before does not refuse it", async () => {
+  const { generate: service } = server.services;
+  // It may have been charged, so it goes on counting for the message.
+  answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 504);
+  // Just enough for one picture and its check.
+  const { usd: runLimitUsd } = await service.estimate({ kind: "image", prompt: "x" }, ana.userId);
+  const message = { runId: "run_message-media", runLimitUsd };
+  const context = { ownerId: ana.userId, purpose: "image", ...message };
+  const { id } = await service.start(context, { kind: "image", prompt: "x" });
+  expect(await booked(await settled(id))).toMatchObject({ status: "unknown", costUsd: 0.006 });
+
+  answers = falPicture();
+  expect((await ana("POST", `/api/generate/${id}/retry`)).status).toBe(200);
+  const made = await settled(id);
+  expect(made.status).toBe("ready");
+  expect(await booked(made)).toMatchObject({ status: "spent", runId: null });
+  // The chat still finds what it started.
+  expect(made.generation.context).toMatchObject(message);
+});
+
 test("two retries at once start one try and set money aside once", async () => {
   const refused = () => json({ detail: "no" }, 422);
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = refused;
   const { id } = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
   const { db } = server.services.database;
-  const before = (await db.select().from(usage)).length;
+  const pictures = () => db.select().from(usage).where(eq(usage.purpose, "image"));
+  const before = (await pictures()).length;
   answers = falPicture();
   calls = [];
   const tries = await Promise.all(
@@ -425,7 +478,7 @@ test("two retries at once start one try and set money aside once", async () => {
   expect(tries.map((t) => t.status).sort()).toEqual([200, 409, 409, 409, 409]);
   expect((await settled(id)).status).toBe("ready");
   expect(posts()).toHaveLength(1);
-  const rows = await db.select().from(usage);
+  const rows = await pictures();
   expect(rows).toHaveLength(before + 1);
   expect(rows.some((r) => r.status === "reserved")).toBe(false);
 });
@@ -675,6 +728,83 @@ test("this server's ElevenLabs key speaks only with the voices we list", async (
   expect(calls).toHaveLength(0);
 });
 
+describe("a voice that is not on our list", () => {
+  const VOICE = "myOwnVoice1";
+  const about = `GET https://api.elevenlabs.io/v1/voices/${VOICE}`;
+  const speak = `POST https://api.elevenlabs.io/v1/text-to-speech/${VOICE}/with-timestamps`;
+  const verified = {
+    voice_id: VOICE,
+    is_owner: true,
+    category: "professional",
+    voice_verification: { requires_verification: true, is_verified: true },
+  };
+  const ask = { kind: "voice", prompt: "Hello", voice: VOICE };
+  let eve: typeof ana;
+  beforeAll(async () => {
+    eve = await server.signUp("eve");
+    await saveKey(server.services, eve.userId, "elevenlabs", "eve-own-key");
+  });
+
+  test("speaks when ElevenLabs says that it is theirs and verified", async () => {
+    answers[about] = () => json(verified);
+    answers[speak] = () =>
+      json({ audio_base64: Buffer.from("sound").toString("base64"), alignment: null });
+    const { status, body } = await eve("POST", "/api/generate", ask);
+    expect(status).toBe(201);
+    await until(async () => stored[body.id]);
+    // Once when it is asked for, and once right before it is paid for.
+    expect(calls.map((c) => `${c.method} ${c.url.split("?")[0]}`)).toEqual([about, about, speak]);
+  });
+
+  test.each([
+    ["a quick clone", { ...verified, category: "cloned" }],
+    ["somebody else's", { ...verified, is_owner: false }],
+    ["nobody's", { ...verified, is_owner: null }],
+    ["not verified", { ...verified, voice_verification: { is_verified: false } }],
+    ["without a verification", { ...verified, voice_verification: null }],
+    ["another voice", { ...verified, voice_id: "other" }],
+    ["an answer without fields", {}],
+  ])("is refused when it is %s", async (_, answer) => {
+    answers[about] = () => json(answer);
+    for (const path of ["/api/generate", "/api/generate/estimate"]) {
+      const { status, body } = await eve("POST", path, ask);
+      expect(status).toBe(422);
+      expect(body.error.code).toBe("voice_not_verified");
+      expect(body.error.message).toContain("Choose one from the list");
+    }
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("is refused when ElevenLabs does not know it, or does not answer", async () => {
+    answers[about] = () => json({ detail: { status: "voice_not_found", message: "No" } }, 400);
+    expect((await eve("POST", "/api/generate", ask)).body.error.code).toBe("voice_not_verified");
+    answers[about] = () => json({}, 500);
+    expect((await eve("POST", "/api/generate", ask)).status).toBe(502);
+    answers[about] = () => new Response("not JSON");
+    expect((await eve("POST", "/api/generate", ask)).body.error.message).toContain("Try again");
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("is not paid for when it stops being verified while it waits", async () => {
+    let asked = 0;
+    answers[about] = () => json({ ...verified, is_owner: asked++ === 0 });
+    const { body } = await eve("POST", "/api/generate", ask);
+    const failed = await until(async () => {
+      const [asset] = await server.services.assets.getMany([body.id], eve.userId);
+      return asset?.status === "failed" && asset;
+    });
+    expect(failed.error).toContain("This voice cannot be used");
+    expect(posts()).toHaveLength(0);
+    const { db } = server.services.database;
+    expect(
+      await db
+        .select()
+        .from(usage)
+        .where(eq(usage.id, String(failed.generation!.usageId))),
+    ).toEqual([]);
+  });
+});
+
 test("a video cannot be the end picture, and only one clip can be changed", async () => {
   const add = async (kind: "video" | "image") => {
     const mime = `${kind}/x`;
@@ -796,7 +926,11 @@ test("money for something that a job started is not given back when that job end
 describe("pictures straight from OpenAI and Google", () => {
   const OPENAI = "POST https://api.openai.com/v1/images";
   const GOOGLE = "POST https://generativelanguage.googleapis.com/v1beta/interactions";
-  const flare = { kind: "image", model: "openai/gpt-image-2.5-flare", prompt: "a red bicycle" };
+  const flare = {
+    kind: "image" as const,
+    model: "openai/gpt-image-2.5-flare",
+    prompt: "a red bicycle",
+  };
   const banana = { ...flare, model: "google/gemini-nano-banana-2.1" };
   // As in their documents.
   const drawn = {
@@ -867,7 +1001,8 @@ describe("pictures straight from OpenAI and Google", () => {
   test("thinking has its own room in the books, and the shown price stays the usual one", async () => {
     const held = Promise.withResolvers<Response>();
     answers = { [GOOGLE]: () => held.promise as unknown as Response };
-    const { body: price } = await ana("POST", "/api/generate/estimate", banana);
+    // Without the check for real people, which has a price of its own.
+    const price = await server.services.generate.price(banana);
     expect(price.usd).toBeCloseTo(0.041, 3);
     const { body } = await generate(banana);
     await until(async () => calls.length === 1);
@@ -1304,7 +1439,7 @@ test("a transcript that may have been made is counted, and never made twice", as
   expect(calls).toHaveLength(0);
   expect(await books()).toMatchObject([{ status: "unknown" }]);
 
-  // Trying again starts afresh.
+  // Trying again starts afresh, until the words are there.
   answers[url] = () =>
     json({ language_code: "eng", words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }] });
   for (const again of [job.id, failed.id]) {
@@ -1312,7 +1447,7 @@ test("a transcript that may have been made is counted, and never made twice", as
     expect((await end(again)).status).toBe("succeeded");
   }
   const paid = (await books()).filter((row) => row.status === "spent");
-  expect(paid).toHaveLength(2);
+  expect(paid).toHaveLength(1);
   expect(price.usd).toBeGreaterThan(0);
   for (const { costUsd } of paid) expect(costUsd).toBeCloseTo(price.usd, 6);
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
@@ -1412,10 +1547,26 @@ test("asking for the same transcript many times at once is paid for once", async
   answer();
   await done(all[0]!.body.id);
   expect(await database.db.select().from(usage)).toHaveLength(1);
-  // Once it is over, it can be done again.
-  const again = (await ask()).body.id;
-  expect(ids.has(again)).toBe(false);
-  await done(again);
+  // Once it is over, asking again is free, in its language or in none.
+  const price = async (body: object) =>
+    (await ana("POST", `/api/generate/${id}/transcript/estimate`, body)).body.usd;
+  const books = () => database.db.$count(usage);
+  for (const body of [{}, { language: "en" }]) {
+    expect(await price(body)).toBe(0);
+    const { body: free } = await ask(body);
+    await done(free.id);
+    expect(await jobs.get(free.id, ana.userId)).toMatchObject({
+      status: "succeeded",
+      result: { assetId: id, language: "en", words: 1 },
+    });
+  }
+  expect(await books()).toBe(1);
+  // Unless the person wants it to listen again, or wants another language.
+  for (const [i, body] of [{ again: true }, { language: "hi" }].entries()) {
+    expect(await price(body)).toBeGreaterThan(0);
+    await done((await ask(body)).body.id);
+    expect(await books()).toBe(i + 2);
+  }
 }, 60_000);
 
 test("one person's slow videos do not hold up what others wait for", async () => {
@@ -1503,3 +1654,87 @@ test.each(["before it is written down", "right before sending"])(
   },
   30_000,
 );
+
+test("a request sent again with its key makes and pays for one picture", async () => {
+  const { database, config } = server.services;
+  await database.db.delete(usage);
+  const wish = { kind: "image", prompt: "a blue door" };
+  const send = (body: object, key: string, who = ana) =>
+    who("POST", "/api/generate", body, { "idempotency-key": key });
+  const all = await Promise.all(Array.from({ length: 5 }, () => send(wish, "door")));
+  expect(all.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
+  const [id, ...others] = new Set(all.map((r) => r.body.id));
+  expect(others).toEqual([]);
+  await settled(id);
+  expect((await send(wish, "door")).body).toMatchObject({ id, status: "ready" });
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  // Requests that arrive together may each be checked for real people first.
+  const paid = (await database.db.select().from(usage)).filter((row) => row.purpose !== "check");
+  expect(paid).toHaveLength(1);
+
+  // The key belongs to this request, and to this person.
+  const changes: object[] = [
+    ...[{ prompt: "a red door" }, { model: "fal/flux-2-pro" }, { aspect: "9:16" }, { name: "x" }],
+    ...[{ kind: "voice" }, { kind: "voice", voice: "a" }, { params: { seed: 1 } }],
+  ];
+  for (const change of changes) {
+    const other = await send({ ...wish, ...change }, "door");
+    expect([change, other.status, other.body.error?.code]).toEqual([change, 409, "key_used"]);
+  }
+  expect((await send(wish, "x".repeat(201))).status).toBe(400);
+  expect((await send(wish, "")).status).toBe(400);
+  const bob = await server.signUp("bob");
+  expect((await send(wish, "door", bob)).body.id).not.toBe(id);
+
+  // One that was refused before it started can be sent again.
+  config.FAL_KEY = undefined;
+  expect((await send(wish, "later")).status).toBe(422);
+  config.FAL_KEY = "fal-secret";
+  expect((await send(wish, "later")).status).toBe(201);
+});
+
+test("another version ordered twice with one key is made once", async () => {
+  const first = await settled((await generate({ kind: "image", prompt: "a hill" })).body.id);
+  calls = [];
+  const vary = (key: string, changes = {}) =>
+    ana("POST", `/api/generate/${first.id}/vary`, changes, { "idempotency-key": key });
+  const all = await Promise.all([vary("again"), vary("again"), vary("again")]);
+  expect(all.map((r) => r.status)).toEqual([201, 201, 201]);
+  const [id, ...others] = new Set(all.map((r) => r.body.id));
+  expect(others).toEqual([]);
+  expect(id).not.toBe(first.id);
+  await settled(id);
+  expect(posts()).toHaveLength(1);
+  expect((await vary("again", { prompt: "a lake" })).status).toBe(409);
+  expect((await vary("more")).body.id).not.toBe(id);
+
+  // An answer must not be something that is no longer there.
+  await ana("DELETE", `/api/assets/${id}`);
+  const gone = await vary("again");
+  expect([gone.status, gone.body.error.code]).toEqual([409, "key_used"]);
+});
+
+test("a retry sent again with its key is one try, however that ended", async () => {
+  const picture = `POST ${FAL}/fal-ai/flux/schnell`;
+  answers[picture] = () => json({ detail: "no" }, 422);
+  const wish = { kind: "image", prompt: "x" };
+  const start = () => ana("POST", "/api/generate", wish, { "idempotency-key": "start" });
+  const { id } = await settled((await start()).body.id);
+  calls = [];
+  const retry = (key: string) =>
+    ana("POST", `/api/generate/${id}/retry`, undefined, { "idempotency-key": key });
+  const tries = await Promise.all([retry("one"), retry("one"), retry("one")]);
+  expect(tries.map((t) => t.status)).toEqual([200, 200, 200]);
+  await settled(id);
+  expect((await retry("one")).body.status).toBe("failed");
+  expect(posts()).toHaveLength(1);
+
+  answers = falPicture();
+  expect((await retry("two")).status).toBe(200);
+  await settled(id);
+  expect((await retry("two")).body.status).toBe("ready");
+  expect((await retry("three")).status).toBe(409);
+  expect(posts()).toHaveLength(2);
+  // The first request still knows its own.
+  expect((await start()).body).toMatchObject({ id, status: "ready" });
+});

@@ -20,6 +20,7 @@ import { distance } from "../../src/style/distance.ts";
 import { measure, type StyleValues } from "../../src/style/fields.ts";
 import { graded, gradeFor } from "../../src/style/grade.ts";
 import { captionStyleFor, themeFor } from "../../src/style/make.ts";
+import type { Part } from "../../src/style/parts.ts";
 import { PRESETS, presetProblems, presetValues } from "../../src/style/presets.ts";
 import { usable } from "../../src/style/service.ts";
 
@@ -146,6 +147,120 @@ describe("applying a style", () => {
     expect(midWord).toHaveLength(0);
   });
 
+  test("cuts that are there already get the closer framing, also when no shot is long", () => {
+    // Somebody who pauses after every two seconds.
+    const talk = Array.from({ length: 70 }, (_, i) => {
+      const startMs = i * 300 + Math.floor(i / 7) * 700;
+      return { text: "word", startMs, endMs: startMs + 280 };
+    });
+    const about = { ...context, transcripts: new Map([["talk", talk]]) };
+    const doc = project();
+    track(doc, "trk_main").clips = [{ ...main(doc)[0]!, durationMs: 27_300 }];
+    track(doc, "trk_overlay").clips = [];
+    const { doc: once, made, parts } = planStyle(doc, fast, about);
+    const scales = main(once).map(scaleOf);
+    expect(scales.length).toBeGreaterThan(8);
+    expect(scales).toEqual(scales.map((_, i) => (i % 2 ? 1.18 : 1)));
+    const shots = parts.find((p) => p.part === "shots");
+    const near = scales.filter((s) => s > 1).length;
+    expect(shots).toMatchObject({ result: "changed", done: `${near} closer framings added` });
+
+    // Again, it does not get closer still. A style without them takes them back.
+    expect(planStyle(once, fast, { ...about, made }).ops).toEqual([]);
+    const after = main(planStyle(once, calm, { ...about, made }).doc);
+    expect(after.map(scaleOf)).toEqual(after.map(() => 1));
+
+    // One that someone framed by hand stays.
+    const { id } = main(once)[3]!;
+    const edited = applyOps(once, [
+      { type: "clip.update", clipId: id, patch: { transform: { scale: 1.4 } } },
+    ]);
+    for (const { id: name, values } of PRESETS) {
+      const later = main(planStyle(edited, values, { ...about, made, parts: ["shots"] }).doc);
+      expect(scaleOf(later.find((c) => c.id === id)!), name).toBe(1.4);
+    }
+  });
+
+  test("closer framings of an earlier style go when the next one says nothing about them", () => {
+    const parts = ["shots"] as const;
+    const near = (doc: ProjectDoc) => main(doc).filter((c) => scaleOf(c) > 1).length;
+    const stayed: string[] = [];
+    let tried = 0;
+    for (const { id, values } of PRESETS) {
+      const first = planStyle(project(), values, { ...context, parts });
+      if (!near(first.doc)) continue;
+      for (const { id: name, values: next } of PRESETS) {
+        const { "zoom.punchesPerMin": _, "cuts.jump": __, ...silent } = next;
+        tried++;
+        const { doc } = planStyle(first.doc, silent, { ...context, parts, made: first.made });
+        if (near(doc)) stayed.push(`${id}, then ${name}`);
+      }
+    }
+    expect(tried).toBeGreaterThan(10);
+    expect(stayed).toEqual([]);
+  });
+
+  test("a closer framing also goes from under a slow zoom that stays", () => {
+    const parts = ["shots"] as const;
+    // What shows: the keyframes of a zoom replace the size of the shot.
+    const widest = (clip: Clip) => {
+      const zoom = "transform" in clip ? (clip.transform.keyframes.scale ?? []) : [];
+      return zoom.length ? Math.min(...zoom.map((k) => k.value)) : scaleOf(clip);
+    };
+    const near = (doc: ProjectDoc) => main(doc).filter((c) => widest(c) > 1.001);
+    const zooms = (doc: ProjectDoc) =>
+      main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length).length;
+    const zooming: StyleValues = { "zoom.driftShare": 0.2, "zoom.drift": 2 };
+    const first = planStyle(project(), { ...fast, ...zooming }, { ...context, parts });
+    const count = near(first.doc).length;
+    expect(count).toBeGreaterThan(3);
+
+    // The same pace and zooms, but whole takes again would be further from it, so the cuts stay.
+    const { "zoom.punchesPerMin": _, "cuts.jump": __, ...wide } = { ...fast, ...zooming };
+    const next = planStyle(first.doc, wide, { ...context, parts, made: first.made });
+    expect(near(next.doc)).toEqual([]);
+    expect(zooms(next.doc)).toBe(zooms(first.doc));
+    expect(next.parts[0]!.done).toBe(`${count} closer framings removed`);
+
+    // The zooms are still known as the style's, and one set by hand stays as it was.
+    const none = { ...wide, "zoom.driftShare": 0 };
+    expect(zooms(planStyle(next.doc, none, { ...context, parts, made: next.made }).doc)).toBe(0);
+    const mine = near(first.doc)[0]!;
+    const scale = [
+      { atMs: 0, value: 1.5, ease: "linear" as const },
+      { atMs: mine.durationMs, value: 2, ease: "linear" as const },
+    ];
+    const patch = { transform: { keyframes: { scale } } };
+    const edited = applyOps(first.doc, [{ type: "clip.update", clipId: mine.id, patch }]);
+    const after = planStyle(edited, wide, { ...context, parts, made: first.made });
+    expect(near(after.doc)).toEqual([main(edited).find((c) => c.id === mine.id)]);
+    expect(after.parts[0]!.done).toBe(`${count - 1} closer framings removed`);
+  });
+
+  test("cuts by hand do not bring more closer framings than the style has", () => {
+    const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
+    const cuts = Array.from({ length: 19 }, (_, i) => ({
+      ...{ type: "clip.split" as const, clipId: "a", atMs: TALK - (i + 1) * 2000 },
+      newClipId: `cut${i}`,
+    }));
+    const { doc } = planStyle(applyOps(project(), cuts), values, { ...context, parts: ["shots"] });
+    const near = main(doc).filter((c) => scaleOf(c) > 1);
+    const talk = main(doc).filter((c) => c.type === "video" && c.assetId === "talk");
+    const changes = talk.filter((c, i) => i && scaleOf(c) !== scaleOf(talk[i - 1]!));
+    expect(near.length).toBeGreaterThan(0);
+    expect(changes.length).toBeLessThanOrEqual(3);
+  });
+
+  test("a part that is not measured is never said to be like the style", () => {
+    for (const { id, values } of PRESETS) {
+      const { doc, made } = planStyle(project(), values, context);
+      for (const p of planStyle(doc, values, { ...context, made }).parts) {
+        if (p.result === "same") expect(p.before, `${id} ${p.part}`).not.toBeNull();
+        else expect(p.why, `${id} ${p.part}`).toBeTruthy();
+      }
+    }
+  });
+
   test("a take is not split more often than the style itself jumps", () => {
     const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
     const { doc, notes } = planStyle(project(), values, { ...context, parts: ["shots"] });
@@ -168,6 +283,57 @@ describe("applying a style", () => {
     expect(main(same).length).toBe(main(once).length);
   });
 
+  describe("slow zooms of an earlier style", () => {
+    const parts = ["shots"] as const;
+    const zoomed = (doc: ProjectDoc) =>
+      main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length);
+    const firsts = PRESETS.map(({ id, values }) => ({
+      id,
+      first: planStyle(project(), values, { ...context, parts }),
+    })).filter(({ first }) => zoomed(first.doc).length);
+    const nexts: Array<[string, StyleValues]> = [
+      ...PRESETS.map(({ id, values }): [string, StyleValues] => {
+        const { "zoom.driftShare": _, ...silent } = values;
+        return [id, silent];
+      }),
+      ["only a shot length", { "pace.shotMs": 4000 }],
+    ];
+
+    test("go when the next style says nothing about them, or wants none", () => {
+      expect(firsts.length).toBeGreaterThan(3);
+      const stayed: string[] = [];
+      for (const { id, first } of firsts) {
+        for (const [name, silent] of nexts) {
+          for (const style of [silent, { ...silent, "zoom.driftShare": 0 }]) {
+            const next = planStyle(first.doc, style, { ...context, parts, made: first.made });
+            const { result } = next.parts[0]!;
+            if (zoomed(next.doc).length || result !== "changed")
+              stayed.push(`${id}, then ${name} (${style["zoom.driftShare"]}): ${result}`);
+          }
+        }
+      }
+      expect(stayed).toEqual([]);
+    });
+
+    test("go too when someone set a strong zoom by hand, and that one stays", () => {
+      for (const { id, first } of firsts) {
+        const mine = main(first.doc).at(-1)!;
+        const scale = [
+          { atMs: 0, value: 1, ease: "linear" as const },
+          { atMs: mine.durationMs, value: 3, ease: "linear" as const },
+        ];
+        const patch = { transform: { keyframes: { scale } } };
+        const doc = applyOps(first.doc, [{ type: "clip.update", clipId: mine.id, patch }]);
+        for (const [name, silent] of nexts) {
+          const style = { ...silent, "zoom.driftShare": 0 };
+          const next = planStyle(doc, style, { ...context, parts, made: first.made });
+          const left = zoomed(next.doc).map((c) => c.id);
+          expect(left, `${id}, then ${name}`).toEqual([mine.id]);
+        }
+      }
+    });
+  });
+
   test("a silent demonstration stays, and so does what someone placed in a pause", () => {
     const quiet = spoken.filter((w) => w.endMs < 10_000 || w.startMs > 25_000);
     const transcripts = new Map([["talk", quiet]]);
@@ -180,16 +346,17 @@ describe("applying a style", () => {
     track(doc, "trk_overlay").clips = [title, shown];
     for (const { id, values } of PRESETS) {
       const parts = ["pauses"] as const;
-      const { doc: after, notes } = planStyle(doc, values, { transcripts, parts });
+      const { doc: after, notes, parts: reports } = planStyle(doc, values, { transcripts, parts });
       const titles = track(after, "trk_overlay").clips;
       expect(
         titles.map((c) => c.durationMs),
         id,
       ).toEqual([400, 9000]);
-      expect(notes.join(" "), id).toContain("1 silent part longer than 4 seconds stayed");
+      const said = [...notes, reports[0]!.why].join(" ");
+      expect(said, id).toContain("1 silent part longer than 4 seconds stayed");
     }
-    const { notes } = planStyle(doc, fast, { transcripts, parts: ["pauses"] });
-    expect(notes.join(" ")).toContain("1 pause stayed, because a title");
+    const { notes, parts } = planStyle(doc, fast, { transcripts, parts: ["pauses"] });
+    expect([...notes, parts[0]!.why].join(" ")).toContain("1 pause stayed, because a title");
   });
 
   test("a picture shown in a pause of a voiceover stays", () => {
@@ -218,9 +385,10 @@ describe("applying a style", () => {
   });
 
   test("filler words that came back are not said to be gone", () => {
-    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, text: "um" } : w));
+    const filler = { text: "um", language: "en" };
+    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, ...filler } : w));
     const cut = { ...context, transcripts: new Map([["talk", um]]), parts: ["pauses"] as const };
-    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "um" went too');
+    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "uh" went too');
 
     const even = um.map((w, i) => ({ ...w, startMs: i * 500, endMs: i * 500 + 350 }));
     const same = { ...cut, transcripts: new Map([["talk", even]]) };
@@ -525,13 +693,37 @@ describe("applying a style", () => {
     const parts = ["shots", "titles"] as const;
     const first = planStyle(project(), fast, { ...context, parts });
     const added = main(first.doc).length - main(project()).length;
+    const near = main(first.doc).filter((c) => scaleOf(c) > 1).length;
     expect(first.parts).toMatchObject([
-      { result: "changed", done: `${added} cuts added`, before: null, after: null },
+      {
+        result: "changed",
+        done: `${added} cuts added, ${near} closer framings added`,
+        before: null,
+        after: null,
+      },
       { result: "changed", done: "1 title changed, 1 graphic changed", before: null },
     ]);
     const { made } = first;
     const [next] = planStyle(first.doc, calm, { ...context, parts: ["shots"], made }).parts;
-    expect(next!.done).toBe(`${added} cuts removed, 3 slow zooms added`);
+    expect(next!.done).toBe(
+      `${added} cuts removed, ${near} closer framings removed, 3 slow zooms added`,
+    );
+  });
+
+  test("captions and music that a style turns off are named, with the way back", () => {
+    const { doc, made } = planStyle(project(), fast, context);
+    const silent = { "captions.on": false, "music.on": false };
+    const { doc: after, parts } = planStyle(doc, silent, { ...context, made });
+    expect([track(after, "trk_captions").hidden, track(after, "trk_music").muted]).toEqual([
+      true,
+      true,
+    ]);
+    const done = Object.fromEntries(parts.map((p) => [p.part, p.done]));
+    expect(done.captions).toMatch(/captions are hidden.*"Show Captions" in the timeline/);
+    expect(done.music).toMatch(/music is off.*"Unmute Music" in the timeline/);
+    // Without captions there is nothing to miss.
+    const [none] = planStyle(project(), silent, { ...context, parts: ["captions"] }).parts;
+    expect(none).toMatchObject({ result: "same", done: null });
   });
 
   test("the same style again changes nothing, and says so", () => {
@@ -546,37 +738,144 @@ describe("applying a style", () => {
     }
   });
 
-  test("locked tracks stay as they are, and notes say what is missing", () => {
-    const doc = project();
-    track(doc, "trk_main").locked = true;
-    const { doc: after, notes } = planStyle(doc, fast, { transcripts: context.transcripts });
-    expect(main(after)).toEqual(main(doc));
-    expect(notes.join(" ")).toContain("locked track");
-    expect(planStyle(project(), fast, {}).notes.join(" ")).toContain("not written down");
+  test("a part that could not be changed never counts as like the style, and says why", () => {
+    const locked = "What is on a locked track stays as it is.";
+    const lock = (id: string) => (doc: ProjectDoc) => {
+      track(doc, id).locked = true;
+    };
+    const empty = (id: string) => (doc: ProjectDoc) => {
+      track(doc, id).clips = [];
+    };
+    const none = () => {};
+    const { transcripts, looks } = context;
+    const cases: Array<[Part, string, (doc: ProjectDoc) => void, StyleContext]> = [
+      ["pauses", "The speech is not written down yet.", none, { looks }],
+      ["pauses", "A locked track would fall out of step.", lock("trk_music"), context],
+      ["shots", locked, lock("trk_main"), context],
+      ["shots", "There is no footage yet.", empty("trk_main"), context],
+      ["transitions", locked, lock("trk_main"), context],
+      ["color", locked, lock("trk_main"), context],
+      ["color", "the footage was not measured", none, { transcripts }],
+      ["captions", "Their track is locked.", lock("trk_captions"), context],
+      ["captions", "once the speech is written down", none, {}],
+      ["titles", locked, lock("trk_overlay"), context],
+      ["titles", "There are no titles or graphics yet.", empty("trk_overlay"), context],
+      ["music", locked, lock("trk_music"), context],
+      ["music", "Add a track to get its sound.", empty("trk_music"), context],
+      ["music", "the sound was not measured", none, { transcripts }],
+    ];
+    for (const [part, why, change, known] of cases) {
+      const doc = project();
+      change(doc);
+      const style = part === "color" ? loud : fast;
+      const first = planStyle(doc, style, { ...known, parts: [part] });
+      // What can be done is done the first time, so all that is left is the reason.
+      const { made } = first;
+      const again = planStyle(first.doc, style, { ...known, made, parts: [part] });
+      expect(first.parts[0]!.result, `${part}: ${why}`).not.toBe("same");
+      expect([first.parts[0]!.why, ...first.notes].join(" "), part).toContain(why);
+      expect(again.parts[0], part).toMatchObject({ result: "left" });
+      expect(again.parts[0]!.why, part).toContain(why);
+      expect(again.notes, part).toEqual([]);
+      expect(again.ops, part).toEqual([]);
+    }
 
-    const song = project();
-    track(song, "trk_music").locked = true;
-    const { notes: none, parts } = planStyle(song, fast, { ...context, parts: ["music"] });
-    expect(none).toEqual([]);
-    expect(parts).toMatchObject([{ result: "left", why: "Its track is locked." }]);
+    // What a style leaves open is not the same as being like it.
+    const bare: Array<[Part, StyleValues]> = [
+      ["color", { "look.kind": "filmed" }],
+      ["music", { "music.underVoiceDb": 15 }],
+      ["titles", { "color.palette": ["#101820", "#f2aa4c", "#ffffff"] }],
+    ];
+    for (const [part, style] of bare) {
+      const doc = project();
+      const overlay = track(doc, "trk_overlay");
+      overlay.clips = overlay.clips.filter((c) => c.type === "text");
+      const { parts } = planStyle(doc, style, { ...context, parts: [part] });
+      expect(parts, part).toMatchObject([{ result: "left" }]);
+      expect(parts[0]!.why, part).toContain("The style does not say");
+    }
   });
 
-  test("captions that stay as they are do not count as already like the style", () => {
-    const { doc } = planStyle(project(), fast, context);
-    const { captionStyle } = track(doc, "trk_captions");
-    const change = (patch: object) =>
-      applyOps(doc, [{ type: "track.update", trackId: "trk_captions", patch }]);
-    const mine = change({ captionStyle: { ...captionStyle!, y: 0.33 } });
-    const locked = change({ locked: true });
+  test("music set by hand is not mistaken for the style's", () => {
     for (const { id, values } of PRESETS) {
-      for (const [doc, why] of [
-        [mine, "You set this by hand, so it stays."],
-        [locked, "Their track is locked."],
-      ] as const) {
-        const { doc: after, parts } = planStyle(doc, values, { ...context, parts: ["captions"] });
-        expect(after, id).toEqual(doc);
-        expect(parts, id).toMatchObject([{ result: "left", why }]);
+      const about = (patch: object) => {
+        const doc = applyOps(project(), [{ type: "track.update", trackId: "trk_music", patch }]);
+        return planStyle(doc, values, { ...context, parts: ["music"] }).parts[0]!;
+      };
+      for (const gainDb of [-30, -20, -14, -7, 3, 8]) {
+        const { result, why } = about({ gainDb });
+        expect(result, `${id} ${gainDb}`).not.toBe("same");
+        if (result === "left") expect(why).toBe("You set this by hand, so it stays.");
       }
+    }
+  });
+
+  test("pauses that all have to stay are left, with every reason", () => {
+    const talk = [0, 7000, 14_000, 16_000, 18_000].flatMap((from) =>
+      ["one", "two", "three."].map((text, i) => ({
+        ...{ text, startMs: from + i * 300, endMs: from + i * 300 + 280 },
+      })),
+    );
+    const doc = project();
+    track(doc, "trk_main").clips = [{ ...main(doc)[0]!, durationMs: 19_000 }];
+    const title = track(doc, "trk_overlay").clips[0]!;
+    track(doc, "trk_overlay").clips = [15_100, 17_100].map((startMs, i) => ({
+      ...{ ...title, id: `t${i}`, startMs, durationMs: 700 },
+    }));
+    const transcripts = new Map([["talk", talk]]);
+    for (const { id, values } of PRESETS) {
+      const plan = planStyle(doc, values, { transcripts, parts: ["pauses"] });
+      expect(plan.ops, id).toEqual([]);
+      expect(plan.parts[0]!.result, id).toBe("left");
+      expect(plan.parts[0]!.why, id).toContain("2 silent parts longer than 4 seconds stayed");
+    }
+    const [report] = planStyle(doc, fast, { transcripts, parts: ["pauses"] }).parts;
+    expect(report!.why).toMatch(/2 silent parts .* 2 pauses stayed/);
+  });
+
+  test("a locked song beside another one is named, and never counts as like the style", () => {
+    const doc = project();
+    const song = track(doc, "trk_music");
+    const clips = song.clips.map((c) => ({ ...c, id: "second" }));
+    doc.tracks.push({ ...song, id: "trk_locked", locked: true, clips });
+    const about = { ...context, parts: ["music"] as const };
+    const first = planStyle(doc, fast, about);
+    const locked = "What is on a locked track stays as it is.";
+    expect(first.parts[0]!.result).toBe("closer");
+    expect(first.notes).toContain(locked);
+    const again = planStyle(first.doc, fast, { ...about, made: first.made });
+    expect(again.parts).toMatchObject([{ result: "left", why: locked }]);
+  });
+
+  test("music that is off already on a locked track is like a style without music", () => {
+    for (const [muted, result] of [
+      [true, "same"],
+      [false, "left"],
+    ] as const) {
+      const doc = project();
+      Object.assign(track(doc, "trk_music"), { muted, locked: true });
+      const { parts } = planStyle(doc, { "music.on": false }, { ...context, parts: ["music"] });
+      expect(parts, `muted: ${muted}`).toMatchObject([{ result }]);
+    }
+  });
+
+  test("a locked take stays as it is", () => {
+    const doc = project();
+    track(doc, "trk_main").locked = true;
+    expect(main(planStyle(doc, fast, context).doc)).toEqual(main(doc));
+  });
+
+  test("captions someone styled do not count as already like the style", () => {
+    const { doc } = planStyle(project(), fast, context);
+    const captionStyle = { ...track(doc, "trk_captions").captionStyle!, y: 0.33 };
+    const mine = applyOps(doc, [
+      { type: "track.update", trackId: "trk_captions", patch: { captionStyle } },
+    ]);
+    for (const { id, values } of PRESETS) {
+      const { doc: after, parts } = planStyle(mine, values, { ...context, parts: ["captions"] });
+      expect(after, id).toEqual(mine);
+      const why = "You set this by hand, so it stays.";
+      expect(parts, id).toMatchObject([{ result: "left", why }]);
     }
   });
 

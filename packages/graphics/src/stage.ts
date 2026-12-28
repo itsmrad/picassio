@@ -54,6 +54,7 @@ export interface StageInput {
   width: number;
   height: number;
   seed: number;
+  look: number;
   variant: string;
   captions: boolean;
   rtl: boolean;
@@ -80,6 +81,7 @@ export class Stage {
   readonly w;
   readonly h;
   readonly seed;
+  readonly look;
   readonly variant;
   readonly speech;
   readonly records;
@@ -114,6 +116,7 @@ export class Stage {
     this.w = input.width;
     this.h = input.height;
     this.seed = input.seed;
+    this.look = input.look;
     this.variant = input.variant;
     this.speech = input.speech;
     this.records = input.records;
@@ -227,9 +230,9 @@ export class Stage {
     return Math.max(1 - this.grow(next, 350), this.grow(back, 500));
   }
 
-  enterStyle(offset = 0): Enter {
+  enterStyle(): Enter {
     const { enter } = this.theme.motion;
-    return enter[(this.seed + offset) % enter.length]!;
+    return enter[this.seed % enter.length]!;
   }
 
   /** The palette colour that reads best on a fill. */
