@@ -4,21 +4,20 @@ import type { Asset } from "../dock/assets.ts";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 
-/** By asset id: how many percent of its preview are made, or why that ended without one. */
-export type Preparing = Readonly<Record<string, number | string>>;
+/** By asset id: how many percent of its preview are made. */
+export type Preparing = Readonly<Record<string, number>>;
 const NOTHING: Preparing = {};
 
 interface News {
   assetId?: string | null;
   status: string;
   progress: number;
-  error?: string | null;
 }
 
 /** Asks only while a file has no preview, so a project whose files are complete costs nothing. */
 export function usePreparing(projectId: string, assets: Asset[] | undefined): Preparing {
   const queries = useQueryClient();
-  const enabled = !!assets?.some((asset) => asset.status === "ready" && lacksPreview(asset));
+  const enabled = !!assets?.some((a) => a.status === "ready" && !a.error && lacksPreview(a));
   const { data } = useQuery({
     queryKey: ["preparing", projectId],
     queryFn: async () => {
@@ -52,11 +51,8 @@ export function usePreparing(projectId: string, assets: Asset[] | undefined): Pr
 export const lacksPreview = ({ kind, files }: Asset) =>
   !files.includes(kind === "image" ? "original" : "proxy");
 
-function after(known: Preparing, { assetId, status, progress, error }: News): Preparing {
+function after(known: Preparing, { assetId, status, progress }: News): Preparing {
   if (!assetId) return known;
   const { [assetId]: _, ...others } = known;
-  if (status === "running") return { ...others, [assetId]: Math.floor(progress * 100) };
-  if (status === "failed") return { ...others, [assetId]: error ?? "Upload it again." };
-  if (status === "cancelled") return { ...others, [assetId]: "Making it was cancelled." };
-  return others;
+  return status === "running" ? { ...others, [assetId]: Math.floor(progress * 100) } : others;
 }

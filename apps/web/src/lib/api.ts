@@ -9,10 +9,13 @@ export const auth = createAuthClient({ basePath: "/api/auth" });
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** The files it is about, when the server named them. */
+  readonly files: string[];
+  constructor(status: number, code: string, message: string, files: string[] = []) {
     super(message);
     this.status = status;
     this.code = code;
+    this.files = files;
   }
 }
 
@@ -34,11 +37,12 @@ export async function read<T>(request: Promise<JsonResponse<T>>): Promise<T> {
   // The session ended. Asking for it again shows the way to sign in.
   if (response.status === 401) auth.$store.notify("$sessionSignal");
   const body = (await response.json().catch(() => null)) as {
-    error?: { code?: string; message?: string };
+    error?: { code?: string; message?: string; files?: string[] };
   } | null;
   throw new ApiError(
     response.status,
     body?.error?.code ?? "unknown",
     body?.error?.message ?? "Something went wrong. Please try again.",
+    body?.error?.files,
   );
 }

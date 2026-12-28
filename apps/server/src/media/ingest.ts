@@ -60,7 +60,8 @@ export async function ingest(
     const info = await inspect(ffmpeg, path, signal);
     const mime = info.mimes.includes(asset.mime) ? asset.mime : info.mimes[0]!;
     await assets.update(assetId, {
-      ...(!ready && { status: "processing", error: null }),
+      ...(!ready && { status: "processing" }),
+      error: null,
       kind: info.kind,
       mime,
       durationMs: info.kind === "image" ? null : info.durationMs,
@@ -95,7 +96,7 @@ export async function ingest(
       if (!hasGap(error) || info.kind !== "video") throw error;
       info.audio = null;
       leftOut = true;
-      await assets.update(assetId, { hasAudio: false, error: NO_SOUND });
+      await assets.update(assetId, { hasAudio: false });
     };
     const tryProxy = () =>
       makeProxy(ffmpeg, path, info, join(work, "proxy.mp4"), {
@@ -124,16 +125,19 @@ export async function ingest(
       if (!made) return;
       const { file, small } = made;
       const { durationMs } = small;
+      let note = leftOut ? NO_SOUND : null;
       if (durationMs < info.durationMs * 0.9) {
         info.durationMs = durationMs;
-        const early = `This file ends early. Only the first ${clock(durationMs)} could be read.`;
-        await assets.update(assetId, { durationMs, error: leftOut ? NO_SOUND : early });
+        note ??= `This file ends early. Only the first ${clock(durationMs)} could be read.`;
+        await assets.update(assetId, { durationMs });
       } else if (durationMs > info.durationMs * 1.1) {
         info.durationMs = durationMs;
         await assets.update(assetId, { durationMs });
       }
       const container = small.video?.transparent ? "webm" : "mp4";
       await add("proxy", file, `${info.kind}/${container}`, `.${container}`);
+      // Only now: until there is a preview, an error means that there will be none.
+      if (note) await assets.update(assetId, { error: note });
       if (info.kind !== "video") return;
       await add(
         "strip",
@@ -176,12 +180,16 @@ export async function ingestStopped({ assets }: Services, job: Job) {
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
   const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;
   if (!canRetry) await rm(upload, { force: true });
-  // An asset that already works stays usable without its previews.
-  if (asset && asset.status !== "ready") {
+  if (!asset) return;
+  if (asset.status !== "ready") {
     const error = cancelled
       ? "The import was cancelled. Upload the file again to use it."
       : job.error;
     await assets.update(assetId, { status: "failed", error });
+  } else if (asset.kind !== "image" && !asset.files.proxy) {
+    // It works, so it stays usable without a preview, and says why it has none.
+    const error = cancelled ? "Making it was cancelled." : job.error;
+    await assets.update(assetId, { error });
   }
 }
 

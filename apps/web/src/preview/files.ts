@@ -207,12 +207,13 @@ const PLAYABLE: PreviewFile[] = ["proxy", "original"];
 class PartError extends Error {}
 
 /** What to say about a file that the server has not made, or cannot make. */
-function unfinished(asset: Asset, preparing?: number | string): string | null {
+function unfinished(asset: Asset, percent?: number): string | null {
   const { name, status, error } = asset;
   if (status === "failed") return `"${name}" cannot be used. ${error ?? "Upload it again."}`;
   if (!lacksPreview(asset)) return null;
-  if (typeof preparing === "string") return `"${name}" has no preview. ${preparing}`;
-  const share = preparing ? `, ${preparing}% done` : "";
+  // The server gives a file without a preview an error only when none will come.
+  if (status === "ready" && error) return `"${name}" has no preview. ${error}`;
+  const share = percent ? `, ${percent}% done` : "";
   return `"${name}" is getting ready${share}. It plays here as soon as it is.`;
 }
 
