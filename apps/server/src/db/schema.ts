@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -357,22 +358,26 @@ export const styleUses = pgTable(
   ],
 );
 
-/** A public link to one finished video. Deleting the row ends access. */
+/** A public link to one finished video, or to one style. Deleting the row ends access. */
 export const shares = pgTable(
   "shares",
   {
-    /** Random, and the only thing needed to watch. */
+    /** Random, and the only thing needed to watch, or to copy the style. */
     id: text("id").primaryKey(),
     ownerId,
-    assetId: text("asset_id")
-      .notNull()
-      .references(() => assets.id, { onDelete: "cascade" }),
-    title: text("title").notNull(),
+    assetId: text("asset_id").references(() => assets.id, { onDelete: "cascade" }),
+    styleId: text("style_id").references(() => styles.id, { onDelete: "cascade" }),
+    /** Of the video. A style is shown under its own name. */
+    title: text("title"),
     /** Whether whoever watches may leave a comment. */
     comments: boolean("comments").notNull().default(false),
     createdAt,
   },
-  (t) => [uniqueIndex("shares_asset").on(t.assetId)],
+  (t) => [
+    uniqueIndex("shares_asset").on(t.assetId),
+    uniqueIndex("shares_style").on(t.styleId),
+    check("shares_one_thing", sql`num_nonnulls(${t.assetId}, ${t.styleId}) = 1`),
+  ],
 );
 
 /** What people say about a moment of a project. */

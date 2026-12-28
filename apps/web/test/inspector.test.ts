@@ -4,6 +4,7 @@ import {
   diffDocs,
   emptyProject,
   findClip,
+  type OpInput,
   type ProjectDoc,
   revertEffects,
   type SourcedClip,
@@ -206,6 +207,135 @@ test("a new speed keeps every caption on its words, and undo brings back what wa
   ]);
   const all = doc.tracks[0]!.clips.map((c) => c.id);
   expect(cues(run(doc, speedOps(doc, all, 10))).map(([id]) => id)).toEqual(["one", "last", "two"]);
+});
+
+/** Two videos of ten seconds with titles over them, each given as its start and end. */
+function titled(...times: [number, number][]) {
+  const { doc, first } = captioned();
+  const trackId = doc.tracks.find((t) => t.role === "overlay")!.id;
+  const titles = times.map(([startMs, endMs], i): OpInput => {
+    const id = `title${i}`;
+    const clip = { type: "text" as const, id, text: id, startMs, durationMs: endMs - startMs };
+    return { type: "clip.add", trackId, clip };
+  });
+  return { doc: run(doc, titles), first };
+}
+const titlesAt = (doc: ProjectDoc, ids: string[], speed: number) =>
+  spans(run(doc, speedOps(doc, ids, speed)), "overlay");
+
+test("a new speed moves titles along, whole when there is room", () => {
+  // Over the start, over the end, across the cut, and over the second video.
+  const { doc, first } = titled([0, 3000], [6000, 7000], [9000, 12_000], [14_000, 15_000]);
+  const fast = run(doc, speedOps(doc, [first], 2));
+  expect(spans(fast, "overlay")).toEqual([
+    [0, 3000],
+    [3000, 4000],
+    [4500, 7500],
+    [9000, 10_000],
+  ]);
+  expect(revertEffects(fast, diffDocs(doc, fast)).doc).toEqual(doc);
+  expect(titlesAt(doc, [first], 0.5)).toEqual([
+    [0, 3000],
+    [12_000, 13_000],
+    [18_000, 21_000],
+    [24_000, 25_000],
+  ]);
+});
+
+test("a title is shortened only when the video ends or the next title starts", () => {
+  const alone = titled([7000, 10_000]);
+  const second = alone.doc.tracks[0]!.clips[1]!.id;
+  const oneClip = run(alone.doc, [{ type: "clip.remove", clipIds: [second], ripple: "none" }]);
+  expect(titlesAt(oneClip, [alone.first], 2)).toEqual([[3500, 5000]]);
+
+  const logo = titled([3000, 20_000]);
+  expect(titlesAt(logo.doc, [logo.first], 2)).toEqual([[1500, 15_000]]);
+  const pastTheEnd = titled([3000, 22_000]);
+  expect(titlesAt(pastTheEnd.doc, [pastTheEnd.first], 2)).toEqual([[1500, 17_000]]);
+  // Nothing after it on its track, and still room over the second video.
+  const early = titled([0, 7000]);
+  expect(titlesAt(early.doc, [early.first], 2)).toEqual([[0, 7000]]);
+
+  const row = titled([0, 2500], [2500, 5000], [5000, 7500], [7500, 10_000], [10_000, 12_500]);
+  const { doc, first } = row;
+  expect(titlesAt(doc, [first], 2)).toEqual([
+    [0, 1250],
+    [1250, 2500],
+    [2500, 3750],
+    [3750, 5000],
+    [5000, 7500],
+  ]);
+  expect(titlesAt(doc, [first], 0.9).slice(0, 4)).toEqual([
+    [0, 2500],
+    [2500, 5000],
+    [5000, 7500],
+    [7500, 10_000],
+  ]);
+});
+
+test("a video over the main track gets its new speed together with the main track", () => {
+  const { doc: before, first } = captioned();
+  const trackId = before.tracks.find((t) => t.role === "overlay")!.id;
+  const { startMs: _, ...video } = clipOf(before, first) as SourcedClip;
+  const over = (id: string, startMs: number): OpInput => ({
+    type: "clip.add",
+    trackId,
+    clip: { ...video, id, startMs, durationMs: 5000 },
+  });
+  const doc = run(before, [over("x", 0), over("y", 5000)]);
+  expect(titlesAt(doc, [first, "x", "y"], 2)).toEqual([
+    [0, 2500],
+    [2500, 5000],
+  ]);
+  expect(titlesAt(doc, [first, "x", "y"], 0.5)).toEqual([
+    [0, 10_000],
+    [10_000, 20_000],
+  ]);
+  // A title that touches the slower video makes room for it, and the next one stays with its clip.
+  const title = (id: string, startMs: number, durationMs: number): OpInput => ({
+    type: "clip.add",
+    trackId,
+    clip: { type: "text", id, text: id, startMs, durationMs },
+  });
+  const mixed = run(before, [over("x", 0), title("a", 5000, 3000), title("b", 14_000, 1000)]);
+  expect(titlesAt(mixed, [first, "x"], 0.5)).toEqual([
+    [0, 10_000],
+    [10_000, 13_000],
+    [24_000, 25_000],
+  ]);
+  // It went past the end of the video before, so it may still.
+  const past = run(before, [over("x", 17_000)]);
+  const all = past.tracks[0]!.clips.map((c) => c.id);
+  expect(titlesAt(past, [...all, "x"], 2)).toEqual([[8500, 11_000]]);
+});
+
+test("a new speed for hundreds of clips with captions is small enough to save", () => {
+  let doc = captioned().doc;
+  const [clip] = doc.tracks[0]!.clips;
+  const main = doc.tracks[0]!.id;
+  const numbers = Array.from({ length: 300 }, (_, i) => i);
+  const text = "five words in each caption".split(" ");
+  const words = text.map((word, i) => ({ text: word, startMs: i * 200, endMs: i * 200 + 200 }));
+  const cue = (i: number) => ({ ...caption(`cue${i}`, i * 1000), words });
+  doc = run(doc, [
+    { type: "clip.remove", clipIds: doc.tracks[0]!.clips.map((c) => c.id) },
+    ...numbers.map((i): OpInput => {
+      const part = { ...clip!, id: `part${i}`, startMs: i * 2000, durationMs: 2000 };
+      return { type: "clip.add", trackId: main, clip: part };
+    }),
+    {
+      type: "captions.set",
+      trackId: doc.tracks.find((t) => t.role === "captions")!.id,
+      clips: Array.from({ length: 600 }, (_, i) => cue(i)),
+    },
+  ]);
+  const ids = numbers.map((i) => `part${i}`);
+  const ops = speedOps(doc, ids, 1.25);
+  expect(ops.filter((op) => op.type === "captions.set")).toHaveLength(1);
+  expect(JSON.stringify(ops).length).toBeLessThan(1_000_000);
+  const fast = run(doc, ops);
+  expect(spans(fast, "captions").at(-1)).toEqual([479_200, 480_000]);
+  expect(spans(fast, "main").at(-1)).toEqual([478_400, 480_000]);
 });
 
 test("captions keep to a faster clip when gaps stay open, and the later ones stay", () => {

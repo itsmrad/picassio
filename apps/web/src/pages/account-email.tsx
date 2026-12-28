@@ -59,8 +59,8 @@ export function NewPasswordPage() {
           .
         </p>
         <p className="text-text-2">
-          Links you shared still work. To end one, open its project, choose Export, then Stop
-          sharing.
+          Links you shared still work. To end one, open its project and choose Export, or open the
+          style and choose Share. Then choose Stop sharing.
         </p>
         <ToApp>Sign in</ToApp>
       </Page>
