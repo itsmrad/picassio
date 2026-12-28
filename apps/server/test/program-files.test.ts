@@ -83,7 +83,7 @@ async function put(path: string, bytes: Uint8Array) {
   return { status: answer.status, text: await answer.text() };
 }
 const idIn = (answer: string) => /ast_\w+/.exec(answer)![0];
-const filesOf = (person: Person) => server.services.assets.list(person.userId);
+const filesOf = (person: Person) => server.services.assets.list(person.userId, {});
 
 /** Runs the command of an answer as a program would, with a real curl. */
 async function run(answer: string, file: string) {
