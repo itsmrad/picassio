@@ -63,7 +63,7 @@ function Pages() {
   if (!session.error) return <SignInPage />;
   return (
     <EmptyState
-      className="h-full"
+      className="h-full bg-bg-1"
       title="Can't reach the server"
       hint="Check your connection, then try again."
       action={<Button onClick={() => session.refetch()}>Try again</Button>}

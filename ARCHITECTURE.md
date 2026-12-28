@@ -15,7 +15,8 @@ packages/graphics  animated graphic templates, drawn by packages/render
 ## The project document
 
 A project is one JSON document (`ProjectDoc` in `packages/core/src/schema.ts`): canvas, tracks,
-clips, markers. Time is whole milliseconds.
+clips, markers. Time on the timeline is whole milliseconds. Where a clip starts in its file (`inMs`)
+can lie between two, so that cutting a fast or slow clip does not move its picture.
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
@@ -30,6 +31,10 @@ moved, added, or removed any clip, its commit is refused.
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
 after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
 the server's document.
+
+Each server process remembers the projects it used last (`projects/recent.ts`), because reading and
+checking a project costs far more than an edit. The locked row still decides: if its revision or time
+differs, the content is read again. So nothing may write to `projects.doc` without a new `updatedAt`.
 
 ## Drawing
 
@@ -69,6 +74,8 @@ worker dies, another takes over when the lease ends. Handlers must therefore be 
 A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
 and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
 
+Of jobs with the same priority, first comes that of whoever was served longest ago.
+
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
 use this machine, so `WORKER_CONCURRENCY` limits them.
 
@@ -103,6 +110,10 @@ up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. Exports of one person run one after the other. The result is an asset with the source `export`.
 
+A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
+editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
+document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
+
 ## Styles
 
 `apps/server/src/style` learns how a video is edited. `fields.ts` is the one table of everything a
@@ -119,7 +130,8 @@ whether an example may be learned from.
 
 ## Events
 
-`Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read
+`Events.publish` stores an event and tells every server process with Postgres `notify`. The message
+holds the event itself when it fits, so that no process has to read it. Browsers read
 `/api/events` (server-sent events) and catch up after a disconnect. On Neon, the job list is also a
 live query through Neon Realtime.
 
@@ -149,6 +161,12 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
+
+## Pages
+
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
+picture of a stock library, is refused by the browser until it is added there. The browser tests fail
+when a page asks for something that is not allowed.
 
 ## Connected programs
 
@@ -218,6 +236,13 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
+- Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
+  session and API key, pauses webhooks, and removes an AI service at an address of their own. Public links
+  to videos stay. Whatever outlives a request, such as a new key, is saved under `lockAsker`, because a
+  request can be held open until after the reset. Opening a confirm link changes nothing until its button is
+  pressed, because programs that check email open links. Google never joins an account that has a password,
+  because whoever made it may not own the address. Asking for a link gets the same answer with and without
+  an account.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

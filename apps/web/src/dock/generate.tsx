@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
+import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -19,7 +20,6 @@ import {
   loops,
   type MediaModel,
   modelOf,
-  providerName,
   requestOf,
   takesFiles,
   useDraft,
@@ -44,6 +44,8 @@ export function Generate() {
   const projectId = useEditor((s) => s.projectId);
   const models = useQuery({
     queryKey: ["media-models"],
+    // The person may be back from adding a key in another tab.
+    refetchOnWindowFocus: "always",
     queryFn: () => read(api.generate.models.$get({ query: {} })),
   });
   if (models.error)
@@ -315,7 +317,9 @@ function Start({
   const [problem, setProblem] = useState<string | null>(null);
   const request = requestOf(draft, model, projectId);
   const asked = JSON.stringify(request);
-  const settled = useSettled(asked, 300);
+  // Only a voice costs more for more words, so all else has a price before there are any.
+  const priceable = request.prompt || (draft.kind === "voice" ? "" : "Anything");
+  const settled = useSettled(JSON.stringify({ ...request, prompt: priceable }), 300);
   const estimate = useQuery({
     queryKey: ["estimate", settled],
     queryFn: () => read(api.generate.estimate.$post({ json: JSON.parse(settled) })),
@@ -329,7 +333,9 @@ function Start({
   if (!model.available)
     return (
       <p className="rounded-control bg-bg-2 p-3 text-sm text-text-2">
-        Add a key for {providerName(model.provider)} in Settings to use {model.label}.
+        <KeyMessage>
+          {`Add a key for ${providerName(model.provider)} in Settings to use ${model.label}.`}
+        </KeyMessage>
       </p>
     );
 
@@ -373,17 +379,17 @@ function Start({
       />
       <Button look="primary" className="mt-1 w-full" busy={busy} disabled={!priced} onClick={start}>
         Generate
-        {estimate.data && request.prompt && !estimate.error && (
+        {estimate.data && priceable && !estimate.error && (
           <span className="tabular-nums">{dollars(estimate.data.usd * draft.versions)}</span>
         )}
       </Button>
       {wrong ? (
         <p role="alert" className="text-danger text-sm">
-          {wrong}
+          <KeyMessage>{wrong}</KeyMessage>
         </p>
       ) : (
         <p className="text-center text-sm text-text-3">
-          {request.prompt ? `Takes ${aboutHowLong(model.seconds)}.` : model.price}
+          {estimate.data && priceable ? `Takes ${aboutHowLong(model.seconds)}.` : model.price}
         </p>
       )}
     </div>

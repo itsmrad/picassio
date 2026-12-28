@@ -1,7 +1,7 @@
 import type { ProjectDoc } from "@picassio/core";
 import { EDGE_MS, runGain, type SoundRun, soundRuns } from "@picassio/render";
 import { type SourceFile, signal } from "./media.ts";
-import { Joined, RATE, type Samples, Stretched } from "./samples.ts";
+import { earlierMs, Joined, RATE, type Samples, Stretched } from "./samples.ts";
 
 /**
  * Plays the sound of a project through the browser. Everything is planned a moment ahead on the
@@ -148,9 +148,10 @@ class Voice {
     const { inMs, speed } = this.run.clips[0]!;
     const file = await opening;
     if (this.closed) return;
-    const fromMs = inMs + (startMs - this.run.startMs) * speed;
-    const joined = new Joined(file.sound(fromMs), fromMs);
     const pace = speed * timing.rate;
+    const fromMs = inMs + (startMs - this.run.startMs) * speed - earlierMs(pace);
+    const opensMs = pace < 1 ? inMs : undefined;
+    const joined = new Joined(file.sound(Math.max(0, fromMs)), fromMs, opensMs);
     this.sound = pace === 1 ? joined : new Stretched(joined, pace);
     const count = Math.round(((endMs - startMs) / 1000 / timing.rate) * RATE);
 

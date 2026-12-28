@@ -1,9 +1,10 @@
-import { projectDurationMs } from "@picassio/core";
+import { isTall, projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAssets } from "../dock/assets.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { inkOn } from "../lib/ink.ts";
 import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
 import { Button } from "../ui/button.tsx";
@@ -15,7 +16,7 @@ import { Handles } from "./handles.tsx";
 import { shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
-import { isVertical } from "./stage.ts";
+import { useStopped } from "./stopped.ts";
 
 const MARGIN = 16;
 const SPEEDS = [0.5, 1, 1.5, 2];
@@ -43,8 +44,13 @@ export function Preview() {
     return () => player.current!.close();
   }, [editor]);
 
-  const { data, isPending } = useAssets(useEditor((s) => s.projectId));
-  useEffect(() => player.current!.know({ data, isPending }), [editor, data, isPending]);
+  const projectId = useEditor((s) => s.projectId);
+  const { data, isPending } = useAssets(projectId);
+  const stopped = useStopped(projectId, data);
+  useEffect(
+    () => player.current!.know({ data, isPending, stopped }),
+    [editor, data, isPending, stopped],
+  );
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {
@@ -90,6 +96,8 @@ export function Preview() {
             <div className="relative" style={{ width, height }}>
               <canvas
                 ref={canvas}
+                // Letters take their shape from the page's language, which a browser that translates changes.
+                lang="en"
                 data-testid="picture"
                 role="img"
                 aria-label="Picture at the playhead"
@@ -97,7 +105,10 @@ export function Preview() {
               />
               {!full && <Handles scale={scale} guides={guides} />}
               {empty && (
-                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm text-white/70">
+                <p
+                  style={{ color: inkOn(project.background) }}
+                  className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm"
+                >
                   Add media to the timeline to see it here.
                 </p>
               )}
@@ -106,7 +117,7 @@ export function Preview() {
         </div>
         <Notes />
       </div>
-      <Transport vertical={isVertical(project)} full={full} />
+      <Transport vertical={isTall(project)} full={full} />
     </div>
   );
 }
@@ -175,7 +186,7 @@ function Notes() {
       )}
       <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 grid">
         {problem && (
-          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 px-3 py-2 text-center text-sm text-text-1">
+          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 text-balance px-3 py-2 text-center text-sm text-text-1">
             {problem}
           </p>
         )}

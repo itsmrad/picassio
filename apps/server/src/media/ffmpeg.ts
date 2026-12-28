@@ -149,10 +149,10 @@ export class Ffmpeg {
   }
 
   /** Loudness of the whole file. `lufs` is -Infinity for silence. */
-  async loudness(path: string, options: { signal?: AbortSignal } = {}) {
+  async loudness(path: string, options: Pick<RunOptions, "signal" | "timeoutMs"> = {}) {
     const { log } = await this.run(["-i", path, "-map", "0:a:0", "-af", METER, "-f", "null", "-"], {
-      ...options,
       timeoutMs: 30 * MINUTE,
+      ...options,
     });
     return readMeter(log);
   }

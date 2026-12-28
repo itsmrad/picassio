@@ -85,7 +85,7 @@ const Asset = z.strictObject({
   status: z.enum(["uploading", "processing", "ready", "failed"]),
   error: nullableText,
   source: z
-    .enum(["upload", "generated", "stock", "export", "reference"])
+    .enum(["upload", "generated", "stock", "export", "edited", "reference"])
     .describe("reference is a video to learn a style from. Projects cannot use it."),
   mime: z.string(),
   sizeBytes: z.number(),
@@ -124,6 +124,7 @@ const Model = z.looseObject({
 });
 const usd = z.number();
 const calls = z.int();
+const unpricedCalls = calls.describe("Calls to your own service without a price. They count as 0.");
 const Usage = z.strictObject({
   total: z.strictObject({
     usd,
@@ -133,6 +134,7 @@ const Usage = z.strictObject({
     serverKeysUsd: usd.describe("Paid with the keys of this server."),
     unknownUsd: usd.describe("For calls that were cut off: the most they could cost."),
     unknownCalls: calls,
+    unpricedCalls,
   }),
   serverKeys: z
     .array(
@@ -143,8 +145,10 @@ const Usage = z.strictObject({
       }),
     )
     .describe("Keys that this server lets you use."),
-  byProvider: z.array(z.strictObject({ provider: z.string(), usd, calls })),
-  byProject: z.array(z.strictObject({ projectId: nullableText, name: nullableText, usd, calls })),
+  byProvider: z.array(z.strictObject({ provider: z.string(), usd, calls, unpricedCalls })),
+  byProject: z.array(
+    z.strictObject({ projectId: nullableText, name: nullableText, usd, calls, unpricedCalls }),
+  ),
   byRun: z.array(
     z.strictObject({ runId: z.string(), purpose: z.string(), startedAt: date, usd, calls }),
   ),
@@ -214,6 +218,7 @@ const SmartEdit = z.strictObject({
   name: z.string(),
   title: z.string(),
   description: z.string(),
+  note: z.string().optional().describe("What a person should know first."),
   input: data.describe("A JSON Schema of the options."),
 });
 const RunSummary = z.strictObject({
@@ -302,6 +307,7 @@ const StyleExample = z.strictObject({
   durationMs: z.number().nullable(),
   costUsd: z.number().describe("What looking at it has cost so far."),
   notes: z.array(z.string()).describe("What could not be measured."),
+  canRetry: z.boolean().describe("Whether it failed, or its pictures are not described yet."),
   createdAt: date,
 });
 const Chat = z.strictObject({
@@ -360,7 +366,10 @@ const ChatModels = z.strictObject({
       id: z.string(),
       label: z.string(),
       tier: z.string(),
-      typicalUsd: z.number().describe("What an ordinary answer costs."),
+      typicalUsd: z
+        .number()
+        .nullable()
+        .describe("What an ordinary answer costs. null when you gave no price for your own model."),
     }),
   ),
 });
@@ -463,12 +472,28 @@ export const NOTES: Record<string, Note> = {
     answer: Job,
   },
   "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
+  "GET /projects/:id/package": {
+    title: "Download a project with its files",
+    about:
+      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, the original media, and notes.txt, which says what the timeline files leave out.",
+    answers: "file",
+  },
+  "POST /projects/import": {
+    title: "Make a project from a file",
+    about:
+      "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first.",
+    answer: Project,
+  },
   "GET /projects/:id/captions/:format": {
     title: "Download captions",
     about: "format is srt or vtt.",
     answers: "file",
   },
-  "GET /assets": { title: "List media", answer: z.array(Asset) },
+  "GET /assets": {
+    title: "List media",
+    about: "With projectId: what was added in that project, and what it uses from elsewhere.",
+    answer: z.array(Asset),
+  },
   "POST /assets": {
     title: "Start an upload",
     about: "Then send the file in parts of up to partBytes, and finish.",
@@ -668,8 +693,9 @@ export const NOTES: Record<string, Note> = {
     answer: StyleExample,
   },
   "POST /styles/:id/examples/:exampleId/retry": {
-    title: "Try a failed video again",
-    about: "The video keeps its place. This can cost money.",
+    title: "Try a video again",
+    about:
+      "After a failure, or to describe the pictures when canRetry is true. The video keeps its place. This can cost money.",
     answer: StyleExample,
   },
   "GET /styles/:id/examples/:exampleId": {

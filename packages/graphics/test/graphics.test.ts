@@ -337,6 +337,89 @@ test("one long text gets small alone", () => {
   }
 });
 
+test("two long texts get small alone too", () => {
+  const labels = ["Tea", "Beer", "Extraordinarily", "Rice", "Internationally", "Wine", "Milk"];
+  const bars = labels.map((label, i) => ({ label, value: 20 + i * 17 }));
+  const content = { title: "Water in food", bars };
+  const spec = { template: "bars", variant: "columns", theme: "signal", content };
+  const at = { localMs: 5900, durationMs: 6000, width: 270, height: 480 };
+  const texts = textsIn(context(270, 480).ctx, spec, at);
+  const sizeOf = (text: string) => texts.find((r) => r.text === text)!.size;
+  expect(sizeOf("Tea")).toBeGreaterThan(sizeOf("Extraordinarily") * 1.5);
+});
+
+test("an answer a little longer than the others stays on one line", () => {
+  const rows = [
+    { label: "Time", left: "eleven hours", right: "six hours" },
+    { label: "Carbon", left: "14 kg", right: "182 kg" },
+    { label: "Sleep", left: "A real bed", right: "None" },
+  ];
+  const content = { left: { name: "Train" }, right: { name: "Plane" }, rows };
+  for (const [width, height] of SHAPES)
+    for (const variant of ["table", "clash"]) {
+      const spec = { template: "compare", variant, theme: "riso", content };
+      const at = { localMs: 5900, durationMs: 6000, width, height };
+      const texts = textsIn(context(width, height).ctx, spec, at);
+      const heightOf = (text: string) => texts.find((r) => r.text === text)!.ink.h;
+      const where = `${variant} ${width}x${height}`;
+      expect(heightOf("eleven hours"), where).toBeLessThanOrEqual(heightOf("six hours"));
+    }
+});
+
+test("many large figures are shortened where they would be too small", () => {
+  const values = [810_000, 1_240_000, 655_300, 948_200, 1_105_000, 720_450, 380_900, 2_310_000];
+  const bars = values.map((value, i) => ({ label: `M${i}`, value }));
+  const content = { title: "Visitors a month", bars };
+  const figures = [
+    [1920, 1080, "810,000"],
+    [1080, 1920, "810K"],
+    [1080, 1080, "810K"],
+  ] as const;
+  for (const [width, height, figure] of figures) {
+    const spec = { template: "bars", variant: "columns", theme: "riso", content };
+    const at = { localMs: 5900, durationMs: 6000, width, height };
+    expect(textsIn(context(width, height).ctx, spec, at).map((r) => r.text)).toContain(figure);
+    expect(lintGraphic(spec, { width, height })).toEqual([]);
+  }
+});
+
+test.each([
+  // Shortened, they would lose their decimals: 12.3 %.
+  [[12.34, 9.5, 3.25, 7.75, 11.2, 8.6, 6.05, 10.4], " percent", "12.34 percent"],
+  // Shortened, they would still be too small: 98.8K kg.
+  [[98_765, 91_234, 84_321, 77_654, 65_432, 54_321, 43_210, 32_109], " kg/year", "98,765 kg/year"],
+])("figures stay whole where shortening does not help: %j", (values, suffix, figure) => {
+  const bars = values.map((value, i) => ({ label: `M${i}`, value }));
+  const content = { title: "Eight figures", bars, suffix };
+  for (const [width, height] of SHAPES) {
+    const spec = { template: "bars", variant: "columns", theme: "riso", content };
+    const at = { localMs: 5900, durationMs: 6000, width, height };
+    const texts = textsIn(context(width, height).ctx, spec, at).map((r) => r.text);
+    expect(texts, `${width}x${height}`).toContain(figure);
+  }
+});
+
+test("the dots under Arabic letters stay on their label", () => {
+  const size = 1080;
+  const frame = (label: string) => {
+    const row = (label: string) => ({ label, left: "14", right: "182" });
+    const rows = [label, "من", "من"].map(row);
+    const content = { left: { name: "القطار" }, right: { name: "الطائرة" }, rows };
+    const spec = { template: "compare", variant: "clash", theme: "nocturne", content };
+    const { canvas, ctx } = context(size, size);
+    drawGraphic(ctx, spec, { localMs: 5900, durationMs: 6000, width: size, height: size });
+    return new Uint32Array(new Uint8Array(canvas.data()).buffer);
+  };
+  const [dots, none] = [frame("في"), frame("من")];
+  const changed = dots.map((pixel, i) => (pixel === none[i] ? 0 : Math.floor(i / size)));
+  const lowest = Math.max(...new Set(changed));
+  // The label is one colour beside its word: follow it down from there to its edge.
+  const beside = (y: number) => dots[y * size + size / 2 - 100];
+  let edge = lowest - 20;
+  while (beside(edge + 1) === beside(lowest - 20)) edge++;
+  expect(lowest).toBeLessThan(edge);
+});
+
 test("a long figure stays inside its column", () => {
   const bars = Array.from("ABCDEFGH", (label, i) => ({ label, value: 1_000_000 - i * 50_000 }));
   const spec = {
@@ -439,6 +522,26 @@ test("a long word gets smaller before it is cut, and lint tells when it is cut",
   expect(lintGraphic(item("Donaudampfschifffahrtsgesellschaftskapitan"), size).join()).toMatch(
     /content.steps.0.text: a long word is cut in two/,
   );
+});
+
+test("a source has no English word beside other scripts, and stands under its title", () => {
+  const { ctx } = context(480, 270);
+  const draw = (template: string, content: object) => {
+    const spec = { template, theme: "nocturne", seed: 1, content } as GraphicSpec;
+    return textsIn(ctx, spec, { localMs: 5000, durationMs: 6000, width: 480, height: 270 });
+  };
+  const bars = [27, 74, 109].map((value, i) => ({ label: ["شاي", "حليب", "قهوة"][i]!, value }));
+  for (const source of ["لكل فنجان", "WHO 2024"]) {
+    const texts = draw("bars", { title: "كم ماءً يحتاج الفنجان", bars, source });
+    const [title, line] = [texts[0]!, texts.find((r) => r.role === "caption")!];
+    expect(line.text).toBe(source);
+    const right = (r: typeof title) => r.ink.x + r.ink.w;
+    expect(Math.abs(right(line) - right(title))).toBeLessThan(8);
+  }
+  const number = { value: 7, label: "कप पानी", source: "प्रति कप पानी" };
+  expect(draw("number", number).some((r) => r.text === number.source)).toBe(true);
+  const english = { value: 7, label: "5 µg a day", source: "City survey" };
+  expect(draw("number", english).some((r) => r.text === "Source: City survey")).toBe(true);
 });
 
 test("Arabic runs from right to left", () => {
