@@ -440,7 +440,8 @@ test("a recipe that could not be read is read later without the video, and can b
   expect(await references()).toHaveLength(0);
 
   vi.mocked(lookAtShots).mockResolvedValue(seen);
-  await ann("POST", `${url}/retry`);
+  // "Ready" shows a moment before its job has ended, and until then nothing can be retried.
+  await until(async () => (await ann("POST", `${url}/retry`)).status === 202);
   const after = await until(async () => {
     const now = await shown();
     return now.hasRecipe && now;
