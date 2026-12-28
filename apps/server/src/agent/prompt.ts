@@ -85,7 +85,11 @@ export function turnMessages(
   session: EditSession,
   history: Message[],
   request: Message,
-  { alreadyDone, exportedBefore }: { alreadyDone: string[]; exportedBefore: string[] },
+  {
+    alreadyDone,
+    clipsMade,
+    exportedBefore,
+  }: { alreadyDone: string[]; clipsMade: string[]; exportedBefore: string[] },
 ): ModelMessage[] {
   const messages: ModelMessage[] = [];
   // People copy times from the preview. Tools read what stands after the dot as parts of a second.
@@ -112,10 +116,13 @@ export function turnMessages(
   }
   const words = transcriptView(session);
   const pointed = pointedAt(session, request.context ?? {});
-  const paid = session.mediaOfEarlierTries.map(
-    (a) =>
-      `${a.kind} file ${session.assets.of(a.id)}, ${a.name}: ${a.status === "ready" ? "ready" : "still being made"}`,
-  );
+  const paid = [
+    ...session.mediaOfEarlierTries.map(
+      (a) =>
+        `${a.kind} file ${session.assets.of(a.id)}, ${a.name}: ${a.status === "ready" ? "ready" : "still being made"}`,
+    ),
+    ...clipsMade,
+  ];
   const parts = [
     editsNote(edits),
     `<project>\n${contained(`${projectView(session)}\n\nWhat is said:\n${words}${pointed.details}`)}\n</project>`,
