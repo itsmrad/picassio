@@ -34,15 +34,16 @@ export function CaptionSample({ values, height = 260 }: { values: Values; height
   const [w, h] = shapeOf(values);
   const first = Math.floor(spoken / shown) * shown;
   const outline = values["captions.outline"] as string | null | undefined;
-  const size = (Number(values["captions.size"] ?? 0.03) / CAPITAL) * height;
+  // In parts of the picture's height, because a narrow screen makes the picture smaller.
+  const size = `${(Number(values["captions.size"] ?? 0.03) / CAPITAL) * 100}cqh`;
   const highlight = values["captions.highlight"];
   const mark = String(values["captions.highlightColor"] ?? values["captions.color"] ?? "#ffffff");
   return (
     <div
       role="img"
       aria-label="Captions in this style"
-      className="relative shrink-0 overflow-hidden rounded-clip bg-[#4a4d50]"
-      style={{ height, width: (height * w) / h }}
+      className="relative max-w-full shrink-0 overflow-hidden rounded-clip bg-[#4a4d50]"
+      style={{ width: (height * w) / h, aspectRatio: `${w} / ${h}`, containerType: "size" }}
     >
       {values["captions.on"] === false ? (
         <p className="grid h-full place-items-center p-2 text-center text-[#ededed] text-sm">
@@ -58,7 +59,7 @@ export function CaptionSample({ values, height = 260 }: { values: Values; height
             color: String(values["captions.color"] ?? "#ffffff"),
             textTransform: values["captions.uppercase"] ? "uppercase" : undefined,
             ...(outline && {
-              WebkitTextStroke: `${Math.max(1, size * 0.14)}px ${outline}`,
+              WebkitTextStroke: `max(1px, 0.14em) ${outline}`,
               paintOrder: "stroke fill",
             }),
           }}

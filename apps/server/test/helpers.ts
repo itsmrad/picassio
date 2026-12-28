@@ -6,7 +6,7 @@ import type { KeyInput } from "../src/ai/keys.ts";
 import type { ProviderId } from "../src/ai/providers.ts";
 import { seal } from "../src/ai/seal.ts";
 import { createApp } from "../src/app.ts";
-import { openDatabase } from "../src/db/client.ts";
+import { type Database, openDatabase } from "../src/db/client.ts";
 import { providerKeys } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { createServices, type Services } from "../src/services.ts";
@@ -27,7 +27,7 @@ for (const name of readdirSync(tmpdir())) {
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
 export async function testServer(
   settings: Record<string, string> = {},
-  options: { log?: Logger } = {},
+  options: { log?: Logger; database?: Database } = {},
 ) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
@@ -37,8 +37,8 @@ export async function testServer(
     ...settings,
   });
   const services = await createServices(config, {
-    database: await openDatabase({ url }),
     ...options,
+    database: options.database ?? (await openDatabase({ url })),
   });
   const app = createApp(services);
 
