@@ -90,7 +90,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     /** Measures a finished video and says how close it came. */
     .post(
       "/:id/compare",
-      requireScope("read"),
+      requireScope("edit"),
       valid("json", z.object({ assetId: z.string() })),
       async (c) => {
         const { assetId } = c.req.valid("json");
