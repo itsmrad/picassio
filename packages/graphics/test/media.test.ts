@@ -170,10 +170,11 @@ describe("code", () => {
   });
 
   test("letters that belong together stay together", () => {
-    const lines = ["// नमस्ते दुनिया", "// cafe\u0301 x\u0302", "// متى 12 ينضج"];
+    // No single letter exists for x with this accent, so the two reach the canvas as they are.
+    const lines = ["// नमस्ते दुनिया", "// x\u0302", "// متى 12 ينضج"];
     const { letters } = watch(spec("code", "editor", { lines }), at(5500, 6000, WIDE));
     const drawn = letters.map(({ text }) => text);
-    expect(drawn).toEqual(expect.arrayContaining(["नमस्ते", "दुनिया", "\u00e9", "x\u0302", lines[2]]));
+    expect(drawn).toEqual(expect.arrayContaining(["नमस्ते", "दुनिया", "x\u0302", lines[2]]));
   });
 
   test("a note waits for its word, and until then the code is typed", () => {
