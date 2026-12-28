@@ -17,7 +17,11 @@ test("a change films only the shot that changed, and a part that came out black 
   const { use, filmId, projectId } = await here.newProject();
   await use("scene", { title: "The cake", ...SHOP });
   await use("scene_look", {});
-  const shows = SHOP.shots.map(({ id }) => saw(id, "yes", "what the sentence says"));
+  const shows = [
+    saw("claim", "yes", "a woman with curls says that the cake is alive"),
+    saw("both", "yes", "a boy looks at the counter, and she stands beside him"),
+    saw("end", "yes", "a scared boy pulls at a door that stays shut"),
+  ];
   await use("film_scene", { saw: shows });
   const id = filmId();
   const film = await here.filmed(id, SHOP_SECONDS * 1000);
