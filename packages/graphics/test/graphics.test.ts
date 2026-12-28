@@ -383,6 +383,22 @@ test("many large figures are shortened where they would be too small", () => {
   }
 });
 
+test.each([
+  // Shortened, they would lose their decimals: 12.3 %.
+  [[12.34, 9.5, 3.25, 7.75, 11.2, 8.6, 6.05, 10.4], " percent", "12.34 percent"],
+  // Shortened, they would still be too small: 98.8K kg.
+  [[98_765, 91_234, 84_321, 77_654, 65_432, 54_321, 43_210, 32_109], " kg/year", "98,765 kg/year"],
+])("figures stay whole where shortening does not help: %j", (values, suffix, figure) => {
+  const bars = values.map((value, i) => ({ label: `M${i}`, value }));
+  const content = { title: "Eight figures", bars, suffix };
+  for (const [width, height] of SHAPES) {
+    const spec = { template: "bars", variant: "columns", theme: "riso", content };
+    const at = { localMs: 5900, durationMs: 6000, width, height };
+    const texts = textsIn(context(width, height).ctx, spec, at).map((r) => r.text);
+    expect(texts, `${width}x${height}`).toContain(figure);
+  }
+});
+
 test("the dots under Arabic letters stay on their label", () => {
   const size = 1080;
   const frame = (label: string) => {

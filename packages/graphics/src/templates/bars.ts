@@ -98,6 +98,8 @@ const isFew = (c: Content) => c.bars.length <= 3;
 const FLARE = 0.12;
 /** The smallest a figure over a column may be. */
 const SMALLEST = 24;
+/** Smaller values hardly get shorter, and would lose their decimals. */
+const SHORT_FROM = 10_000;
 
 function columns(s: Stage, c: Content, room: Box, most: number) {
   const { u, colors, ctx } = s;
@@ -154,11 +156,15 @@ function columns(s: Stage, c: Content, room: Box, most: number) {
       c.bars.map((bar) => [write(bar.value), figureBox]),
       figures,
     );
-  const whole = writer(c, valuesOf(c));
-  const short = writer(c, valuesOf(c), true);
+  let write = writer(c, valuesOf(c));
+  let size = sizeOf(write);
   // Many bars leave little room for a figure: 810K is read where 810,000 is too small.
-  const write = sizeOf(whole) < SMALLEST && sizeOf(short) > sizeOf(whole) ? short : whole;
-  const size = sizeOf(write);
+  if (size < SMALLEST && most >= SHORT_FROM) {
+    const short = writer(c, valuesOf(c), true);
+    const shortSize = sizeOf(short);
+    // A figure loses its last digits only when that makes it readable, or clearly larger.
+    if (shortSize >= SMALLEST || shortSize >= size * 1.2) [write, size] = [short, shortSize];
+  }
   const top = size * 1.4 * u;
   const radius = Math.min(s.theme.shape.radius, 20) * u;
   const bar = (cell: Box, height: number, fill: string) => {
