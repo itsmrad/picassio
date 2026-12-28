@@ -172,7 +172,7 @@ export function mainClipsSince(before: Clip[], session: EditSession): string {
 /** A video can say anything, but not end the part of a text that marks it as material. */
 export const contained = (text: string) =>
   text.replace(
-    /<(?=\s*\/?\s*(project|transcript|your_last_actions|already_done|already_made|already_exported))/gi,
+    /<(?=\s*\/?\s*(project|transcript|subject|your_last_actions|already_done|already_made|already_exported))/gi,
     "(",
   );
 

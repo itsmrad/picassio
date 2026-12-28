@@ -47,6 +47,7 @@ import type { Services } from "./services.ts";
 import { linkComments } from "./share/comments.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
+import { CLIPS_JOB } from "./smart/index.ts";
 import { STOCK_HOSTS } from "./stock/sources.ts";
 
 const bodyUpTo = (maxSize: number) =>
@@ -181,7 +182,7 @@ export function createApp(services: Services) {
   const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
-    if (type === TURN_JOB) return ["edit", "generate"];
+    if (type === TURN_JOB || type === CLIPS_JOB) return ["edit", "generate"];
     if (type.startsWith("webhook.") && c.get("grant")) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }

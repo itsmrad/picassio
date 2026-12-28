@@ -15,9 +15,8 @@ export interface VideoLink {
   url: string;
 }
 
-const MAX_MINUTES = 30;
-const MAX_BYTES = 500 * 1024 ** 2;
-const TIMEOUT_MS = 10 * 60_000;
+/** What is enough to learn a style from. */
+const EXAMPLE = { maxMinutes: 30, maxBytes: 500 * 1024 ** 2, timeoutMs: 10 * 60_000, height: 720 };
 /** Where these sites keep their pages and videos. */
 const HOSTS = [
   ["youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "ytimg.com"],
@@ -68,11 +67,17 @@ interface Options {
   /** An empty folder that the caller removes. */
   dir: string;
   signal?: AbortSignal;
-  /** Largest file, for tests. */
+  /** Without these, the limits of a style example. */
+  maxMinutes?: number;
   maxBytes?: number;
+  timeoutMs?: number;
+  /** The picture to prefer, by its shorter side. */
+  height?: number;
 }
 
-export async function importLink(link: VideoLink, options: Options) {
+export async function importLink(link: VideoLink, wanted: Options) {
+  const options = { ...EXAMPLE, ...wanted };
+  const TOO_LONG = `This video is too long or too large. Use one of up to ${lengthOf(options.maxMinutes)}.`;
   options.signal?.throwIfAborted();
   const gate = await openGate();
   try {
@@ -90,16 +95,16 @@ export async function importLink(link: VideoLink, options: Options) {
   }
 }
 
-function download(link: VideoLink, gatePort: number, options: Options) {
-  const { program, ffmpeg, cookies, dir, signal, maxBytes = MAX_BYTES } = options;
+function download(link: VideoLink, gatePort: number, options: Options & typeof EXAMPLE) {
+  const { program, ffmpeg, cookies, dir, signal, maxBytes, maxMinutes, height } = options;
   const args = [
     ...["--ignore-config", "--no-playlist", "--no-cache-dir", "--no-progress", "--no-warnings"],
     ...["--use-extractors", link.site.toLowerCase(), "--proxy", `http://127.0.0.1:${gatePort}`],
     ...["--js-runtimes", `node:${process.execPath}`, "--downloader", "native"],
     ...["--socket-timeout", "20", "--retries", "2", "--extractor-retries", "1"],
-    ...["--match-filters", `!is_live & duration<=?${MAX_MINUTES * 60}`],
+    ...["--match-filters", `!is_live & duration<=?${maxMinutes * 60}`],
     ...["--max-filesize", String(maxBytes), "--playlist-items", "1"],
-    ...["-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "-S", "res:720,vcodec:h264"],
+    ...["-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "-S", `res:${height},vcodec:h264`],
     ...["--merge-output-format", "mp4", "-o", "video.%(ext)s", "-P", dir],
     ...["--no-simulate", "--print", "%(title)s"],
     ...(isAbsolute(ffmpeg) ? ["--ffmpeg-location", ffmpeg] : []),
@@ -128,7 +133,7 @@ function download(link: VideoLink, gatePort: number, options: Options) {
       }
     };
     signal?.addEventListener("abort", kill);
-    const timer = setTimeout(kill, TIMEOUT_MS);
+    const timer = setTimeout(kill, options.timeoutMs);
     // A site that does not say how large its file is gets past the program's own limit.
     let tooLarge = false;
     const watch = setInterval(async () => {
@@ -169,7 +174,8 @@ async function largestFile(dir: string): Promise<number> {
 
 const NOT_SET_UP =
   "This server cannot fetch links. Download the video and upload the file instead.";
-const TOO_LONG = `This video is too long or too large. Use one of up to ${MAX_MINUTES} minutes.`;
+const lengthOf = (minutes: number) =>
+  minutes < 120 ? `${minutes} minutes` : `${minutes / 60} hours`;
 
 function explain({ site }: VideoLink, errors: string): string {
   if (/No such file|not found: node|env: /i.test(errors)) return NOT_SET_UP;

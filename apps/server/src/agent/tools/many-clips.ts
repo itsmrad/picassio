@@ -2,6 +2,7 @@ import { z } from "zod";
 import { currentKeyId } from "../../access/current.ts";
 import { AppError } from "../../errors.ts";
 import type { Job } from "../../jobs/queue.ts";
+import type { Clip } from "../../smart/clips.ts";
 import { ClipsRequest, estimateClips, newestClips, startClips } from "../../smart/index.ts";
 import { type EditSession, mediaRun } from "../session.ts";
 import { clock } from "../time.ts";
@@ -95,15 +96,6 @@ export async function clipsPaidIn(session: EditSession, groupIds: string[]) {
     );
 }
 
-type Clip = {
-  title: string;
-  startMs: number;
-  endMs: number;
-  score: number;
-  reason: string;
-  projectId?: string;
-  problem?: string;
-};
 const clipsOf = (job: Job) => (job.result as { clips: Clip[] }).clips;
 
 /** Titles come from a model that read the video, so they must not end or change a link. */
@@ -119,10 +111,11 @@ export function clipsState({ services, library }: EditSession, job: Job) {
   const what = whatOf(library, job);
   if (isUnfinished(job)) return `Still making ${what}, ${Math.round(job.progress * 100)}% done.`;
   if (job.status !== "succeeded") return `Making ${what}: ${job.status}. ${job.error ?? ""}`;
-  const lines = clipsOf(job).map(({ title, startMs, endMs, score, reason, projectId, problem }) =>
-    projectId
-      ? `- [${inLink(title)}](${services.config.APP_URL}/project/${projectId}), ${clock(endMs - startMs)} long, score ${Math.round(score)}. ${quoted(reason)}`
-      : `- ${inLink(title)}: could not be made. ${problem ?? ""}`,
+  const lines = clipsOf(job).map(
+    ({ title, startMs, endMs, score, reason, projectId, note, problem }) =>
+      projectId
+        ? `- [${inLink(title)}](${services.config.APP_URL}/project/${projectId}), ${clock(endMs - startMs)} long, score ${Math.round(score)}. ${quoted(reason)}${note ? ` ${note}` : ""}`
+        : `- ${inLink(title)}: could not be made. ${problem ?? ""}`,
   );
   return `Made ${what}, best first. Each is a project of its own. In your answer, list every one as a link, exactly as it is here:\n${lines.join("\n")}`;
 }
