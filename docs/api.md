@@ -10,7 +10,8 @@ Compose, use `http://localhost:8787` for both.
 ## 1. Make a key
 
 In the app, open **Settings**, then **API keys**. From the command line, sign up (or use
-`sign-in/email` if you have an account), then make a [key](keys-and-limits.md):
+`sign-in/email` if you have an account). If your server sends email, first open the link it sends you,
+then sign in. Then make a [key](keys-and-limits.md):
 
 ```sh
 export PICASSIO=http://localhost:8787

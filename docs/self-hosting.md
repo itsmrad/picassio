@@ -65,7 +65,9 @@ Then run `docker compose up --detach --wait` again. The proxy must add the calle
 `APP_URL` must start with `https`. With `http`, sign-in cookies can be read on the way, and the server
 warns about it when it starts.
 
-**Anyone who can open the page can sign up**, and can work without confirming their email address.
+**Anyone who can open the page can sign up.** With a [mail server](../DEPLOYMENT.md#email) they must confirm
+their email address first. Without one they can work at once, but nobody can reset a forgotten password,
+and the server says so when it starts.
 
 ## Useful settings
 
@@ -73,6 +75,7 @@ warns about it when it starts.
 |---|---|
 | `STORAGE_LIMIT_GB` | Media one person may keep. Default 100, `0` for no limit |
 | `WORKER_CONCURRENCY` | Jobs a worker does at a time. Exports leave one place free for shorter jobs. Default 3 |
+| `SMTP_URL`, `MAIL_FROM` | Your mail server, to [confirm addresses and reset passwords](../DEPLOYMENT.md#email) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Adds "Continue with Google" |
 | `WEBHOOK_ALLOW_PRIVATE` | `true` lets [webhooks](webhooks.md) call your own network. Keep it off if strangers can sign up |
 
