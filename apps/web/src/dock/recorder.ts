@@ -191,9 +191,13 @@ export async function openRecorder(kind: Kind) {
     for (const track of tracks)
       if (!mayEnd.includes(track)) track.onended = () => ended(kind, track);
     show({ step: "ready", kind, input, picture: kind === "voice" ? null : main });
+    // The sharing can stop while the browser still asks about the microphone.
+    const gone = tracks.find((t) => !mayEnd.includes(t) && t.readyState === "ended");
+    if (gone) ended(kind, gone);
   } catch (error) {
-    letGo();
+    // Whatever is open by now belongs to a later try.
     if (nobodyWaits()) return;
+    letGo();
     refuse(whyNot(error as Error, error instanceof MicrophoneError ? "voice" : kind));
   }
 }

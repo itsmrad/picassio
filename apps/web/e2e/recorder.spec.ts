@@ -224,27 +224,60 @@ test("the end of the sharing is not taken for a lost microphone", async ({ page,
   await expect(recorder(page)).toHaveCount(0);
 });
 
-test("cancelling at the question about the microphone ends the sharing", async ({
+/** Shares the screen, and leaves the question about the microphone open until `answer`. */
+async function askAboutMicrophone(page: Page) {
+  await shareDrawing(page);
+  await page.evaluate(() => {
+    const { mediaDevices } = navigator;
+    const ask = mediaDevices.getUserMedia.bind(mediaDevices);
+    mediaDevices.getUserMedia = (what) =>
+      new Promise((allow, refuse) => {
+        const answer = (allowed: boolean) =>
+          allowed
+            ? ask(what).then(allow, refuse)
+            : refuse(new DOMException("Permission denied", "NotAllowedError"));
+        Object.assign(window, { answer });
+      });
+  });
+  await choose(page, "Your screen and voice");
+  await page.waitForFunction(() => "answer" in window);
+}
+const answer = (page: Page, allowed: boolean) =>
+  page.evaluate(
+    (allowed) => (window as unknown as { answer(allowed: boolean): void }).answer(allowed),
+    allowed,
+  );
+
+test("sharing that stops at the question about the microphone closes the recorder", async ({
   page,
   project,
 }) => {
   expect(project.id).toBeTruthy();
-  await shareDrawing(page);
-  await page.evaluate(() => {
-    // The question stays open.
-    navigator.mediaDevices.getUserMedia = () => {
-      Object.assign(window, { asked: true });
-      return new Promise(() => {});
-    };
-  });
-  await choose(page, "Your screen and voice");
-  await page.waitForFunction(() => "asked" in window);
+  await askAboutMicrophone(page);
+  await stopSharing(page);
+  await answer(page, true);
+  await expect(recorder(page)).toHaveCount(0);
+});
+
+test("cancelling at the question about the microphone ends that sharing only", async ({
+  page,
+  project,
+}) => {
+  expect(project.id).toBeTruthy();
+  await askAboutMicrophone(page);
   await button(page, "Cancel").click();
   const states = () =>
     page.evaluate(() =>
       (window as unknown as { shared: MediaStream }).shared.getTracks().map((t) => t.readyState),
     );
   await expect.poll(states).toEqual(["ended", "ended"]);
+
+  // The old question, answered late, leaves the next sharing alone.
+  await choose(page, "Your screen");
+  await expect(button(page, "Start recording")).toBeVisible();
+  await answer(page, false);
+  await expect(button(page, "Start recording")).toBeVisible();
+  expect(await states()).toEqual(["live", "live"]);
 });
 
 test("says what to do when the microphone is not allowed", async ({ page, project }) => {
