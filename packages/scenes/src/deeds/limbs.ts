@@ -39,6 +39,14 @@ const turnZ = ([x, y, z]: Way, a: number): Way => [
 export const beside = (at: Way, yaw: number, own: Way): Way => add(at, turnY(own, yaw));
 export const seenBy = (at: Way, yaw: number, point: Way): Way => turnY(less(point, at), -yaw);
 
+/** An arm between two ways. From down to up it goes round in front, and not through the shoulder. */
+export function swung(from: Way, to: Way, k: number, side: -1 | 1): Way {
+  const [a, b] = [unit(from), unit(to)];
+  const against = clamp((0.2 - (a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) / 0.8);
+  const round = 4 * k * (1 - k) * against;
+  return add(between(from, to, k), [side * 0.4 * round, 0, 0.8 * round]);
+}
+
 /** Turns what hangs straight down so that it points along `way`, as three.js does it. */
 function hang([x, y, z]: Way, way: Way): Way {
   const [wx, wy, wz] = unit([way[0], way[1], way[2] + 1e-4]);

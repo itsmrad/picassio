@@ -1,7 +1,7 @@
 import { faceOf } from "./animals.ts";
 import { goesAlong, goesUp, type Spot, spotFor } from "./deeds/aims.ts";
 import { climbed } from "./deeds/body.ts";
-import { eyesOn, handDeeds } from "./deeds/moves.ts";
+import { arms, eyesOn, handDeeds } from "./deeds/moves.ts";
 import { contactsOf, isHandDeed } from "./deeds/table.ts";
 import { type HeldNow, Things } from "./deeds/things.ts";
 import { going, heft, idle, settle, stride, turnsSoon } from "./deeds/weight.ts";
@@ -896,9 +896,7 @@ export interface PropNow {
 }
 
 function blend(pose: Pose, k: number, left: Way, right: Way) {
-  const lerp = (a: Way, b: Way) => a.map((v, i) => mix(v, b[i]!, clamp(k))) as Way;
-  pose.armL = lerp(pose.armL, left);
-  pose.armR = lerp(pose.armR, right);
+  arms(pose, k, left, right);
 }
 
 /** How loud a voice is at a moment, between two frames. */
