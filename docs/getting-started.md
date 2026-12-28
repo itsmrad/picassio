@@ -47,6 +47,13 @@ In the list of projects, the menu of a project can **Rename**, **Duplicate**, or
 A project stays in the **Bin** for 7 days, and you can **Restore** it from there. To change your
 password, open **Account**, then **Settings**.
 
+To take a project out, open its menu in the list, or **Download project** in the export window.
+**Download with media (zip)** holds the project (`project.json`), your original files, the timeline
+for other editors (`.otio` and `.fcpxml`), captions (`captions.srt`, if there are any), and
+`notes.txt`, which says what the timeline files leave out. **Download project file** is the project
+alone. To open either one again, choose **New project**, then **Open a project file**; media that your
+account does not have must be in the zip, or chosen together with the file.
+
 ## 5. Add your media
 
 In the **Library** on the right, choose **Upload**, or drop files onto the page, or paste them.
