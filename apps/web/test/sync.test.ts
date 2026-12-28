@@ -6,16 +6,22 @@ import {
   type OpInput,
   type ProjectDoc,
 } from "@picassio/core";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createEditor } from "../src/editor/store.ts";
 import type { Change, Remote } from "../src/editor/sync.ts";
+import { auth } from "../src/lib/api.ts";
 import { toast } from "../src/ui/toast.tsx";
 
 vi.mock("../src/ui/toast.tsx", () => ({ toast: vi.fn() }));
+vi.mock("../src/lib/api.ts", async (original) => ({
+  ...(await original<typeof import("../src/lib/api.ts")>()),
+  auth: { getSession: vi.fn(), $store: { notify: vi.fn() } },
+}));
 beforeEach(() => {
   vi.mocked(toast).mockClear();
   vi.stubGlobal("window", new EventTarget());
 });
+afterEach(() => vi.restoreAllMocks());
 
 /** A server in memory, whose answers can be held back, lost, or refused. */
 function fakeServer() {
@@ -423,4 +429,92 @@ test("undo of an edit that someone left behind does not reach an older one", asy
   await editor.getState().close();
   expect(undo).not.toHaveBeenCalled();
   expect(toast).not.toHaveBeenCalled();
+});
+
+test("tries again at once after leaving when the connection returns", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  // Four failures in a row put the next try four seconds away.
+  server.failures.push(offline(), offline(), offline(), offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  void editor.getState().close();
+  await vi.waitFor(() => {
+    window.dispatchEvent(new Event("online"));
+    expect(ids(server.doc())).toEqual(["a"]);
+  }, 1000);
+});
+
+test("says that the project is gone, not a clip, when it was deleted after leaving", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const gone = { status: 404, code: "not_found" };
+  server.failures.push(Object.assign(new Error("Project was not found."), gone));
+  editor.getState().commit("Add", [text("a", 0)]);
+  await editor.getState().close();
+  expect(toast).toHaveBeenCalledExactlyOnceWith(
+    'Test: "Add" was not saved. Project was not found.',
+    { kind: "error" },
+  );
+});
+
+/** The real way to the server, with these answers in turn. Returns the commit id of each request. */
+function answering(...answers: ((init: RequestInit) => Response | Promise<Response>)[]) {
+  const sent: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    sent.push(JSON.parse(String(init?.body)).commitId);
+    return answers[Math.min(sent.length, answers.length) - 1]!(init!);
+  });
+  return sent;
+}
+const added = () => {
+  const { doc } = fakeServer().start;
+  const next = applyOps(doc, [Op.parse(text("a", 0))]);
+  return Response.json({ revision: 1, effects: diffDocs(doc, next) });
+};
+
+test.each([403, 408])(
+  "a %s page of something on the way does not drop the edit",
+  async (status) => {
+    const sent = answering(() => new Response("<html>Blocked</html>", { status }), added);
+    const editor = createEditor(fakeServer().start);
+    editor.getState().commit("Add", [text("a", 0)]);
+    await saved(editor);
+    expect(sent).toEqual([sent[0], sent[0]]);
+    expect(ids(editor.getState().doc)).toEqual(["a"]);
+    expect(editor.getState().notice).toBeNull();
+  },
+);
+
+test("a save that is never answered is sent again", async () => {
+  const limit = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+  const never = ({ signal }: RequestInit) =>
+    new Promise<Response>((_, reject) =>
+      signal?.addEventListener("abort", () => reject(signal.reason)),
+    );
+  const sent = answering(never, added);
+  const editor = createEditor(fakeServer().start);
+  editor.getState().commit("Add", [text("a", 0)]);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  limit.abort();
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  await saved(editor);
+  expect(sent).toEqual([sent[0], sent[0]]);
+});
+
+test("whoever signs in next is not told about the edits of the person before", async () => {
+  vi.useFakeTimers();
+  try {
+    answering(() => Response.json({ error: { code: "not_found", message: "" } }, { status: 404 }));
+    vi.mocked(auth.getSession).mockResolvedValue({ data: { user: { id: "other" } } } as never);
+    const editor = createEditor(fakeServer().start);
+    editor.getState().commit("Add", [text("a", 0)]);
+    const closed = vi.fn();
+    void editor.getState().close().then(closed);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(closed).toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
