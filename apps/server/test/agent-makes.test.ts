@@ -7,7 +7,7 @@ import { actAs } from "../src/access/current.ts";
 import type { Scope } from "../src/access/service.ts";
 import { EditSession, mediaRun, type SessionOptions } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
-import { projectView } from "../src/agent/view.ts";
+import { clipLine, projectView } from "../src/agent/view.ts";
 import { Assets } from "../src/assets/service.ts";
 import { apiKeys, usage } from "../src/db/schema.ts";
 import type { Job } from "../src/jobs/queue.ts";
@@ -186,6 +186,10 @@ test("a graphic goes over the video, its parts appear as they are said, and it c
   await use("graphic", { clip: ref, content: { ...content, heading: "Rice" } });
   expect(graphics()).toHaveLength(1);
   expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", content: { heading: "Rice" } });
+
+  expect(projectView(session)).not.toContain("CANNOT BE SHOWN");
+  const unknown = { ...first!, graphic: { ...first!.graphic, template: "from-later" } };
+  expect(clipLine(session, unknown)).toContain("CANNOT BE SHOWN");
 });
 
 test("an inserted graphic gets time of its own, and later ones look the same", async () => {

@@ -139,12 +139,16 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
             </span>
           ) : cost.data ? (
             <>
-              Usually {dollars(cost.data.lowUsd)} to {dollars(cost.data.highUsd)}, ready in about{" "}
-              {Math.max(1, Math.round(cost.data.minutes))} min. It stops at {dollars(limit)} and
-              asks you.
+              {/* Nothing in it has a known price. */}
+              {cost.data.priceUnknown && cost.data.highUsd === 0
+                ? "Ready"
+                : `Usually ${dollars(cost.data.lowUsd)} to ${dollars(cost.data.highUsd)}, ready`}{" "}
+              in about {Math.max(1, Math.round(cost.data.minutes))} min. It stops at{" "}
+              {dollars(limit)} and asks you.
               {cost.data.priceUnknown && (
                 <span className="block text-text-1">
-                  The price of a chosen model is not known, so it is not in this estimate.
+                  The price of a chosen model is not known, so its cost is not counted here or in
+                  your limit.
                 </span>
               )}
               {cost.data.highUsd > limit && (
