@@ -639,8 +639,13 @@ export function buildSky(mood: keyof typeof MOOD) {
   if (moon)
     add(
       new THREE.CylinderGeometry(1, 1, 0.2, 28).rotateX(Math.PI / 2),
-      new THREE.Color(mood === "red" ? "#ff5a3a" : "#e8f0ff").multiplyScalar(1.5),
-      () => on(Math.PI + 0.42, 0.5, 60, new THREE.Vector3(4, 4, 1)),
+      mood === "blood-sky"
+        ? new THREE.Color("#d3121c")
+        : new THREE.Color(mood === "red" ? "#ff5a3a" : "#e8f0ff").multiplyScalar(1.5),
+      () =>
+        mood === "blood-sky"
+          ? on(Math.PI, 0.3, 60, new THREE.Vector3(17, 17, 1))
+          : on(Math.PI + 0.42, 0.5, 60, new THREE.Vector3(4, 4, 1)),
       1,
     );
   return root;

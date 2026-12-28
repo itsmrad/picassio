@@ -1,3 +1,4 @@
+import { courtChest, courtSleeve, courtTails, courtTrousers } from "./court.ts";
 import { mixed, type Pen, type Side } from "./drawn.ts";
 import { type Dressed, write } from "./dress.ts";
 import { ermine, flowers, jobChest, jobSleeve, jobTrousers } from "./jobs.ts";
@@ -148,7 +149,7 @@ export function patch(pen: Pen, x: number, y: number, s: number, colour: string)
 
 export function chest(p: Dressed): Draw {
   const { top, trim, outfit, hatColour } = p;
-  const job = jobChest(p);
+  const job = courtChest(p) ?? jobChest(p);
   if (job) return job;
   return (pen, side, w, h) => {
     const mid = w / 2;
@@ -480,7 +481,7 @@ export function ribs(pen: Pen, w: number, y: number, high: number, colour: strin
 export function sleeve(p: Dressed, hasPatch: boolean): Draw {
   const { outfit, trim, top, skin } = p;
   const base = outfit === "apron" ? trim : top;
-  const job = jobSleeve(p);
+  const job = courtSleeve(p) ?? jobSleeve(p);
   if (job) return job;
   return (pen, side, w, h) => {
     if (outfit === "shirt") {
@@ -516,7 +517,7 @@ export function sleeve(p: Dressed, hasPatch: boolean): Draw {
 }
 
 export function trousers(p: Dressed, hasPatch: boolean): Draw {
-  const job = jobTrousers(p);
+  const job = courtTrousers(p) ?? jobTrousers(p);
   if (job) return job;
   const isBare = p.outfit === "dress";
   const style = p.outfit === "suit" ? 1 : (p.seed >>> 4) % 4;
@@ -573,7 +574,16 @@ export function trousers(p: Dressed, hasPatch: boolean): Draw {
 }
 
 export function boot({ shoes, outfit, seed }: Dressed): Draw {
-  const isFine = ["suit", "teacher", "police", "king", "grandma"].includes(outfit);
+  const isFine = [
+    "suit",
+    "teacher",
+    "police",
+    "king",
+    "grandma",
+    "gown",
+    "uniform",
+    "armour",
+  ].includes(outfit);
   const isSneaker =
     !isFine && (outfit === "hoodie" || outfit === "footballer" || (seed >>> 6) % 2 === 0);
   return (pen, side, w, h) => {
@@ -634,7 +644,10 @@ export function boot({ shoes, outfit, seed }: Dressed): Draw {
   };
 }
 
-export function skirtCloth({ top, trim, outfit, legs }: Dressed): Draw {
+export function skirtCloth(p: Dressed): Draw {
+  const { top, trim, outfit, legs } = p;
+  const tails = courtTails(p);
+  if (tails) return tails;
   return (pen, side, w, h) => {
     if (outfit === "doctor") {
       cloth(pen, w, h, top, `skirt${side}`, 3);

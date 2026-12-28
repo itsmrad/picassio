@@ -51,7 +51,7 @@ export const HAIR = [
   "curls",
   "sides",
   ...(["ponytail", "pigtails", "bob", "wavy", "side-part", "slicked"] as const),
-  ...(["bowl", "afro", "dreads", "mohawk", "topknot", "buzz"] as const),
+  ...(["bowl", "afro", "dreads", "mohawk", "topknot", "buzz", "side-braid"] as const),
 ] as const;
 export const HATS = [
   "none",
@@ -73,12 +73,13 @@ export const OUTFITS = [
   ...(["coat", "shirt", "dress", "robe", "suit", "apron", "shawl"] as const),
   ...(["hoodie", "baker", "police", "doctor", "teacher", "king"] as const),
   ...(["builder", "postman", "footballer", "grandma", "ninja"] as const),
+  ...(["gown", "uniform", "armour"] as const),
   /** Nothing but its own fur, feathers, or metal. */
   "fur",
 ] as const;
 export const EXTRAS = [
   ...(["glasses", "blush", "freckles", "scarf", "backpack", "cape", "earrings"] as const),
-  ...(["horns", "fangs", "scar", "wings", "pointed-ears"] as const),
+  ...(["horns", "fangs", "scar", "wings", "pointed-ears", "lashes", "fur"] as const),
 ] as const;
 
 const figure = {
@@ -99,8 +100,8 @@ export const Person = z.strictObject({
   ...figure,
   /** Their own, or that of an animal or a robot on a body with two legs and two hands. */
   head: z.enum(HEADS).default("human"),
-  /** Small heads with drawn faces, or large ones with eyes that stand out. */
-  look: z.enum(["classic", "big-head"]).default("classic"),
+  /** Small heads with drawn faces, wider ones with large painted eyes, or large ones with eyes that stand out. */
+  look: z.enum(["classic", "painted", "big-head"]).default("classic"),
   // Without a colour or a hat they get what goes with the outfit, and people differ: see `dress.ts`.
   skin: Colour.optional(),
   hair: z.enum(HAIR).optional(),
@@ -177,6 +178,8 @@ export const MOODS = [
     "underground",
     "evening",
     "warm",
+    "ball",
+    "blood-sky",
   ] as const),
 ] as const;
 export const GROUNDS = [
@@ -288,7 +291,7 @@ export const Place = z.strictObject({
   /** Where everybody is, unless a shot says otherwise. */
   people: z.record(Name, Standing).default({}),
   /** How many others are there and do what one does in this place. 0 is an empty place. */
-  crowd: z.number().int().min(0).max(24).optional(),
+  crowd: z.number().int().min(0).max(40).optional(),
   /** What is written on the signs, boards, and screens of the ready place, by their names. */
   words: z.record(z.string().max(31), z.string().max(40)).optional(),
 });

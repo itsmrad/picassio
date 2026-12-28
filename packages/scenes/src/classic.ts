@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { boot, chest, skirtCloth, sleeve, trousers } from "./clothes.ts";
+import { courtParts } from "./court.ts";
 import { bendOf } from "./deeds/limbs.ts";
 import { drawnBox, mixed } from "./drawn.ts";
 import { type Dressed, dressed } from "./dress.ts";
@@ -20,6 +21,9 @@ export const CLASSIC = { hips: 1, neck: 2.05, sits: 0.2 };
 const [LEG, CHEST, ARM] = [0.54, { w: 1.12, h: 1.08, d: 0.58 }, { w: 0.46, h: 0.86, d: 0.5 }];
 const DOWN = new THREE.Vector3(0, -1, 0);
 const way = new THREE.Vector3();
+
+/** How much larger than the classic head the painted one is. */
+const WIDER = [1.24, 1.08, 1.14] as const;
 
 /** A drum with a soft edge above and below. */
 function skull(m: THREE.Material) {
@@ -95,6 +99,7 @@ export function classic(
     );
   };
   const [legL, legR] = [leg(-1), leg(1)];
+  const court = courtParts(p);
 
   const arm = (side: number) => {
     const hand = put(new THREE.Group(), 0, -0.98, 0.04);
@@ -114,6 +119,7 @@ export function classic(
         ? put(paw(p, [ARM.w - 0.05, 0.3, ARM.d - 0.05]), 0, -0.83, 0)
         : box([ARM.w - 0.05, 0.3, ARM.d - 0.05], [0, -0.83, 0], skin, 0.08),
       hand,
+      ...(court?.arm(side) ?? []),
     );
     return { it: put(it, side * 0.79, 1.9, 0), hand };
   };
@@ -128,7 +134,7 @@ export function classic(
       0,
     ),
   );
-  if (!has("scarf")) body.add(...neckOf(p));
+  if (!has("scarf")) body.add(...(court?.body ?? neckOf(p)));
   // A hat of straw or steel makes no scarf.
   const isOfCloth = ["none", "beanie", "cap", "hood", "witch", "headband"].includes(p.hat);
   const wool = paint(isOfCloth || person.hatColour ? p.hatColour : p.trim, "cloth");
@@ -226,6 +232,10 @@ export function classic(
       )
     : null;
   if (skirt) body.add(skirt);
+  const bell = court?.bell && put(group(court.bell), 0, court.waist, 0);
+  if (bell) body.add(bell);
+  // Large painted eyes need a wider head, and all that is on it grows with it.
+  if (p.look === "painted") head.scale.set(...WIDER);
 
   const tails = beast ? [] : hanging(p);
   if (tails.length) head.add(...tails);
@@ -246,6 +256,13 @@ export function classic(
       legL.rotation.x = -pose.legL;
       legR.rotation.x = -pose.legR;
       if (skirt) skirt.rotation.x = -Math.max(0, Math.min(pose.legL, pose.legR)) * 0.8 - bend;
+      if (bell) {
+        // Who sits has it over the knees, and it swings after every step.
+        const sits = clamp(Math.min(pose.legL, pose.legR) / 1.42);
+        bell.scale.set(1, 1 - 0.42 * sits, 1 + 0.12 * sits);
+        bell.position.z = 0.2 * sits;
+        bell.rotation.set(-bend * (1 - sits), 0, Math.sin(pose.t * 8) * 0.045 * pose.pace);
+      }
       const rest = pose.squash;
       body.scale.set(1 / Math.sqrt(rest), rest, 1 / Math.sqrt(rest));
       head.position.y = CLASSIC.neck * rest;
@@ -318,6 +335,7 @@ const maskOf = (p: Dressed) =>
 
 /** How far a skirt or a long coat comes down. */
 const SKIRTS: Partial<Record<Dressed["outfit"], number>> = {
+  ...{ uniform: 0.62, armour: 0.34 },
   ...{ robe: 0.8, shawl: 0.8, dress: 0.58, king: 0.84, grandma: 0.62, doctor: 0.46 },
 };
 

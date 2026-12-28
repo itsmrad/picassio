@@ -1,7 +1,9 @@
 import { BAKERY } from "./bakery.ts";
 import type { World } from "./blocks.ts";
+import { WAR_CAMP, WINTER_GATE } from "./frontier.ts";
 import { BEDROOM, KITCHEN, SHOP } from "./home.ts";
 import { BEACH, BUS_STOP, FOREST_EDGE, PARK, PLAYGROUND } from "./outdoors.ts";
+import { THRONE_HALL } from "./palace.ts";
 import { CLASSROOM } from "./school.ts";
 import { NIGHT_STREET, STREET } from "./street.ts";
 import { SQUARE } from "./town.ts";
@@ -25,6 +27,9 @@ export const WORLDS: Record<string, World> = {
   office: OFFICE,
   hospital: HOSPITAL,
   stage: THEATRE,
+  "throne-hall": THRONE_HALL,
+  "war-camp": WAR_CAMP,
+  "winter-gate": WINTER_GATE,
 };
 
 /** The names of the signs that a story can write on in a ready place. */

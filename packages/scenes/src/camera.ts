@@ -110,7 +110,7 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
           half: half * figure.size,
           yaw,
           isPerson: true,
-          hasSmallFace: figure.kind === "person" && figure.look === "classic",
+          hasSmallFace: figure.kind === "person" && figure.look !== "big-head",
           hat: hatOver(figure),
           isFlat,
           id,

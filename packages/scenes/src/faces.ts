@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { canDraw, canvasOf, mixed, type Pen } from "./drawn.ts";
 import type { Dressed } from "./dress.ts";
+import { drawPainted } from "./painted.ts";
 import type { Pose } from "./pose.ts";
 import { toy } from "./toy.ts";
 
@@ -94,6 +95,12 @@ export function drawnFace(p: Dressed) {
     ...([HEAD.r + 0.004, HEAD.r + 0.004, HEAD.high, 32, 1, true, -WIDE / 2, WIDE] as const),
   );
   const drawing = living(shape, [WIDE * HEAD.r, HEAD.high], (pen, pose) => {
+    if (p.look === "painted" && p.outfit !== "ninja" && !p.extras.includes("glasses")) {
+      drawPainted(pen, p, pose);
+      if (p.extras.includes("fangs")) drawFangs(pen, EYE.y + 0.255);
+      if (p.beard !== "none") drawMoustache(pen, p, EYE.y + 0.255);
+      return;
+    }
     drawEyes(pen, p, pose, EYE);
     const y = EYE.y + 0.185;
     if (p.outfit === "ninja") drawMask(pen, p);

@@ -48,6 +48,9 @@ const JOBS: Partial<Record<Clothes["outfit"], Partial<Clothes>>> = {
     ...{ top: "#b46a9a", trim: "#f6ead8", legs: "#d9b79c", shoes: "#6a3f4c" },
     ...{ hair: "bun", hairColour: "#d4d2d0" },
   },
+  gown: { top: "#f4ece2", trim: "#d8a63c", legs: "#7fb8e8", shoes: "#d8a63c" },
+  uniform: { top: "#232a45", trim: "#b3262e", legs: "#1c2136", shoes: "#17161c" },
+  armour: { top: "#a3262c", trim: "#d8a63c", legs: "#4a5262", shoes: "#3a4150" },
   ninja: {
     ...{ hat: "headband", hatColour: "#c0242e", top: "#23242e", trim: "#c0242e" },
     ...{ legs: "#23242e", shoes: "#1a1a20" },

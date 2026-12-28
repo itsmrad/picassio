@@ -221,6 +221,20 @@ export function haircut(
                 .rotateX(Math.PI / 2),
             ]),
       ];
+    case "side-braid": {
+      // Full and smooth, parted at one side, with one wave that falls past each cheek.
+      const part = 0.35;
+      return [
+        over(hem(0.6, 0.12, 0.06, 0.74, 1.0), (a, y, away) => {
+          const own = a > Math.PI ? a - Math.PI * 2 : a;
+          const groove = Math.exp(-((own - part) ** 2) * 70) * soft(0.55, 0.7, y) * away;
+          const full = 0.075 * Math.sin(soft(0.02, 0.75, y) * Math.PI) ** 0.7;
+          return combed(0.075, 0.01, 7)(a, y, away) + full - 0.05 * groove;
+        }),
+        fringe(part - 0.1, -0.9, 6, -0.5, 0.075),
+        fringe(part + 0.1, 0.95, 4, 0.35, 0.07),
+      ];
+    }
     case "ponytail":
       return [
         over(hem(0.62, 0.36, 0.3), combed(0.035, 0.02, 14)),
@@ -244,6 +258,7 @@ export function hanging(p: Dressed): THREE.Object3D[] {
   const tie = (r: number) =>
     solid(new THREE.TorusGeometry(r, 0.032, 8, 20), paint(p.trim, "cloth"));
   if (p.hair === "braids") return braids(p);
+  if (p.hair === "side-braid") return p.hat === "hood" ? [] : [sideBraid(p)];
   if (p.hat === "hood") return [];
   if (p.hair === "ponytail") {
     const it = put(new THREE.Group(), 0, covered ? 0.4 : 0.78, covered ? -0.44 : -0.4);
@@ -275,6 +290,37 @@ export function hanging(p: Dressed): THREE.Object3D[] {
       return it;
     });
   return [];
+}
+
+/** One thick braid that comes forward over the left shoulder. */
+function sideBraid(p: Dressed) {
+  const m = hairPaint(p.hairColour);
+  const it = put(new THREE.Group(), 0.34, 0.2, 0.02);
+  const many = 8;
+  for (let i = 0; i < many; i++) {
+    const k = i / (many - 1);
+    const r = 0.17 * (1 - 0.42 * k);
+    for (const side of [-1, 1]) {
+      const knot = mesh(
+        "sphere",
+        [r * 1.35, r * 1.75, r * 1.5],
+        [
+          0.1 + 0.05 * k + side * r * 0.36,
+          -i * 0.118,
+          0.12 + 0.24 * Math.sin(Math.min(1, k * 2) * 1.57),
+        ],
+        m,
+      );
+      knot.rotation.z = -side * 0.75;
+      it.add(knot);
+    }
+  }
+  const [x, y, z] = [0.15, -many * 0.118, 0.36];
+  it.add(
+    box([0.15, 0.07, 0.15], [x, y + 0.01, z], paint(p.trim, "metal"), 0.03),
+    mesh("cone", [0.17, 0.24, 0.15], [x, y - 0.13, z], m).rotateX(Math.PI),
+  );
+  return it;
 }
 
 /** They hang in front of the shoulders, and swing a little later than the head. */
