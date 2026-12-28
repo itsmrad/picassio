@@ -71,6 +71,17 @@ describe("reading a recipe", () => {
     ]);
   });
 
+  test("figures stay whole, and the rest of a transition is no shot", () => {
+    const paid = numberShots([
+      { startMs: 0, endMs: 60, into: "cut", camera: "still" },
+      { startMs: 60, endMs: 3000, into: "crossfade", camera: "still" },
+    ]);
+    expect(paid).toMatchObject([{ id: "s01", startMs: 0, endMs: 3000 }]);
+    expect(splitLines(say("Pay $48 ,000 now.", 100), paid)).toMatchObject([
+      { words: "Pay $48,000 now." },
+    ]);
+  });
+
   test("measured times and words stay, and what a model says fits around them", () => {
     const recipe = putTogether(facts, seen);
     expect(recipe.shots.map((s) => [s.startMs, s.endMs, s.into])).toEqual([

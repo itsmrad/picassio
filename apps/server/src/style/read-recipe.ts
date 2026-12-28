@@ -98,7 +98,17 @@ export async function takeSheets(
   return { sheets, pictures };
 }
 
-export function numberShots(shots: Array<Omit<MeasuredShot, "id">>): MeasuredShot[] {
+/** Nobody sees a shot this short. It is what is left of a transition. */
+const SHORTEST_SHOT_MS = 150;
+
+export function numberShots(found: Array<Omit<MeasuredShot, "id">>): MeasuredShot[] {
+  const shots: typeof found = [];
+  for (const shot of found) {
+    const before = shots.at(-1);
+    if (before && before.endMs - before.startMs < SHORTEST_SHOT_MS)
+      shots[shots.length - 1] = { ...shot, startMs: before.startMs };
+    else shots.push(shot);
+  }
   return shots
     .slice(0, MOST_SHOTS)
     .map((shot, i) => ({ id: `s${String(i + 1).padStart(2, "0")}`, ...shot }));
@@ -126,7 +136,7 @@ export function splitLines(words: TranscriptWord[], shots: MeasuredShot[]): Line
       last &&
       word.startMs - last.endMs < PAUSE_MS &&
       !/[.?!।。？！]["'”’)]*$/.test(last.text);
-    if (goesOn) line.words += ` ${word.text}`;
+    if (goesOn) line.words += /^[,.%]/.test(word.text) ? word.text : ` ${word.text}`;
     else lines.push({ shot: shot.id, words: word.text });
     last = word;
   }

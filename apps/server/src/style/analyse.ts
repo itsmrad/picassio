@@ -226,7 +226,7 @@ async function read(
         camera: inWords(motion),
       })),
   );
-  if (shots.length < found.shots.length) {
+  if (shots.at(-1)!.endMs < found.shots.at(-1)!.startMs) {
     notes.push(
       `This video has ${found.shots.length} shots. Only the first ${shots.length} are in the recipe.`,
     );
