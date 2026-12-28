@@ -66,6 +66,12 @@ key of your own AI service, if you added one. Links you shared still work.
 
 This version cannot draw it. Reload the page, or [replace the graphic](captions-and-text.md#titles-and-graphics).
 
+## A film says "it has no Chromium"
+
+Films with 3D toys are drawn by a browser without a window. Install it once with
+`npx playwright-core install --only-shell chromium` in `apps/server`, then press **Film it again**. The Docker
+image has its own.
+
 ## An upload stops
 
 It continues by itself when the connection returns. If Picassio asks for the file again, choose

@@ -68,10 +68,9 @@ export async function requestExport(
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
   for (const asset of await sources(services, partOf(doc, plan), ownerId)) {
-    const isDraft = sceneOf(asset)?.draft;
-    if (!isDraft && !(sceneOf(asset) && asset.status === "failed")) continue;
+    if (!sceneOf(asset)?.draft) continue;
     const text = asset.error
-      ? `${inQuotes(asset.name)} is not finished. ${asset.error}`
+      ? unfinishedFilm(asset)
       : `${inQuotes(asset.name)} is still being filmed in full size. Export it when that is done.`;
     throw new AppError(409, "not_ready", text);
   }
@@ -148,6 +147,9 @@ async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): 
   for (const id of used) {
     const asset = found.find((a) => a.id === id);
     const name = inQuotes(asset?.name ?? doc.assets[id]?.name ?? "A file");
+    if (asset?.status === "failed" && sceneOf(asset)) {
+      throw new AppError(409, "not_ready", unfinishedFilm(asset));
+    }
     if (!asset || asset.status === "failed") {
       throw new AppError(422, "missing_file", `${name} cannot be used. Remove or replace it.`);
     }
@@ -157,6 +159,8 @@ async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): 
   }
   return found;
 }
+
+const unfinishedFilm = ({ name, error }: Asset) => `${inQuotes(name)} is not finished. ${error}`;
 
 /** Where an export stores what it made. */
 const madeBy = (job: Pick<Job, "id">) => ({
