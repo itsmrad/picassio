@@ -20,8 +20,8 @@ can lie between two, so that cutting a fast or slow clip does not move its pictu
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
-Nothing else writes to a document. An edit after which the
-project could not be read again, such as one with too many clips, is refused.
+Nothing else writes to a document. An edit after which the project could not be read again, such as one
+with too many clips, is refused.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps

@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 28 December 2026, 04:00 UTC, at `ecfa9476`. What works today is in [ROADMAP.md](ROADMAP.md), what waits for the owner in [BLOCKERS.md](BLOCKERS.md), and what to build next in [BACKLOG.md](BACKLOG.md).
+Last updated: 28 December 2026, 03:50 UTC, at `f39cb1e7`. What works today is in [ROADMAP.md](ROADMAP.md), what waits for the owner in [BLOCKERS.md](BLOCKERS.md), and what to build next in [BACKLOG.md](BACKLOG.md).
 
 ## Goal now
 
@@ -8,13 +8,13 @@ A stable version that one person or a small team can run: sign up, upload, edit,
 
 ## Done
 
-190 pull requests are merged. The main ones:
+192 pull requests are merged. The main ones:
 
 | Part | Pull requests |
 |---|---|
 | Project document, edits with undo, jobs, events, API | #1, #5, #12, #26, #45, #56, #57, #222 |
-| Accounts, API keys, limits, and security | #9, #25, #66, #107, #140, #160, #173 |
-| Import and export | #6, #44, #90, #98, #103, #132, #134, #158, #170 |
+| Accounts, API keys, limits, and security | #9, #25, #66, #107, #140, #160, #173, #228 |
+| Import and export | #6, #44, #90, #98, #103, #132, #134, #158, #170, #231 |
 | Drawing, captions, and letters of many scripts | #8, #31, #69, #81, #109, #120, #130, #163, #169 |
 | Animated graphics | #14, #28, #32, #51, #73, #77, #82, #91, #137 |
 | Editor: timeline, preview, library, inspector, captions, chat, export | #11, #16, #17, #21, #22, #33, #46, #52, #79, #88, #100, #165, #207, #218 |
@@ -35,10 +35,12 @@ Written, but not on `main`. Drafts are among them, and nothing here counts as do
 | Safety of people: real names, voices, records, and reports | #249, #237, #268 |
 | Accounts and working with others: deletion, roles, invitations, comments | #217, #264, #274, #256, #247 |
 | Confirming an email address before the first sign-in, waits for the owner | #118 |
-| Faults in money and accounts | #228, #252, #259, #280 |
-| Faults in the server: files, order, jobs, tests | #213, #229, #231, #242, #269, #271, #273 |
-| Faults in edits, editor, and saving | #214, #232, #234, #251, #262, #272 |
+| Faults in money and accounts | #252, #259, #280 |
+| Faults in the server: files, order, jobs, tests | #213, #229, #242, #269, #271, #273, #282, #283 |
+| Faults in edits, editor, and saving | #214, #232, #234, #251, #262, #272, #289 |
 | Faults in drawing and graphics | #240, #243, #245 |
+| Talks of an hour and more | #286, #287 |
+| Keyboards and screen readers | #288 |
 | Phone | #216, #246, #253 |
 | New people and small looks | #220, #261, #265, #277 |
 | Library and timeline: recording, stock on top, pictures on clips, big projects | #221, #223, #224, #241, #260 |
@@ -52,11 +54,13 @@ Written, but not on `main`. Drafts are among them, and nothing here counts as do
 | API: a webhook when a run waits, library files over MCP | #281 |
 | Safari, Firefox, and the Mac trackpad. Try two fingers on a real iPhone | #71 |
 | Less code, and faster tests | #238, #209 |
+| A guide to searching free media | #284 |
+| Seven of the above, tested together: #244, #245, #252, #259, #265, #266, #273 | #285 |
 | An experiment, to read and not to merge | #148 |
 
 ## Tests
 
-CI runs types, lint, the unit and server tests on PostgreSQL 17, a real browser against a real server, and the Docker image. The last full run on `main` that passed is on `361cba53`. The run on `ecfa9476`, seven merges later, had not finished when this was written.
+CI runs types, lint, the unit and server tests on PostgreSQL 17, a real browser against a real server, and the Docker image. The last full run on `main` that passed is on `361cba53`. Nine merges later, no run on a newer `main` had finished when this was written.
 
 The 14 steps from sign-up to playing the exported file are one browser test (`apps/web/e2e/journey.spec.ts`). They were also walked with a real model, and the file was checked with `ffprobe`, on commit `df1d7119`: all 14 steps and 23 more checks passed, in headless Chromium. The export was 1920x1080, 30 fps, with sound, 14.8 seconds long, made in 7.3 seconds.
 
