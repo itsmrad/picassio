@@ -58,6 +58,10 @@ test("undo and redo are off when there is nothing, and say so", async ({ page })
   await redo.click();
   await expect.poll(() => titles(page)).toEqual(["Hello"]);
   await expect(redo).toBeDisabled();
+  // Redo does not wait for a slow history.
+  await page.route("**/history*", () => {});
+  await undo.click();
+  await expect(redo).toBeEnabled();
 });
 
 test("a change in one window reaches the other", async ({ page }) => {
