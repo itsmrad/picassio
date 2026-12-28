@@ -21,6 +21,7 @@ import {
   SIZES,
   WEATHER,
 } from "./schema.ts";
+import { VOICE_FEELINGS } from "./voice.ts";
 import { WAYS } from "./ways/index.ts";
 
 /** Sneaking is still read as walking, so no story leans on it. */
@@ -56,7 +57,7 @@ people: at [x,z], facing (degrees, 0 is to the viewer and 90 to the right, or a 
 
 SHOTS, in order
 {"id":"crash","place":"bakery","on":"The troll","only":["ivy"],"people":{"ivy":{"feeling":"surprised"}},"camera":{"on":"ivy","size":"close","angle":25,"move":"push"},"does":[{"who":"ivy","do":"pick-up","thing":"book","on":"has"}],"effects":[{"show":"word","text":"-1","to":"ivy","on":"cold"}],"sounds":[{"sound":"hit-deep","at":0.2,"word":"CRASH","hit":true}]}
-narration, of the film: [{"who":"narrator","text":"The bridge is closed. The troll has a cold."},{"who":"ivy","text":"I brought *soup*."}], one part for each change of speaker, in whole sentences. *This* is stressed. It is spoken over all shots. A shot then has no says and no seconds, but "on": the exact words it begins with, in their order. A deed, a sound, or an effect has "on" too: a word of its shot, on which the hand touches, the thing falls, the word appears. pause: silence before a part. pace, of the film: words a minute.
+narration, of the film: [{"who":"narrator","text":"The bridge is closed. The troll has a cold."},{"who":"ivy","text":"I brought *soup*."}], one part for each change of speaker, in whole sentences. *This* is stressed. It is spoken over all shots. A shot then has no says and no seconds, but "on": the exact words it begins with, in their order. A deed, a sound, or an effect has "on" too: a word of its shot, on which the hand touches, the thing falls, the word appears. pause: silence before a part, in seconds: 0.3 to 0.6 before what nobody expects. feeling, of a part, only for the voice: ${list(VOICE_FEELINGS)}. Give it where the story turns, and leave it out elsewhere: a voice with one feeling in every line sounds false. whisper is for one short secret. pace of a part is slow or fast, for a few words that count. Begin a new part for a new feeling, also when the same one goes on speaking. pace, of the film: words a minute.
 people, mood, weather, brightness here change only this shot. "only" names who is there; without it all of the place are.
 camera: on (a name, names, or a prop's id; without it everybody), size (${list(SIZES)}; close is head and chest, full is head to foot, place, if you say nothing, is who acts and those near, low and close, before the place; for a true far view, only when the place itself is the news, use wide on a point), angle (0 before the face as they stand when the shot begins, 90 at its left side, 180 behind; for somebody who turns round to us, let them face "away" and use 180), height (low, eye, high, top, or degrees), move (${list(MOVES)}), much (1 is usual), lens (24 to 85), lean, shake, blur, over (a name: past their shoulder), glimpse ({"on":"key","at":0.6}: a fast cut to a thing and back). It finds a free view by itself, and leaves room for a jump or somebody who grows.
 does: do is ${list(DEEDS.filter((one) => !(one in DEED_KINDS)))}. walk and run need "to": [x,z] or a name. point, reach, look, turn take "to". feel takes "feeling". Doors: try-handle, open ("times":0.15 is a crack; "colour" is what is seen behind it, such as "#05060a" for darkness, so put nothing there yourself), close. Lamps: light, dark, flicker.
@@ -65,7 +66,7 @@ raise-arms is for one real cheer or fright in a film. Else find the deed that th
 With things, and what they change stays so in the next shots of the place. thing is the id of a prop, or a ready prop:
 ${about(TOLD_DEEDS)}
 effects: show is ${list(EFFECTS)}. word (text such as -1 or ???, small, beside "to") and sign (text such as 1 HOUR LATER) are written; the others belong to somebody or a point, "to". Dust, earth, and drops of a deed come by themselves.
-says, in a film without narration: [{"who":"ivy","text":"Not the cake.","at":0.6}]. Leave seconds out: the shot gets as long as the voice. With shorter seconds the line runs on over the cuts. unseen: true when they are heard but not there.
+says, in a film without narration: [{"who":"ivy","text":"Not the cake.","at":0.6}]. Leave seconds out: the shot gets as long as the voice. With shorter seconds the line runs on over the cuts. feeling and pace as in a narration. unseen: true when they are heard but not there.
 sounds: what people and things do in the picture sounds by itself, at the moment of contact (steps, knocks, claps, doors, handles, falls, lamps), and so does each place. Write only what is not shown, and what needs a word: ${about(MADE).replaceAll("\n", "; ")}; whoosh-soft, whoosh-fast, riser, tick, thud-soft, hit-deep, bell, chime, page-turn, paper; or a file. word is drawn large. hit makes the picture shake and everybody jump, and the music is silent before it: use it for the one or two big moments.
 film: title, label (small at the top, such as PART 1), shape (9:16, which is right for a short story; 16:9, 1:1, 4:5 when asked), score. At most ${MAX_SECONDS}s.
 

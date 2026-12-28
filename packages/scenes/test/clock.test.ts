@@ -1,5 +1,13 @@
 import { expect, test } from "vitest";
-import { Film, type FilmInput, FPS, planFilm, spokenText, type Voices } from "../src/index.ts";
+import {
+  directed,
+  Film,
+  type FilmInput,
+  FPS,
+  planFilm,
+  spokenText,
+  type Voices,
+} from "../src/index.ts";
 import { findWords, guessTimes, type Span, wordsIn } from "../src/words.ts";
 
 const TOWN = "In this town everyone wears a hat. Big hats, small hats, one hat for the dog.";
@@ -204,4 +212,27 @@ test("somebody touches a thing on the word, and so begins before it", () => {
   expect(deed.at).toBeLessThan(said - 0.2);
   // There is no time for that before the first word, so it is done faster.
   expect(deedOn("in this").deed).toMatchObject({ at: 0, for: 0.4, contact: 0.2 });
+});
+
+test("a slow line takes longer than another, and is not hurried with the film", () => {
+  const [town, gus, wind] = FILM.narration!;
+  const told = (how: object, film: Partial<FilmInput>, heard = voices) =>
+    plan({ ...film, narration: [{ ...town!, ...how }, gus!, wind!] }, heard).plan.sound.lines[0]!;
+  const usual = told({}, { pace: 220 }, {}).seconds;
+  expect(told({ pace: "slow" }, { pace: 220 }, {}).seconds).toBeCloseTo(usual / 0.85, 2);
+  expect(told({ pace: "fast" }, { pace: 220 }, {}).seconds).toBeCloseTo(usual / 1.15, 2);
+  const own = (voices.town!.words!.length * 60) / voices.town!.seconds;
+  const film = { pace: own * 1.2 };
+  expect(told({}, film).speed).toBeCloseTo(1.2, 2);
+  expect(told({ pace: "slow" }, film).speed).toBeCloseTo(1.02, 2);
+  // A feeling is for the voice alone.
+  const { words, text } = told({ feeling: "sad" }, film);
+  expect({ words, text }).toEqual({ words: told({}, film).words, text: TOWN });
+});
+
+test("directed text is what a voice service is asked, and what is spoken has no direction", () => {
+  expect(directed("He left.", { feeling: "sad", pace: "slow", pause: 0.5 })).toBe(
+    "[sad, slow, pause 0.5] He left.",
+  );
+  expect(directed("He left.", {})).toBe("He left.");
 });

@@ -1,5 +1,6 @@
 import type { Shot, Told } from "./schema.ts";
 import { FPS } from "./shapes.ts";
+import { PACE_SPEED } from "./voice.ts";
 import { findWords, guessTimes, type Span, spokenText, wordsIn } from "./words.ts";
 
 /** What a sound file tells about one line. */
@@ -43,15 +44,18 @@ const USUAL_PACE = 165;
 
 /** Puts one line on the time of the film, with every word of it. */
 export function sayAt(
-  line: { who: string; text: string; unseen: boolean; voice?: string | undefined },
+  line: Pick<Told, "who" | "text" | "unseen" | "voice" | "pace">,
   from: number,
   voices: Voices,
   guess: (words: number) => number,
-  pace?: number,
+  usual?: number,
 ): Said {
   const written = wordsIn(line.text);
   const voice = line.voice ? voices[line.voice] : undefined;
-  const seconds = voice?.seconds ?? guess(written.length);
+  // A line that is meant to be slow is not hurried with the others.
+  const rate = line.pace ? PACE_SPEED[line.pace] : 1;
+  const pace = usual && usual * rate;
+  const seconds = voice?.seconds ?? guess(written.length) / rate;
   const own = (written.length * 60) / seconds;
   const speed =
     voice && pace ? Math.round(Math.min(FASTEST, Math.max(1, pace / own)) * 100) / 100 : 1;

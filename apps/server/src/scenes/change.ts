@@ -116,12 +116,17 @@ function mergeShots(
   return order ? order.map((id) => all.get(id)!).filter(Boolean) : [...all.values()];
 }
 
-/** The same words said again keep the voice that was made for them. */
+/** The same words said again in the same way keep the voice that was made for them. */
 function keepVoices(lines: Loose[] | undefined, before: Loose[] = []) {
   const isBy = (one: Loose, who: unknown) => (one.who ?? "narrator") === (who ?? "narrator");
   return lines?.map?.((line) => {
     const same = before.find((l) => isBy(l, line?.who) && l.text === line?.text);
-    return same?.voice ? { voice: same.voice, ...line } : line;
+    if (!same) return line;
+    const { voice, feeling, pace } = same;
+    // What is left out is as it was, so that nobody pays again for a word that was forgotten.
+    const how = { ...(feeling !== undefined && { feeling }), ...(pace !== undefined && { pace }) };
+    const now = { ...how, ...line };
+    return voice && now.feeling === feeling && now.pace === pace ? { voice, ...now } : now;
   });
 }
 

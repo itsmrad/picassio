@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { VOICE_FEELINGS, VOICE_PACES } from "./voice.ts";
 
 /**
  * A film as data. Nothing in it is ever run: the stage reads it and draws. Lengths are in blocks: a
@@ -420,6 +421,12 @@ export const Camera = z.strictObject({
 });
 export type Camera = z.infer<typeof Camera>;
 
+/** How the voice says it. Without these, as the voice always speaks. */
+const Delivered = {
+  feeling: z.enum(VOICE_FEELINGS).optional(),
+  pace: z.enum(VOICE_PACES).optional(),
+};
+
 export const Line = z.strictObject({
   /** A figure, or "narrator". Their mouth moves when they are in the picture. */
   who: Name,
@@ -429,6 +436,7 @@ export const Line = z.strictObject({
   voice: z.string().max(80).optional(),
   /** Heard from another place, so no mouth moves. */
   unseen: z.boolean().default(false),
+  ...Delivered,
 });
 export type Line = z.infer<typeof Line>;
 
@@ -445,6 +453,7 @@ export const Told = z.strictObject({
   pause: z.number().min(0).max(10).default(0.1),
   voice: z.string().max(80).optional(),
   unseen: z.boolean().default(false),
+  ...Delivered,
 });
 export type Told = z.infer<typeof Told>;
 

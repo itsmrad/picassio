@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { cpus } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findSound } from "@picassio/core";
-import { type FilmInput, type FilmPlan, spokenText, WAY_NAMES } from "@picassio/scenes";
+import { directed, type FilmInput, type FilmPlan, spokenText, WAY_NAMES } from "@picassio/scenes";
 import { MADE } from "@picassio/scenes/foley/sounds";
 import { kitText } from "@picassio/scenes/kit";
 import { mendCamera } from "@picassio/scenes/mend";
@@ -34,6 +34,7 @@ import { storySheets } from "../../scenes/sheet.ts";
 import { contactsFor, musicFor, roomsFor } from "../../scenes/sounds.ts";
 import type { Scene } from "../../scenes/store.ts";
 import { type Heard, listenTo } from "../../scenes/voices.ts";
+import { withoutDirections } from "../../speech/directions.ts";
 import { newWork } from "../../work.ts";
 import { Draft } from "../draft.ts";
 import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
@@ -209,7 +210,7 @@ export const sceneVoices = defineTool({
   name: "scene_voices",
   title: "Making the voices",
   description:
-    'Let a connected voice service speak the lines of a scene that have no voice yet. The mouths move with it, and shots without "seconds" become as long as their lines. It costs the user money, a few cents for a short film, so tell them the price. Give each speaker a voice of their own that fits their age and temper. Let them speak, also in secret: a whisper turns into hiss. Without a voice service the film has captions only.',
+    'Let a connected voice service speak the lines of a scene that have no voice yet. The mouths move with it, and shots without "seconds" become as long as their lines. It costs the user money, a few cents for a short film, so tell them the price. First list them with {}, and give each speaker one of their own that fits their age, temper, and language. Whoever has spoken in this project keeps their voice, above all the narrator. How a line is said stands in the scene: its feeling and pace. Without a voice service the film has captions only.',
   input: z.object({
     scene: SceneName,
     voices: z
@@ -230,7 +231,9 @@ export const sceneVoices = defineTool({
       GenerateRequest.parse({ kind: "voice", prompt, name: title, model: input.model, projectId });
     if (!Object.keys(input.voices).length) {
       const found = await findVoice(session, ask("Hello", "voice"), "list");
-      return { text: "list" in found ? found.list : "" };
+      const known = voicesSoFar(session, await scenes.list(ownerId, projectId));
+      const list = "list" in found ? found.list : "";
+      return { text: [list, known].filter(Boolean).join("\n\n") };
     }
     const wanted = linesOf(film).filter(
       (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
@@ -241,17 +244,27 @@ export const sceneVoices = defineTool({
       };
     const requests = [];
     let usd = 0;
+    const all = linesOf(film);
     for (const line of wanted) {
       const text = spokenText(line.text);
-      const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
+      const title = `${speakerOf(line)}: ${text.slice(0, 60)}`;
+      const { feeling, pace: how } = line;
+      const request = ask(directed(text, { feeling, pace: how }), title);
       const pace = film.pace ?? (film.way && usualPace(film.way));
-      if (pace) request.params = { speed: speedOf(pace) };
+      const own = all.filter((other) => speakerOf(other) === speakerOf(line));
+      const [before, after] = [-1, 1].map((step) => own[own.indexOf(line) + step]?.text);
+      request.params = {
+        ...(pace && { speed: speedOf(pace) }),
+        ...(before && { before: quiet(before) }),
+        ...(after && { after: quiet(after) }),
+      };
       const found = await findVoice(session, request, input.voices[speakerOf(line)]!);
       if ("list" in found) return { text: found.list };
       Object.assign(request, found);
       usd += (await generate.estimate(request, ownerId)).usd;
       requests.push({ line, request });
     }
+    refuseSameVoice(session, all, requests);
     if (usd > MEDIA_LIMIT_USD) {
       const text = `These ${wanted.length} lines would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Make the story shorter.`;
       throw new AppError(402, "too_expensive", text);
@@ -566,7 +579,63 @@ const linesOf = ({ narration = [], shots }: FilmInput) => [
   ...narration,
   ...shots.flatMap((shot) => shot.says ?? []),
 ];
+/** Only its words, for a line that is not said now. */
+const quiet = (text: string) => withoutDirections(spokenText(text));
+type Spoken = ReturnType<typeof linesOf>[number];
 const speakerOf = ({ who = "narrator" }: { who?: string }) => who;
+/** The voice that a finished line was made with. */
+const voiceOf = ({ library }: EditSession, { voice }: { voice?: string | undefined }) => {
+  const made = library.find((asset) => asset.id === voice)?.generation?.request;
+  return made as Pick<GenerateRequest, "model" | "voice"> | undefined;
+};
+
+/** One person can have several voices in a service, such as one for stories and one for news. */
+function voiceNamed({ services }: EditSession, { model, voice }: Partial<GenerateRequest>) {
+  const { voices = [] } = services.generate.models("voice").find((m) => m.id === model) ?? {};
+  const found = voices.find((one) => one.id === voice);
+  // Those who speak the same languages could stand in for each other.
+  const others = voices.filter((one) => one.languages?.join() === found?.languages?.join());
+  const name = found?.name ?? voice ?? "";
+  return { name, choice: new Set(others.map((one) => one.name)).size };
+}
+
+/** Who has spoken in this project, so that a series keeps its narrator and its people. */
+function voicesSoFar(session: EditSession, scenes: Scene[]) {
+  const known = new Map<string, string>();
+  for (const line of scenes.flatMap(({ film }) => linesOf(film))) {
+    const made = voiceOf(session, line);
+    if (made) known.set(speakerOf(line), voiceNamed(session, made).name);
+  }
+  const all = [...known].map(([who, name]) => `${who}: ${name}`).join(", ");
+  return all && `Who has spoken in this project already, and keeps that voice: ${all}`;
+}
+
+/** Two people never sound alike, and nobody changes their voice in the middle of a film. */
+function refuseSameVoice(
+  session: EditSession,
+  lines: Spoken[],
+  asked: { line: Spoken; request: GenerateRequest }[],
+) {
+  const cast = new Map<string, string>();
+  for (const line of lines) {
+    const made = asked.find((one) => one.line === line)?.request ?? voiceOf(session, line);
+    if (!made) continue;
+    const who = speakerOf(line);
+    const { name, choice } = voiceNamed(session, made);
+    const before = cast.get(who);
+    if (before && before !== name) {
+      const text = `${who} would speak as ${before} and as ${name} in one film. Use the same voice, or send all lines of ${who} again with "voice":"" and then make them anew.`;
+      throw new AppError(422, "two_voices", text);
+    }
+    const [twin] = [...cast].find(([other, theirs]) => other !== who && theirs === name) ?? [];
+    if (twin && choice > cast.size) {
+      const text = `${twin} and ${who} would both sound like ${name}. Give each a voice of their own that fits their age and temper.`;
+      throw new AppError(422, "same_voice", text);
+    }
+    cast.set(who, name);
+  }
+}
+
 /** What a voice service is asked for. A usual voice says about 175 words a minute. */
 const speedOf = (pace: number) => Math.round(Math.min(1.2, Math.max(0.8, pace / 175)) * 100) / 100;
 

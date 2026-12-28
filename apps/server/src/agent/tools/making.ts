@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { VOICE_FEELINGS } from "@picassio/scenes";
 import { z } from "zod";
 import { currentKeyId } from "../../access/current.ts";
 import type { Asset } from "../../assets/service.ts";
@@ -8,6 +9,7 @@ import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
 import { ExportSettings, FORMATS } from "../../media/export-settings.ts";
 import { stretchOf } from "../../smart/stored.ts";
+import { refuseUnknownDirections } from "../../speech/directions.ts";
 import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
@@ -130,7 +132,9 @@ export const generateMedia = defineTool({
       .string()
       .min(1)
       .max(10_000)
-      .describe("What to see or hear, in detail. For a voice: exactly the words to say"),
+      .describe(
+        `What to see or hear, in detail. For a voice: exactly the words to say. How stands before a sentence, only where it changes: [sad, slow, pause 0.5]. There are ${VOICE_FEELINGS.join(", ")}; slow, fast; pause with seconds`,
+      ),
     name: z.string().min(1).max(80).describe("A short name for the file"),
     seconds: z.number().min(0.5).max(600).optional().describe("For video, music, and effects"),
     shape: z.string().max(10).optional().describe('Such as "9:16". The video\'s if not given'),
@@ -151,6 +155,7 @@ export const generateMedia = defineTool({
       const models = generate.models(input.kind).filter((m) => !m.old);
       return { text: models.map((m) => `${m.id}: ${m.note} ${m.price}`).join("\n") };
     }
+    if (input.kind === "voice") refuseUnknownDirections(input.prompt);
     const request = GenerateRequest.parse({
       ...{ kind: input.kind, prompt: input.prompt, name: input.name, model: input.model },
       ...{ projectId, aspect: input.shape },
