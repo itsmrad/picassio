@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { jobs as jobRows, projects } from "../src/db/schema.ts";
 import { AppError } from "../src/errors.ts";
@@ -246,3 +246,40 @@ test("deleting a project for good deletes its runs", async () => {
   await server.services.database.db.delete(projects).where(eq(projects.id, other));
   expect((await ana("GET", `/api/runs/${id}`)).status).toBe(404);
 });
+
+test.each([
+  { type: "run.task", heavy: false, most: 8 },
+  { type: "run.heavy", heavy: true, most: 1 },
+])(
+  "one person's runs leave places for others, and still finish: $type",
+  async (sort) => {
+    const { runs, jobs, database } = server.services;
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    runs.handle("holds", () => opened.then(() => undefined), { heavy: sort.heavy });
+    const steps = Array.from({ length: 10 }, (_, i) => ({
+      ...{ key: `hold:${i}`, kind: "holds", title: `Hold ${i}` },
+      // The last one needs all the others.
+      needs: i === 9 ? Array.from({ length: 9 }, (_, n) => `hold:${n}`) : [],
+    }));
+    const made = [
+      await create(steps, { maxParallel: 10 }),
+      await create(steps, { maxParallel: 10 }),
+    ];
+    const busy = () =>
+      database.db.$count(jobRows, and(eq(jobRows.type, sort.type), eq(jobRows.status, "running")));
+    await until(async () => (await busy()) >= sort.most);
+    // Time to start more, if it were allowed.
+    await wait(500);
+    expect(await busy()).toBe(sort.most);
+    const bob = await server.signUp("bob");
+    jobs.handle("test.other", async () => ({}), { waits: !sort.heavy });
+    const other = await jobs.enqueue({ type: "test.other", ownerId: bob.userId, payload: {} });
+    await until(async () => (await jobs.get(other.id, bob.userId)).finishedAt, 5000);
+    open();
+    for (const { id } of made) await reach(id, "succeeded");
+  },
+  60_000,
+);

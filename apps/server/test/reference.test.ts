@@ -11,6 +11,7 @@ import {
   runTasks,
   styleExamples,
   styles,
+  styleUses,
 } from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
@@ -230,6 +231,23 @@ test("real answers match what the reference says", async () => {
     chosen: { "pace.shotMs": 900, "captions.color": "#ffffff" },
   });
   await matches("GET /styles", "/styles");
+  await matches("GET /styles/presets", "/styles/presets");
+  await matches("POST /styles/:id/apply", `/styles/${style.id}/apply`, { projectId: id });
+  await server.services.database.db.insert(styleUses).values({
+    ...{ styleId: style.id, projectId: id, ownerId: ana.userId, looks: {} },
+    ...{ made: {}, jobId: "job_x", report: { changes: 0, parts: [], notes: [] } },
+    values: { "pace.shotMs": 900 },
+  });
+  const learned = `/styles/${style.id}/corrections?projectId=${id}`;
+  await matches("GET /styles/:id/corrections", learned);
+  const [film] = await server.services.database.db
+    .insert(assets)
+    .values({
+      ...{ id: "ast_film", ownerId: ana.userId, kind: "video", name: "f", status: "ready" },
+      ...{ source: "export", mime: "video/mp4" },
+    })
+    .returning();
+  await matches("POST /styles/:id/compare", `/styles/${style.id}/compare`, { assetId: film!.id });
   const { url } = await matches("POST /imports/check", "/imports/check", {
     url: "https://youtu.be/aaaaaaaaaaa",
   });

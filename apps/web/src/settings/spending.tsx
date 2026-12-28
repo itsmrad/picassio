@@ -19,7 +19,8 @@ export const useUsage = (days: Span = "30") =>
     queryFn: () => read(api.usage.$get({ query: { days } })),
   });
 
-const money = (usd: number) => (usd > 0 && usd < 0.01 ? "under $0.01" : `$${usd.toFixed(2)}`);
+const money = (usd: number) =>
+  usd === 0 ? "$0" : usd < 0.01 ? "under $0.01" : `$${usd.toFixed(2)}`;
 const count = (calls: number) => (calls === 1 ? "1 call" : `${calls} calls`);
 
 /** What making things with AI has cost. */
@@ -74,7 +75,13 @@ export function rest(total: Sum, rows: Sum[]): Sum {
 type Usage = NonNullable<ReturnType<typeof useUsage>["data"]>;
 
 function Report({ total, byProvider, byProject }: Usage) {
-  if (!total.calls) return <p>Nothing was spent in this time.</p>;
+  if (!total.calls)
+    return (
+      <EmptyState
+        title="Nothing was spent in this time"
+        hint="Choose a longer time, or make something with AI in a project."
+      />
+    );
   const others = rest(total, byProject);
   return (
     <>
@@ -126,7 +133,7 @@ interface Line extends Sum {
 }
 
 const Table = ({ title, rows }: { title: string; rows: Line[] }) => (
-  <table className="w-full max-w-120 table-fixed">
+  <table className="w-full table-fixed">
     <caption className="mb-1 text-left font-medium">{title}</caption>
     <thead className="sr-only">
       <tr>
