@@ -85,7 +85,8 @@ and do not take a place from renders. `stopped` cleans up after a job that faile
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
-use this machine, so `WORKER_CONCURRENCY` limits them.
+use this machine, so `WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a
+person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -173,6 +174,18 @@ separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to 
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
 
+A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
+and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,
+and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
+measures. `parts.ts` reads each part back from the project: a part that did not come closer to the
+style is undone, and a part the videos do not show clearly is left alone, each with the reason.
+`use.ts` does this in a job and commits one edit, so one undo takes it back. `styleForRun`
+gives the same style to a run that makes a video from nothing.
+
+After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
+could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
+how close edited footage comes to its reference.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. The message
@@ -221,6 +234,31 @@ an edit must name the `revision` that the last `read_project` or edit answered w
 changed since, the edit is refused until the program reads again. Each edit is its own undo, and the
 history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
 only the tools and projects that its scopes allow. One request holds one call, so that limits count.
+
+## Programs on your own computer
+
+With `LOCAL_AGENTS=true` the chat can also be answered by Claude Code or Codex, installed and signed in
+on the computer that runs the server (`agent/programs.ts`). They appear in the list of models, and use
+the person's own subscription. We never read or keep the sign-in: we only ask the program whether
+somebody is signed in.
+
+- The server refuses to start with it in production, or when `APP_URL` is not on this computer. It then
+  listens on 127.0.0.1 only, and the chat refuses requests that a proxy or tunnel passed on. It cannot
+  see what does not say so: with `vite --host`, or a tunnel that adds no headers (`ssh -R`), signed-in
+  people on other computers can use the subscription too. So do not use those together with it.
+- The program runs in an empty folder, with a short list of environment variables and none of our
+  keys. Its own tools, settings, and memory are off. If Claude Code reports another tool, or Codex
+  uses one, it is stopped. Codex keeps a patch tool that its read-only sandbox blocks: through its
+  errors it could learn whether a file has a line that it guessed.
+- Both programs take some words in a request as commands: `@/some/file` reads a file, and `$name` loads
+  a skill. Names and transcripts come from others, so a space goes after such signs (`harmless`), and
+  reading files this way is off in Claude Code. Codex still reads the person's own global `AGENTS.md`,
+  because it has no setting for that.
+- `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
+  the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
+- It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
+  an answer that was interrupted goes on.
+- Codex sends each paragraph when it is finished, so its text does not appear word by word.
 
 ## API keys
 
