@@ -33,6 +33,8 @@ interface TranscribeWork {
   assetId: string;
   language?: string;
   runId?: string;
+  /** The most that everything in `runId` may cost. */
+  runLimitUsd?: number;
   /** Chosen when it was asked for, so that it cannot move to another key while it waits. */
   provider: ProviderId | null;
   paidBy: "user" | "platform" | null;
@@ -101,11 +103,12 @@ export class Speech {
   async transcribe(
     assetId: string,
     ownerId: string,
-    options: { language?: string; runId?: string } = {},
+    options: Pick<TranscribeWork, "language" | "runId" | "runLimitUsd"> = {},
   ): Promise<Job> {
-    const { database, jobs } = this.deps;
-    const { asset, provider } = await this.checkSound(assetId, ownerId, options.language);
-    const projectId = await this.deps.assets.placeToEdit(asset, ownerId);
+    const { assets, database, jobs } = this.deps;
+    // The right comes first, so that nobody is asked for a language they may not choose.
+    const projectId = await assets.placeToEdit(await assets.get(assetId, ownerId), ownerId);
+    const { provider } = await this.checkSound(assetId, ownerId, options.language);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
@@ -238,7 +241,7 @@ export class Speech {
     { signal, progress }: Pick<JobContext, "signal" | "progress">,
   ) {
     const work = job.payload as unknown as TranscribeWork;
-    const { language, runId, provider } = work;
+    const { language, runId, runLimitUsd, provider } = work;
     const { ai, assets, spending } = this.deps;
     const { ownerId, id: jobId, workerId } = job;
     const done = async (transcript: Transcript) => {
@@ -266,7 +269,10 @@ export class Speech {
     const units = { seconds };
     const costUsd = costOf(listener, seconds);
     const reservation = await spending.reserve(
-      { ownerId, projectId: job.projectId, runId, purpose: "transcript", jobId, workerId },
+      {
+        ...{ ownerId, projectId: job.projectId, purpose: "transcript" },
+        ...{ runId, runLimitUsd, jobId, workerId },
+      },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
     );
     if (!(await this.remember(job, true))) {

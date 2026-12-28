@@ -40,10 +40,12 @@ import {
 import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
 import {
+  assets,
   projectMembers,
   projects,
   type RevisionAuthor,
   revisions,
+  shares,
   versions,
 } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -229,11 +231,26 @@ export class Projects {
     return project;
   }
 
+  /** The public pages of its videos follow, except those with a title of their own. */
   async rename(projectId: string, ownerId: string, name: string) {
     await this.get(projectId, ownerId, "edit");
     await this.db.transaction(async (tx) => {
       await requireRight(tx, ownerId, projectId, "edit");
-      await tx.update(projects).set({ name }).where(eq(projects.id, projectId));
+      const mine = eq(projects.id, projectId);
+      const [before] = await tx
+        .select({ name: projects.name })
+        .from(projects)
+        .where(mine)
+        .for("update");
+      await tx.update(projects).set({ name }).where(mine);
+      const videos = tx
+        .select({ id: assets.id })
+        .from(assets)
+        .where(eq(assets.projectId, projectId));
+      await tx
+        .update(shares)
+        .set({ title: name })
+        .where(and(eq(shares.title, before!.name), inArray(shares.assetId, videos)));
       const event = { ownerId, projectId, type: "project.renamed", data: { name } };
       await this.events.publish(event, tx);
     });

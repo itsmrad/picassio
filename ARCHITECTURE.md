@@ -260,6 +260,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
+  costs counts towards the same $1.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
