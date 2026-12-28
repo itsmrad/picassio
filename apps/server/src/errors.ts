@@ -18,6 +18,17 @@ export class AppError extends Error {
   }
 }
 
+/** An error in words for people, about work that may succeed when it is tried again. */
+export class PlainError extends Error {
+  override name = "PlainError";
+}
+
+/** What a person may read about an error. What a library or a program said is only for the log. */
+export const reasonFor = (error: unknown): string =>
+  error instanceof AppError || error instanceof PlainError
+    ? error.message
+    : "Something went wrong on our side. Please try again.";
+
 export const notFound = (what: string) => new AppError(404, "not_found", `${what} was not found.`);
 
 /** A name inside a message that people and models both read. It cannot end its quotes or its line. */

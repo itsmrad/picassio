@@ -519,13 +519,14 @@ test.each([403, 408])(
   },
 );
 
+const never = ({ signal }: RequestInit) =>
+  new Promise<Response>((_, reject) =>
+    signal?.addEventListener("abort", () => reject(signal.reason)),
+  );
+
 test("a save that is never answered is sent again", async () => {
   const limit = new AbortController();
   vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
-  const never = ({ signal }: RequestInit) =>
-    new Promise<Response>((_, reject) =>
-      signal?.addEventListener("abort", () => reject(signal.reason)),
-    );
   const sent = answering(never, added);
   const editor = createEditor(fakeServer().start);
   editor.getState().commit("Add", [text("a", 0)]);
@@ -535,6 +536,74 @@ test("a save that is never answered is sent again", async () => {
   await saved(editor);
   expect(sent).toEqual([sent[0], sent[0]]);
 });
+
+test.each(["undo", "redo", "changes"] as const)(
+  "an edit behind a request for %s that is never answered is still saved",
+  async (path) => {
+    const limit = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+    const asked: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/commits")) return added();
+      asked.push(init?.body);
+      if (asked.length === 1) return never(init!);
+      return Response.json(path === "changes" ? [] : { revision: 0, effects: [] });
+    });
+    const editor = createEditor(fakeServer().start);
+    const { undo, redo, catchUp } = editor.getState();
+    const done = { undo, redo, changes: () => catchUp(1) }[path]();
+    editor.getState().commit("Add", [text("a", 0)]);
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    limit.abort();
+    await saved(editor);
+    await done;
+    expect(ids(editor.getState().doc)).toEqual(["a"]);
+    // The same id again, so that it is done once.
+    expect(asked).toEqual([asked[0], asked[0]]);
+    expect(editor.getState().notice).toBeNull();
+  },
+);
+
+test.each(["commits", "changes"])(
+  "a slow connection gets longer on each try, until the %s are through",
+  async (path) => {
+    vi.useFakeTimers();
+    try {
+      const limits: number[] = [];
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        const limit = new AbortController();
+        setTimeout(() => limit.abort(), ms);
+        limits.push(ms);
+        return limit.signal;
+      });
+      vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
+        const slow = new Promise<Response>((resolve) => {
+          const answer = () => (String(url).includes("/commits") ? added() : Response.json([]));
+          setTimeout(() => resolve(answer()), String(url).includes(path) ? 100_000 : 0);
+        });
+        return Promise.race([slow, never(init!)]);
+      });
+      const editor = createEditor(fakeServer().start);
+      if (path === "changes") void editor.getState().catchUp(1);
+      editor.getState().commit("Add", [text("a", 0)]);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(editor.getState().status).toBe("saved");
+      expect(ids(editor.getState().doc)).toEqual(["a"]);
+      // An answer in time ends the extra patience.
+      editor.getState().commit("Add", [text("b", 2000)]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(limits).toEqual([
+        30_000,
+        60_000,
+        120_000,
+        30_000,
+        ...(path === "changes" ? [30_000] : []),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("whoever signs in next is not told about the edits of the person before", async () => {
   vi.useFakeTimers();

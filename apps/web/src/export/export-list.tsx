@@ -99,7 +99,9 @@ function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
         <>
           <Progress value={progress} label={`Exporting ${name}`} />
           <p className="text-sm text-text-2">
-            {message ?? "Waiting to start"}, {Math.round(progress * 100)}%
+            {message ?? "Waiting to start"}
+            {message?.endsWith(".") ? " " : ", "}
+            {Math.round(progress * 100)}%
           </p>
         </>
       )}

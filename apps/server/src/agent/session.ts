@@ -1,5 +1,6 @@
 import {
   applyOps,
+  type CaptionLanguage,
   clipEnd,
   isSourced,
   type Op,
@@ -14,6 +15,7 @@ import {
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
+import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
@@ -23,6 +25,8 @@ export interface SessionOptions {
   projectId: string;
   /** Edits with the same group are undone together. */
   groupId: string;
+  /** The job that writes the answer, so that money it set aside is given back if it dies. */
+  jobId?: string;
   /** Put before each entry in the history, for programs that connect from outside. */
   actor?: string;
   /** Used by a program, whose tools have to answer within a minute. */
@@ -41,6 +45,8 @@ export interface SessionOptions {
   earlierTries?: string[];
 }
 
+/** Most that media may cost for one message, besides the answer itself. */
+export const MEDIA_LIMIT_USD = 1;
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
 export const mediaRun = (groupId: string) => `${groupId}-media`;
 
@@ -59,6 +65,8 @@ export class EditSession {
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
+  /** Translated captions that are paid for, also when the edit with them clashed. */
+  readonly translated = new Map<CaptionLanguage, Translated>();
   /** Every edit so far, in words for people. */
   readonly made: string[] = [];
   private transcripts: Transcripts = new Map();

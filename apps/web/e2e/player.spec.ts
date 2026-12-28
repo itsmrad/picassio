@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import type { OpInput } from "@picassio/core";
+import { applyOps, Op, type OpInput } from "@picassio/core";
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { registerFonts } from "@picassio/render/node";
 import { createServer } from "vite";
@@ -189,7 +189,9 @@ test("one track can be heard alone", { tag: "@realtime" }, async ({ project }) =
   expect((await record(page, 2500)).beeps.length).toBeGreaterThanOrEqual(2);
 });
 
-test("a project that ends in a hidden tab leaves nothing running", async ({ project }) => {
+test("a project that ends in a hidden tab leaves nothing running", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -296,11 +298,11 @@ test("the current frame is a picture at the size of the project, without handles
 });
 
 /** The list as it was before the preview was made, until `made` sends a real event. */
-async function beforeCopy({ page, assets }: TestProject) {
+async function beforeCopy({ page, assets }: TestProject, files = ["original", "thumb"]) {
   const { id } = assets.counter;
   const asset = await (await page.request.get(`/api/assets/${id}`)).json();
   await page.route(/\/api\/assets\?projectId=/, (route) =>
-    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
+    route.fulfill({ json: [{ ...asset, files }] }),
   );
   const asked: string[] = [];
   page.on("request", (r) => {
@@ -315,7 +317,9 @@ async function beforeCopy({ page, assets }: TestProject) {
   return { asked, made };
 }
 
-test("a video plays from the original until its copy is made", async ({ project }) => {
+test("a video plays from the original until its copy is made", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   const { asked, made } = await beforeCopy(project);
   await listenIn(page);
@@ -405,9 +409,9 @@ test("a clip stays in the picture when its copy is made while another loads", as
   ]);
 });
 
-test("a file that needs a copy says how far that is, and shows once it is made", async ({
-  project,
-}) => {
+test("a file that needs a copy says how far that is, and shows once it is made", {
+  tag: "@realtime",
+}, async ({ project }) => {
   const { page, assets, open } = project;
   const { asked, made } = await beforeCopy(project);
   await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
@@ -429,6 +433,99 @@ test("a file that needs a copy says how far that is, and shows once it is made",
   await expect(notes(project)).toBeEmpty();
 });
 
+test("the finished parts of a copy play while the rest is made", async ({ project }) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project, ["original", "thumb", "parts"]);
+  const { id } = assets.counter;
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
+    route.fulfill({ json: [{ assetId: id, status: "running", progress: 0.42 }] }),
+  );
+  // Only the first four seconds are there at first.
+  let isWhole = false;
+  await page.route(`**/api/assets/${id}/parts/parts.m3u8`, async (route) => {
+    const response = await route.fetch();
+    const list = await response.text();
+    const first = list.slice(0, list.indexOf("parts0.m4s") + "parts0.m4s\n".length);
+    await route.fulfill({ body: isWhole ? list : first, contentType: "text/plain" });
+  });
+  await listenIn(page);
+  await open([video(project, { inMs: 1000 })]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+  expect((await record(page, 2000)).beeps.length).toBeGreaterThanOrEqual(2);
+  await page.keyboard.press("Space");
+
+  // Four seconds on, where there is nothing yet. Going back works at once.
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready, 42% done.');
+  await page.keyboard.press("Home");
+  await expect.poll(async () => (await readNumber(page)).number, { timeout: 2000 }).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+
+  isWhole = true;
+  for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(async () => (await readNumber(page)).number, { timeout: 15_000 }).toBe(150);
+  await expect(notes(project)).toBeEmpty();
+  expect(asked).not.toContain("proxy");
+  await made();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => asked).toContain("proxy");
+  await expect.poll(async () => (await readNumber(page)).number).toBe(151);
+});
+
+test("the copy plays on when its parts are deleted", async ({ project }) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project, ["original", "thumb", "parts"]);
+  const { id } = assets.counter;
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  // The second part is gone, so playing breaks off where the first one ends.
+  await page.route(`**/api/assets/${id}/parts/*`, (route) =>
+    route.request().url().endsWith("parts1.m4s")
+      ? route.fulfill({ status: 404 })
+      : route.continue(),
+  );
+  await listenIn(page);
+  await open([video(project, { inMs: 1000 })]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+
+  // The copy is made while the first part plays.
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
+  await made();
+  await expect.poll(() => asked).toContain("proxy");
+  await expect
+    .poll(async () => (await readNumber(page)).number, { timeout: 15_000 })
+    .toBeGreaterThan(FPS * 5);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+});
+
+test("standing still on a part, the copy is opened before the part is deleted", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project, ["original", "thumb", "parts"]);
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  await listenIn(page);
+  await open([video(project, { inMs: 1000 })]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  expect(asked).not.toContain("proxy");
+  await made();
+  await expect.poll(() => asked).toContain("proxy");
+  await page.route(`**/api/assets/${assets.counter.id}/parts/*`, (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.keyboard.press("Space");
+  const { beeps, seen } = await record(page, 2500);
+  expect(beeps.length).toBeGreaterThanOrEqual(2);
+  expect(seen.at(-1)!.number).toBeGreaterThan(FPS * 2);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+});
+
 test("a deleted file and one the browser cannot play say so", async ({ project }) => {
   const { page, assets, open } = project;
   await page.addInitScript(() => {
@@ -445,7 +542,9 @@ test("a deleted file and one the browser cannot play say so", async ({ project }
   await expect(notes(project)).toContainText("was deleted", { timeout: 15_000 });
 });
 
-test("a file that is broken in the middle says so on the picture", async ({ project }) => {
+test("a file that is broken in the middle says so on the picture", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   await page.addInitScript(() => {
     const { decode } = VideoDecoder.prototype;
@@ -490,6 +589,7 @@ test("the picture zooms to the pointer, and fits again", async ({ project }) => 
 
 test("a project with many files keeps only a few open", { tag: "@realtime" }, async ({
   project,
+  browserName,
 }) => {
   const { page, assets, open } = project;
   await page.addInitScript(() => {
@@ -516,12 +616,19 @@ test("a project with many files keeps only a few open", { tag: "@realtime" }, as
     }),
   );
   const copies = Array.from({ length: 40 }, (_, i) => `copy-${i}`);
-  await open([
+  // The server has no such files and would refuse them, so they join on the way to the page.
+  const ops = [
     ...copies.map((id): OpInput => ({ type: "asset.add", asset: { ...assets.counter, id } })),
     ...copies.map((assetId, i) =>
       video(project, { id: `v${i}`, assetId, startMs: i * 500, durationMs: 500, inMs: i * 100 }),
     ),
-  ]);
+  ].map((op) => Op.parse(op));
+  await page.route(/\/api\/projects\/prj_\w+$/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({ response, json: { ...json, doc: applyOps(json.doc, ops) } });
+  });
+  await open([]);
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press("ArrowDown");
     if (i % 8 === 0)
@@ -531,9 +638,13 @@ test("a project with many files keeps only a few open", { tag: "@realtime" }, as
   await page.keyboard.press("Space");
   await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
   const { seen } = await record(page, 5000);
-  for (const { frame, number } of seen) {
-    expect(number).toBe(Math.floor(frame / 15) * 3 + (frame % 15));
-  }
+  const behind = seen
+    .map(({ frame, number }) => Math.floor(frame / 15) * 3 + (frame % 15) - number)
+    .filter((frames) => frames !== 0);
+  console.log(`${seen.length} frames seen, ${behind.length} late`);
+  // Without a graphics card a picture may be decoded late, and the one before stays a moment longer.
+  for (const frames of behind) expect([1, 2]).toContain(frames);
+  expect(behind.length).toBeLessThanOrEqual(browserName === "webkit" ? seen.length / 10 : 0);
   await page.keyboard.press("Space");
   await page.waitForTimeout(500);
   const decoders = await page.evaluate(

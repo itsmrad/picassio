@@ -3,10 +3,12 @@ import {
   type Cut,
   clipEnd,
   findClip,
+  findWords,
   mergeRanges,
   newId,
   type OpInput,
   type ProjectDoc,
+  plain,
   type Range,
   type SourcedClip,
   type SpokenWord,
@@ -16,6 +18,14 @@ import { MOST_WORDS, rewordCue } from "./cues.ts";
 import { type Found, speaks } from "./speaks.ts";
 
 export { type Found, speaks };
+
+/** Where something is said. Without a match of whole words, the words that contain it. */
+export function search(words: SpokenWord[], text: string): SpokenWord[][] {
+  const whole = findWords(words, text);
+  const part = plain(text);
+  if (whole.length || !part) return whole;
+  return words.filter((word) => plain(word.text).includes(part)).map((word) => [word]);
+}
 
 /** Files in the project where someone may be talking. */
 export function talkingAssets(doc: ProjectDoc): string[] {

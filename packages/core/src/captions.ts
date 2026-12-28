@@ -1,14 +1,31 @@
 import { newId } from "./ids.ts";
 import { CaptionClip, type ClipOf, type ProjectDoc } from "./schema.ts";
-import type { SpokenWord } from "./speech.ts";
+import { byTrack, SENTENCE_END, type SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
+/** Languages that captions can be translated into. All of their letters are in our fonts. */
+export const CAPTION_LANGUAGES = [
+  ...(["hi", "ta", "te", "bn", "mr", "gu", "kn", "ml", "pa", "ur", "or"] as const),
+  ...(["en", "ar", "zh-Hans", "zh-Hant", "nl", "fr", "de", "he", "id", "it", "ja", "ko"] as const),
+  ...(["pl", "pt", "ru", "es", "th", "tr", "uk", "vi"] as const),
+] as const;
+export type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
+
+const languageNames = new Intl.DisplayNames("en", { type: "language" });
+export const languageName = (code: string) => languageNames.of(code) ?? code;
+
+/** The track that a translation is on when both languages are shown is found again by its name. */
+export const translationName = (language: CaptionLanguage) => `${languageName(language)} captions`;
+export const translationOn = (track: Track): CaptionLanguage | undefined =>
+  CAPTION_LANGUAGES.find((language) => track.name === translationName(language));
+
 const MAX_WORD = 80;
+const MAX_WORDS = 60;
 const segmentsOf = (text: string, granularity: "word" | "grapheme") =>
   Array.from(new Intl.Segmenter("en", { granularity }).segment(text), (s) => s.segment);
 
 /** A sentence without spaces can come as one word. In parts it fits, each timed by its length. */
-function fittingParts(word: SpokenWord): SpokenWord[] {
+export function fittingParts(word: SpokenWord): SpokenWord[] {
   if (word.text.length <= MAX_WORD) return [word];
   const parts = [""];
   const pieces = segmentsOf(word.text, "word").flatMap((piece) =>
@@ -29,11 +46,10 @@ function fittingParts(word: SpokenWord): SpokenWord[] {
   });
 }
 
-/** What the last word of a sentence ends with. */
-export const SENTENCE_END = /[.?!।。！？]$/;
+const endOf = (words: SpokenWord[]) => Math.max(...words.map((w) => w.endMs));
 
-/** Groups words into cues that never run over a pause, a sentence end, or a cut. */
-export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
+/** Groups what one person says, never over a pause, a sentence end, or a cut. */
+function groupsOf(words: SpokenWord[], wordsPerCue: number): SpokenWord[][] {
   const groups: SpokenWord[][] = [];
   for (const word of words.flatMap(fittingParts)) {
     const group = groups.at(-1);
@@ -47,11 +63,25 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
     if (joins) group.push(word);
     else groups.push([word]);
   }
+  return groups;
+}
+
+/** Captions for what is said. Each person's words stay together when two talk at once. */
+export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
+  const groups: SpokenWord[][] = [];
+  const said = byTrack(words).flatMap((own) => groupsOf(own, wordsPerCue));
+  for (const group of said.sort((a, b) => a[0]!.startMs - b[0]!.startMs)) {
+    const shown = groups.at(-1);
+    // Said while the last caption is up, so there is no time to show it alone.
+    const isInside = shown && endOf(group) <= endOf(shown);
+    if (isInside && shown.length + group.length <= MAX_WORDS) shown.push(...group);
+    else groups.push(group);
+  }
   let free = 0;
   return groups.flatMap((group, i) => {
     const startMs = Math.max(free, group[0]!.startMs);
     const last = group.at(-1)!;
-    const spokenUntil = Math.max(startMs + 1, last.endMs);
+    const spokenUntil = Math.max(startMs + 1, endOf(group));
     const nextStart = groups[i + 1]?.[0]?.startMs ?? Number.POSITIVE_INFINITY;
     // Stay up a moment after the last word, so short words can be read, but not past the picture.
     const until = Math.min(nextStart, last.clipEndMs, spokenUntil + 250);

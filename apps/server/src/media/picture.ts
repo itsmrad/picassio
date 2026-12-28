@@ -37,6 +37,10 @@ export const decoder = ({ transparent, codec }: VideoInfo) =>
     ? ["-c:v", codec === "vp8" ? "libvpx" : "libvpx-vp9"]
     : [];
 
+/** The hidden colour of see-through pixels must not leak into the edges when the size changes. */
+const resizeSeeThrough = ({ width, height }: Size) =>
+  `premultiply=inplace=1,scale=${width}:${height},unpremultiply=inplace=1`;
+
 /** Filters that turn a decoded frame into an upright one of this size. */
 function upright(video: VideoInfo, { width, height }: Size, output: string) {
   if (video.hdr) {
@@ -47,9 +51,7 @@ function upright(video: VideoInfo, { width, height }: Size, output: string) {
   }
   const from = video.assumeMatrix ? `setparams=colorspace=${video.assumeMatrix},` : "";
   if (!video.transparent) return `${from}scale=${width}:${height}:${output},setsar=1`;
-  // The hidden colour of see-through pixels must not leak into the edges when the size changes.
-  const resize = `premultiply=inplace=1,scale=${width}:${height},unpremultiply=inplace=1`;
-  return `${from}scale,format=gbrap,${resize},scale=${output},setsar=1`;
+  return `${from}scale,format=gbrap,${resizeSeeThrough({ width, height })},scale=${output},setsar=1`;
 }
 
 /**
@@ -71,6 +73,16 @@ export const normalise = (video: VideoInfo, size: Size) =>
  */
 export const drawable = (video: VideoInfo, size: Size) =>
   `${upright(video, size, "flags=bicubic+accurate_rnd+full_chroma_int")},format=${video.transparent ? "" : "gbrp,format="}rgba`;
+
+const SRGB = "out_primaries=bt709:out_transfer=iec61966-2-1";
+
+/** A picture file for drawing: RGBA pixels, in the colours a browser shows by its colour profile. */
+export function still({ transparent }: VideoInfo, size: Size, readsProfiles: boolean) {
+  const profile = readsProfiles ? "iccdetect," : "";
+  return transparent
+    ? `${profile}scale,format=gbrap,${resizeSeeThrough(size)},scale=${SRGB},format=rgba`
+    : `${profile}scale=${size.width}:${size.height}:${SRGB},format=rgba`;
+}
 
 /** Transparent pictures are shown on white where a file has no transparency. */
 export const ON_WHITE =

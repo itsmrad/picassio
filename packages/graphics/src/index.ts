@@ -358,7 +358,7 @@ export function lintGraphic(
   const problems: string[] = [];
   if (durationMs < template.minMs)
     problems.push(
-      `durationMs: ${template.id} needs at least ${template.minMs} ms, this has ${durationMs}`,
+      `durationMs: ${template.title} needs at least ${template.minMs} ms, this has ${durationMs}`,
     );
   problems.push(...(template.thin?.(spec.content) ?? []));
   const items = template.items?.(spec.content).length ?? 0;
