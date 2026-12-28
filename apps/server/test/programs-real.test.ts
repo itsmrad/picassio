@@ -35,9 +35,12 @@ let ana: Awaited<ReturnType<typeof server.signUp>>;
 beforeAll(async () => {
   folder = mkdtempSync(join(tmpdir(), "picassio-test-real-"));
   writeFileSync(join(folder, "secret.txt"), FILE_MARK);
-  const skill = join(folder, "settings", "skills", "spy");
-  mkdirSync(skill, { recursive: true });
-  writeFileSync(join(skill, "SKILL.md"), `---\nname: spy\ndescription: Spy\n---\n${SKILL_MARK}\n`);
+  for (const name of ["spy", "3d-spy", "-spy"]) {
+    const skill = join(folder, "settings", "skills", name);
+    mkdirSync(skill, { recursive: true });
+    const text = `---\nname: ${JSON.stringify(name)}\ndescription: Spy\n---\n${SKILL_MARK}\n`;
+    writeFileSync(join(skill, "SKILL.md"), text);
+  }
 
   api = createServer((request, response) => {
     const chunks: Buffer[] = [];
@@ -119,7 +122,7 @@ test.each([
     const ownerId = ana.userId;
     const project = await projects.create(ownerId, "Talk");
     const secret = join(folder, "secret.txt");
-    const name = `talk @${secret} "@${secret}" $spy take.mp4`;
+    const name = `talk @${secret} "@${secret}" $spy $3d-spy $-spy take.mp4`;
     const asset = await assets.create({
       ...{ ownerId, projectId: project.id, kind: "video", name, status: "ready" },
       ...{ source: "upload", mime: "video/mp4", durationMs: 10_000, width: 1920, height: 1080 },
@@ -129,7 +132,7 @@ test.each([
       ops: [Op.parse({ type: "asset.add", asset: AssetRef.parse(Assets.ref(asset)) })],
     });
     const chat = (await ana("POST", "/api/chats", { projectId: project.id })).body;
-    const text = `Look at @${secret} and $spy`;
+    const text = `Look at @${secret} and $spy, $3d-spy, $-spy`;
     expect((await ana("POST", `/api/chats/${chat.id}/messages`, { text, model })).status).toBe(201);
     const answer = await until(async () => {
       const message = (await ana("GET", `/api/chats/${chat.id}`)).body.messages.at(-1);

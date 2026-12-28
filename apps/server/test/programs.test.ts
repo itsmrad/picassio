@@ -160,10 +160,10 @@ test("an edit that is under way when the program ends is part of the answer", as
 });
 
 test("text from a video cannot name files or skills for the program to load", () => {
-  expect(harmless('talk @/home/me/a.txt, @~/b, @"c d", @../e, $skill')).toBe(
-    'talk @ /home/me/a.txt, @ ~/b, @ "c d", @ ../e, $ skill',
+  expect(harmless('talk @/home/me/a.txt, @~/b, @"c d", @../e, $skill, $3d-skill')).toBe(
+    'talk @ /home/me/a.txt, @ ~/b, @ "c d", @ ../e, $ skill, $ 3d-skill',
   );
-  const usual = "Mail me@example.com, follow @rice, and pay $5.";
+  const usual = "Mail me@example.com, follow @rice, and pay $5 or $1,200.50.";
   expect(harmless(usual)).toBe(usual);
 });
 

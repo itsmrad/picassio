@@ -154,10 +154,11 @@ export const findProgram = (config: Config, id: string) =>
 
 /**
  * Text from people and videos that a program cannot take for a command of its own: "@/some/file"
- * would read that file, and "$name" would load a skill.
+ * would read that file, and "$name" would load a skill. A skill named only with digits still loads,
+ * because "$5" is a price.
  */
 export const harmless = (text: string) =>
-  text.replace(/@(?=["'~]|\S*[/\\~])/g, "@ ").replace(/\$(?=[a-z_])/gi, "$ ");
+  text.replace(/@(?=["'~]|\S*[/\\~])/g, "@ ").replace(/\$(?=[\w:-]*[a-z_:-])/gi, "$ ");
 
 /** Our own keys and secrets stay out, also so that the program uses its own sign-in. */
 function environment(extra: NodeJS.ProcessEnv = {}) {
