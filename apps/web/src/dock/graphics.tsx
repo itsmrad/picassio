@@ -3,9 +3,10 @@ import { type GraphicSpec, type GraphicTemplate, TEMPLATES, THEMES } from "@pica
 import { useMemo, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { labelOf } from "../lib/format.ts";
 import { Select } from "../ui/select.tsx";
 import { Row } from "./fields.tsx";
-import { goesOver, labelOf, startingContent, themeOf } from "./graphic-content.ts";
+import { goesOver, startingContent, themeOf } from "./graphic-content.ts";
 import { GraphicPreview, settledMs } from "./graphic-preview.tsx";
 import { placeClip } from "./place.ts";
 
