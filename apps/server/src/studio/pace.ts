@@ -1,6 +1,7 @@
 import { type Canvas, createCanvas } from "@napi-rs/canvas";
 import { drawGraphic, type GraphicSpec, paletteFor, resolveTheme } from "@picassio/graphics";
 import { registerFonts } from "@picassio/render/node";
+import { fromHex } from "../style/measure/color.ts";
 import { isSaid } from "./facts.ts";
 
 /** Something must be on screen by now, whatever the narrator is saying. */
@@ -35,7 +36,7 @@ export function fullness(graphic: GraphicSpec, shot: Shot, times: number[]): num
   registerFonts();
   const scale = WIDTH / Math.max(shot.width, shot.height);
   const canvas = createCanvas(Math.round(shot.width * scale), Math.round(shot.height * scale));
-  const ground = hex(paletteFor(resolveTheme(graphic.theme), graphic.ground ?? "base").bg);
+  const ground = fromHex(paletteFor(resolveTheme(graphic.theme), graphic.ground ?? "base").bg);
   const count = (localMs: number) => {
     const ctx = canvas.getContext("2d");
     ctx.save();
@@ -68,8 +69,6 @@ function filledCells(canvas: Canvas, ground: number[]): number {
     }
   return filled;
 }
-
-const hex = (color: string) => [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
 
 /**
  * Items appear as the narrator names them, but nobody waits in front of an empty picture: they come early
