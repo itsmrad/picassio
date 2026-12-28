@@ -265,7 +265,14 @@ export function CaptionsPanel() {
 }
 
 /** Files on the timeline whose words are not known yet. */
-function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
+export function ToWriteDown({
+  said,
+  name: only,
+}: {
+  said: ReturnType<typeof useTranscripts>;
+  /** For one file that need not be in the project. */
+  name?: string;
+}) {
   const editor = useEditorStore();
   const assets = useEditor((s) => s.doc.assets);
   const [language, setLanguage] = useState<string | null>(null);
@@ -329,7 +336,7 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
     <section aria-label="Files to write down" className="mx-4 mb-3 rounded-control bg-bg-2 p-3">
       <ul className="flex flex-col gap-2">
         {said.missing.map(({ assetId, job, active }) => {
-          const name = assets[assetId]?.name ?? "A file";
+          const name = only ?? assets[assetId]?.name ?? "A file";
           const problem = !refused && files.find((f) => f.assetId === assetId)?.error?.message;
           return (
             <li key={assetId}>

@@ -1439,7 +1439,7 @@ test("a transcript that may have been made is counted, and never made twice", as
   expect(calls).toHaveLength(0);
   expect(await books()).toMatchObject([{ status: "unknown" }]);
 
-  // Trying again starts afresh.
+  // Trying again starts afresh, until the words are there.
   answers[url] = () =>
     json({ language_code: "eng", words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }] });
   for (const again of [job.id, failed.id]) {
@@ -1447,7 +1447,7 @@ test("a transcript that may have been made is counted, and never made twice", as
     expect((await end(again)).status).toBe("succeeded");
   }
   const paid = (await books()).filter((row) => row.status === "spent");
-  expect(paid).toHaveLength(2);
+  expect(paid).toHaveLength(1);
   expect(price.usd).toBeGreaterThan(0);
   for (const { costUsd } of paid) expect(costUsd).toBeCloseTo(price.usd, 6);
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
@@ -1547,10 +1547,26 @@ test("asking for the same transcript many times at once is paid for once", async
   answer();
   await done(all[0]!.body.id);
   expect(await database.db.select().from(usage)).toHaveLength(1);
-  // Once it is over, it can be done again.
-  const again = (await ask()).body.id;
-  expect(ids.has(again)).toBe(false);
-  await done(again);
+  // Once it is over, asking again is free, in its language or in none.
+  const price = async (body: object) =>
+    (await ana("POST", `/api/generate/${id}/transcript/estimate`, body)).body.usd;
+  const books = () => database.db.$count(usage);
+  for (const body of [{}, { language: "en" }]) {
+    expect(await price(body)).toBe(0);
+    const { body: free } = await ask(body);
+    await done(free.id);
+    expect(await jobs.get(free.id, ana.userId)).toMatchObject({
+      status: "succeeded",
+      result: { assetId: id, language: "en", words: 1 },
+    });
+  }
+  expect(await books()).toBe(1);
+  // Unless the person wants it to listen again, or wants another language.
+  for (const [i, body] of [{ again: true }, { language: "hi" }].entries()) {
+    expect(await price(body)).toBeGreaterThan(0);
+    await done((await ask(body)).body.id);
+    expect(await books()).toBe(i + 2);
+  }
 }, 60_000);
 
 test("one person's slow videos do not hold up what others wait for", async () => {

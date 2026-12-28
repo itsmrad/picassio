@@ -13,6 +13,12 @@ const Listening = z.object({
     .length(2)
     .optional()
     .describe("Two letters, such as en. Without it, the language is recognised."),
+  again: z
+    .boolean()
+    .optional()
+    .describe(
+      "Listen, and pay, again when there is a transcript already. Without it, that is free.",
+    ),
 });
 
 export const generateRoutes = ({ ai, generate, speech }: Services) =>
@@ -76,10 +82,8 @@ export const generateRoutes = ({ ai, generate, speech }: Services) =>
       "/:assetId/transcript/estimate",
       requireScope("read", { param: "assetId" }),
       valid("json", Listening),
-      async (c) => {
-        const { language } = c.req.valid("json");
-        return c.json(await speech.estimate(c.req.param("assetId"), c.get("userId"), language));
-      },
+      async (c) =>
+        c.json(await speech.estimate(c.req.param("assetId"), c.get("userId"), c.req.valid("json"))),
     )
     .post(
       "/:assetId/transcript",

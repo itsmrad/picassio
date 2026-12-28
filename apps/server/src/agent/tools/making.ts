@@ -90,7 +90,7 @@ export const transcribe = defineTool({
       await session.reloadFiles();
       return { text: `${name} has a transcript already.` };
     }
-    const { usd, seconds } = await speech.estimate(id, ownerId, language);
+    const { usd, seconds } = await speech.estimate(id, ownerId, { language });
     if (usd > MEDIA_LIMIT_USD) {
       const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to transcribe it in the editor.`;
       throw new AppError(402, "too_expensive", text);

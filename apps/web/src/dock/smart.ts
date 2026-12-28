@@ -1,4 +1,4 @@
-import { findClip, type ProjectDoc } from "@picassio/core";
+import { type AssetRef, findClip, type ProjectDoc } from "@picassio/core";
 import type { Editor } from "../editor/store.ts";
 import { whyLocked } from "../timeline/commands.ts";
 import { type MenuEntry, menuItem } from "../ui/menu.tsx";
@@ -9,6 +9,20 @@ import { type Found, speaks } from "./transcript.ts";
 /** Whether the voice in a clip can be cleaned. Sounds count only on a voice track. */
 export const hasVoice = (doc: ProjectDoc, found: Found) =>
   speaks(doc, found) && (found.clip.type === "video" || found.track.role === "voice");
+
+/** Whether a video is long enough to look for its best moments. The server has the same limit. */
+export const isLongTalk = ({
+  kind,
+  durationMs,
+  hasAudio,
+}: Pick<AssetRef, "kind" | "durationMs" | "hasAudio">) =>
+  kind === "video" && (durationMs ?? 0) >= 60_000 && hasAudio !== false;
+
+/** The first long video among these clips. */
+export const longTalk = (doc: ProjectDoc, found: Found[]) =>
+  found
+    .map(({ clip }) => "assetId" in clip && doc.assets[clip.assetId])
+    .find((asset): asset is AssetRef => !!asset && isLongTalk(asset));
 
 /**
  * Edits that take one press. `fits` says whether one is offered for what is selected, and `needs`
@@ -36,6 +50,11 @@ export const SMART = {
     needs: "Select a clip where someone talks.",
     fits: (doc: ProjectDoc, found: Found[]) => found.some((f) => speaks(doc, f)),
   },
+  moments: {
+    title: "Find the best moments",
+    needs: "Select a video over a minute long, with speech.",
+    fits: (doc: ProjectDoc, found: Found[]) => !!longTalk(doc, found),
+  },
 };
 export type SmartName = keyof typeof SMART;
 const NAMES = Object.keys(SMART) as SmartName[];
@@ -55,7 +74,10 @@ export const smartActions = (editor: Editor): Action[] =>
       const { doc, selection } = editor.getState();
       const found = selection.flatMap((id) => findClip(doc, id) ?? []);
       const locked = found.find((f) => f.track.locked);
-      return locked ? whyLocked(locked.track) : !SMART[name].fits(doc, found) && SMART[name].needs;
+      // Looking for moments changes nothing here.
+      return locked && name !== "moments"
+        ? whyLocked(locked.track)
+        : !SMART[name].fits(doc, found) && SMART[name].needs;
     },
   }));
 
