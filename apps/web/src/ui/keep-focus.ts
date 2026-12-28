@@ -2,6 +2,14 @@ import { focusHeading } from "./focus-heading.ts";
 
 const PLACES = "section, [role=tabpanel], [role=dialog], [data-region]";
 
+/** What `keepFocus` gave the focus to last. */
+let placed: Element | null = null;
+/** Whether the person has not chosen anything themselves, so that something may take the focus. */
+export const isFocusFree = () => {
+  const { activeElement } = document;
+  return activeElement === document.body || activeElement === placed;
+};
+
 /** The next place around it. A popover sits at the end of the page, so go on from its button. */
 function placeAround(element: HTMLElement) {
   const opener = element.id && document.querySelector(`[aria-controls="${element.id}"]`);
@@ -47,9 +55,11 @@ export function keepFocus() {
     if (held?.closest("[role=menu]")) return;
     held = null;
     const place = places.find((p) => p.isConnected);
-    if (!place) return focusHeading();
-    if (!place.hasAttribute("tabindex")) place.tabIndex = -1;
-    place.focus({ preventScroll: true });
+    if (place) {
+      if (!place.hasAttribute("tabindex")) place.tabIndex = -1;
+      place.focus({ preventScroll: true });
+    } else focusHeading();
+    placed = document.activeElement;
   };
   // Later, because whatever took the button away may move the focus itself, as a closing dialog does.
   new MutationObserver(() => {
