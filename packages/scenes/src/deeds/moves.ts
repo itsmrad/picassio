@@ -7,16 +7,15 @@ import { clamp, during, ease, mix } from "../sums.ts";
 import { aim, sheetAt } from "./aims.ts";
 import { embrace, wholeBody } from "./body.ts";
 import { digAt, shovelAt, strokeAt } from "./dig.ts";
-import { add, beside, between, far, handAt, reachFor, seenBy } from "./limbs.ts";
+import { add, beside, between, far, handAt, reachFor, seenBy, swung } from "./limbs.ts";
 import { contactsOf, isHandDeed, thingOf } from "./table.ts";
 import { gripOf, isLarge, sizeOf } from "./things.ts";
 
 /** What a body does in each deed: it gets ready, is there at the contact, and comes back. */
 
-const lerp = (a: Way, b: Way, k: number) => between(a, b, clamp(k));
 export const arms = (pose: Pose, k: number, left: Way | null, right: Way | null) => {
-  if (left) pose.armL = lerp(pose.armL, left, k);
-  if (right) pose.armR = lerp(pose.armR, right, k);
+  if (left) pose.armL = swung(pose.armL, left, clamp(k), -1);
+  if (right) pose.armR = swung(pose.armR, right, clamp(k), 1);
 };
 
 /** From nothing to all of it at the contact, a short hold, and back. */

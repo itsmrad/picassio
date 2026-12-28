@@ -145,8 +145,11 @@ test("no body jumps from one frame to the next", () => {
     { who: "tom", do: "hide", to: "crate", at: 0.5, for: 2 },
     { who: "tom", do: "turn", to: -90, at: 0.5, for: 1 },
     { who: "tom", do: "walk", to: [-2, 2], at: 0.5 },
+    { who: "tom", do: "raise-arms", at: 0.5, for: 1 },
+    { who: "tom", do: "wave", at: 0.5, for: 1 },
     { who: "rusty", do: "dig", at: 0.5, for: 3 },
   ];
+  const unit = (way: Way) => way.map((v) => v / Math.hypot(...way)) as Way;
   for (const deed of deeds) {
     const { who, do: what } = deed;
     const [one] = garden([{ does: [deed] }], props).acting as [Acting];
@@ -156,6 +159,9 @@ test("no body jumps from one frame to the next", () => {
       const moved = Math.max(
         apart(pose.at, old.at),
         apart(pose.head, old.head),
+        // Arms are quicker than the rest.
+        apart(unit(pose.armL), unit(old.armL)) * 0.7,
+        apart(unit(pose.armR), unit(old.armR)) * 0.7,
         ...(["yaw", "lean", "tilt"] as const).map((key) => Math.abs(pose[key] - old[key])),
         Math.abs((pose.bend ?? 0) - (old.bend ?? 0)),
       );
