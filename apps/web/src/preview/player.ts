@@ -659,9 +659,8 @@ function asFilmed(doc: ProjectDoc, clipId: string): ProjectDoc {
     const { opacity: _, ...keyframes } = clip.transform.keyframes;
     const transform = { ...clip.transform, opacity: 1, keyframes };
     const color = ColorAdjust.parse({});
-    return [
-      { ...track, clips: [{ ...clip, transform, color, removeColor: null, transitionIn: null }] },
-    ];
+    const plain = { ...clip, transform, color, removeColor: null, transitionIn: null };
+    return [{ ...track, hidden: false, clips: [plain] }];
   });
   return { ...doc, tracks };
 }

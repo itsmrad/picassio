@@ -417,6 +417,13 @@ function RemoveColorSection({ clips: all }: { clips: AnimatedClip[] }) {
     },
     [],
   );
+  // So does moving the playhead off the clip.
+  const left = usePlayback(
+    (s) => picking !== null && !clips.some((c) => c.id === picking && isUnder(c, s.timeMs)),
+  );
+  useEffect(() => {
+    if (left) options.setState({ picking: null });
+  }, [left]);
   const on = shared(clips, (c) => c.removeColor !== null);
   const patch = (change: Partial<RemovedColor>) => () => ({ removeColor: change });
   const value = <K extends keyof RemovedColor>(name: K) =>

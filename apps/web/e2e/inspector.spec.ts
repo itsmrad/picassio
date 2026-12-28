@@ -223,6 +223,22 @@ test("a click on the green wall takes it out of the picture", async ({ page, pro
   await expect(page.getByTestId("pick-color")).toBeHidden();
   expect((await clip()).removeColor?.color).toBe("#00b140");
 
+  // So does leaving the clip.
+  await dropper.click();
+  await expect(page.getByTestId("pick-color")).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(page.getByTestId("pick-color")).toBeHidden();
+  await page.keyboard.press("Home");
+
+  // A clip on a hidden track shows itself while its colour is picked.
+  const trackId = (await project.doc()).tracks[0]!.id;
+  await project.edit({ type: "track.update", trackId, patch: { hidden: true } });
+  await expect.poll(() => shown(0.1, 0.5)).toEqual(background);
+  await dropper.click();
+  await expect.poll(() => shown(0.1, 0.5)).toEqual(green);
+  await page.keyboard.press("Escape");
+  await project.edit({ type: "track.update", trackId, patch: { hidden: false } });
+
   await dropper.click();
   const box = (await picture.boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.5);
