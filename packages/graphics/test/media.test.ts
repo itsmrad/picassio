@@ -1,3 +1,4 @@
+import { createCanvas } from "@napi-rs/canvas";
 import { describe, expect, test } from "vitest";
 import { picture } from "../scripts/samples.ts";
 import {
@@ -236,4 +237,33 @@ test("the photos that lie still look the same, whichever frame is drawn first", 
   for (let seed = 2; seed < 8; seed++) for (const ms of [3000, 5000, 7000]) frame(seed, ms);
   for (const ms of [2000, 4000, 5000]) frame(1, ms);
   expect(frame(1, 7000).equals(first)).toBe(true);
+});
+
+test("a callout stands on the same side whatever size its photo was read at", () => {
+  const content = { image: "x", marks: [{ x: 0.49, y: 0.68, text: "The hull was patched twice" }] };
+  const graphic = spec("callouts", "tour", content);
+  const placeWith = (width: number, height: number) => {
+    const photo = { source: createCanvas(width, height) as never, width, height };
+    const options = { localMs: 3000, durationMs: 4200, width: 1920, height: 1080 };
+    const { ctx } = context(480, 270);
+    const texts = textsIn(ctx, graphic, { ...options, image: () => photo });
+    return Math.round(texts.find((text) => text.role === "body")!.box.x);
+  };
+  // A phone photo as the preview has it, and at the size the export reads it.
+  expect(placeWith(4032, 3024)).toBe(placeWith(1920, 1440));
+});
+
+test("code is measured and drawn without rounding its letters", () => {
+  const graphic = spec("code", "editor", { lines: ["const names = ['Ada', 'Linus'];"] });
+  const { ctx } = context(...WIDE);
+  const modes = new Set<string>();
+  for (const name of ["fillText", "measureText"] as const) {
+    const real = ctx[name].bind(ctx) as (...args: unknown[]) => never;
+    ctx[name] = (...args: unknown[]) => {
+      modes.add(ctx.textRendering);
+      return real(...args);
+    };
+  }
+  drawGraphic(ctx, graphic, at(3500, 4000, WIDE));
+  expect([...modes]).toEqual(["geometricPrecision"]);
 });
