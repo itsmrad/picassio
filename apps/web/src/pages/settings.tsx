@@ -9,6 +9,7 @@ import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { toast } from "../ui/toast.tsx";
+import { usePageTitle } from "../ui/use-page-title.ts";
 import { Page, signOut } from "./page.tsx";
 
 /** `id` is the last part of the address, such as /settings/account. */
@@ -20,6 +21,7 @@ const SECTIONS: { id: string; label: string; Section: ComponentType }[] = [
 
 export function SettingsPage({ section }: { section?: string }) {
   const chosen = SECTIONS.find(({ id }) => id === (section ?? SECTIONS[0]!.id));
+  usePageTitle(chosen ? `${chosen.label}, Settings` : "Settings");
   if (!chosen) return <Redirect to="/settings" replace />;
   return (
     <Page>

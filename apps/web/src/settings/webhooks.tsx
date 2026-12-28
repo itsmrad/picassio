@@ -121,12 +121,18 @@ function WebhookRow({ webhook }: { webhook: Webhook }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button size="sm" busy={test.isPending} onClick={() => test.mutate()}>
+          <Button
+            size="sm"
+            busy={test.isPending}
+            aria-label={`Send a test to ${url}`}
+            onClick={() => test.mutate()}
+          >
             Send a test
           </Button>
           <Button
             size="sm"
             busy={pause.isPending}
+            aria-label={`${paused ? "Resume" : "Pause"} ${url}`}
             onClick={() => pause.mutate({ paused: !paused })}
           >
             {paused ? "Resume" : "Pause"}
@@ -139,8 +145,9 @@ function WebhookRow({ webhook }: { webhook: Webhook }) {
       <button
         type="button"
         aria-expanded={open}
+        aria-label={`Last messages to ${url}`}
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1 justify-self-start rounded-clip font-medium text-sm text-text-2 hover:text-text-1 max-md:min-h-11"
+        className="flex min-h-6 items-center gap-1 justify-self-start rounded-clip font-medium text-sm text-text-2 hover:text-text-1 max-md:min-h-11"
       >
         <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
         Last messages
@@ -169,6 +176,18 @@ const NAMES = {
   "run.finished": "Whole video ready",
 };
 
+const time = new Intl.DateTimeFormat("en", { timeStyle: "medium" });
+const COLORS: Record<string, string> = {
+  sent: "text-ok",
+  waiting: "text-text-2",
+  failed: "text-danger",
+};
+const outcome = ({ status, error }: { status: string; error: string | null }) => {
+  if (status === "sent") return "Received";
+  if (status === "failed") return error ?? "Your server did not answer.";
+  return error ? `${error} We try again soon.` : "Sending";
+};
+
 function Messages({ webhookId: id }: { webhookId: string }) {
   const queries = useQueryClient();
   const messages = useQuery({
@@ -184,45 +203,45 @@ function Messages({ webhookId: id }: { webhookId: string }) {
     onSuccess: () => readAgain(queries, ["webhooks"]),
     onError: (error) => toast(error.message, { kind: "error" }),
   });
+  const last = messages.data?.[0];
   return (
-    <Loaded query={messages} what="messages">
-      {(list) =>
-        list.length ? (
-          <ul aria-label="Last messages" className="grid gap-1 pl-4.5 text-sm">
-            {list.map(({ id: messageId, event, status, error, createdAt }) => (
-              <li key={messageId} className="flex min-h-6 items-center gap-3">
-                <span className="w-32 shrink-0">{NAMES[event]}</span>
-                <span className="w-24 shrink-0 text-text-2">{ago(createdAt)}</span>
-                <span className="min-w-0 flex-1">
-                  {status === "sent" && <span className="text-ok">Received</span>}
-                  {status === "waiting" && (
-                    <span className="text-text-2">
-                      {error ? `${error} We try again soon.` : "Sending"}
-                    </span>
-                  )}
+    <>
+      {/* The answer comes a while after the press. The time tells two of the same apart. */}
+      <p role="status" className="sr-only">
+        {last && `${NAMES[last.event]}, ${time.format(new Date(last.createdAt))}: ${outcome(last)}`}
+      </p>
+      <Loaded query={messages} what="messages">
+        {(list) =>
+          list.length ? (
+            <ul aria-label="Last messages" className="grid gap-1 pl-4.5 text-sm">
+              {list.map(({ id: messageId, event, status, error, createdAt }) => (
+                <li key={messageId} className="flex min-h-6 items-center gap-3">
+                  <span className="w-32 shrink-0">{NAMES[event]}</span>
+                  <span className="w-24 shrink-0 text-text-2">{ago(createdAt)}</span>
+                  <span className={cx("min-w-0 flex-1", COLORS[status])}>
+                    {outcome({ status, error })}
+                  </span>
                   {status === "failed" && (
-                    <span className="text-danger">{error ?? "Your server did not answer."}</span>
+                    <Button
+                      size="sm"
+                      busy={again.isPending && again.variables === messageId}
+                      aria-label={`Try again: ${NAMES[event]}, ${ago(createdAt)}`}
+                      onClick={() => again.mutate(messageId)}
+                    >
+                      Try again
+                    </Button>
                   )}
-                </span>
-                {status === "failed" && (
-                  <Button
-                    size="sm"
-                    busy={again.isPending && again.variables === messageId}
-                    onClick={() => again.mutate(messageId)}
-                  >
-                    Try again
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="pl-4.5 text-sm text-text-2">
-            Nothing yet. Send a test to see if your server answers.
-          </p>
-        )
-      }
-    </Loaded>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="pl-4.5 text-sm text-text-2">
+              Nothing yet. Send a test to see if your server answers.
+            </p>
+          )
+        }
+      </Loaded>
+    </>
   );
 }
 

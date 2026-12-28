@@ -46,6 +46,8 @@ export function ExportList({ projectId }: { projectId: string }) {
 function Item({ item }: { item: Export }) {
   const { id, settings, status, progress, message, error, assetId } = item;
   const name = describe(settings);
+  const made = when.format(new Date(item.createdAt));
+  const which = `${name}, ${made}`;
   const param = { id };
   const projectId = useEditor((s) => s.projectId);
   const deleted = useIsDeleted(projectId, assetId);
@@ -55,12 +57,13 @@ function Item({ item }: { item: Export }) {
       <div className="flex min-h-6 items-center gap-2">
         <p className="min-w-0 flex-1 truncate">
           {name}
-          <span className="ml-2 text-sm text-text-3">{when.format(new Date(item.createdAt))}</span>
+          <span className="ml-2 text-sm text-text-3">{made}</span>
         </p>
         {isActive(item) && (
           <Button
             size="sm"
             look="quiet"
+            aria-label={`Cancel ${which}`}
             onClick={() => attempt(() => read(api.jobs[":id"].cancel.$post({ param })))}
           >
             Cancel
@@ -69,13 +72,14 @@ function Item({ item }: { item: Export }) {
         {(status === "failed" || status === "cancelled") && (
           <Button
             size="sm"
+            aria-label={`Try again: ${which}`}
             onClick={() => attempt(() => read(api.jobs[":id"].retry.$post({ param })))}
           >
             Try again
           </Button>
         )}
         {file && (
-          <Button size="sm" onClick={() => download(file)}>
+          <Button size="sm" aria-label={`Download ${which}`} onClick={() => download(file)}>
             <Download /> Download
           </Button>
         )}
@@ -91,13 +95,13 @@ function Item({ item }: { item: Export }) {
       {status === "failed" && <p className="text-danger text-sm">{error}</p>}
       {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
       {deleted && <p className="text-sm text-text-3">Deleted</p>}
-      {file && isMoving(settings.format) && <Share assetId={file} />}
+      {file && isMoving(settings.format) && <Share assetId={file} which={which} />}
     </li>
   );
 }
 
 /** A page anyone with the link can watch, until the person stops sharing. */
-function Share({ assetId }: { assetId: string }) {
+function Share({ assetId, which }: { assetId: string; which: string }) {
   const queries = useQueryClient();
   const title = useEditor((s) => s.name);
   const queryKey = ["share", assetId];
@@ -119,6 +123,7 @@ function Share({ assetId }: { assetId: string }) {
       <Button
         size="sm"
         className="self-start"
+        aria-label={`Create a public link to ${which}`}
         onClick={() =>
           attempt(async () => {
             const made = await read(api.shares.$post({ json: { assetId, title } }));
@@ -134,18 +139,22 @@ function Share({ assetId }: { assetId: string }) {
     <div className="flex gap-2">
       <Input
         readOnly
-        aria-label="Public link"
+        aria-label={`Public link to ${which}`}
         className="min-w-0 flex-1 text-sm"
         value={share.url}
         onFocus={(event) => event.target.select()}
       />
-      <Button onClick={() => copy(share.url)}>Copy</Button>
+      <Button aria-label={`Copy the link to ${which}`} onClick={() => copy(share.url)}>
+        Copy
+      </Button>
       <Button
         look="quiet"
+        aria-label={`Stop sharing ${which}`}
         onClick={() =>
           attempt(async () => {
             await read(api.shares[":id"].$delete({ param: { id: share.id } }));
             queries.setQueryData(queryKey, null);
+            toast("Sharing stopped. The link no longer works.");
           })
         }
       >

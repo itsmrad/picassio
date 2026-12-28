@@ -57,6 +57,7 @@ function Changes() {
   if (history.error)
     return (
       <EmptyState
+        isError
         title="The history did not load"
         hint={history.error.message}
         action={<Button onClick={() => history.refetch()}>Try again</Button>}
@@ -84,7 +85,11 @@ function Changes() {
             </p>
           </div>
           {row.groupId && !row.undone && (
-            <Button size="sm" onClick={() => void undo(row.groupId!)}>
+            <Button
+              size="sm"
+              aria-label={`Undo ${row.count === 1 ? "this" : "these"}: ${row.label}`}
+              onClick={() => void undo(row.groupId!)}
+            >
               Undo {row.count === 1 ? "this" : "these"}
             </Button>
           )}
@@ -114,6 +119,7 @@ function Versions() {
       // Another name may have been typed while this one was being saved.
       setName((typed) => (typed.trim() === saved.name ? "" : typed));
       void queries.invalidateQueries({ queryKey: key });
+      toast(`Saved "${saved.name}".`);
     },
     onError: complain,
   });
@@ -153,6 +159,7 @@ function Versions() {
       </form>
       {versions.error && (
         <EmptyState
+          isError
           title="The versions did not load"
           hint={versions.error.message}
           action={<Button onClick={() => versions.refetch()}>Try again</Button>}
