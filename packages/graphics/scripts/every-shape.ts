@@ -32,7 +32,7 @@ const SHAPES: [number, number, number][] = [
   [1080, 1080, 360],
   [1920, 1080, 640],
 ];
-/** What the buttons of phone apps leave free of a tall picture: see covered.ts. */
+/** What the buttons of phone apps leave free of a tall picture. */
 const FREE = { top: 0.14, bottom: 0.65, left: 0.06, right: 0.85 };
 const GAP = 8;
 const ROW = 480;
