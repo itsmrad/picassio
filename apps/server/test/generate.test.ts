@@ -110,6 +110,30 @@ test("makes a picture, stores it, and books what it cost", async () => {
   expect(await booked(asset)).toMatchObject({ status: "spent", costUsd: 0.006 });
 });
 
+test("with no storage left, nothing is ordered and no money is set aside", async () => {
+  const { assets, config, database } = server.services;
+  const eve = await server.signUp("eve");
+  const wish = { kind: "image", prompt: "a red bicycle" };
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 1000 / 1024 ** 3;
+  try {
+    const { id } = await assets.create({
+      ...{ ownerId: eve.userId, kind: "image", name: "full", mime: "image/png", sizeBytes: 1000 },
+      ...{ status: "ready", source: "upload" },
+    });
+    const refused = await eve("POST", "/api/generate", wish);
+    expect([refused.status, refused.body.error.code]).toEqual([413, "storage_full"]);
+    expect(calls).toEqual([]);
+    expect(await database.db.$count(usage, eq(usage.ownerId, eve.userId))).toBe(0);
+    // One byte is enough to begin, because the size is known only at the end.
+    await assets.update(id, { sizeBytes: 999 });
+    expect((await eve("POST", "/api/generate", wish)).status).toBe(201);
+    await until(async () => (await eve("GET", "/api/assets")).body[0].status === "ready");
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
+});
+
 test("the shape follows the project, unless the request names one", async () => {
   const project = await ana("POST", "/api/projects", {
     name: "Tall",
