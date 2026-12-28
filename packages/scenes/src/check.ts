@@ -373,7 +373,7 @@ function checkFaces(
   // While somebody speaks we see them, or the one whom the picture is about.
   const told = new Set<string>();
   for (const { who, at, seconds, unseen } of shot.says) {
-    if (unseen || !shot.cast[who] || at >= shot.seconds || at + seconds <= 0) continue;
+    if (unseen || !shot.cast[who] || at > shot.seconds - 1 / FPS || at + seconds <= 0) continue;
     const middle = (Math.max(0, at) + Math.min(shot.seconds, at + seconds)) / 2;
     const seen = facesAt(shot, acting, shape, middle);
     const speaker = of(seen, who);

@@ -37,23 +37,15 @@ const TUNE = {
   tune: "E5 - G5 - E5 C5 - - C5 - E5 - C5 A4 - - D5 - F5 - D5 A4 - - B4 - D5 - G4 - - -",
   loud: 0.8,
 };
-/** Both from the front, and between and over them the board. */
-const BOTH = {
-  from: [0, 3.1, 6.7],
-  to: [0, 3.1, 6.2],
-  look: [0, 3.15, 0],
-  lookTo: [0, 3.15, 0],
-  ...{ lens: 36, size: "place" },
-};
-/** The board, and under it the head of whoever speaks. */
-const underBoard = (x: number) => ({
-  from: [x * 0.35, 3.9, 5.2],
-  to: [x * 0.45, 3.9, 4.8],
-  look: [x * 0.12, MIDDLE - 0.72, -1.5],
-  lookTo: [x * 0.12, MIDDLE - 0.7, -1.5],
+/** The board, and under it both heads. */
+const UNDER_BOARD = {
+  from: [0, 3.9, 6.3],
+  to: [0, 3.9, 5.9],
+  look: [0, MIDDLE - 0.72, -1.5],
+  lookTo: [0, MIDDLE - 0.72, -1.5],
   ...{ lens: 36, size: "place", on: BOARD },
-});
-const HALF = 1.12;
+};
+const HALF = 1.05;
 /** The same place without the board. */
 const NEAR = "near";
 
@@ -62,28 +54,33 @@ export function twoFilm({ title, cast, lines, place = "park", mood = "day" }: Tw
   const other = (who: string) => (who === left ? right : left);
   let board: TwoLine["board"];
   let turn = 0;
+  let wasWide = false;
   const shots = lines.flatMap(({ who, text, board: own, feeling, does, reacts }, i) => {
     if (own) board = own;
     const hasBoard = !!board && Object.keys(board).length > 0;
     return phrasesOf(text).map((phrase, n, all) => {
       const isNew = !!own && !n && hasBoard;
       // The face of the one who hears it is the joke, so it gets the end of the line.
-      const isReaction = !!reacts && n > 0 && n === all.length - 1;
+      const isEnd = n === all.length - 1;
+      const isReaction = !!reacts && n > 0 && isEnd;
       const side = who === left ? 1 : -1;
+      // From the board to the same board is a jump, not a cut.
+      const canSeeBoard = hasBoard && !wasWide && !(isEnd && lines[i + 1]?.board);
       const views = [
         { on: who, size: "medium", angle: 14 * side },
-        hasBoard ? underBoard(-side * HALF) : { on: who, size: "medium", angle: -8 * side },
+        canSeeBoard ? UNDER_BOARD : { on: who, size: "medium", angle: -8 * side },
         { on: who, size: "close", angle: 10 * side, move: "push" },
       ];
       const camera =
-        !i && !n
-          ? BOTH
-          : isNew
-            ? underBoard(-side * HALF)
-            : isReaction
-              ? { on: other(who), size: "close", angle: 0, move: "push" }
-              : views[turn++ % views.length]!;
+        isNew || (!i && !n)
+          ? UNDER_BOARD
+          : isReaction
+            ? { on: other(who), size: "close", angle: 0, move: "push" }
+            : views[turn++ % views.length]!;
       const isWide = "from" in camera;
+      wasWide = isWide;
+      // The last picture is no waiting face.
+      const deed = i === lines.length - 1 ? isEnd && (does ?? "shrug") : !n && does;
       const faces = (id: string) => ({
         at: [id === left ? -HALF : HALF, 0.3],
         facing: id === left ? 24 : -24,
@@ -98,8 +95,8 @@ export function twoFilm({ title, cast, lines, place = "park", mood = "day" }: Tw
         ...(!isWide && { only: [camera.on] }),
         camera: { shake: 0.2, ...camera },
         does: [
-          ...(does && !n ? [{ who, do: does, at: 0.05 }] : []),
-          ...(isNew && !does ? [{ who, do: "point", to: BOARD, at: 0.05, for: 1.3 }] : []),
+          ...(deed ? [{ who, do: deed, at: 0.05 }] : []),
+          ...(isNew && !deed ? [{ who, do: "point", to: BOARD, at: 0.05, for: 1.3 }] : []),
           ...(isNew ? [{ who: other(who), do: "look", to: BOARD, at: 0.1 }] : []),
         ],
         effects: [],

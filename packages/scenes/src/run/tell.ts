@@ -117,7 +117,7 @@ export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }:
         there.map(({ who, how, holds, feeling: own }) => {
           const at = (how === "runs" ? ALONG[kind === FRONT ? "front" : "behind"] : PASSED)[
             count[how]++ % 2
-          ];
+          ]!;
           const own_ = { at: [...at], ...(holds && { holds }), ...(own && { feeling: own }) };
           return [who, how === "runs" ? own_ : { ...own_, facing: RUNNER }];
         }),

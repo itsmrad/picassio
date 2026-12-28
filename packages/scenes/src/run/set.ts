@@ -27,7 +27,7 @@ const WHITE = "#fff8ea";
 /** So deep under the course lies a sea of cloud. */
 const DEEP = -13;
 /** Nearer to the lens than this, in blocks, nothing is drawn that stands on the course. */
-const AT_LENS = 1.8;
+const AT_LENS = 2.4;
 const hsl = (hue: number, full: number, light: number) =>
   `#${new THREE.Color().setHSL((((hue % 360) + 360) % 360) / 360, full, light).getHexString()}`;
 

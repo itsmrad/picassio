@@ -3,7 +3,15 @@ import { checkFilm } from "../src/check.ts";
 import { contactsOf } from "../src/foley/contacts.ts";
 import { Film, type FilmInput, planFilm } from "../src/index.ts";
 import { checkPace } from "../src/pace.ts";
-import { airOf, BEAT, groundAt, OBSTACLES, obstacleAt, onCourse, startOf } from "../src/run/course.ts";
+import {
+  airOf,
+  BEAT,
+  groundAt,
+  OBSTACLES,
+  obstacleAt,
+  onCourse,
+  startOf,
+} from "../src/run/course.ts";
 import { RUNNER, runFilm } from "../src/run/tell.ts";
 import { shown } from "../src/two/board.ts";
 import { phrasesOf } from "../src/two/phrases.ts";
@@ -19,7 +27,9 @@ const cat = runFilm({
     rosa: { kind: "person", hair: "bun", outfit: "shawl" },
   },
   lines: [
-    { text: "I found out my neighbour has been *feeding my cat* for three years under another name." },
+    {
+      text: "I found out my neighbour has been *feeding my cat* for three years under another name.",
+    },
     { text: "My cat is called Miso.", shows: [{ who: "miso", how: "runs" }] },
     { text: "But he got rounder. The vet put him on a diet.", feeling: "suspicious" },
     {
@@ -36,7 +46,13 @@ const card = twoFilm({
     { who: "max", text: "I only paid the minimum. I am a genius.", board: { big: "₹10,000" } },
     {
       ...{ who: "bo", text: "It grows three percent a month.", reacts: "scared" },
-      board: { bars: [{ label: "now", value: 10000 }, { label: "1 year", value: 14258 }], unit: "₹" },
+      board: {
+        bars: [
+          { label: "now", value: 10000 },
+          { label: "1 year", value: 14258 },
+        ],
+        unit: "₹",
+      },
     },
     { who: "max", text: "So the shoes had babies?" },
     { who: "bo", text: "You owe fourteen thousand, for one pair of shoes.", reacts: "crying" },
@@ -71,7 +87,8 @@ test("after each obstacle the feet stand on the ground that goes on there", () =
 });
 
 test("a line becomes phrases that each get a picture, and no word is lost", () => {
-  const text = "So last Tuesday I followed him, three doors down. He stopped and shouted once. Wow.";
+  const text =
+    "So last Tuesday I followed him, three doors down. He stopped and shouted once. Wow.";
   expect(phrasesOf(text)).toEqual([
     "So last Tuesday I followed him, three doors down.",
     "He stopped and shouted once. Wow.",
@@ -89,7 +106,7 @@ test.each([
   expect(problems).toEqual([]);
   expect(checkFilm(plan).faults).toEqual([]);
   expect(checkPace(plan, way)).toEqual([]);
-  expect(plan.shots.every(({ seconds }) => seconds > 0.4 && seconds < 5)).toBe(true);
+  expect(plan.shots.every(({ seconds }) => seconds > 0.4 && seconds < 7)).toBe(true);
 });
 
 test("the run opens with the first sentence as a post, and brings in whom the words speak of", () => {

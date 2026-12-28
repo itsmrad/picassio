@@ -26,7 +26,7 @@ export const post = template({
   useFor: "A post, review, or comment someone wrote online. Invented looks, no real site.",
   variants: {
     card: "a card that lands and collects likes",
-    still: "a card that is there from the first frame, in larger letters",
+    still: "a card alone, there from the first frame, in larger letters",
   },
   content: Content,
   example: {
@@ -47,10 +47,10 @@ const short = new Intl.NumberFormat("en-US", { notation: "compact", maximumFract
 
 function draw(s: Stage, c: Content) {
   const { u, safe, ctx } = s;
-  backdrop(s);
   const { colors } = s;
   const pad = 54 * u;
   const isStill = s.variant === "still";
+  if (!isStill) backdrop(s);
   const width = Math.min(safe.w, s.pick(c.image ? 1500 : 1240, 1000, 940) * u);
   const wide = s.shape === "wide";
   const beside = c.image !== undefined && wide;
