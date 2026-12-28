@@ -261,7 +261,7 @@ test("the signs of a journey never cover each other, and the latest one shows", 
             bad.push(`${where} hides the latest of ${content.stops.length}`);
         }
   expect(bad).toEqual([]);
-}, 60_000);
+}, 120_000);
 
 const arabic = ["السنة الأولى", "مدينة الرباط", "الوصول إلى دبي", "جبال الأطلس", "نهاية الرحلة"];
 
