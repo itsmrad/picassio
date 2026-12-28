@@ -29,6 +29,10 @@ speech model (210 MB), and while it listens it needs about 1.5 GB of memory.
 2. Open **Captions**, choose the spoken language, and press **Transcribe**.
 3. Press **Add captions**.
 
+Before you press **Transcribe**, you see what it costs: the price is on the button, or the line under it
+says **Free.** (English without a key). It also says about how long it takes. When you make a voice
+with AI, open the list of voices and press the play button beside one to hear it before you choose.
+
 ## Subtitle files
 
 This is free. In **Captions**, choose **Import subtitles** and pick an `.srt` or `.vtt` file.

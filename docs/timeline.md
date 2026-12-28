@@ -78,4 +78,6 @@ Select a clip and open **Inspect**: **Smart edits** lists what fits it, and the 
 has the same list. **Reframe** turns the **whole video** into a new shape, following the speaker or
 stacking two people; it is offered for videos and pictures on the main track. **Cut pauses and filler
 words** needs a transcript ([Captions](captions-and-text.md)): press **Choose parts**, untick what you
-want to keep, then cut. Both are free, and one undo takes either back.
+want to keep, then cut. **Clean voice** has a **Clean** button for a clip with speech: it lowers noise
+and evens out loudness, and takes music out too. A copy of the file is made, and **Use original** brings
+the first sound back. All three are free, and one undo takes any of them back.

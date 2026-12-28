@@ -67,6 +67,9 @@ play. Press **?** to see all keyboard shortcuts.
 Picassio saves every change by itself. The top bar says **Saved**. To go back one step, press
 **Ctrl+Z** (**⌘Z** on a Mac).
 
+To edit your video like videos you like, see [copy a style from videos](styles.md). To let Claude Code
+or Codex do the work, see [connect your own program](connect.md).
+
 ## Settings
 
 Open **Account**, then **Settings**, to add your [own provider keys](keys-and-limits.md#keys-for-ai-providers)
