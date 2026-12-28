@@ -231,7 +231,10 @@ test("a program that brings tools of its own is stopped", async () => {
 });
 
 test("the list says whose money it is, and why a program cannot answer", async () => {
-  const list = async () => (await ana("GET", "/api/chats/models")).body.models.slice(-2);
+  const list = async () => {
+    const { models } = (await ana("GET", "/api/chats/models")).body;
+    return PROGRAMS.map((id) => models.find((m: { id: string }) => m.id === id));
+  };
   // What the provider said last stays in the list until the program answers again.
   for (const model of PROGRAMS) {
     const { ask, answered } = await newChat();
@@ -261,6 +264,45 @@ test("the list says whose money it is, and why a program cannot answer", async (
   } finally {
     Object.assign(config, { CLAUDE_PATH: FAKE, CODEX_PATH: FAKE });
   }
+});
+
+test("a model of Claude Code can be chosen, and one that the plan lacks does not stop the others", async () => {
+  const { models } = (await ana("GET", "/api/chats/models")).body;
+  const labels = models.filter((m: { paidBy: string }) => m.paidBy === "subscription");
+  expect(labels.map((m: { label: string }) => m.label)).toEqual([
+    ...["Claude Code", "Claude Code: Opus", "Claude Code: Sonnet", "Claude Code: Haiku", "Codex"],
+  ]);
+  const { ask, answered } = await newChat();
+  const argsWith = async (model: string) => {
+    await ask(model, [{ show: true }]);
+    return JSON.parse(textOf(await answered())).args as string[];
+  };
+  const args = await argsWith(`${PROGRAMS[0]}/opus`);
+  expect(args[args.indexOf("--model") + 1]).toBe("opus");
+  expect(await argsWith(PROGRAMS[0]!)).not.toContain("--model");
+  expect((await ask(`${PROGRAMS[0]}/--help`, [])).status).toBe(422);
+
+  await ask(`${PROGRAMS[0]}/opus`, [{ fails: "Upgrade to use this model." }]);
+  expect(await answered()).toMatchObject({ status: "failed", errorCode: "no_subscription" });
+  const after = (await ana("GET", "/api/chats/models")).body.models;
+  expect(after.filter((m: { unavailable: string }) => /plan has/.test(m.unavailable))).toEqual([]);
+});
+
+test("the list says how much of the subscription is left, until it begins again", async () => {
+  const limits = async () => {
+    const { models } = (await ana("GET", "/api/chats/models")).body;
+    return models.find((m: { id: string }) => m.id === `${PROGRAMS[0]}/sonnet`).limits;
+  };
+  const { ask, answered } = await newChat();
+  await ask(PROGRAMS[0]!, [{ used: 0.62 }]);
+  await answered();
+  expect((await limits()).windows).toMatchObject([
+    { id: "hours", used: 0.62 },
+    { id: "week", used: 0.4 },
+  ]);
+  await ask(PROGRAMS[0]!, [{ used: 0.99, more: { resetsAt: 1 } }]);
+  await answered();
+  expect((await limits()).windows).toMatchObject([{ id: "week" }]);
 });
 
 test("nobody else on the network can use the subscription", async () => {

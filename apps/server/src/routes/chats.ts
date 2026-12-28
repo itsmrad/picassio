@@ -2,7 +2,7 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { madeHere } from "../access/address.ts";
 import { requireScope } from "../access/scope.ts";
-import { findProgram, programs, whyUnavailable } from "../agent/programs.ts";
+import { findProgram, lastLimits, programs, whyUnavailable } from "../agent/programs.ts";
 import { tokenCost } from "../ai/catalog.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { AppError } from "../errors.ts";
@@ -40,20 +40,26 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
     .get("/models", requireScope("read", "filtered"), async (c) => {
       const userId = c.get("userId");
       const local = await Promise.all(
-        programs(config).map(async (program) => ({
-          id: program.id,
-          label: program.name,
-          tier: "own" as const,
-          typicalUsd: null,
-          paidBy: "subscription",
-          unavailable: madeHere(c)
-            ? await whyUnavailable(
-                program,
-                config,
-                (await programTokens.has(userId, program)) ? userId : null,
-              )
-            : OTHER_COMPUTER,
-        })),
+        programs(config).map(async (program) => {
+          const here = madeHere(c);
+          const tokenOf = (await programTokens.has(userId, program)) ? userId : null;
+          const usual = {
+            id: program.id,
+            label: program.name,
+            tier: "own" as const,
+            typicalUsd: null,
+            paidBy: "subscription",
+            unavailable: here ? await whyUnavailable(program, config, tokenOf) : OTHER_COMPUTER,
+            note: program.models ? "The usual model of your plan." : null,
+            limits: here ? lastLimits(program, tokenOf) : null,
+          };
+          const { id, name, models = [] } = program;
+          const choices = models.map((m) => ({
+            ...usual,
+            ...{ id: `${id}/${m.id}`, label: `${name}: ${m.name}`, note: m.note },
+          }));
+          return [usual, ...choices];
+        }),
       );
       const models = (await ai.models(userId)).map((m) => ({
         id: m.id,
@@ -64,8 +70,10 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
         unavailable: m.available
           ? null
           : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
+        note: null,
+        limits: null,
       }));
-      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local] });
+      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local.flat()] });
     })
     .get(
       "/",

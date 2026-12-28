@@ -20,7 +20,15 @@ const TOKEN = "PICASSIO_TOOLS_TOKEN";
 /** What a program said, as far as the chat cares. */
 type Heard =
   /** `starts` begins a new paragraph of the answer. */
-  { text: string; starts?: boolean } | { ended: true } | Problem;
+  { text: string; starts?: boolean } | { windows: LimitWindow[] } | { ended: true } | Problem;
+
+/** How much of a subscription is used, in the hours or the week that it counts. */
+export interface LimitWindow {
+  id: "hours" | "week";
+  /** 0 to 1. */
+  used: number;
+  resetsAt: number;
+}
 
 interface Problem {
   problem: "signed_out" | "expired" | "limit" | "no_plan" | "failed" | "other_tools" | "slow";
@@ -49,12 +57,19 @@ interface Printed {
   result?: string;
   item?: { type?: string; text?: string };
   error?: { message?: string };
+  rate_limit_info?: {
+    unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number } | undefined>;
+  };
 }
 
 export interface Program {
   /** Takes the place of a model's id. */
   id: string;
   name: string;
+  /** The models to choose from. Without a choice, the program uses the usual one of the plan. */
+  models?: Array<{ id: string; name: string; note: string }>;
+  /** The one that was chosen. */
+  model?: string;
   path: "CLAUDE_PATH" | "CODEX_PATH";
   /** Succeeds when someone is signed in. We never look at who, or at the sign-in itself. */
   signedIn: string[];
@@ -63,7 +78,7 @@ export interface Program {
   /** More to turn off, for what has no argument. */
   env?: NodeJS.ProcessEnv;
   /** Turns off its own tools, its settings, and its memory, so that it has only ours. */
-  args(toolsUrl: string | undefined, instructions: string): string[];
+  args(toolsUrl: string | undefined, instructions: string, model?: string): string[];
   hear(printed: Printed): Heard | undefined;
 }
 
@@ -72,12 +87,19 @@ const PROGRAMS: Program[] = [
     id: "local/claude-code",
     name: "Claude Code",
     path: "CLAUDE_PATH",
+    // Its own short names, which always mean the newest of each.
+    models: [
+      { id: "opus", name: "Opus", note: "The best for whole videos. Uses your plan fastest." },
+      { id: "sonnet", name: "Sonnet", note: "Good for most edits." },
+      { id: "haiku", name: "Haiku", note: "For quick, simple edits. Uses your plan slowest." },
+    ],
     signedIn: ["auth", "status"],
     tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
     // It reads files named "@/like/this" in a request, even without any tools.
     env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
-    args: (url, instructions) => [
+    args: (url, instructions, model) => [
       "-p",
+      ...(model ? ["--model", model] : []),
       ...["--output-format", "stream-json", "--verbose", "--include-partial-messages"],
       ...["--tools", "", "--allowedTools", "mcp__picassio", "--permission-mode", "dontAsk"],
       ...["--setting-sources", "", "--disable-slash-commands", "--no-chrome"],
@@ -90,11 +112,12 @@ const PROGRAMS: Program[] = [
           : {},
       }),
     ],
-    hear({ type, subtype, tools, event, is_error, api_error_status, result }) {
+    hear({ type, subtype, tools, event, is_error, api_error_status, result, rate_limit_info }) {
       if (type === "system" && subtype === "init") {
         const others = tools?.some((name) => !name.startsWith("mcp__picassio__"));
         return others ? { problem: "other_tools" } : undefined;
       }
+      if (type === "rate_limit_event") return { windows: windowsIn(rate_limit_info) };
       if (event?.type === "content_block_start" && event.content_block?.type === "text") {
         return { text: "", starts: true };
       }
@@ -169,11 +192,28 @@ function problemIn(text = "", status?: number | null): Problem {
   return { problem: "failed" };
 }
 
+const WINDOWS = { hours: "five_hour", week: "seven_day" } as const;
+type Counted = NonNullable<Printed["rate_limit_info"]>;
+const windowsIn = ({ unifiedWindows = {} }: Counted = {}): LimitWindow[] =>
+  (["hours", "week"] as const).flatMap((id) => {
+    const { utilization: used, resetsAt } = unifiedWindows[WINDOWS[id]] ?? {};
+    return typeof used === "number" && typeof resetsAt === "number"
+      ? [{ id, used: Math.min(1, Math.max(0, used)), resetsAt: resetsAt * 1000 }]
+      : [];
+  });
+
 /** None, unless this server runs on the person's own computer and they turned it on. */
 export const programs = ({ LOCAL_AGENTS }: Config) => (LOCAL_AGENTS ? PROGRAMS : []);
 
-export const findProgram = (config: Config, id: string) =>
-  programs(config).find((program) => program.id === id);
+/** By its id, or by "id/model" for one of its models. */
+export function findProgram(config: Config, id: string): Program | undefined {
+  for (const program of programs(config)) {
+    if (program.id === id) return program;
+    const model = program.models?.find((m) => `${program.id}/${m.id}` === id);
+    if (model) return { ...program, model: model.id };
+  }
+  return undefined;
+}
 
 /**
  * Text from people and videos that a program cannot take for a command of its own: "@/some/file"
@@ -212,6 +252,8 @@ const signedOut = ({ name, tokenEnv }: Program) =>
 const checks = new Map<string, { at: number; answer: Promise<string | null> }>();
 /** shortcut: known to this process only, keep it in Postgres when chats are answered by another one. */
 const refusals = new Map<string, { until: number; why: string }>();
+/** What each account said last about its limits. shortcut: as above. */
+const limits = new Map<string, { at: number; windows: LimitWindow[] }>();
 /** `tokenOf` is whose own token is used. Null: the sign-in of this computer. */
 const account = (program: Program, tokenOf: string | null) => `${program.id} ${tokenOf ?? ""}`;
 
@@ -222,6 +264,16 @@ export function lastRefusal(program: Program, tokenOf: string | null): string | 
 }
 export const forgetRefusal = (program: Program, tokenOf: string | null) =>
   refusals.delete(account(program, tokenOf));
+
+/** How much of the subscription was used at the last answer, or null when it has not said. */
+export function lastLimits(program: Program, tokenOf: string | null) {
+  const last = limits.get(account(program, tokenOf));
+  // Nobody knows what was used since one began again.
+  const windows = last?.windows.filter((w) => w.resetsAt > Date.now()) ?? [];
+  return last && windows.length ? { at: last.at, windows } : null;
+}
+export const forgetLimits = (program: Program, tokenOf: string | null) =>
+  limits.delete(account(program, tokenOf));
 
 /** Why a program cannot answer now, in words for people, or null when it can. */
 export async function whyUnavailable(program: Program, config: Config, tokenOf: string | null) {
@@ -268,22 +320,26 @@ export async function runProgram(program: Program, config: Config, task: Task) {
   try {
     const cwd = join(folder, "work");
     await mkdir(cwd);
-    const child = spawn(config[program.path], program.args(tools?.url, instructions), {
-      cwd,
-      env: environment({
-        ...program.env,
-        ...(tools && { [TOKEN]: tools.token }),
-        // With settings of its own, so that a refused token never falls back to the computer's sign-in.
-        ...(own &&
-          program.tokenEnv && {
-            [program.tokenEnv]: own.token,
-            CLAUDE_CONFIG_DIR: join(folder, "settings"),
-          }),
-      }),
-      stdio: ["pipe", "pipe", "ignore"],
-      // A group of its own, so that what it started stops with it.
-      detached: true,
-    });
+    const child = spawn(
+      config[program.path],
+      program.args(tools?.url, instructions, program.model),
+      {
+        cwd,
+        env: environment({
+          ...program.env,
+          ...(tools && { [TOKEN]: tools.token }),
+          // With settings of its own, so that a refused token never falls back to the computer's sign-in.
+          ...(own &&
+            program.tokenEnv && {
+              [program.tokenEnv]: own.token,
+              CLAUDE_CONFIG_DIR: join(folder, "settings"),
+            }),
+        }),
+        stdio: ["pipe", "pipe", "ignore"],
+        // A group of its own, so that what it started stops with it.
+        detached: true,
+      },
+    );
     let problem: Problem | undefined;
     let ended = false;
     let force: NodeJS.Timeout | undefined;
@@ -322,7 +378,11 @@ export async function runProgram(program: Program, config: Config, task: Task) {
       const heard = read(program, line);
       if (!heard || problem || ended || signal.aborted) return;
       if ("text" in heard) say(heard.text, heard.starts ?? false);
-      else if ("ended" in heard) {
+      else if ("windows" in heard) {
+        if (heard.windows.length) {
+          limits.set(account(program, own?.ownerId ?? null), { at: Date.now(), ...heard });
+        }
+      } else if ("ended" in heard) {
         ended = true;
         // The answer is complete, whether or not the program can bring itself to leave.
         clearTimeout(silence);
@@ -388,7 +448,9 @@ function refusal(program: Program, { problem, resets }: Problem, { own, tools }:
     }
     case "no_plan": {
       const why = `Your ${name} plan has ended, or does not include this. Check it with the provider.`;
-      return ofAccount(error(402, "no_subscription", why), why);
+      const refused = error(402, "no_subscription", why);
+      // A plan without one model can still have the others.
+      return program.model ? refused : ofAccount(refused, why);
     }
     case "slow":
       return new AppError(503, "too_slow", `${name} took too long to answer. Try again.`);

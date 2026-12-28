@@ -22,6 +22,17 @@ const REFUSALS = {
   limited: [429, "You've hit your limit · resets 3pm (Asia/Kolkata) · /upgrade for more"],
   ended: [403, "Your subscription has ended."],
 };
+const usage = (used, more) =>
+  print({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      status: "allowed",
+      unifiedWindows: {
+        five_hour: { utilization: used, resetsAt: Math.round(Date.now() / 1000) + 7200, ...more },
+        seven_day: { utilization: 0.4, resetsAt: Math.round(Date.now() / 1000) + 300_000 },
+      },
+    },
+  });
 const refusal = Object.entries(REFUSALS).find(([word]) => token?.includes(word))?.[1];
 if (refusal) {
   const [api_error_status, result] = refusal;
@@ -31,6 +42,7 @@ if (refusal) {
 // Asked only whether it can answer.
 if (!prompt.includes("PLAN")) {
   print({ type: "system", subtype: "init", tools: [] });
+  if (token) usage(0.25);
   print({ type: "result", subtype: "success", is_error: false });
   process.exit(0);
 }
@@ -81,6 +93,7 @@ function say(text) {
 let revision = Number(/The project is at revision (\d+)/.exec(prompt)[1]);
 for (const step of plan) {
   if (step.say) say(step.say);
+  if (step.used !== undefined) usage(step.used, step.more);
   if (step.leaves) {
     client.callTool({ name: step.tool, arguments: { revision, ...step.input } }).catch(() => {});
     await sleep(300);

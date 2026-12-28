@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { madeHere } from "../access/address.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
@@ -26,7 +27,9 @@ export const connectionRoutes = ({ config, programTokens }: Services) => {
     new Hono<AppEnv>()
       .get("/", (c) => c.json({ url, programs }))
       /** The person's own token for Claude Code in the chat. Never for API keys. */
-      .get("/token", async (c) => c.json({ token: await programTokens.state(c.get("userId")) }))
+      .get("/token", async (c) =>
+        c.json({ token: await programTokens.state(c.get("userId"), madeHere(c)) }),
+      )
       .put(
         "/token",
         valid("json", z.strictObject({ token: z.string().trim().min(1).max(1000) })),

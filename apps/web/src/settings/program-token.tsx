@@ -5,6 +5,7 @@ import { ago } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
+import { LimitsBars } from "../ui/limits.tsx";
 import { Confirm, CopyText, Section } from "./parts.tsx";
 
 const { token: address } = api.connections;
@@ -22,7 +23,7 @@ export function ProgramToken() {
   const [said, setSaid] = useState<{ text: string; wrong?: boolean } | null>(null);
   const edit = useRef<HTMLButtonElement>(null);
   if (!data?.token) return null;
-  const { saved, problem } = data.token;
+  const { saved, problem, limits } = data.token;
 
   // The chat's list of models says whether it can answer.
   const reload = () => queries.invalidateQueries();
@@ -63,6 +64,7 @@ export function ProgramToken() {
           {saved?.checkedAt && (
             <p className="text-sm text-text-2">Checked {ago(saved.checkedAt)}.</p>
           )}
+          {limits && <LimitsBars limits={limits} />}
           {problem && !said && <p className="text-sm text-warn">{problem}</p>}
           <p role="status" className={said?.wrong ? "text-danger text-sm" : "text-sm"}>
             {busy ? "Asking Claude Code. This can take a minute." : said?.text}

@@ -7,7 +7,9 @@ import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import {
   findProgram,
+  forgetLimits,
   forgetRefusal,
+  lastLimits,
   lastRefusal,
   type OwnToken,
   type Program,
@@ -54,14 +56,18 @@ export class ProgramTokens {
     return program.id === PROGRAM && !!(await this.row(ownerId));
   }
 
-  /** All that anyone gets to see, or null where this server runs no programs. */
-  async state(ownerId: string) {
+  /**
+   * All that anyone gets to see, or null where this server runs no programs. `here`: asked on the
+   * computer that runs it, whose own sign-in is nobody else's business.
+   */
+  async state(ownerId: string, here: boolean) {
     const program = findProgram(this.config, PROGRAM);
     if (!program) return null;
     const row = await this.row(ownerId);
     return {
       saved: row && { lastFour: row.lastFour, checkedAt: row.checkedAt },
       problem: row ? lastRefusal(program, ownerId) : null,
+      limits: row || here ? lastLimits(program, row ? ownerId : null) : null,
     };
   }
 
@@ -77,6 +83,8 @@ export class ProgramTokens {
       throw new AppError(422, "not_a_token", text);
     }
     const ownerId = asker.userId;
+    // The new token can be of another subscription.
+    forgetLimits(program, ownerId);
     const checked = await this.check(program, { ownerId, token }).catch((error) => {
       // It is not saved, so this says nothing about the one that may be.
       forgetRefusal(program, ownerId);
@@ -113,7 +121,9 @@ export class ProgramTokens {
   async remove(ownerId: string) {
     await this.database.db.delete(providerKeys).where(whose(ownerId));
     const program = findProgram(this.config, PROGRAM);
-    if (program) forgetRefusal(program, ownerId);
+    if (!program) return;
+    forgetRefusal(program, ownerId);
+    forgetLimits(program, ownerId);
   }
 
   private program(): Program {

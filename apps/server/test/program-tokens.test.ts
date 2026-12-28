@@ -53,10 +53,13 @@ const shown = async (who: Person, model?: string) =>
   JSON.parse((await answerTo(who, [{ show: true }], model)).parts[0].text);
 
 test("a token goes to Claude Code, for its owner's messages only", async () => {
-  expect(await state(ana)).toEqual({ saved: null, problem: null });
+  expect(await state(ana)).toEqual({ saved: null, problem: null, limits: null });
   expect((await shown(ana)).token).toBeUndefined();
   expect(await save(ana, GOOD)).toMatchObject({ status: 200, body: {} });
   expect(await state(ana)).toMatchObject({ saved: { lastFour: "WXYZ" }, problem: null });
+  // Each person sees only what their own token has left.
+  expect((await state(ana)).limits.windows[0]).toMatchObject({ id: "hours", used: 0.25 });
+  expect((await state(bob)).limits).toBeNull();
 
   const { token, args, settings, hasSettings } = await shown(ana);
   expect(token).toBe(GOOD);
