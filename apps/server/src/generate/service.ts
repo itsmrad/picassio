@@ -29,6 +29,7 @@ import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
+import { googleMaker, openaiMaker } from "./pictures.ts";
 import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
 
 type PricedModel = (typeof MEDIA_MODELS)[number];
@@ -51,7 +52,12 @@ export interface Generation {
 /** fal keeps files for a day. Leave an hour to fetch them. */
 const TICKET_LASTS_MS = 23 * 3600_000;
 
-const MAKERS: Partial<Record<string, Maker>> = { fal: falMaker, elevenlabs: elevenlabsMaker };
+const MAKERS: Partial<Record<string, Maker>> = {
+  fal: falMaker,
+  elevenlabs: elevenlabsMaker,
+  openai: openaiMaker,
+  google: googleMaker,
+};
 const VOICERS: Partial<Record<string, Voicer>> = {
   elevenlabs: elevenlabsVoice,
   sarvam: sarvamVoice,
@@ -317,7 +323,7 @@ export class Generate {
         progress,
       };
       const path = assets.uploadPath(asset.id);
-      const settle = () => reservation.settle(costUsd, unitsOf(request));
+      const settle = (usd = costUsd) => reservation.settle(usd, unitsOf(request));
       const made = await runMaker(making, model).catch(async (error) => {
         // Without having sent it, this may be a worker that lost the job, and another has sent it.
         if (wasFree(error)) {
@@ -330,7 +336,7 @@ export class Generate {
         }
         throw error;
       });
-      await settle();
+      await settle(made.costUsd);
       if (signal.reason === "cancelled") signal.throwIfAborted();
       // From here on it is paid for, so no error may lose the request that leads to the file.
       progress(0.92, "Saving");
@@ -522,7 +528,12 @@ async function runMaker(making: Making, model: MediaModel): Promise<Made> {
     const message = "The server stopped while making this. Try again.";
     throw new ProviderError("unavailable", message, true);
   }
-  if (model.provider !== "fal") await making.save({ at: new Date().toISOString() });
+  if (model.provider !== "fal") {
+    // Made ready first, so that a picture we cannot read is not taken for one that was sent.
+    const ready = await making.references();
+    making.references = async () => ready;
+    await making.save({ at: new Date().toISOString() });
+  }
   if (model.kind !== "voice") return MAKERS[model.provider]!.make(making);
 
   const { key, request } = making;

@@ -33,9 +33,11 @@ const STATUS: Record<Reason, AppError["status"]> = {
 };
 const NO_CREDIT =
   /insufficient.{0,3}(quota|credit|fund|balance)|quota_exceeded|credit.balance|exhausted balance|spend_limit|spend_budget|no credits|payment_required/i;
-const PLAN = /paid_plan|missing_permission|limited_access|feature_not_available|subscription/i;
+const PLAN =
+  /paid_plan|missing_permission|limited_access|feature_not_available|subscription|must be verified/i;
 /** In a code, such as "PROHIBITED_CONTENT", one word is enough. In a sentence it could be about anything. */
-const REFUSED_CODE = /content_policy|content_filter|moderation|safety|nsfw|prohibited/i;
+const REFUSED_CODE =
+  /content_policy|content_filter|moderation|safety|nsfw|prohibited|jailbreak|blocklist/i;
 const REFUSED =
   /content.(policy|filter|moderation)|moderation (system|filter|policy)|nsfw|safety (system|filter|check|policy|setting|reason)|prohibited (content|use)|violat\w+ .{0,40}(polic|terms|guideline)/i;
 const BAD_KEY = /invalid_api_key|API_KEY_INVALID|authentication|authorization_error/i;

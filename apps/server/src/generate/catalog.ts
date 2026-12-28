@@ -48,6 +48,27 @@ const WIDE_FIRST = ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "4:5", "5
 /** Megapixels for each size name. */
 export const IMAGE_SIZES: Record<string, number> = { "1K": 1, HD: 2 };
 
+/** Sizes in steps of 16 pixels that stay within so many megapixels. */
+export function imageSize(aspect: string, megapixels: number) {
+  const [w, h] = aspect.split(":").map(Number) as [number, number];
+  const scale = Math.sqrt((megapixels * 1024 * 1024) / (w * h));
+  const step = (side: number) => Math.floor((side * scale) / 16) * 16;
+  return { width: step(w), height: step(h) };
+}
+
+/** Dollars for one token. Checked on 2026-12-28. */
+export const TOKEN_PRICES = {
+  openai: { text: 5e-6, image: 8e-6, made: 30e-6 },
+  google: { input: 1.5e-6, thought: 7.5e-6, made: 30e-6 },
+};
+
+/** The tokens of one picture from GPT Image 2.5 in medium quality. Gives the numbers in OpenAI's price list. */
+export function gptImageTokens({ width, height }: { width: number; height: number }) {
+  const long = 24;
+  const short = Math.round((long * Math.min(width, height)) / Math.max(width, height));
+  return Math.ceil((long * short * (2_000_000 + width * height)) / 4_000_000);
+}
+
 export const MEDIA_MODELS: PricedModel[] = [
   // Pictures -------------------------------------------------------------------------------------
   {
@@ -91,6 +112,44 @@ export const MEDIA_MODELS: PricedModel[] = [
     price: "$0.08 a picture, $0.12 in 2K, $0.16 in 4K",
     seconds: 25,
     cost: (r) => pick({ "1K": 0.08, "2K": 0.12, "4K": 0.16 }, r),
+  },
+  {
+    id: "openai/gpt-image-2.5-flare",
+    kind: "image",
+    provider: "openai",
+    label: "GPT Image 2.5 Flare",
+    note: "Cheap and good all round. Follows instructions, writes text, and changes pictures.",
+    maxPrompt: 32_000,
+    aspects: WIDE_FIRST,
+    resolutions: ["HD", "1K"],
+    references: { image: { min: 0, max: 14 } },
+    price: "About $0.01 a picture, and up to $0.05 for each picture you give it",
+    seconds: 20,
+    // What a given picture costs is not published. This is the most that earlier models counted.
+    // The real cost is in the answer.
+    cost: (r) =>
+      TOKEN_PRICES.openai.made *
+        gptImageTokens(imageSize(r.aspect ?? "1:1", pick(IMAGE_SIZES, r))) +
+      TOKEN_PRICES.openai.text * r.prompt.length +
+      TOKEN_PRICES.openai.image * 6500 * r.referenceAssetIds.length,
+  },
+  {
+    id: "google/gemini-nano-banana-2.1",
+    kind: "image",
+    provider: "google",
+    label: "Gemini Nano Banana 2.1",
+    note: "Writes text well, keeps people the same, and combines many pictures.",
+    maxPrompt: 50_000,
+    aspects: WIDE_FIRST,
+    resolutions: ["1K", "2K", "4K"],
+    references: { image: { min: 0, max: 14 } },
+    price: "About $0.04 a picture, $0.06 in 2K, $0.12 in 4K",
+    seconds: 25,
+    // It thinks first, and nobody knows how long. The real cost is in the answer.
+    cost: (r) =>
+      TOKEN_PRICES.google.made * pick({ "1K": 1120, "2K": 1680, "4K": 3780 }, r) +
+      TOKEN_PRICES.google.thought * 1000 +
+      TOKEN_PRICES.google.input * (r.prompt.length + 1120 * r.referenceAssetIds.length),
   },
   // Video ----------------------------------------------------------------------------------------
   {
