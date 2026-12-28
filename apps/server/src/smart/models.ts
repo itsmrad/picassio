@@ -20,6 +20,15 @@ const FILES = {
     url: "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx",
     sha256: "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7",
   },
+  /**
+   * Finds which pixels belong to people. Apache-2.0, weights included. By the authors of MODNet, who
+   * publish no file in this format, so this is a conversion of theirs by someone else.
+   */
+  people: {
+    file: "modnet.onnx",
+    url: "https://huggingface.co/Xenova/modnet/resolve/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model.onnx",
+    sha256: "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
+  },
   /** Program that takes noise out of speech, with its model inside. MIT or Apache-2.0. */
   denoiser: denoiser(),
 };
