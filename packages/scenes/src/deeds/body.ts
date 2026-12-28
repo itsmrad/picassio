@@ -12,10 +12,15 @@ import { contactsOf } from "./table.ts";
 
 /** 1 while somebody stays as a deed has left them, and less as they get up or go away. */
 export function staysAfter(acting: Acting, d: PlannedDeed, t: number) {
-  const next = acting
-    .of(d.who)
-    .find((e) => e.at >= d.at + d.for * 0.6 && e !== d && UPRIGHT.includes(e.do));
-  return next ? 1 - ease((t - next.at) / Math.min(0.6, next.for)) : 1;
+  for (const e of acting.of(d.who)) {
+    if (e === d || e.at < d.at + d.for * 0.6) continue;
+    const from = acting.stepsFrom(e);
+    // Before the first step to a thing they are on their feet. Whoever peeks after hiding stays low.
+    if (from !== undefined && !(d.do === "hide" && e.do === "peek"))
+      return 1 - ease((t - Math.max(d.at + d.for, from - 0.5)) / 0.5);
+    if (UPRIGHT.includes(e.do)) return 1 - ease((t - e.at) / Math.min(0.6, e.for));
+  }
+  return 1;
 }
 const UPRIGHT = [
   "stand",

@@ -370,7 +370,11 @@ function withIds(place: Place, shots: Shot[], placeId: string): Place["props"] {
       if (shot.place !== placeId) return [];
       const people = peopleOf(place, shot);
       return shot.does.filter(isHandDeed).flatMap((d) => {
-        const names = [d.to, ...(WITH_HELD.includes(d.do) ? [] : [d.thing])];
+        const names = [
+          d.do === "dig" ? "shovel" : undefined,
+          d.to,
+          ...(WITH_HELD.includes(d.do) ? [] : [d.thing]),
+        ];
         return names.filter((name) => name !== people[d.who]?.holds);
       });
     }),

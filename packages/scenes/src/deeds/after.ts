@@ -79,6 +79,7 @@ export function carryOn(
     if (!changes) continue;
     problems.push(...missing(shot));
     const acting = new Acting(shot);
+    problems.push(...acting.rushed);
     const end = shot.seconds;
     for (const prop of shot.place.props) {
       if (!prop.id || acting.things.has(prop.id)) continue;

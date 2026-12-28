@@ -4,7 +4,7 @@ import type { PlannedDeed } from "../plan.ts";
 import type { Pose, Way } from "../pose.ts";
 import type { Figure } from "../schema.ts";
 import { clamp, during, ease, mix } from "../sums.ts";
-import { aim, sheetAt } from "./aims.ts";
+import { aim, sheetAt, wallOf } from "./aims.ts";
 import { embrace, wholeBody } from "./body.ts";
 import { digAt, shovelAt, strokeAt } from "./dig.ts";
 import { add, beside, between, far, handAt, reachFor, seenBy, swung } from "./limbs.ts";
@@ -575,7 +575,7 @@ export function eyesOn(acting: Acting, d: PlannedDeed, t: number): Way | undefin
   const one = name ? acting.things.all.get(name) : undefined;
   if (d.do === "dig" || d.do === "bury" || !one) {
     if (d.to === undefined && !["dig", "bury", "put-down", "throw"].includes(d.do)) return;
-    return aim(acting, d, d.at);
+    return (d.do === "throw" && wallOf(acting, d.to, d.at)?.hit) || aim(acting, d, d.at);
   }
   // Not where it is in their own hand: that follows from where they look.
   const taken = ["eat", "drink"].includes(d.do) ? d.at + d.for * 0.17 : c!;

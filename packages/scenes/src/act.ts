@@ -435,12 +435,26 @@ export class Acting {
   }
 
   private readonly goes = new Map<PlannedDeed, Goes>();
+  /** Ways that nobody can go in the time they have, in plain words. */
+  readonly rushed: string[] = [];
+  /** When the steps before a deed begin, if there are any. */
+  stepsFrom = (deed: PlannedDeed) => this.goes.get(deed)?.from;
   /**
    * The steps before a deed, so that the hands get to it. They end when the deed begins. `Things` asks for
    * them once for each deed, in the order of the contacts, so that nothing depends on who asks where
    * somebody is.
    */
   approach(deed: PlannedDeed) {
+    // Two people who hug each other: the first one goes, and the second one waits.
+    const comes = this.shot.does.some(
+      (d) =>
+        d.do === "hug" &&
+        d.who === deed.to &&
+        d.to === deed.who &&
+        deed.at < d.at + d.for &&
+        this.goes.has(d),
+    );
+    if (deed.do === "hug" && comes) return;
     const { x, z, free } = this.path(deed.who, AFTER_ALL, false, deed);
     const to = spotFor(this, deed, x, z);
     if (!to) return;
@@ -452,19 +466,32 @@ export class Acting {
     // With no time to walk there they are on their way already when the shot begins.
     const far = free === 0 && !isPart ? Math.min(long, takes * 3.4) : long;
     const k = long ? 1 - far / long : 0;
+    const most = SPEED.run * 1.3 * Math.max(1, this.shot.cast[deed.who]!.size);
+    if (far > 0.5 && far / takes > most)
+      this.rushed.push(
+        `shot ${this.shot.id}: ${deed.who} has ${takes.toFixed(1)}s to go ${far.toFixed(1)} blocks and ${deed.do}. Let it begin later, or stand them closer.`,
+      );
     this.goes.set(deed, {
       ...{ from, takes, far, to },
       ...{ x: x + (to.x - x) * k, z: z + (to.z - z) * k },
     });
   }
 
-  /** Whoever gets something, or is hugged, turns to the other one. */
+  /** Whoever gets something, or is hugged, turns to the other one, until they go or turn themselves. */
   private facesPartner(id: string, x: number, z: number, yaw: number, t: number) {
     for (const deed of this.shot.does) {
       if (deed.to !== id || deed.who === id || !["give", "take", "hug"].includes(deed.do)) continue;
       if (!this.shot.cast[deed.who] || t < deed.at - 0.1) continue;
       const other = this.stand(deed.who, Math.min(t, deed.at + deed.for), false);
-      yaw = towards(yaw, Math.atan2(other.x - x, other.z - z), ease((t - deed.at + 0.1) / 0.35));
+      const next = this.of(id).find(
+        (d) => d.at > deed.at && (d.do === "turn" || isTravel(d.do) || this.goes.has(d)),
+      );
+      const leaves = next ? ease((t - (this.stepsFrom(next) ?? next.at)) / 0.35) : 0;
+      yaw = towards(
+        yaw,
+        Math.atan2(other.x - x, other.z - z),
+        ease((t - deed.at + 0.1) / 0.35) * (1 - leaves),
+      );
     }
     return yaw;
   }
