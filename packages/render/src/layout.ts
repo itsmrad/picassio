@@ -3,11 +3,11 @@ import type { Region } from "./east.ts";
 import { cssFont, designFont, drawableText } from "./fonts.ts";
 import type { Ctx } from "./layers.ts";
 import {
+  isUnspaced,
   lineWidth,
   type MeasuredWord,
   spaced,
   splitWords,
-  UNSPACED,
   type Word,
   wrapWords,
 } from "./lines.ts";
@@ -119,7 +119,7 @@ function place(
   // A whole sentence without spaces can come as one spoken word.
   shown = shown.map((words) =>
     words.flatMap((word) =>
-      UNSPACED.test(word.text) && measure(word.text) > maxWidth
+      isUnspaced(word.text) && measure(word.text) > maxWidth
         ? splitWords(word.text).map((part, i) => ({
             text: part.text,
             index: word.index,
