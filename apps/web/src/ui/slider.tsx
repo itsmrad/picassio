@@ -1,5 +1,6 @@
 import { Slider as Radix } from "radix-ui";
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cx } from "./cx.ts";
 
 interface Props {
@@ -49,7 +50,9 @@ export function Slider(props: Props) {
       onValueChange={([next]) => {
         // A key press is not a drag: `onValueCommit` has already had its value.
         if (!dragging.current) return;
-        setDragged(next!);
+        // Drawn at once: Radix compares the next move with what is drawn, so on a slow page it would
+        // ignore a move back to the start, and save the one before.
+        flushSync(() => setDragged(next!));
         onDrag?.(next!);
       }}
       onPointerUp={endDrag}

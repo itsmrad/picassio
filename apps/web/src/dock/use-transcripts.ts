@@ -97,6 +97,14 @@ function useSaid(
       .filter((job) => job.assetId === assetId)
       .reduce<Job | null>((a, b) => (a && a.createdAt > b.createdAt ? a : b), null);
 
+  const written = (wanted: boolean) =>
+    assetIds
+      .filter((_, i) => (wanted ? loaded[i] : loaded[i] === null))
+      .map((assetId) => {
+        const job = latest(assetId);
+        return { assetId, job, active: !!job && isActive(job) };
+      });
+
   return {
     transcripts,
     loading:
@@ -113,12 +121,9 @@ function useSaid(
       error: answers[i]!.error,
     })),
     /** Files nobody has written down yet, with the last attempt. */
-    missing: assetIds
-      .filter((_, i) => loaded[i] === null)
-      .map((assetId) => {
-        const job = latest(assetId);
-        return { assetId, job, active: !!job && isActive(job) };
-      }),
+    missing: written(false),
+    /** Files whose words are known, with the last attempt. */
+    known: written(true),
     /** Rejects with a message for people. */
     async stop(id: string) {
       const job = await read(api.jobs[":id"].cancel.$post({ param: { id } }));

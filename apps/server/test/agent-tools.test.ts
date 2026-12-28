@@ -1,4 +1,12 @@
-import { AssetRef, Clip, captionLook, Op, type OpInput, projectDurationMs } from "@picassio/core";
+import {
+  AssetRef,
+  Clip,
+  captionLook,
+  Op,
+  type OpInput,
+  projectDurationMs,
+  Track,
+} from "@picassio/core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
@@ -545,6 +553,19 @@ test("captions made again keep the look that was chosen", async () => {
   await use("captions", { action: "remove" });
   await use("captions", { action: "create" });
   expect(style()).toEqual(chosen);
+});
+
+test("captions made again replace a translation of the old ones", async () => {
+  const { use, session } = await talkingProject();
+  await use("captions", { action: "create" });
+  const { clips } = session.doc.tracks.find((t) => t.role === "captions")!;
+  const hindi = { id: "trk_hindi", kind: "visual", role: "captions", name: "Hindi captions" };
+  const track = Track.parse({ ...hindi, clips: clips.map((c) => ({ ...c, id: `${c.id}_hi` })) });
+  await session.edit("Translate", [Op.parse({ type: "track.add", track })]);
+  await use("captions", { action: "create", words_at_once: 2 });
+  expect(session.doc.tracks.filter((t) => t.role === "captions").map((t) => t.name)).toEqual([
+    "Captions",
+  ]);
 });
 
 test("a shape tried before there are captions leaves nothing behind", async () => {

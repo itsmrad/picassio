@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ClipInput, ProjectDoc } from "@picassio/core";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { installed } from "../src/env.ts";
 import { Ffmpeg } from "../src/media/ffmpeg.ts";
 import { FrameRenderer } from "../src/media/pictures.ts";
@@ -62,6 +62,36 @@ test("a long thin picture can fill the frame", async () => {
   const at = await draw("line.png", [line, "-frames:v", "1"], clip, [1080, 1920]);
   near(at(0.25, 0.5), [255, 0, 0]);
   near(at(0.75, 0.5), [0, 255, 0]);
+});
+
+test("a see-through picture has no dark edge at another size", async () => {
+  // A white disc. Black hides in the see-through part around it.
+  const disc = "nullsrc=s=400x400,format=rgba,geq=r='255*A':g='255*A':b='255*A':a='255*A'";
+  const inside = "lte(hypot(X-200,Y-200),180)";
+  const clip = { type: "image", assetId: "file" };
+  const make = [disc.replaceAll("A", inside), "-frames:v", "1"];
+  const at = await draw("disc.png", make, clip, [100, 100]);
+  // White over blue is full of blue, however much of the white there is.
+  const row = Array.from({ length: 100 }, (_, x) => at(x / 100, 0.25));
+  expect(Math.min(...row.map(([, , blue]) => blue!)), `${row}`).toBeGreaterThan(245);
+  near(at(0.5, 0.5), [255, 255, 255]);
+  near(at(0.02, 0.02), [0, 0, 255]);
+});
+
+test("a photo has the colours of its profile", async () => {
+  const p3 = "setparams=color_primaries=smpte432:color_trc=iec61966-2-1,iccgen";
+  const red = `color=0xE03020:s=64x64,format=rgb24`;
+  const clip = { type: "image", assetId: "file" };
+  const wide = await draw("p3.png", [`${red},${p3}`, "-frames:v", "1"], clip, [64, 64]);
+  near(wide(0.5, 0.5), [243, 9, 0]);
+  const plain = await draw("plain.png", [red, "-frames:v", "1"], clip, [64, 64]);
+  near(plain(0.5, 0.5), [224, 48, 32]);
+
+  // A build that cannot read profiles still shows the picture.
+  const cannot = vi.spyOn(ffmpeg, "readsProfiles").mockResolvedValue(false);
+  const at = await draw("p3-again.png", [`${red},${p3}`, "-frames:v", "1"], clip, [64, 64]);
+  cannot.mockRestore();
+  expect(at(0.5, 0.5)[0]).toBeGreaterThan(200);
 });
 
 test("a see-through video inside a graphic stays see-through", async () => {
