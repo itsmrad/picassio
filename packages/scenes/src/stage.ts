@@ -4,7 +4,7 @@ import { posed, viewAt } from "./camera.ts";
 import { buildDeeds } from "./deeds/show.ts";
 import { buildEffects } from "./effects/draw.ts";
 import { type Body, buildFigure } from "./figure.ts";
-import { project } from "./fit.ts";
+import { isInProp, project, propBetween } from "./fit.ts";
 import { buildLens } from "./lens.ts";
 import type { FaceBox } from "./light.ts";
 import { MOOD } from "./moods.ts";
@@ -83,7 +83,7 @@ export function openStage(
     scene.traverse((it) => {
       if (it instanceof THREE.Mesh && it.castShadow) it.layers.enable(SHADOWS);
     });
-    clearWay(acting, set);
+    clearWay(acting, set, shape);
     scene.userData.isHeadless = headless(acting);
     const effects = buildEffects(acting, shape, width / height);
     scene.add(effects.root);
@@ -98,22 +98,6 @@ export function openStage(
       const top = project(view, width / height, [x, high, z]);
       return top.away > 0 && top.away < view.focus * 2.5 && top.y < 0.02;
     };
-  }
-
-  /** Trees and the like that are ever in the way of the lens are not there, so that none comes or goes. */
-  function clearWay(acting: Acting, { loose }: StageSet) {
-    const near = new THREE.Vector3();
-    const { seconds } = acting.shot;
-    const steps = Math.ceil(seconds * 6);
-    const lines = Array.from({ length: steps + 1 }, (_, i) => {
-      const { eye, look } = viewAt(acting, (i / steps) * seconds, shape);
-      return new THREE.Line3(vector(eye), vector(look));
-    });
-    for (const { root, half } of loose)
-      root.visible = lines.every((line) => {
-        line.closestPointToPoint(near.copy(root.position).setY(line.end.y), true, near);
-        return Math.hypot(near.x - root.position.x, near.z - root.position.z) > half + 0.7;
-      });
   }
 
   let now: { shot: PlannedShot; built: ReturnType<typeof build> } | undefined;
@@ -144,7 +128,8 @@ export function openStage(
     drops?.show(t + shot.from / 24, eye, look);
 
     // Walls between the lens and the people step aside.
-    for (const { mesh, out, at } of set.walls) mesh.visible = eye.clone().sub(at).dot(out) < -0.05;
+    for (const { mesh, out, at, isGone } of set.walls)
+      mesh.visible = !isGone && eye.clone().sub(at).dot(out) < -0.05;
     // So does a lamp that hangs nearer to the lens than the face. Its light stays.
     for (const { root, id } of set.hanging)
       root.visible = id === view.on || root.position.distanceTo(eye) > view.focus * 0.9;
@@ -266,6 +251,43 @@ export function openStage(
     }
   }
   return { draw, renderer };
+}
+
+/** How near to an oven or a shelf the lens may come before it would see its inside. */
+const ROOM = 0.3;
+/**
+ * What is ever in the way of the lens is not there for the whole shot, so that nothing comes or
+ * goes: trees and the like, and what stands along a wall.
+ */
+export function clearWay(
+  acting: Acting,
+  { loose, walls }: Pick<StageSet, "loose" | "walls">,
+  shape: Film["shape"],
+) {
+  const near = new THREE.Vector3();
+  const { seconds, cast } = acting.shot;
+  const steps = Math.ceil(seconds * 6);
+  const views = Array.from({ length: steps + 1 }, (_, i) => {
+    const t = (i / steps) * seconds;
+    const { eye, look, gone } = viewAt(acting, t, shape);
+    const seen = Object.keys(cast).filter((id) => !gone.includes(id));
+    return { eye, look, faces: seen.map((id) => acting.face(id, t)) };
+  });
+  const lines = views.map(({ eye, look }) => new THREE.Line3(vector(eye), vector(look)));
+  for (const { root, half } of loose)
+    root.visible = lines.every((line) => {
+      line.closestPointToPoint(near.copy(root.position).setY(line.end.y), true, near);
+      return Math.hypot(near.x - root.position.x, near.z - root.position.z) > half + 0.7;
+    });
+  for (const wall of walls) {
+    const { solid } = wall;
+    wall.isGone =
+      !!solid &&
+      views.some(
+        ({ eye, faces }) =>
+          isInProp(solid, eye, ROOM) || faces.some((face) => propBetween(solid, eye, face)),
+      );
+  }
 }
 
 function facesIn(

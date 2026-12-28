@@ -5,7 +5,7 @@ import { buildCrowd } from "./crowd.ts";
 import { MOOD } from "./moods.ts";
 import { group, mesh, paint } from "./parts.ts";
 import { PROPS } from "./ready.ts";
-import type { GROUNDS, Place, Prop, WEATHER } from "./schema.ts";
+import type { GROUNDS, Part, Place, Prop, WEATHER } from "./schema.ts";
 import { radians, seeded } from "./sums.ts";
 import { toy } from "./toy.ts";
 import { WORLDS } from "./worlds/all.ts";
@@ -37,7 +37,14 @@ export interface StageSet {
   /** Everything that a person can walk into. */
   solids: { name: string; root: THREE.Object3D }[];
   lamps: Lamp[];
-  walls: { mesh: THREE.Object3D; out: THREE.Vector3; at: THREE.Vector3 }[];
+  /** `solid` is what stands along it, such as an oven. `isGone` is for a whole shot. */
+  walls: {
+    mesh: THREE.Object3D;
+    out: THREE.Vector3;
+    at: THREE.Vector3;
+    solid?: Prop;
+    isGone?: boolean;
+  }[];
   loose: { root: THREE.Object3D; half: number }[];
   /** What hangs above people, by its id. */
   hanging: { root: THREE.Object3D; id?: string }[];
@@ -224,6 +231,7 @@ function surround(world: World, place: Place, name: string): Around {
   return made;
 }
 
+const plainOf = (pieces: Piece[]) => pieces.filter((p) => p.shape !== "words");
 /** Further from the middle than this, a thing takes the cheap paint, but keeps its shadow. */
 const FAR_OFF = 7;
 /** Everything around the people: houses on all sides, what stands between them, cars, birds, and a crowd. */
@@ -232,10 +240,7 @@ function around(world: World, place: Place, name: string): Around {
   const said = place.words ?? {};
   const all = world.around(!!place.mood && MOOD[place.mood].sun.power < 1);
   const made = (pieces: Piece[], isFar = false) => {
-    const [plain, written] = [
-      pieces.filter((p) => p.shape !== "words"),
-      pieces.filter((p) => p.shape === "words"),
-    ];
+    const [plain, written] = [plainOf(pieces), pieces.filter((p) => p.shape === "words")];
     const signs = written.map((p) => {
       const sign = words((p.name && said[p.name]) ?? p.text ?? "", p.size[0], p.colour, p.size[1]);
       sign.position.set(...p.at);
@@ -258,7 +263,10 @@ function around(world: World, place: Place, name: string): Around {
       .clone()
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), radians(turn))
       .negate();
-    walls.push({ mesh: side, out, at: new THREE.Vector3(...at) });
+    // The camera knows how to look past a thing that is built of parts.
+    const parts = plainOf(pieces) as Part[];
+    const solid: Prop = { prop: "built", parts, at, turn, size: 1 };
+    walls.push({ mesh: side, out, at: new THREE.Vector3(...at), solid });
   }
   if (all.floor) {
     const floor = made(all.floor);
