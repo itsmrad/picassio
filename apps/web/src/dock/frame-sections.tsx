@@ -2,6 +2,7 @@ import {
   type AnimatableProp,
   ColorAdjust,
   clipEnd,
+  same,
   Transform,
   type TransitionType,
 } from "@picassio/core";
@@ -20,16 +21,7 @@ import {
   setValues,
   toggleKeyframe,
 } from "./clip-edits.ts";
-import {
-  ChoiceRow,
-  NumberCell,
-  Row,
-  Section,
-  SliderRow,
-  same,
-  shared,
-  useClipEdit,
-} from "./fields.tsx";
+import { ChoiceRow, NumberCell, Row, Section, SliderRow, shared, useClipEdit } from "./fields.tsx";
 
 const PROPS: AnimatableProp[] = ["x", "y", "scale", "rotation", "opacity"];
 /** How many canvases away from the middle a clip can be. */
