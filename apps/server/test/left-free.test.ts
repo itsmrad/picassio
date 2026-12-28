@@ -7,6 +7,7 @@ import { Acting } from "@picassio/scenes/act";
 import { letteringOf } from "@picassio/scenes/effects/room";
 import { expect, test } from "vitest";
 import * as stories from "../../../packages/scenes/test/stories/index.ts";
+import type { Story } from "../../../packages/scenes/test/stories/tell.ts";
 import { hung, voicesOf } from "../../../packages/scenes/test/told.ts";
 import { projectOf } from "../src/scenes/finished.ts";
 
@@ -42,7 +43,21 @@ test("what the editor calls free is free in every app", () => {
   expect(outside(SAFE)).toBeLessThanOrEqual(0);
 });
 
-test.each(Object.entries(stories))(
+/** Letters of Hindi reach further up and down. */
+const hindi: Pick<Story, "film" | "phrases"> = {
+  phrases: { one: "मेरे कुत्ते", two: "और वह" },
+  film: {
+    title: "रोटी",
+    cast: { ivy: { kind: "person" } },
+    places: { yard: { ground: "grass", people: { ivy: { at: [0, 0] } } } },
+    shots: [
+      { id: "one", place: "yard", text: "मेरे कुत्ते ने दादी की रोटियाँ चुराईं।" },
+      { id: "two", place: "yard", text: "और वह बग़ीचे में ज़िम्मेदारी से छिप गया!" },
+    ].map(({ text, ...shot }) => ({ ...shot, says: [{ who: "ivy", text }] })),
+  },
+};
+
+test.each(Object.entries({ ...stories, hindi }))(
   "nothing that is written in the story %s lies under the buttons of an app",
   (_, story) => {
     registerFonts();

@@ -2,7 +2,7 @@ import { type FilmInput, type Voices, wordsIn } from "../src/index.ts";
 import type { Story } from "./stories/tell.ts";
 
 /** The same story as one narration, with each shot hung on the first words of its phrase. */
-export function hung({ film, phrases }: Story): FilmInput {
+export function hung({ film, phrases }: Pick<Story, "film" | "phrases">): FilmInput {
   const narration = film.shots.flatMap(({ says = [] }) =>
     says.map(({ who, text }, i) => ({ who, text, voice: `${text}${i}` })),
   );
