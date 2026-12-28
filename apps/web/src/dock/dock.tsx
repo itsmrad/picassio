@@ -21,9 +21,9 @@ const Generate = lazy(async () => ({ default: (await load.generate()).Generate }
 
 /**
  * The panel on the right. Selecting a clip never switches tabs, adding something to fill in does.
- * `onShow` brings it on screen.
+ * On a phone there is no room beside it, so the chat is its first tab. `onShow` brings it on screen.
  */
-export function Dock({ onShow }: { onShow(): void }) {
+export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);
   usePlacing(projectId);
@@ -36,7 +36,7 @@ export function Dock({ onShow }: { onShow(): void }) {
     pick();
   };
   useActions([{ label: "Upload media", group: "Library", run: uploadMedia }]);
-  const tab = useDock((s) => s.tab);
+  const tab = useDock((s) => (s.tab === "chat" && !chat ? "library" : s.tab));
   // Once the project is open, so that every tab also works when the connection drops later.
   useEffect(() => {
     for (const panel of Object.values(load)) panel().catch(() => {});
@@ -50,6 +50,9 @@ export function Dock({ onShow }: { onShow(): void }) {
         value={tab}
         onChange={openTab}
         tabs={[
+          ...(chat
+            ? [{ value: "chat" as const, label: "Chat", content: later(chat), keep: true }]
+            : []),
           { value: "inspect", label: "Inspect", content: later(<Inspector />) },
           { value: "library", label: "Library", content: <Library onUpload={pick} /> },
           { value: "captions", label: "Captions", content: later(<CaptionsPanel />) },

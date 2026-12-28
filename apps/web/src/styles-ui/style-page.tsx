@@ -76,7 +76,7 @@ function Profile({ style }: { style: Style }) {
     <Page>
       <h1 className="sr-only">{style.name}</h1>
       <div className="flex flex-col gap-8">
-        <header className="-my-1 -ml-1.5 max-md:-mt-2 flex items-center gap-2">
+        <header className="-my-1 -ml-1.5 touch:-mt-2 flex items-center gap-2">
           <IconButton label="All styles" onClick={() => go("/styles")}>
             <ArrowLeft aria-hidden />
           </IconButton>

@@ -127,7 +127,7 @@ export function ProjectsPage() {
           target.value = "";
         }}
       />
-      <div className="mb-4 flex flex-wrap items-center gap-2 max-md:-mt-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2 touch:-mt-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Projects
         </h1>
@@ -143,7 +143,7 @@ export function ProjectsPage() {
         )}
         <Link
           href="/bin"
-          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center touch:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Bin
         </Link>
@@ -256,7 +256,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
                 ref={options}
                 type="button"
                 aria-label={`Options for ${project.name}`}
-                className="-mr-1.5 grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
+                className="-mr-1.5 grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 touch:size-11"
               >
                 <Ellipsis aria-hidden className="size-4" />
               </button>
