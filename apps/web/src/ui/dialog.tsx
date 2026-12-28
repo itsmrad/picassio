@@ -69,6 +69,12 @@ export function Dialog({
             const dialog = event.currentTarget as HTMLElement;
             if (!dialog.contains(document.activeElement)) dialog.focus();
           }}
+          // An open tooltip takes the first Escape for itself. A menu in the dialog may have it.
+          onKeyDown={(event) => {
+            const inside = event.currentTarget.contains(event.target as Node);
+            const composing = event.nativeEvent.isComposing;
+            if (event.key === "Escape" && inside && !composing) onClose?.();
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             const back = openedBy.current.find(isStillThere);
@@ -79,13 +85,13 @@ export function Dialog({
           {...(!description && { "aria-describedby": undefined })}
           style={{ maxWidth: width }}
           className={cx(
-            "fixed left-1/2 z-40 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-x-1/2 animate-fade flex-col",
+            "fixed left-1/2 z-40 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-x-1/2 animate-fade flex-col wrap-break-word",
             bare ? "top-4 sm:top-[12dvh]" : "top-1/2 -translate-y-1/2",
             "rounded-dialog bg-bg-1 shadow-float outline outline-line focus-visible:outline-1 focus-visible:outline-line",
           )}
         >
           <header className={bare ? "sr-only" : "flex shrink-0 items-start gap-2 px-4 pt-4 pb-3"}>
-            <div className="grid flex-1 gap-1">
+            <div className="grid min-w-0 flex-1 gap-1 wrap-anywhere">
               <Radix.Title className="font-semibold text-lg">{title}</Radix.Title>
               {description && (
                 <Radix.Description className="text-text-2">{description}</Radix.Description>
@@ -96,7 +102,7 @@ export function Dialog({
                 <IconButton
                   label="Close"
                   shortcut="escape"
-                  className="-mt-0.5 -mr-1.5 max-md:-mt-2.5 max-md:-mr-3"
+                  className="-mt-0.5 -mr-1.5 touch:-mt-2.5 touch:-mr-3"
                 >
                   <X />
                 </IconButton>

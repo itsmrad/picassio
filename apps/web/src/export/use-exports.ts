@@ -5,6 +5,7 @@ import { useAssets } from "../dock/assets.ts";
 import { ApiError, api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { toast } from "../ui/toast.tsx";
+import { downloadFrom } from "./save-file.ts";
 
 export type Export = InferResponseType<
   (typeof api.projects)[":id"]["exports"]["$get"],
@@ -13,12 +14,7 @@ export type Export = InferResponseType<
 
 export const isActive = ({ status }: Export) => status === "queued" || status === "running";
 
-/** A link with `download` never leaves the editor, not even when the file is gone. */
-export const download = (assetId: string) =>
-  Object.assign(document.createElement("a"), {
-    href: `/api/assets/${assetId}/download`,
-    download: "",
-  }).click();
+export const download = (assetId: string) => downloadFrom(`/api/assets/${assetId}/download`);
 
 /** Whether the finished file was deleted since. */
 export function useIsDeleted(projectId: string, assetId: string | null): boolean {
