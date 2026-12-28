@@ -61,7 +61,12 @@ test("every reference inside the document leads somewhere", () => {
   const body = spec.components.schemas.postProjectsIdCommitsBody!;
   expect(body.additionalProperties).toBe(false);
   const once = operations().filter(([, o]) => o.parameters.some((p) => p.in === "header"));
-  expect(once.map(([name]) => name).sort()).toEqual(["POST /generate", "POST /runs"]);
+  expect(once.map(([name]) => name).sort()).toEqual([
+    "POST /generate",
+    "POST /generate/{assetId}/retry",
+    "POST /generate/{assetId}/vary",
+    "POST /runs",
+  ]);
   expect(body.properties!.ops!.items!.$ref).toBe("#/components/schemas/Op");
 });
 

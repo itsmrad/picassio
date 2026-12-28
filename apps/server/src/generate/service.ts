@@ -29,6 +29,7 @@ import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
+import { tryFor } from "./once.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
 import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
 
@@ -47,7 +48,12 @@ export interface Generation {
   sent: Record<string, string> | null;
   /** The one job, or call to `makeNow`, that may work on this now. */
   tryId: string;
+  /** Tells whether a request that comes with the same key is the same one. */
+  asked?: string;
 }
+
+/** The id that a new asset must have, chosen by whoever asks, and what they asked for. */
+export type Order = Pick<Generation, "asked"> & { id: string };
 
 /** fal keeps files for a day. Leave an hour to fetch them. */
 const TICKET_LASTS_MS = 23 * 3600_000;
@@ -100,9 +106,9 @@ export class Generate {
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
-  async start(context: SpendContext, input: GenerateRequest, id?: string): Promise<Asset> {
+  async start(context: SpendContext, input: GenerateRequest, order?: Order): Promise<Asset> {
     // It has a job of its own, and goes on when the one that asked for it has ended.
-    return this.prepare({ ...context, jobId: undefined }, input, true, id);
+    return this.prepare({ ...context, jobId: undefined }, input, true, order);
   }
 
   /**
@@ -111,7 +117,7 @@ export class Generate {
    * `pickUp` what became of it. Under that id, nothing is sent twice.
    */
   async makeNow(context: SpendContext, input: GenerateRequest, id?: string): Promise<Asset> {
-    return this.finish(await this.prepare(context, input, false, id), !!id);
+    return this.finish(await this.prepare(context, input, false, id ? { id } : undefined), !!id);
   }
 
   private async finish(asset: Asset, keepPaid: boolean): Promise<Asset> {
@@ -191,14 +197,19 @@ export class Generate {
     return rows.length > 0;
   }
 
-  /** Tries again to make an asset that failed. */
-  async retry(assetId: string, ownerId: string): Promise<Asset> {
-    const asset = await this.deps.assets.get(assetId, ownerId);
-    const again = await this.claim(asset, newId("tsk"), true);
-    if (!again) {
-      throw new AppError(409, "not_failed", "Only something that failed can be tried again.");
-    }
-    return again;
+  /** Tries again to make an asset that failed. With the same key, only once. */
+  async retry(assetId: string, ownerId: string, key?: string): Promise<Asset> {
+    const { assets } = this.deps;
+    const tryId = key === undefined ? newId("tsk") : tryFor(assetId, ownerId, key);
+    const isThisTry = (asset: Asset) => asset.generation?.tryId === tryId;
+    const asset = await assets.get(assetId, ownerId);
+    if (isThisTry(asset)) return asset;
+    const again = await this.claim(asset, tryId, true);
+    if (again) return again;
+    // The same request may have been a moment faster.
+    const now = await assets.get(assetId, ownerId);
+    if (isThisTry(now)) return now;
+    throw new AppError(409, "not_failed", "Only something that failed can be tried again.");
   }
 
   /** Puts a failed asset back to work for one new try. Null if someone else was first. */
@@ -228,7 +239,7 @@ export class Generate {
       // The person asks for it now, so it is not held to the budget of the message or run before.
       const { projectId, purpose } = old.context;
       const paid = await this.setAside({ ownerId, projectId, purpose }, request, tryId);
-      generation = { ...paid, context: old.context };
+      generation = { ...paid, context: old.context, asked: old.asked };
     }
     let claimed: Asset | null = null;
     try {
@@ -250,13 +261,19 @@ export class Generate {
   }
 
   /** Makes another version of an asset, with the same settings except for `changes`. */
-  async vary(assetId: string, ownerId: string, changes: Partial<GenerateRequest>): Promise<Asset> {
+  async vary(
+    assetId: string,
+    ownerId: string,
+    changes: Partial<GenerateRequest>,
+    order?: Order,
+  ): Promise<Asset> {
     const { request, context } = generationOf(await this.deps.assets.get(assetId, ownerId));
     const { seed, ...params } = request.params;
     return this.start(
       // A new wish of the person, so it is not held to the budget of the run that came first.
       { ownerId, projectId: context.projectId, purpose: request.kind },
       { ...request, ...changes, params: { ...params, ...changes.params } },
+      order,
     );
   }
 
@@ -264,7 +281,7 @@ export class Generate {
     context: SpendContext,
     input: GenerateRequest,
     enqueue: boolean,
-    id?: string,
+    order?: Order,
   ): Promise<Asset> {
     const { ownerId } = context;
     const projectId = input.projectId ?? context.projectId ?? undefined;
@@ -274,7 +291,7 @@ export class Generate {
     if (canvas && model.aspects && !input.aspect && fromScratch) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
     }
-    return this.reserve({ ...context, projectId }, request, enqueue, id);
+    return this.reserve({ ...context, projectId }, request, enqueue, order);
   }
 
   /** Sets the money aside for one try. */
@@ -302,10 +319,10 @@ export class Generate {
     context: SpendContext,
     request: FinalRequest,
     enqueue: boolean,
-    id = newId("ast"),
+    { id, asked }: Order = { id: newId("ast") },
   ) {
     const { assets, database, spending } = this.deps;
-    const generation = await this.setAside(context, request, newId("tsk"));
+    const generation = { ...(await this.setAside(context, request, newId("tsk"))), asked };
     try {
       return await database.db.transaction(async (tx) => {
         const asset = await assets.create(

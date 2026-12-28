@@ -10,6 +10,14 @@ export async function checkEdit(
   ownerId: string,
   { ops, baseRevision = 0 }: { ops: Op[]; baseRevision?: number },
 ) {
+  for (const op of ops) {
+    if (op.type !== "doc.restore") continue;
+    const misnamed = Object.entries(op.doc.assets).find(([name, file]) => name !== file.id);
+    if (misnamed) {
+      const [name, { id }] = misnamed;
+      throw new AppError(422, "wrong_file", `The file under ${name} has the id ${id}. Use one id.`);
+    }
+  }
   const added = ops.flatMap(filesIn);
   if (!added.length && !baseRevision) return;
   const { revision, doc } = await projects.get(projectId, ownerId);
@@ -23,13 +31,17 @@ export async function checkEdit(
   const unknown = added.filter((file) => !isDeepStrictEqual(file, doc.assets[file.id]));
   const ids = [...new Set(unknown.map((file) => file.id))];
   const stored = new Map((await assets.getMany(ids, ownerId)).map((a) => [a.id, a]));
-  for (const { id, kind, durationMs } of unknown) {
+  for (const described of unknown) {
+    const { id, kind, durationMs } = described;
     const file = stored.get(id);
     if (!file) throw new AppError(422, "wrong_file", `There is no file ${id}. Upload it first.`);
     if (file.source === "reference") {
       throw new AppError(422, "wrong_file", `"${file.name}" is only for learning a style.`);
     }
-    if (file.kind !== kind || file.durationMs !== durationMs) {
+    const matches = file.kind === kind && file.durationMs === durationMs;
+    // The length is corrected when the preview copy is made. A clip copied from a project that had the
+    // file before says the old one.
+    if (!matches && !(await projects.uses(ownerId, described))) {
       throw new AppError(
         422,
         "wrong_file",

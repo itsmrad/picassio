@@ -1,4 +1,5 @@
 import { setTimeout } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   type AssetRef,
   findSound,
@@ -141,7 +142,12 @@ export class Studio {
         : [{ key: "plan", kind: "plan", title: "Script" }],
       idempotencyKey,
     });
-    return this.deps.runs.get(id, ownerId);
+    const run = await this.deps.runs.get(id, ownerId);
+    // As the database keeps it: without the fields that are undefined.
+    if (!isDeepStrictEqual(inputOf(run).request, JSON.parse(JSON.stringify(request)))) {
+      throw new AppError(409, "key_used", "This idempotency key belongs to another video.");
+    }
+    return run;
   }
 
   /** What `create` would probably cost, and how long it would take. Spends nothing. */

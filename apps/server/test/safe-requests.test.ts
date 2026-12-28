@@ -29,6 +29,7 @@ test("a misspelled field is refused by name, and nothing happens", async () => {
       "mute",
     ],
     [`/api/projects/${id}/undo`, { group: "g" }, "group"],
+    [`/api/projects/${id}/redo`, { group: "g" }, "group"],
     [`/api/projects/${id}/exports`, { format: "mp4", height: 720 }, "height"],
     ["/api/smart/reframe", { projectId: id, inputs: {} }, "inputs"],
     ["/api/smart/reframe", { projectId: id, input: { shape: "1:1" } }, "shape"],
@@ -58,8 +59,15 @@ test("an edit cannot be based on a revision that does not exist yet", async () =
 test("a file is added as it is stored, or not at all", async () => {
   const id = await newProject();
   const film = {
-    ...{ kind: "video", name: "Film", status: "ready", source: "upload", mime: "video/mp4" },
-    ...{ durationMs: 5000, width: 640, height: 360, hasAudio: true },
+    kind: "video",
+    name: "Film",
+    status: "ready",
+    source: "upload",
+    mime: "video/mp4",
+    durationMs: 5000,
+    width: 640,
+    height: 360,
+    hasAudio: true,
   } as const;
   const { assets } = server.services;
   const bob = await server.signUp("bob");
@@ -91,6 +99,18 @@ test("a file is added as it is stored, or not at all", async () => {
   await assets.update(asset.id, { durationMs: 4000 });
   const same = (await ana("GET", `/api/projects/${id}`)).body.doc;
   expect((await save({ type: "doc.restore", doc: same })).status).toBe(200);
+  // So does a clip that is copied from it into another project. Nobody else can say the old length.
+  const other = await newProject();
+  const paste = (who: typeof ana, project: string) =>
+    who("POST", `/api/projects/${project}/commits`, {
+      ...{ label: "Paste", ops: [{ type: "asset.add", asset }] },
+    });
+  expect((await paste(ana, other)).status).toBe(200);
+  const bobs = (await bob("POST", "/api/projects", { name: "p" })).body.id;
+  expect((await paste(bob, bobs)).status).toBe(422);
+  // A file under another name would leave clips without one.
+  const renamed = await save({ type: "doc.restore", doc: { ...same, assets: { ast_x: asset } } });
+  expect([renamed.status, renamed.body.error?.code]).toEqual([422, "wrong_file"]);
 });
 
 test("JSON sent as something else says which header is missing", async () => {

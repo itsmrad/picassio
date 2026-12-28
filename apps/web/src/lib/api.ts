@@ -25,6 +25,10 @@ interface JsonResponse<T> {
   json(): Promise<T>;
 }
 
+/** The server said no, so nothing was started. After any other error it may have been. */
+export const wasRefused = (error: unknown) =>
+  error instanceof ApiError && error.status >= 400 && error.status < 500;
+
 /** The answer's data, or an ApiError whose message can be shown as it is. */
 export async function read<T>(request: Promise<JsonResponse<T>>): Promise<T> {
   let response: JsonResponse<T>;

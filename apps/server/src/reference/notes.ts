@@ -655,11 +655,13 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /generate/:assetId/retry": {
     title: "Try again after a failure",
+    once: true,
     about: "This costs money.",
     answer: Asset,
   },
   "POST /generate/:assetId/vary": {
     title: "Make another version",
+    once: true,
     about: "Uses the same settings, except for those you send. This costs money.",
     answer: Asset,
   },

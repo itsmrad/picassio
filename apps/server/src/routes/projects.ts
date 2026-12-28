@@ -106,7 +106,7 @@ export const projectRoutes = ({ assets, projects, jobs }: Services) =>
       requireScope("edit", { param: "id" }),
       valid(
         "json",
-        z.object({
+        z.strictObject({
           clientId,
           groupId: z.string().max(64).optional(),
           /** Passes over edits that cannot be undone because later ones are in the way. */
@@ -121,7 +121,7 @@ export const projectRoutes = ({ assets, projects, jobs }: Services) =>
     .post(
       "/:id/redo",
       requireScope("edit", { param: "id" }),
-      valid("json", z.object({ clientId })),
+      valid("json", z.strictObject({ clientId })),
       async (c) =>
         c.json(
           shownCommit(

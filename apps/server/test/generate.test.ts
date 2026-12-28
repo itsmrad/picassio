@@ -1615,8 +1615,14 @@ test("a request sent again with its key makes and pays for one picture", async (
   expect(await database.db.select().from(usage)).toHaveLength(1);
 
   // The key belongs to this request, and to this person.
-  const other = await send({ ...wish, prompt: "a red door" }, "door");
-  expect([other.status, other.body.error.code]).toEqual([409, "key_used"]);
+  const others: object[] = [
+    ...[{ prompt: "a red door" }, { model: "fal/flux-2-pro" }, { aspect: "9:16" }, { name: "x" }],
+    ...[{ kind: "voice" }, { kind: "voice", voice: "a" }, { params: { seed: 1 } }],
+  ];
+  for (const change of others) {
+    const other = await send({ ...wish, ...change }, "door");
+    expect([change, other.status, other.body.error?.code]).toEqual([change, 409, "key_used"]);
+  }
   expect((await send(wish, "x".repeat(201))).status).toBe(400);
   expect((await send(wish, "")).status).toBe(400);
   const bob = await server.signUp("bob");
@@ -1627,4 +1633,50 @@ test("a request sent again with its key makes and pays for one picture", async (
   expect((await send(wish, "later")).status).toBe(422);
   config.FAL_KEY = "fal-secret";
   expect((await send(wish, "later")).status).toBe(201);
+});
+
+test("another version ordered twice with one key is made once", async () => {
+  const first = await settled((await generate({ kind: "image", prompt: "a hill" })).body.id);
+  calls = [];
+  const vary = (key: string, changes = {}) =>
+    ana("POST", `/api/generate/${first.id}/vary`, changes, { "idempotency-key": key });
+  const all = await Promise.all([vary("again"), vary("again"), vary("again")]);
+  expect(all.map((r) => r.status)).toEqual([201, 201, 201]);
+  const [id, ...others] = new Set(all.map((r) => r.body.id));
+  expect(others).toEqual([]);
+  expect(id).not.toBe(first.id);
+  await settled(id);
+  expect(posts()).toHaveLength(1);
+  expect((await vary("again", { prompt: "a lake" })).status).toBe(409);
+  expect((await vary("more")).body.id).not.toBe(id);
+
+  // An answer must not be something that is no longer there.
+  await ana("DELETE", `/api/assets/${id}`);
+  const gone = await vary("again");
+  expect([gone.status, gone.body.error.code]).toEqual([409, "key_used"]);
+});
+
+test("a retry sent again with its key is one try, however that ended", async () => {
+  const picture = `POST ${FAL}/fal-ai/flux/schnell`;
+  answers[picture] = () => json({ detail: "no" }, 422);
+  const wish = { kind: "image", prompt: "x" };
+  const start = () => ana("POST", "/api/generate", wish, { "idempotency-key": "start" });
+  const { id } = await settled((await start()).body.id);
+  calls = [];
+  const retry = (key: string) =>
+    ana("POST", `/api/generate/${id}/retry`, undefined, { "idempotency-key": key });
+  const tries = await Promise.all([retry("one"), retry("one"), retry("one")]);
+  expect(tries.map((t) => t.status)).toEqual([200, 200, 200]);
+  await settled(id);
+  expect((await retry("one")).body.status).toBe("failed");
+  expect(posts()).toHaveLength(1);
+
+  answers = falPicture();
+  expect((await retry("two")).status).toBe(200);
+  await settled(id);
+  expect((await retry("two")).body.status).toBe("ready");
+  expect((await retry("three")).status).toBe(409);
+  expect(posts()).toHaveLength(2);
+  // The first request still knows its own.
+  expect((await start()).body).toMatchObject({ id, status: "ready" });
 });

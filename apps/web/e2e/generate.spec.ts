@@ -65,6 +65,43 @@ test("things are made for a price shown before, survive a reload, and go on the 
   expect(await clips()).toHaveLength(1);
 });
 
+test("pressing again after a lost answer pays once", async ({ page, project }) => {
+  const count = async () =>
+    (await (await page.request.get(`/api/assets?projectId=${project.id}`)).json()).length;
+  /** The server does what is asked, but the page never hears of it. */
+  const loseTheSecond = async (address: string, lost: number) => {
+    let asked = 0;
+    await page.route(address, async (route) => {
+      if (++asked !== lost) return route.continue();
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    });
+  };
+  await loseTheSecond("**/api/generate", 2);
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await page.getByLabel("Prompt").fill("A green cup");
+  await page.getByRole("radio", { name: "3" }).click();
+  const generate = page.getByRole("button", { name: /^Generate/ });
+  await generate.click();
+  await expect(page.getByRole("alert").getByText("Can't reach the server")).toBeVisible();
+  expect(await count()).toBe(2);
+  await generate.click();
+  await expect.poll(count).toBe(3);
+  await expect(generate).toBeEnabled();
+  expect(await count()).toBe(3);
+
+  await loseTheSecond("**/vary", 1);
+  const another = async () => {
+    await page.getByRole("button", { name: "More for A green cup" }).first().click();
+    await page.getByRole("menuitem", { name: /^Make another/ }).click();
+  };
+  const cup = page.getByRole("listitem").filter({ hasText: "A green cup" });
+  await expect(cup.getByText("Add to timeline")).toHaveCount(3, { timeout: 20_000 });
+  await another();
+  await expect(page.getByText("Can't reach the server").first()).toBeVisible();
+  expect(await count()).toBe(4);
+});
+
 test("a voice is heard before it is chosen", async ({ page, project: _ }) => {
   // Voices need a key, so having one and the samples are made up here.
   await page.route("**/api/generate/models*", async (route) => {
