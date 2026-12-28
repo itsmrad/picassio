@@ -179,7 +179,7 @@ export function wholeBody(acting: Acting, pose: Pose, d: PlannedDeed, t: number)
       return;
     }
     case "sneak": {
-      const on = during(t, d.at - 0.1, d.for + 0.1, 0.25);
+      const on = during(t, d.at, d.for, 0.25);
       if (t > end) return;
       if (isAnimal) {
         pose.at[1] -= 0.12 * on * size;

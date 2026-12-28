@@ -22,7 +22,7 @@ export const arms = (pose: Pose, k: number, left: Way | null, right: Way | null)
 /** From nothing to all of it at the contact, a short hold, and back. */
 function there(t: number, d: PlannedDeed, c: number, hold = 0.12) {
   const from = d.at + (c - d.at) * 0.3;
-  const back = d.at + d.for - c - hold;
+  const back = Math.min(0.5, d.at + d.for - c - hold);
   return ease((t - from) / (c - from)) * (1 - ease((t - c - hold) / Math.max(0.2, back)));
 }
 /** The small move the other way that comes before. */
@@ -104,8 +104,9 @@ function carrying(acting: Acting, pose: Pose, id: string, t: number) {
     return;
   }
   const isSeated = acting.shot.people[id]?.pose === "sit";
-  arms(pose, k, null, isSeated ? [0.05, -0.35, 0.9] : [0.1, -0.5, 0.82]);
+  arms(pose, k, null, isSeated ? [0.05, -0.35, 0.9] : HOLDS);
 }
+const HOLDS: Way = [0.1, -0.5, 0.82];
 
 function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number) {
   const figure = acting.shot.cast[id]!;
@@ -128,7 +129,7 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
         touch(pose, figure, there(t, d, c, 0.05), { right: point });
         if (d.do !== "take" || isAnimal) return;
         // One pull, and it is on their own chest.
-        const own = ease((t - c - 0.05) / 0.25);
+        const own = ease((t - c - 0.05) / 0.25) * (1 - ease((t - d.at - d.for + 0.3) / 0.3));
         pose.lean -= 0.24 * during(t, c, 0.5, 0.12);
         return arms(pose, own, [0.5, -0.3, 0.8], [-0.35, -0.3, 0.85]);
       }
@@ -333,8 +334,16 @@ function meeting(acting: Acting, d: PlannedDeed, c: number): Way {
 export function penAt(contacts: number[], t: number) {
   const [first, last] = [contacts[0]!, contacts.at(-1)!];
   const k = clamp((t - first) / Math.max(0.1, last - first)) * 2.999;
-  const [line, along] = [Math.floor(k), k % 1];
-  return { line, along, x: -0.24 + 0.48 * along, y: 0.17 - line * 0.16 + 0.03 * Math.sin(t * 31) };
+  const line = Math.floor(k);
+  // At the end of a line the hand goes back.
+  const along = Math.min(1, (k % 1) / 0.82);
+  const back = line < 2 ? ease(((k % 1) - 0.82) / 0.18) : 0;
+  return {
+    line,
+    along,
+    x: -0.24 + 0.48 * (along - back),
+    y: 0.17 - (line + back) * 0.16 + 0.03 * Math.sin(t * 31),
+  };
 }
 
 /** What somebody does because of what another does to them. */
@@ -358,6 +367,7 @@ function beingDone(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: nu
   if (d.do === "take" && figure.kind === "person") {
     // Empty hands, and how can that be?
     const on = ease((t - c - 0.05) / 0.2) * (1 - ease((t - c - 0.9) / 0.5));
+    if (t >= c) arms(pose, 1 - ease((t - c) / 0.2), null, HOLDS);
     arms(pose, on, [-0.7, -0.35, 0.6], [0.7, -0.35, 0.6]);
     pose.lean += 0.16 * on;
     pose.face.open = mix(pose.face.open, 1, on);
@@ -408,17 +418,26 @@ function digging(acting: Acting, pose: Pose, d: PlannedDeed, t: number) {
     headTo(pose, on, 0.12 * Math.sin(phase * Math.PI * 2), 0.42 + 0.06 * Math.sin(u * 6.3));
     return;
   }
-  const on = ease((t - d.at) / (first - d.at)) * (1 - ease((t - last - long * 0.55) / 0.3));
+  const rest = d.at + d.for - last;
+  const on =
+    ease((t - d.at) / (first - d.at)) * (1 - ease((t - last - rest * 0.55) / (rest * 0.45)));
   const shovel = shovelAt(acting, d.who, t);
   if (!shovel) {
     if (d.do === "bury") {
       // Both hands bring the earth over the hole, and pat it down at the end.
       const pat = t > last + 0.12 ? 0.22 * Math.abs(Math.sin((t - last - 0.12) * 11)) : 0;
-      const k = t > last ? 1 : u < 0 || i === 0 ? ease((u + 0.35) / 0.35) : 1 - ease(u / 0.6);
-      const from = i === 0 ? add(hole, [0, 0.5, 0]) : add(heap, [0, 0.3, 0]);
+      const k = t > last ? 1 : u < 0 ? ease((u + 0.35) / 0.35) : 1 - ease(u / 0.6);
+      const from =
+        i === 0 && u < 0 ? add(hole, [0, 0.5, 0]) : add(between(hole, heap, 0.7), [0, 0.3, 0]);
       const point = add(between(from, add(hole, [0, 0.16, 0]), k), [0, pat, 0]);
-      const both = (s: number) => add(point, beside([0, 0, 0], pose.yaw, [s * size * 0.32, 0, 0]));
-      return touch(pose, figure, on, { left: both(-1), right: both(1) });
+      const both = (middle: Way, s: number) =>
+        add(middle, beside([0, 0, 0], pose.yaw, [s * size * 0.32, 0, 0]));
+      // The body stays over the hole, and the arms go to and fro.
+      touch(pose, figure, on, { left: both(hole, -1), right: both(hole, 1) });
+      const [left, right] = [-1, 1].map((s) =>
+        armTo(pose, figure, s as -1 | 1, both(point, s)),
+      ) as [Way, Way];
+      return arms(pose, on, left, right);
     }
     // On their knees, one hand after the other.
     const isLeft = i % 2 === 0;
@@ -453,20 +472,24 @@ function digging(acting: Acting, pose: Pose, d: PlannedDeed, t: number) {
     [-1, 1.85],
     [1, 1.0],
   ] as const) {
-    const shoulder = shoulderOf(figure, pose, side);
-    const to = seenBy(shoulder, pose.yaw, at(grip));
-    const b = pose.bend;
-    const way: Way = [
-      to[0],
-      to[1] * Math.cos(b) + to[2] * Math.sin(b),
-      to[2] * Math.cos(b) - to[1] * Math.sin(b),
-    ];
+    const way = armTo(pose, figure, side, at(grip));
     if (side < 0) arms(pose, on, way, null);
     else arms(pose, on, null, way);
   }
   const strain = on * press;
   pose.face.worry = mix(pose.face.worry, -0.5, strain);
   pose.face.open = mix(pose.face.open, 0.4, strain);
+}
+/** Which way an arm goes to a point, as the bent chest sees it. */
+function armTo(pose: Pose, figure: Figure, side: -1 | 1, point: Way): Way {
+  const [x, y, z] = seenBy(shoulderOf(figure, pose, side), pose.yaw, point);
+  const b = pose.bend ?? 0;
+  const long = Math.hypot(x, y, z) || 1;
+  return [
+    x / long,
+    (y * Math.cos(b) + z * Math.sin(b)) / long,
+    (z * Math.cos(b) - y * Math.sin(b)) / long,
+  ];
 }
 /** An arm without length ends at the shoulder. */
 const shoulderOf = (figure: Figure, pose: Pose, side: -1 | 1) => handAt(figure, pose, side, -0.98);
@@ -551,7 +574,9 @@ export function eyesOn(acting: Acting, d: PlannedDeed, t: number): Way | undefin
     if (d.to === undefined && !["dig", "bury", "put-down", "throw"].includes(d.do)) return;
     return aim(acting, d, d.at);
   }
-  if (["eat", "drink"].includes(d.do) && t > d.at + d.for * 0.17) return;
   // Not where it is in their own hand: that follows from where they look.
-  return acting.things.where(one, Math.min(t, c! - 0.02)).at;
+  const taken = ["eat", "drink"].includes(d.do) ? d.at + d.for * 0.17 : c!;
+  const before = Math.min(t, taken - 0.02);
+  if (acting.things.held(d.who, before) === one) return;
+  return acting.things.where(one, before).at;
 }

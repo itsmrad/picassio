@@ -4,21 +4,11 @@ import { climbed } from "./deeds/body.ts";
 import { eyesOn, handDeeds } from "./deeds/moves.ts";
 import { contactsOf, isHandDeed } from "./deeds/table.ts";
 import { type HeldNow, Things } from "./deeds/things.ts";
+import { going, heft, idle, settle, stride, turnsSoon } from "./deeds/weight.ts";
 import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Face, Pose, Way } from "./pose.ts";
 import type { FEELINGS, Prop, Standing } from "./schema.ts";
-import {
-  clamp,
-  during,
-  ease,
-  hashOf,
-  mix,
-  radians,
-  seeded,
-  spring,
-  towards,
-  wander,
-} from "./sums.ts";
+import { clamp, during, ease, hashOf, mix, radians, seeded, spring, towards } from "./sums.ts";
 
 /** Works out what everybody does at a moment of a shot. Depends on nothing but the shot and the time. */
 
@@ -302,11 +292,7 @@ export class Acting {
           walked += way;
           const speed = goes.far / goes.takes;
           if (goes.far > 0.7)
-            yaw = towards(
-              yaw,
-              Math.atan2(goes.to.x - goes.x, goes.to.z - goes.z),
-              ease((t - goes.from) / 0.25),
-            );
+            yaw = turned(yaw, Math.atan2(goes.to.x - goes.x, goes.to.z - goes.z), t - goes.from);
           yaw = towards(yaw, goes.to.yaw, ease((t - goes.from - goes.takes + 0.22) / 0.26));
           if (k < 1)
             pace =
@@ -339,7 +325,7 @@ export class Acting {
         x -= Math.sin(yaw) * back;
         z -= Math.cos(yaw) * back;
         walked -= back;
-        if (k > 0 && k < 1) pace = 0.3;
+        pace = Math.max(pace, 0.3 * Math.min(1, k * 5, (1 - k) * 5));
       }
       if (deed.do === "trip") {
         // Two steps, and then the length of a body.
@@ -394,7 +380,7 @@ export class Acting {
       z += (dz / far) * way * soft(k);
       walked += way * soft(k);
       free = deed.at + wait + takes;
-      yaw = towards(yaw, Math.atan2(dx, dz), ease((t - deed.at - wait) / 0.25));
+      yaw = turned(yaw, Math.atan2(dx, dz), t - deed.at - wait);
       pace =
         k < 1
           ? Math.min(ease(k * takes * 5), ease((1 - k) * takes * 5)) * (deed.do === "run" ? 1 : 0.6)
@@ -475,23 +461,11 @@ export class Acting {
     // Nobody stands like a stone.
     const { seat, low, flat } = this.posture(own, deeds, t);
     const stir = this.feel(pose, own, deeds, t);
-    // Weight goes from one foot to the other.
-    pose.tilt = wander(t, name) * 0.026 * stir;
-    pose.lean += wander(t * 0.8, `${name}f`) * 0.02 * stir;
-    pose.at[0] += wander(t, name) * 0.03 * stir * Math.cos(now.yaw);
-    pose.at[2] -= wander(t, name) * 0.03 * stir * Math.sin(now.yaw);
-    pose.armL[2] += wander(t * 1.3, `${name}l`) * 0.09 * stir;
-    pose.armR[2] += wander(t * 1.3, `${name}r`) * 0.09 * stir;
-    if (now.pace) {
-      const swing = Math.sin(now.walked * 2.6) * (0.35 + 0.55 * now.pace);
-      pose.legL = swing;
-      pose.legR = -swing;
-      pose.armL = [-0.08, -1, -swing * 0.9];
-      pose.armR = [0.08, -1, swing * 0.9];
-      pose.at[1] += Math.abs(Math.cos(now.walked * 2.6)) * 0.09 * now.pace * figure.size;
-      pose.lean += 0.08 * now.pace;
-      pose.tilt += Math.sin(now.walked * 2.6) * 0.035;
+    if (!seat && !flat) {
+      heft(this, pose, id, t);
+      idle(pose, t, name, stir, figure.size);
     }
+    if (now.pace) stride(pose, now.walked, figure.size, figure.kind === "animal");
     if (seat) {
       pose.legL = mix(pose.legL, 1.42, seat);
       pose.legR = mix(pose.legR, 1.42, seat);
@@ -603,7 +577,7 @@ export class Acting {
     // Fear trembles.
     if (rest.worry > 0.9 && rest.open > 0.95) pose.head[2] += Math.sin(t * 38) * 0.008;
     pose.lean += lean;
-    if (!pose.pace) blend(pose, arms, left, right);
+    blend(pose, arms * (1 - going(pose)), left, right);
     return stir;
   }
 
@@ -764,7 +738,10 @@ export class Acting {
       if (!target) return [0, 0];
       const [dx, dy, dz] = [target[0] - headAt[0], target[1] - headAt[1], target[2] - headAt[2]];
       const yaw = Math.atan2(dx, dz) - pose.yaw;
-      return [Math.atan2(Math.sin(yaw), Math.cos(yaw)), Math.atan2(dy, Math.hypot(dx, dz))];
+      const [side, far] = [Math.atan2(Math.sin(yaw), Math.cos(yaw)), Math.hypot(dx, dz)];
+      // Nobody turns their head all the way round, or after what is in their own arms.
+      const can = (1 - ease((Math.abs(side) - 1.9) / 0.8)) * ease((far - 0.25) / 0.6);
+      return [side * can, Math.atan2(dy, far) * mix(0.6, 1, can)];
     };
     let [yaw, up] = [0, 0];
     // In a talk, people look at who speaks.
@@ -783,7 +760,8 @@ export class Acting {
       if (isHandDeed(d)) {
         const on = eyesOn(this, d, t);
         // Before the hands get there, and a moment longer.
-        const k = on ? during(t, d.at, d.for + 0.4, 0.25) : 0;
+        const long = ["eat", "drink"].includes(d.do) ? d.for * 0.17 + 0.3 : d.for + 0.4;
+        const k = on ? during(t, d.at, long, 0.25) : 0;
         const [y, u] = on ? angles(on) : [0, 0];
         [yaw, up] = [mix(yaw, y, k), mix(up, u + (pose.bend ?? 0), k)];
       }
@@ -793,12 +771,20 @@ export class Acting {
       const k = ease((t - d.at) / (d.do === "look" ? d.for : 0.3));
       [yaw, up] = [mix(yaw, y, k), mix(up, u, k)];
     }
-    const turn = clamp(yaw, -1.25, 1.25) * (1 - flat);
-    pose.head[0] += turn * 0.72;
+    // Before the body turns, the head does, and before the head the eyes.
+    const ahead = (soon: number) => {
+      const next = flat ? 0 : turnsSoon(this, id, t, soon);
+      return yaw * next < 0 ? yaw + next : Math.abs(next) > Math.abs(yaw) ? next : yaw;
+    };
+    const [head, first] = [0.26, 0.4].map((s) => clamp(ahead(s), -1.25, 1.25) * (1 - flat));
+    pose.head[0] += head! * 0.72;
     pose.head[1] -= clamp(up, -0.6, 0.7) * 0.6 * (1 - flat);
     const jump = glance(t, `${this.shot.id}/${id}`);
-    pose.eyes = [clamp(turn * 0.75 + jump[0], -1, 1), clamp(up * 0.8 + jump[1], -1, 1)];
-    pose.head[0] += wander(t * 0.8, `${id}h`) * 0.035;
+    pose.eyes = [clamp(first! * 0.75 + jump[0], -1, 1), clamp(up * 0.8 + jump[1], -1, 1)];
+    // They look about a little, and longer when there is nothing to see.
+    const about =
+      settle(t, `${this.shot.id}/${id}/head`) * (0.05 + 0.1 * (1 - clamp(Math.abs(yaw) * 3)));
+    pose.head[0] += about * (pose.pace ? 0.4 : 1);
     pose.face.open *= this.lids(id, deeds, t);
   }
 
@@ -888,6 +874,12 @@ interface Goes {
   to: Spot;
 }
 /** Soft at both ends, steady between them. */
+/** A quarter turn is quick, and half a turn takes twice as long. */
+const turned = (from: number, to: number, since: number) => {
+  const far = Math.abs(Math.atan2(Math.sin(to - from), Math.cos(to - from)));
+  return towards(from, to, ease(since / clamp(far / 5.5, 0.22, 0.6)));
+};
+
 const soft = (k: number) => k - (Math.sin(2 * Math.PI * k) / (2 * Math.PI)) * 0.35;
 
 export interface PropNow {

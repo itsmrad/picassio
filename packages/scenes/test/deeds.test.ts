@@ -81,3 +81,96 @@ test("at the contact the hand is at the thing, and then the thing goes with the 
   // In the next shot he still has it.
   expect(next.things.held("tom", 0)?.id).toBe("apple");
 });
+
+const at = (shot: ReturnType<typeof garden>["acting"][number], id: string, t: number) =>
+  shot.things.where(shot.things.all.get(id)!, t);
+
+test("a hole is dug, stays in the next shot, and is closed when something is buried", () => {
+  const { acting, problems } = garden([
+    { does: [{ who: "tom", do: "dig", to: [1.4, 0], at: 0.2, for: 3 }] },
+    {},
+    { does: [{ who: "tom", do: "bury", thing: "key", to: [1.4, 0], at: 0.2, for: 3 }] },
+    {},
+  ]);
+  expect(problems).toEqual([]);
+  const [dug, after, buried, last] = acting;
+  expect(dug!.things.grounds(0)).toEqual([]);
+  expect(dug!.things.grounds(4)[0]!.deep).toBeCloseTo(1);
+  expect(after!.things.grounds(0)[0]).toMatchObject({ deep: 1, closed: 0 });
+  expect(buried!.things.grounds(4)[0]!.closed).toBeCloseTo(1);
+  expect(last!.things.grounds(0)[0]!.closed).toBeCloseTo(1);
+});
+
+test("food that is eaten is gone, also in the next shot", () => {
+  const { acting, shots } = garden(
+    [{ does: [{ who: "rusty", do: "eat", thing: "meat", at: 0.5, for: 2 }] }, {}],
+    [{ prop: "meat", id: "meat", at: [1.5, 0, 4] }],
+  );
+  const { contacts } = shots[0]!.does[0]!;
+  const left = [0, ...contacts!.map((c) => c + 0.05)].map((t) => at(acting[0]!, "meat", t).left);
+  expect(left).toEqual([...left].sort((a, b) => b - a));
+  expect([left[0], left.at(-1)]).toEqual([1, 0]);
+  expect(shots[1]!.place.props).toEqual([]);
+});
+
+test("whoever gets something has it from the contact on, and still in the next shot", () => {
+  const { acting, shots } = garden([
+    { people: { tom: { holds: "gift" } }, does: [{ who: "tom", do: "give", to: "ivy", at: 0.5 }] },
+    {},
+  ]);
+  const { contact } = shots[0]!.does[0]!;
+  expect(acting[0]!.things.held("tom", contact! - 0.05)?.prop.prop).toBe("gift");
+  expect(acting[0]!.things.held("ivy", contact! + 0.05)?.prop.prop).toBe("gift");
+  expect(acting[1]!.things.held("tom", 0)).toBeUndefined();
+  expect(acting[1]!.things.held("ivy", 0)?.prop.prop).toBe("gift");
+});
+
+test("a deed with something that is nowhere is a problem", () => {
+  const { problems } = garden([{ does: [{ who: "tom", do: "pick-up", to: "crown-9", at: 0.5 }] }]);
+  expect(problems.join()).toContain('tom does pick-up with "crown-9", which is not there');
+});
+
+test("no body jumps from one frame to the next", () => {
+  const props = [
+    { prop: "crate", id: "crate", at: [1.6, 0, 0] as Way },
+    { prop: "table", id: "table", at: [1, 0, 0.4] as Way },
+  ];
+  const deeds: NonNullable<ShotInput["does"]>[number][] = [
+    { who: "tom", do: "dig", at: 0.5, for: 3 },
+    { who: "tom", do: "bury", thing: "key", to: [1, 0.5], at: 0.5, for: 3 },
+    { who: "tom", do: "write", to: [1, 0.4], at: 0.5, for: 2.5 },
+    { who: "tom", do: "carry", thing: "crate", to: [-2, 1], at: 0.5, for: 2.5 },
+    { who: "tom", do: "push", thing: "crate", to: [3, 0], at: 0.5, for: 2 },
+    { who: "tom", do: "climb", to: "crate", at: 0.5, for: 2 },
+    { who: "tom", do: "hide", to: "crate", at: 0.5, for: 2 },
+    { who: "tom", do: "turn", to: -90, at: 0.5, for: 1 },
+    { who: "tom", do: "walk", to: [-2, 2], at: 0.5 },
+    { who: "rusty", do: "dig", at: 0.5, for: 3 },
+  ];
+  for (const deed of deeds) {
+    const { who, do: what } = deed;
+    const [one] = garden([{ does: [deed] }], props).acting as [Acting];
+    let old = one.pose(who, 0);
+    for (let t = 1 / 60; t < 4; t += 1 / 60) {
+      const pose = one.pose(who, t);
+      const moved = Math.max(
+        apart(pose.at, old.at),
+        apart(pose.head, old.head),
+        ...(["yaw", "lean", "tilt"] as const).map((key) => Math.abs(pose[key] - old[key])),
+        Math.abs((pose.bend ?? 0) - (old.bend ?? 0)),
+      );
+      expect(moved, `${what} at ${t.toFixed(2)}`).toBeLessThan(0.3);
+      old = pose;
+    }
+  }
+});
+
+test("somebody can push what they already hold, without end", () => {
+  const { acting } = garden([
+    {
+      people: { tom: { holds: "ball" } },
+      does: [{ who: "tom", do: "push", thing: "ball", at: 1 }],
+    },
+  ]);
+  expect(acting[0]!.pose("tom", 1.2).at[0]).toBeTypeOf("number");
+});
