@@ -69,6 +69,8 @@ export const OUTFITS = [
   ...(["coat", "shirt", "dress", "robe", "suit", "apron", "shawl"] as const),
   ...(["hoodie", "baker", "police", "doctor", "teacher", "king"] as const),
   ...(["builder", "postman", "footballer", "grandma", "ninja"] as const),
+  /** Nothing but its own fur, feathers, or metal. */
+  "fur",
 ] as const;
 export const EXTRAS = [
   ...(["glasses", "blush", "freckles", "scarf", "backpack", "cape", "earrings"] as const),
@@ -83,9 +85,16 @@ const figure = {
   eyes: Colour.default("#6b3d1c"),
 };
 
+/** Whose head somebody has. All but the first have fur, feathers, or metal: `skin` is its colour, `hairColour` that of the belly. */
+export const HEADS = [
+  ...(["human", "dog", "cat", "wolf", "fox", "bear", "rabbit", "cow", "pig"] as const),
+  ...(["horse", "mouse", "bird", "monkey", "dinosaur", "robot"] as const),
+] as const;
 export const Person = z.strictObject({
   kind: z.literal("person"),
   ...figure,
+  /** Their own, or that of an animal or a robot on a body with two legs and two hands. */
+  head: z.enum(HEADS).default("human"),
   /** Small heads with drawn faces, or large ones with eyes that stand out. */
   look: z.enum(["classic", "big-head"]).default("classic"),
   // Without a colour or a hat they get what goes with the outfit, and people differ: see `dress.ts`.
@@ -95,7 +104,7 @@ export const Person = z.strictObject({
   beard: z.enum(BEARDS).default("none"),
   hat: z.enum(HATS).optional(),
   hatColour: Colour.optional(),
-  outfit: z.enum(OUTFITS).default("coat"),
+  outfit: z.enum(OUTFITS).optional(),
   top: Colour.optional(),
   trim: Colour.optional(),
   legs: Colour.optional(),
@@ -117,13 +126,17 @@ export const ANIMALS = [
   "pig",
   "horse",
   "mouse",
+  "bird",
+  "monkey",
+  "dinosaur",
 ] as const;
 export const Animal = z.strictObject({
   kind: z.literal("animal"),
   ...figure,
   animal: z.enum(ANIMALS),
-  colour: Colour.default("#a8703c"),
-  belly: Colour.default("#f1dfc3"),
+  /** Without them, those of such an animal in a picture book. */
+  colour: Colour.optional(),
+  belly: Colour.optional(),
   collar: Colour.optional(),
 });
 export type Animal = z.infer<typeof Animal>;

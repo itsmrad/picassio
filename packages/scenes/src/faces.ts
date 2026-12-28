@@ -25,6 +25,8 @@ export interface Looks {
   /** Of the brows. */
   hairColour: string;
   extras?: readonly string[];
+  /** What the lines are drawn with: light on the screen of a robot. */
+  ink?: string;
 }
 
 /** A drawing that is made again only when the face changes. Its middle at the top is 0, 0, and y goes down. */
@@ -113,6 +115,12 @@ export function drawnFace(p: Dressed) {
   };
 }
 
+/** How light a colour is, from 0 to 1. */
+const shineOf = (colour: string) => {
+  const { r, g, b } = new THREE.Color(colour);
+  return 0.21 * r + 0.72 * g + 0.07 * b;
+};
+
 const oval = (pen: Pen, x: number, y: number, rx: number, ry: number, colour: string) => {
   pen.fillStyle = colour;
   pen.beginPath();
@@ -139,6 +147,9 @@ export function drawEyes(pen: Pen, p: Looks, { face, eyes: [ex, ey], t }: Pose, 
   const s = plan.ry / EYE.ry;
   const isGlad = smile > 0.7 && worry > -0.4;
   const isAfraid = open > 0.95 && pupil < 0.8;
+  const { ink = INK } = p;
+  // Dark eyes on dark fur or skin need something light behind them.
+  const isDark = !p.ink && shineOf(p.skin) < 0.045;
   const red = mixed(p.skin, "#e0302a", 0.55);
   if (has("blush") || isGlad || tears > 0.5)
     for (const side of [-1, 1]) {
@@ -159,12 +170,12 @@ export function drawEyes(pen: Pen, p: Looks, { face, eyes: [ex, ey], t }: Pose, 
           mixed(p.skin, "#5a2a10", 0.55),
         );
   if (has("scar")) {
-    const ink = mixed(p.skin, "#5a1a14", 0.6);
+    const mark = mixed(p.skin, "#5a1a14", 0.6);
     const x = apart + 0.03 * s;
-    line(pen, 0.014 * s, ink, [x - 0.02 * s, eyeY - 0.12 * s, x + 0.02 * s, eyeY + 0.14 * s]);
+    line(pen, 0.014 * s, mark, [x - 0.02 * s, eyeY - 0.12 * s, x + 0.02 * s, eyeY + 0.14 * s]);
     for (const k of [0.2, 0.75]) {
       const [cx, cy] = [x + (k - 0.5) * 0.04 * s, eyeY + (k * 0.26 - 0.12) * s];
-      line(pen, 0.01 * s, ink, [cx - 0.025 * s, cy + 0.007 * s, cx + 0.025 * s, cy - 0.007 * s]);
+      line(pen, 0.01 * s, mark, [cx - 0.025 * s, cy + 0.007 * s, cx + 0.025 * s, cy - 0.007 * s]);
     }
   }
   const glasses = has("glasses");
@@ -172,9 +183,11 @@ export function drawEyes(pen: Pen, p: Looks, { face, eyes: [ex, ey], t }: Pose, 
   for (const side of [-1, 1]) {
     const x = side * apart + ex * 0.022 * s;
     const y = eyeY - ey * 0.02 * s;
+    if (isDark && (spin > 0.5 || (open >= 0.24 && !isAfraid)))
+      oval(pen, x, y, plan.rx * 1.42, plan.ry * (open < 0.6 ? 0.9 : 1.28), "#f3eee6");
     if (spin > 0.5) {
       // Round and round.
-      pen.strokeStyle = INK;
+      pen.strokeStyle = ink;
       pen.lineWidth = 0.012 * s;
       pen.beginPath();
       for (let i = 0; i <= 60; i++) {
@@ -186,16 +199,16 @@ export function drawEyes(pen: Pen, p: Looks, { face, eyes: [ex, ey], t }: Pose, 
     } else if (open < 0.24) {
       // Shut: a bow up when glad, and down when tired.
       const bend = isGlad ? -0.05 : 0.034;
-      line(pen, 0.018 * s, INK, [x - 0.046 * s, y, x, y + bend * s, x + 0.046 * s, y]);
+      line(pen, 0.018 * s, ink, [x - 0.046 * s, y, x, y + bend * s, x + 0.046 * s, y]);
       if (tears > 0.5)
-        line(pen, 0.018 * s, INK, [x - 0.05 * s, y - 0.012 * s, x - 0.03 * s, y + 0.012 * s]);
+        line(pen, 0.018 * s, ink, [x - 0.05 * s, y - 0.012 * s, x - 0.03 * s, y + 0.012 * s]);
     } else if (isAfraid) {
       const wide = pupil < 0.5 ? 1.22 : 1;
-      if (!glasses) oval(pen, x, y, 0.058 * s * wide, 0.071 * s * wide, INK);
+      if (!glasses) oval(pen, x, y, 0.058 * s * wide, 0.071 * s * wide, ink);
       oval(pen, x, y, 0.046 * s * wide, 0.059 * s * wide, "#ffffff");
       const small = glasses ? 1.75 : 1;
       const [px, py] = [x + ex * 0.014 * s, y - ey * 0.016 * s];
-      oval(pen, px, py, 0.016 * s * small, 0.02 * s * small, INK);
+      oval(pen, px, py, 0.016 * s * small, 0.02 * s * small, ink);
       if (glasses) oval(pen, px + 0.008 * s, py - 0.012 * s, 0.009 * s, 0.011 * s, "#ffffff");
     } else {
       const large = worry > 0.6 ? 1.2 : isGlad ? 1.08 : 1;
@@ -215,15 +228,15 @@ export function drawEyes(pen: Pen, p: Looks, { face, eyes: [ex, ey], t }: Pose, 
       pen.lineTo(right, y + ry * 2);
       pen.lineTo(left, y + ry * 2);
       pen.clip();
-      oval(pen, x, y, rx, ry, INK);
-      oval(pen, x, y + ry * 0.45, rx * 0.62, ry * 0.36, mixed(p.eyes, INK, 0.3));
+      oval(pen, x, y, rx, ry, ink);
+      oval(pen, x, y + ry * 0.45, rx * 0.62, ry * 0.36, mixed(p.eyes, ink, 0.3));
       oval(pen, x + rx * 0.25, y - ry * (isNarrow ? 0 : 0.42), rx * 0.42, ry * 0.27, "#ffffff");
       if (worry > 0.6 || tears > 0.3)
         oval(pen, x - rx * 0.35, y + ry * 0.4, rx * 0.22, ry * 0.15, "#ffffff");
       pen.restore();
-      if (isNarrow) line(pen, 0.016 * s, INK, [left, cut + tilt, right, cut - tilt]);
+      if (isNarrow) line(pen, 0.016 * s, ink, [left, cut + tilt, right, cut - tilt]);
       if (isTired)
-        line(pen, 0.009 * s, mixed(p.skin, INK, 0.35), [
+        line(pen, 0.009 * s, mixed(p.skin, ink, 0.35), [
           ...[x - rx, y + ry * 1.25, x, y + ry * 1.5, x + rx, y + ry * 1.25],
         ]);
     }
@@ -232,12 +245,12 @@ export function drawEyes(pen: Pen, p: Looks, { face, eyes: [ex, ey], t }: Pose, 
     if (Math.abs(worry) > 0.3 || Math.abs(up) > 0.25 || teeth > 0.5) {
       const by = eyeY - (glasses || isAfraid ? 0.122 : 0.102) * s - up * 0.02 * s;
       const slope = worry * 0.032 * s;
-      line(pen, 0.021 * s, mixed(p.hairColour, INK, 0.45), [
-        side * (apart - 0.05 * s),
-        by - slope,
-        side * (apart + 0.054 * s),
-        by + slope,
-      ]);
+      line(
+        pen,
+        0.021 * s,
+        isDark ? mixed(p.skin, "#ffffff", 0.5) : mixed(p.hairColour, ink, 0.45),
+        [side * (apart - 0.05 * s), by - slope, side * (apart + 0.054 * s), by + slope],
+      );
     }
     if (tears > 0.5) {
       // Two streams that run, and a drop that falls from each.
@@ -342,6 +355,7 @@ export function drawMouth(
   }: Pose["face"],
   y: number,
   s = 1,
+  ink = INK,
 ) {
   const isAfraid = open > 0.95 && pupil < 0.8;
   const wide = (0.06 + 0.028 * Math.max(0, smile)) * s * (1 - 0.32 * round);
@@ -363,7 +377,7 @@ export function drawMouth(
       line(pen, 0.007 * s, "#5c4a4e", [i * 0.026 * s, y - 0.06 * s, i * 0.024 * s, y + high]);
     line(pen, 0.007 * s, "#5c4a4e", [-w, y - 0.02 * s, 0, y + high * 0.55, w, y - 0.02 * s]);
     pen.restore();
-    pen.strokeStyle = INK;
+    pen.strokeStyle = ink;
     pen.lineWidth = 0.014 * s;
     pen.stroke(lips);
   } else if (talk > 0.12) {
@@ -384,7 +398,7 @@ export function drawMouth(
     if (talk > 0.3 && round < 0.4)
       pen.fillRect(-wide, y - high * 0.55, wide * 2, high * (smile > 0.2 ? 0.75 : 0.42));
     pen.restore();
-    pen.strokeStyle = INK;
+    pen.strokeStyle = ink;
     pen.lineWidth = 0.013 * s;
     pen.stroke(lips);
   } else if (
@@ -393,7 +407,7 @@ export function drawMouth(
     tears > 0.5 ||
     (smile < -0.75 && smile > -0.95 && worry > 0)
   ) {
-    pen.strokeStyle = INK;
+    pen.strokeStyle = ink;
     pen.lineWidth = 0.016 * s;
     pen.beginPath();
     for (let i = 0; i <= 24; i++)
@@ -401,11 +415,11 @@ export function drawMouth(
     pen.stroke();
   } else if (doubt > 0.45 && smile > 0.2)
     // One corner up: somebody who knows better.
-    line(pen, 0.017 * s, INK, [
+    line(pen, 0.017 * s, ink, [
       ...[-0.05 * s, y + 0.008 * s, 0.03 * s, y + 0.03 * s, 0.085 * s, y - 0.036 * s],
     ]);
   else
-    line(pen, 0.017 * s, INK, [
+    line(pen, 0.017 * s, ink, [
       ...[-wide, y - smile * 0.018 * s, 0, y + smile * 0.045 * s, wide, y - smile * 0.018 * s],
     ]);
 }

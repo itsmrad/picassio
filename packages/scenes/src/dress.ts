@@ -1,18 +1,28 @@
 import * as THREE from "three";
 import { canDraw, canvasOf, mixed } from "./drawn.ts";
+import { BEASTS } from "./heads.ts";
 import type { Person } from "./schema.ts";
 import { hashOf } from "./sums.ts";
 import { toy } from "./toy.ts";
 
 type Clothes = Pick<
   Required<Person>,
-  "hat" | "hatColour" | "top" | "trim" | "legs" | "shoes" | "hair" | "hairColour" | "skin"
+  | "outfit"
+  | "hat"
+  | "hatColour"
+  | "top"
+  | "trim"
+  | "legs"
+  | "shoes"
+  | "hair"
+  | "hairColour"
+  | "skin"
 >;
 /** A person with everything that nobody chose filled in. `seed` is their own, so that two people differ. */
 export type Dressed = Omit<Person, keyof Clothes> & Clothes & { seed: number };
 
 /** What tells a job, unless the story asks for something else. */
-const JOBS: Partial<Record<Person["outfit"], Partial<Clothes>>> = {
+const JOBS: Partial<Record<Clothes["outfit"], Partial<Clothes>>> = {
   hoodie: { trim: "#f4f1ea", legs: "#2c3140" },
   baker: { hat: "chef", hatColour: "#f7f3ea", top: "#f7f3ea", trim: "#c8433a", legs: "#5a6472" },
   police: {
@@ -58,10 +68,13 @@ const TOPS = [
 ];
 const HAIRS = ["#4a2416", "#1f1715", "#8a5a2c", "#c98a3a", "#6a2c18", "#2c2430"];
 
+const beastOf = ({ head }: Person) => (head === "human" ? undefined : BEASTS[head]);
+
 export function dressed(p: Person): Dressed {
   // By what they were given, so that they look the same in each shot and each film.
   const seed = hashOf(
     JSON.stringify([
+      ...(beastOf(p) ? [p.head] : []),
       p.name,
       p.size,
       p.skin,
@@ -74,26 +87,30 @@ export function dressed(p: Person): Dressed {
     ]),
   );
   const pick = (list: string[], turn: number) => list[(seed >>> turn) % list.length]!;
-  const job = JOBS[p.outfit] ?? {};
+  const beast = beastOf(p);
+  const own = p.outfit ?? (beast ? "fur" : "coat");
+  // Nobody with a face like ours goes without clothes.
+  const outfit = own === "fur" && !beast ? "shirt" : own;
+  const job = JOBS[outfit] ?? {};
   const top = p.top ?? job.top ?? pick(TOPS, 3);
-  const isLong = p.outfit === "dress" || p.outfit === "robe" || p.outfit === "shawl";
+  const isLong = outfit === "dress" || outfit === "robe" || outfit === "shawl";
   return {
     ...p,
-    seed,
-    skin: p.skin ?? "#f0b48a",
+    ...{ seed, outfit },
+    skin: p.skin ?? beast?.colours[0] ?? "#f0b48a",
     hair: p.hair ?? job.hair ?? "short",
-    hairColour: p.hairColour ?? job.hairColour ?? pick(HAIRS, 9),
+    hairColour: p.hairColour ?? beast?.colours[1] ?? job.hairColour ?? pick(HAIRS, 9),
     hat: p.hat ?? job.hat ?? "none",
     // A cap and a hoodie in one colour are a sign that is known from far away.
-    hatColour: p.hatColour ?? job.hatColour ?? (p.outfit === "hoodie" ? top : "#7c2430"),
+    hatColour: p.hatColour ?? job.hatColour ?? (outfit === "hoodie" ? top : "#7c2430"),
     top,
     trim: p.trim ?? job.trim ?? "#f6e6bd",
     // The trousers of a suit are of its cloth, and under a skirt are stockings.
     legs:
       p.legs ??
       job.legs ??
-      (p.outfit === "suit" ? top : isLong ? mixed(top, "#1c1620", 0.55) : pick(TROUSERS, 5)),
-    shoes: p.shoes ?? job.shoes ?? (p.outfit === "suit" ? "#1f1a1a" : pick(SHOES, 7)),
+      (outfit === "suit" ? top : isLong ? mixed(top, "#1c1620", 0.55) : pick(TROUSERS, 5)),
+    shoes: p.shoes ?? job.shoes ?? (outfit === "suit" ? "#1f1a1a" : pick(SHOES, 7)),
   };
 }
 

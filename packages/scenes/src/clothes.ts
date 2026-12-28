@@ -341,10 +341,11 @@ const COATS: Coat[] = [
   // A jacket with a zip, slanted pockets, and a knitted hem.
   ({ top, trim, sign }, pen, side, w, h) => {
     const mid = w / 2;
-    pen.fillStyle = trim;
-    pen.fillRect(0, 0.26, w, 0.07);
-    path(pen, [0, 0.26, w, 0.26], "rgba(0,0,0,.25)", 0.008);
-    path(pen, [0, 0.33, w, 0.33], "rgba(0,0,0,.25)", 0.008);
+    if (!sign) {
+      pen.fillStyle = trim;
+      pen.fillRect(0, 0.26, w, 0.07);
+      for (const y of [0.26, 0.33]) path(pen, [0, y, w, y], "rgba(0,0,0,.25)", 0.008);
+    }
     if (side === "front") {
       for (const s of [-1, 1]) {
         piece(pen, [mid, 0, mid + s * 0.26, 0, mid + s * 0.22, 0.12, mid, 0.16], light(top, 0.12));

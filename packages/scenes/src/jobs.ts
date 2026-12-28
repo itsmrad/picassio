@@ -15,6 +15,7 @@ import {
 } from "./clothes.ts";
 import type { Pen } from "./drawn.ts";
 import { type Dressed, write } from "./dress.ts";
+import { BEASTS, fur } from "./heads.ts";
 import { seeded } from "./sums.ts";
 
 /** Outfits that tell a job, or who somebody is, from across the street. */
@@ -93,13 +94,13 @@ const glow = (pen: Pen, w: number, y: number) => {
 
 export function jobChest(p: Dressed): Draw | undefined {
   const { top, trim, outfit, hatColour } = p;
+  if (outfit === "fur") return ownChest(p);
   const draw = CHEST[outfit as keyof typeof CHEST];
   if (!draw) return;
   return (pen, side, w, h) => {
     cloth(pen, w, h, top, `${outfit}${side}`, side === "side" ? 3 : 5);
     draw({ ...p, top, trim, hatColour }, pen, side === "front", w, h, side === "back");
-    if (p.sign && side === "front" && outfit !== "footballer")
-      letter(pen, p, w / 2, outfit === "hoodie" ? 0.44 : 0.5, outfit === "hoodie" ? 0.54 : 0.4);
+    if (p.sign && side === "front" && outfit === "hoodie") letter(pen, p, w / 2, 0.44, 0.54);
   };
 }
 type Chest = (
@@ -474,8 +475,131 @@ function cloth4(pen: Pen, x: number, y: number, w: number, h: number, colour: st
   pen.restore();
 }
 
+/** Metal with its rivets. */
+function metal(pen: Pen, w: number, h: number, colour: string) {
+  pen.fillStyle = colour;
+  pen.fillRect(0, 0, w, h);
+  const shade = pen.createLinearGradient(0, 0, w, h);
+  shade.addColorStop(0, "rgba(255,255,255,.28)");
+  shade.addColorStop(0.5, "rgba(255,255,255,0)");
+  shade.addColorStop(1, "rgba(10,10,30,.25)");
+  pen.fillStyle = shade;
+  pen.fillRect(0, 0, w, h);
+  for (const x of [0.07, w - 0.07])
+    for (const y of [0.08, h - 0.08]) disc(pen, x, y, 0.022, dark(colour, 0.45));
+}
+/** Without clothes: a light belly on fur, or the front of a machine. */
+function ownChest(p: Dressed): Draw {
+  const { skin, hairColour, head } = p;
+  return (pen, side, w, h) => {
+    const mid = w / 2;
+    if (head === "robot") {
+      metal(pen, w, h, skin);
+      if (side !== "front") return;
+      piece(
+        pen,
+        [mid - 0.36, 0.2, mid + 0.36, 0.2, mid + 0.36, 0.82, mid - 0.36, 0.82],
+        dark(skin, 0.55),
+      );
+      for (const [i, colour] of ["#ff5a4a", "#ffc83a", "#5ce08a"].entries()) {
+        disc(pen, mid - 0.2 + i * 0.2, 0.36, 0.055, dark(colour, 0.35));
+        disc(pen, mid - 0.2 + i * 0.2, 0.35, 0.045, colour);
+      }
+      // What its heart does, as a line of light.
+      path(
+        pen,
+        [
+          mid - 0.28,
+          0.62,
+          mid - 0.12,
+          0.62,
+          mid - 0.05,
+          0.52,
+          mid + 0.04,
+          0.73,
+          mid + 0.1,
+          0.62,
+          mid + 0.28,
+          0.62,
+        ],
+        hairColour,
+        0.026,
+      );
+      if (p.sign) letter(pen, { ...p, top: skin, trim: hairColour }, mid, 0.93, 0.2);
+      return;
+    }
+    fur(pen, w, h, skin, `chest${side}`);
+    if (head === "dinosaur" && side !== "front")
+      for (const [x, y] of [
+        [0.2, 0.2],
+        [0.55, 0.4],
+        [0.85, 0.2],
+        [0.3, 0.7],
+        [0.75, 0.75],
+      ])
+        disc(pen, x! * w, y! * h, 0.06, dark(skin, 0.4));
+    if (side !== "front") return;
+    pen.fillStyle = hairColour;
+    pen.beginPath();
+    pen.ellipse(mid, h * 0.6, w * 0.34, h * 0.5, 0, 0, Math.PI * 2);
+    pen.fill();
+    if (head === "dinosaur")
+      for (let y = 0.24; y < h; y += 0.15)
+        path(pen, [mid - 0.3, y, mid + 0.3, y], dark(hairColour, 0.2), 0.012);
+    // A tuft at the throat.
+    else if (head === "fox" || head === "wolf" || head === "cat")
+      piece(
+        pen,
+        [
+          mid - 0.3,
+          0,
+          mid + 0.3,
+          0,
+          mid + 0.22,
+          0.26,
+          mid + 0.13,
+          0.18,
+          mid,
+          0.36,
+          mid - 0.13,
+          0.18,
+          mid - 0.22,
+          0.26,
+        ],
+        light(hairColour, 0.4),
+        "rgba(60,40,30,.25)",
+      );
+    if (p.sign) letter(pen, { ...p, top: hairColour, trim: dark(skin, 0.2) }, mid, 0.55, 0.42);
+  };
+}
+function ownLimb({ skin, head }: Dressed, isLeg: boolean): Draw {
+  return (pen, side, w, h) => {
+    if (head === "robot") {
+      metal(pen, w, h, skin);
+      for (let y = h * 0.36; y < h * 0.7; y += 0.07)
+        path(pen, [0, y, w, y], dark(skin, 0.6), 0.035);
+      return;
+    }
+    const isBirdLeg = head === "bird" && isLeg;
+    fur(pen, w, h, isBirdLeg ? BEASTS.bird.nose : skin, `limb${side}`);
+    if (head === "bird" && !isLeg)
+      // Feathers in rows.
+      for (let y = 0.24; y < h; y += 0.15)
+        for (let x = 0; x < w + 0.05; x += 0.13) {
+          pen.strokeStyle = dark(skin, 0.4);
+          pen.lineWidth = 0.014;
+          pen.beginPath();
+          pen.arc(x, y, 0.066, 0, Math.PI);
+          pen.stroke();
+        }
+    if (head === "cat")
+      for (const y of [0.2, 0.36]) path(pen, [0, y, w, y + 0.02], dark(skin, 0.4), 0.05);
+  };
+}
+
 export function jobSleeve(p: Dressed): Draw | undefined {
   const { outfit, top, trim, skin } = p;
+  if (outfit === "fur") return ownLimb(p, false);
   if (!(outfit in CHEST)) return;
   return (pen, side, w, h) => {
     const isShort = outfit === "footballer" || outfit === "police" || outfit === "builder";
@@ -536,6 +660,8 @@ export function jobSleeve(p: Dressed): Draw | undefined {
 export function jobTrousers(p: Dressed): Draw | undefined {
   const { outfit, legs, trim, skin, top } = p;
   switch (outfit) {
+    case "fur":
+      return ownLimb(p, true);
     case "footballer":
       return (pen, side, w, h) => {
         pen.fillStyle = skin;

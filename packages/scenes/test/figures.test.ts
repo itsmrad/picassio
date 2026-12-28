@@ -6,7 +6,7 @@ import { buildFigure } from "../src/figure.ts";
 import { clearOfEyes } from "../src/hair.ts";
 import { Figure, Film, type FilmInput, planFilm } from "../src/index.ts";
 import { lipsAt, soundedAt } from "../src/mouth.ts";
-import { FEELINGS, HAIR, HATS, OUTFITS, type Person } from "../src/schema.ts";
+import { ANIMALS, FEELINGS, HAIR, HATS, HEADS, OUTFITS, type Person } from "../src/schema.ts";
 
 const person = (own: object = {}) => Figure.parse({ kind: "person", ...own }) as Person;
 const film = (own: object, says: object[] = [], voices = {}) => {
@@ -55,6 +55,36 @@ test("every hair, hat, and outfit can be built", () => {
     expect(min.y, JSON.stringify(own)).toBeGreaterThan(-0.1);
     expect(max.y, JSON.stringify(own)).toBeLessThan(4.4);
   }
+});
+
+test("every animal and every head stands on the ground, and has a face and a hand", () => {
+  const standing = film({}).pose("ivy", 1);
+  const all = [
+    ...ANIMALS.map((animal) => ({ kind: "animal", animal })),
+    ...HEADS.map((head) => ({ kind: "person", head })),
+    ...HEADS.map((head) => ({ kind: "person", head, outfit: "hoodie", hat: "cap", sign: "K" })),
+  ];
+  for (const own of all) {
+    const { root, face, hand, height, show } = buildFigure(Figure.parse(own));
+    show(standing);
+    const { min, max } = new THREE.Box3().setFromObject(root);
+    const who = JSON.stringify(own);
+    expect(min.y, who).toBeGreaterThan(-0.1);
+    expect(min.y, who).toBeLessThan(0.1);
+    expect(max.y, who).toBeLessThan(4.6);
+    expect(height, who).toBeGreaterThan(0.5);
+    expect(hand?.parent, who).toBeTruthy();
+    expect(face.half[0], who).toBeGreaterThan(0.1);
+    expect(face.at.y, who).toBeGreaterThan(0.2);
+  }
+});
+
+test("an animal on two legs wears its fur, unless it is given clothes", () => {
+  expect(dressed(person({ head: "fox" })).outfit).toBe("fur");
+  expect(dressed(person({ head: "fox", outfit: "police" }))).toMatchObject({ hat: "peaked" });
+  expect(dressed(person({})).outfit).toBe("coat");
+  expect(dressed(person({ outfit: "fur" })).outfit).toBe("shirt");
+  expect(dressed(person({ head: "fox" })).skin).not.toBe(dressed(person({ head: "wolf" })).skin);
 });
 
 test("lips meet for an m, are round for an o, and shut when nothing is heard", () => {
