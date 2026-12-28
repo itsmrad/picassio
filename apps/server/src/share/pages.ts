@@ -8,6 +8,7 @@ import { assets, shares } from "../db/schema.ts";
 import { pagePolicy } from "../page-policy.ts";
 import { sendFile } from "../routes/send-file.ts";
 import type { Storage } from "../storage.ts";
+import { form as commentForm, SCRIPT, takesComments } from "./comment-form.ts";
 import { addReport, hidden } from "./reports.ts";
 
 /** Only the API has a log. */
@@ -15,12 +16,12 @@ type Env = { Variables: { log?: Logger } };
 
 /**
  * Public page for a shared video, where anyone can report it. Runs as a Neon Function, and inside
- * the API without one.
+ * the API without one. Only the API can take comments.
  */
-export function sharePages(db: Db, storage: Storage) {
+export function sharePages(db: Db, storage: Storage, canComment = false) {
   const find = async (id: string) => {
     const [row] = await db
-      .select({ title: shares.title, asset: assets })
+      .select({ title: shares.title, comments: shares.comments, asset: assets })
       .from(shares)
       .innerJoin(assets, eq(assets.id, shares.assetId))
       .where(and(eq(shares.id, id), isNull(assets.deletedAt), not(hidden)));
@@ -54,7 +55,7 @@ export function sharePages(db: Db, storage: Storage) {
     .get("/:id/video", (c) => file(c, "original"))
     .get("/:id/poster", (c) => file(c, "thumb"))
     .get("/:id/report", async (c) =>
-      (await find(c.req.param("id"))) ? answer(c, "Report this video", form) : missing(c),
+      (await find(c.req.param("id"))) ? answer(c, "Report this video", reportForm) : missing(c),
     )
     .post("/:id/report", bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
       const shareId = c.req.param("id");
@@ -63,7 +64,7 @@ export function sharePages(db: Db, storage: Storage) {
       const { reason: said } = await c.req.parseBody();
       // Postgres does not take the character zero.
       const reason = typeof said === "string" ? said.replaceAll("\0", "").trim() : "";
-      if (!reason) return answer(c, "Report this video", form, 422);
+      if (!reason) return answer(c, "Report this video", reportForm, 422);
       const { title, asset } = row;
       const { id: assetId, ownerId } = asset;
       const report = { ownerId, assetId, shareId, title, reason: reason.slice(0, 1000) };
@@ -75,12 +76,13 @@ export function sharePages(db: Db, storage: Storage) {
       const row = await find(c.req.param("id"));
       if (!row) return missing(c);
       const { width, height, files, mime } = row.asset;
+      const comments = canComment && row.comments && takesComments(row.asset);
       const shape = `--shape:${width ?? 16}/${height ?? 9}`;
       const here = new URL(c.req.url).href.replace(/[?#].*$|\/$/g, "");
       const stored = files.original && (await storage.signedUrl(files.original));
       // Behind a proxy `here` can say http where the page is https, which 'self' would not allow.
       const media = [here, stored].flatMap((url) => (url ? [new URL(url).origin] : []));
-      c.header("content-security-policy", pagePolicy({ media }));
+      c.header("content-security-policy", pagePolicy({ media, inline: comments ? [SCRIPT] : [] }));
       c.header("cache-control", "no-store");
       c.header("x-robots-tag", "noindex");
       return c.html(
@@ -96,6 +98,7 @@ export function sharePages(db: Db, storage: Storage) {
             }
             <h1>${row.title}</h1>
             <p>Made with Picassio. <a href="${new URL(here).pathname}/report">Report this video</a></p>
+            ${comments ? commentForm : ""}
           </main>`,
           html`<meta property="og:type" content="video.other" />
             <meta property="og:image" content="${here}/poster" />
@@ -111,7 +114,7 @@ const gone = html`<main class="gone">
 </main>`;
 
 /** Goes to the address of the page it is on. */
-const form = html`<main class="words">
+const reportForm = html`<main class="words">
   <h1>Report this video</h1>
   <p>For example, because it shows you, or sounds like you, and you did not agree. The owner
     of this server will look at your report. Until then nobody can watch the video, unless they have
@@ -153,11 +156,15 @@ const page = (title: string, body: unknown, meta: unknown = "") => html`<!doctyp
         p { margin: 0; color: #9a9a9a; font-size: 13px; }
         a { color: inherit; }
         .words { width: min(92vw, 480px); }
-        form, label { display: grid; gap: 10px; margin-top: 16px; }
-        textarea { min-height: 110px; padding: 9px 11px; border: 1px solid #6b6b6b; border-radius: 6px;
-          background: #1a1a1a; color: #ededed; font: 16px/1.4 system-ui, sans-serif; }
+        form { display: grid; gap: 10px; max-width: 560px; margin-top: 28px; }
+        h2 { margin: 0; font-size: 15px; font-weight: 600; }
+        label { display: grid; gap: 4px; font-size: 13px; color: #9a9a9a; }
+        input, textarea { box-sizing: border-box; width: 100%; padding: 9px 11px; border: 1px solid #6b6b6b;
+          border-radius: 6px; background: #1a1a1a; color: #ededed; font: 16px/1.4 system-ui, sans-serif; }
+        textarea { min-height: 88px; resize: vertical; }
         button { justify-self: start; min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px;
           background: #ededed; color: #0f0f0f; font: 600 15px system-ui, sans-serif; }
+        button[aria-disabled] { opacity: .5; }
         :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
       </style>
     </head>

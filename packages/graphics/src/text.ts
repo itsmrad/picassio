@@ -1,4 +1,5 @@
 import { cssFont, drawableText } from "@picassio/render/fonts";
+import { spaceBetween, visualOrder } from "@picassio/render/layout";
 import {
   characters,
   isUnspaced,
@@ -94,7 +95,7 @@ function readWords(text: string): (Word & { strong?: boolean })[] {
     if (!isUnspaced(word)) {
       if (word.startsWith("*")) strong = true;
       const read = { text: word.replaceAll("*", ""), spaceBefore: index > 0, index, strong };
-      if (/\*[^\p{L}\p{N}]*$/u.test(word)) strong = false;
+      if (/[^*]\*|\*[^\p{L}\p{N}]*$/u.test(word)) strong = false;
       return read.text ? [read] : [];
     }
     // Without spaces, a star can stand anywhere. One that is never closed stresses nothing.
@@ -170,19 +171,23 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
     const free = room.w - total;
     const left = room.x + (align === "left" ? 0 : align === "right" ? free : free / 2);
     let x = left;
-    row.forEach((word, i) => {
-      const wide = (word.width * size) / MEASURE;
-      if (i > 0 && word.spaceBefore) x += (space * size) / MEASURE;
+    const visual = visualOrder(row, rtl);
+    const starts = new Map<Word, number>();
+    visual.forEach((word, i) => {
+      if (i > 0 && spaceBetween(visual[i - 1]!, word, row)) x += (space * size) / MEASURE;
+      starts.set(word, x);
+      x += (word.width * size) / MEASURE;
+    });
+    // Reading order, which is what entrances and spoken words follow.
+    for (const word of row)
       placed.push({
         text: word.text,
-        width: wide,
+        width: (word.width * size) / MEASURE,
         strong: (word as { strong?: boolean }).strong ?? false,
-        x: rtl ? left + total - (x - left) - wide : x,
+        x: starts.get(word)!,
         line,
         index: placed.length,
       });
-      x += wide;
-    });
     return { x: left, width: total };
   });
   const height = lines.length * lineHeight;

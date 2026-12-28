@@ -1,11 +1,14 @@
 import { type AssetRef, type Clip, isSourced, type Track } from "@picassio/core";
 import type { readGraphic } from "@picassio/graphics";
 import { VolumeX } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useState } from "react";
 import { cx } from "../ui/cx.ts";
 import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
 import { gainToY } from "./drag.ts";
 import { headerPx, SOUND_PX, spoken, useView } from "./view.ts";
+
+// Without its picture a graphic still has its name, so a failed load must not take the timeline away.
+const ClipGraphic = lazy(() => import("./clip-graphic.tsx").catch(() => ({ default: () => null })));
 
 const LABEL_PX = 16;
 const COLORLESS_PX = 24;
@@ -25,7 +28,7 @@ const clipKind = (clip: Clip, track: Track) =>
 
 const KIND_NAMES = {
   video: "Video",
-  image: "Image",
+  image: "Picture",
   text: "Text",
   voice: "Voice",
   music: "Music",
@@ -168,6 +171,11 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
             className={`pointer-events-none sticky flex max-w-full items-center gap-1.5 px-1.5 font-medium ${pictured || clip.type === "audio" ? "h-4" : "h-full"} ${selected ? "pl-3 max-sm:pl-6" : ""}`}
             style={{ left: headerWidth, width: "fit-content" }}
           >
+            {clip.type === "graphic" && (
+              <Suspense>
+                <ClipGraphic clip={clip} height={inner - 6} />
+              </Suspense>
+            )}
             <span
               className={`truncate ${isSourced(clip) ? "rounded-br-clip px-1" : ""}`}
               style={isSourced(clip) ? { background: `var(--clip-${kind})` } : undefined}

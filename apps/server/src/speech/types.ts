@@ -27,8 +27,8 @@ export interface Voicer {
 export interface ListenOptions {
   language?: string;
   signal?: AbortSignal;
-  /** Tells the person what is going on, when it is not simply listening. */
-  say?: (message: string) => void;
+  /** Tells the person what is going on, and how much of that is done, from 0 to 1. */
+  say?: (message: string, done?: number) => void;
 }
 export interface Listener {
   /** Dollars for a minute of sound. */

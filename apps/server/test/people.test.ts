@@ -92,7 +92,7 @@ test.each(REAL_PEOPLE)("$kind: $prompt", async ({ kind, prompt, who }) => {
   expect((await booked()).map((row) => row.purpose)).toEqual(["check"]);
   expect(await made()).toEqual([]);
   expect(await recorded()).toMatchObject([
-    { ownerId: ana.userId, kind, prompt, outcome: "refused", requestId: null, assetId: null },
+    { ownerId: eve.userId, kind, prompt, outcome: "refused", requestId: null, assetId: null },
   ]);
 });
 

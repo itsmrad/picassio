@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Link } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
+import { Switch } from "../ui/switch.tsx";
 import { toast } from "../ui/toast.tsx";
 import { describe, isMoving } from "./settings.ts";
 import { download, type Export, isActive, useExports, useIsDeleted } from "./use-exports.ts";
@@ -20,7 +21,9 @@ const attempt = async (task: () => Promise<unknown>) => {
   }
 };
 
-export function ExportList({ projectId }: { projectId: string }) {
+/** `startedId` is the export that was just started here. */
+export function ExportList(props: { projectId: string; startedId: string | null }) {
+  const { projectId, startedId } = props;
   const { data: exports, error, refetch } = useExports(projectId);
   if (error)
     return (
@@ -37,14 +40,14 @@ export function ExportList({ projectId }: { projectId: string }) {
       <h3 className="mb-2 font-semibold text-sm">Exports</h3>
       <ul className="flex flex-col gap-3">
         {exports.map((item) => (
-          <Item key={item.id} item={item} />
+          <Item key={item.id} item={item} justStarted={item.id === startedId} />
         ))}
       </ul>
     </section>
   );
 }
 
-function Item({ item }: { item: Export }) {
+function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
   const { id, settings, status, progress, message, error, assetId } = item;
   const name = describe(settings);
   const made = when.format(new Date(item.createdAt));
@@ -53,8 +56,15 @@ function Item({ item }: { item: Export }) {
   const projectId = useEditor((s) => s.projectId);
   const deleted = useIsDeleted(projectId, assetId);
   const file = status === "succeeded" && !deleted ? assetId : null;
+  const row = useRef<HTMLLIElement>(null);
+  // On a phone the list is below what fits, so what was just started would not be seen.
+  useEffect(() => {
+    if (justStarted && matchMedia("(width < 40rem)").matches) {
+      row.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [justStarted]);
   return (
-    <li className="flex flex-col gap-1.5">
+    <li ref={row} className="flex flex-col gap-1.5">
       <div className="flex min-h-6 items-center gap-2">
         <p className="min-w-0 flex-1 truncate">
           {name}
@@ -96,13 +106,20 @@ function Item({ item }: { item: Export }) {
       {status === "failed" && <p className="text-danger text-sm">{error}</p>}
       {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
       {deleted && <p className="text-sm text-text-3">Deleted</p>}
-      {file && isMoving(settings.format) && <Share assetId={file} which={which} />}
+      {file && isMoving(settings.format) && (
+        <Share assetId={file} which={which} takesComments={settings.format !== "gif"} />
+      )}
     </li>
   );
 }
 
+interface ShareProps {
+  assetId: string;
+  which: string;
+  takesComments: boolean;
+}
 /** A page anyone with the link can watch, until the person stops sharing. */
-function Share({ assetId, which }: { assetId: string; which: string }) {
+function Share({ assetId, which, takesComments }: ShareProps) {
   const queries = useQueryClient();
   const title = useEditor((s) => s.name);
   const [told, setTold] = useState("");
@@ -111,12 +128,13 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
     queryKey,
     queryFn: () => read(api.shares.$get({ query: { assetId } })),
   });
-  const copy = async ({ url, hidden }: { url: string; hidden: boolean }) => {
+  const copy = async ({ url, hidden }: { url: string; hidden: boolean }, warning = "") => {
     try {
       await navigator.clipboard.writeText(url);
-      setTold(hidden ? "Link copied." : "Link copied. Anyone who has it can watch.");
+      const watch = hidden ? "" : "Anyone who has it can watch.";
+      setTold(`Link copied. ${warning || watch}`.trim());
     } catch {
-      setTold("The link could not be copied. Select it and copy it yourself.");
+      setTold(`The link could not be copied. Select it and copy it yourself. ${warning}`.trim());
     }
   };
   // Not a toast, which would take the Escape that closes the dialog.
@@ -170,6 +188,7 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
             attempt(async () => {
               await read(api.shares[":id"].$delete({ param: { id: share.id } }));
               queries.setQueryData(queryKey, null);
+              void queries.invalidateQueries({ queryKey: ["comments"] });
               setTold("Sharing stopped. The link no longer works.");
             })
           }
@@ -182,6 +201,32 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
           Somebody reported this video. Nobody can watch it unless the owner of this server allows
           it.
         </p>
+      )}
+      {takesComments && (
+        <>
+          <Switch
+            label={
+              <>
+                Viewers can comment<span className="sr-only"> on {which}</span>
+              </>
+            }
+            checked={share.comments}
+            onChange={(comments) =>
+              attempt(async () => {
+                const json = { assetId, title: share.title, comments };
+                const made = await read(api.shares.$post({ json }));
+                queries.setQueryData(queryKey, made);
+                if (comments && made.url !== share.url) {
+                  await copy(made, "Send this one: the old link only plays the video.");
+                }
+              })
+            }
+          />
+          <p className="text-sm text-text-2">
+            Their comments show on the timeline<span className="sm:hidden"> in a wider window</span>
+            . They are deleted when you stop sharing.
+          </p>
+        </>
       )}
       {status}
     </>

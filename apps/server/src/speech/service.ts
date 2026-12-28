@@ -112,7 +112,11 @@ export class Speech {
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
-      await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("no key update");
+      await tx
+        .select({ id: assetTable.id })
+        .from(assetTable)
+        .where(eq(assetTable.id, assetId))
+        .for("no key update");
       const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
       if (onItsWay) {
         const { language } = onItsWay.payload as { language?: string };
@@ -250,7 +254,7 @@ export class Speech {
     };
     if (provider === null) {
       if (!this.local) throw new AppError(422, "no_key", "Add a key for ElevenLabs in Settings.");
-      const say = (message: string) => progress(0.3, message);
+      const say = (message: string, done = 0) => progress(done, message);
       // Free, so there is nothing to set aside or to count.
       return done(await this.local.listen("", sound, { signal, say }));
     }
