@@ -6,6 +6,7 @@ import { captions, markers, projectSettings, sound, undo } from "./finishing.ts"
 import { graphic, graphicTemplates } from "./graphics.ts";
 import { exportVideo, generateMedia, look, progress } from "./making.ts";
 import { readProject, readTranscript } from "./reading.ts";
+import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
 import type { AgentTool } from "./tool.ts";
 
@@ -28,7 +29,9 @@ export function agentTools(_services: Services): AgentTool[] {
     captions,
     transitions,
     sound,
+    cleanVoice,
     projectSettings,
+    reframe,
     markers,
     generateMedia,
     progress,
