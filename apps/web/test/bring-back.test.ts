@@ -10,12 +10,13 @@ import {
   type ProjectDoc,
   projectDurationMs,
   rangeOfWords,
+  shownWords,
   spokenWords,
   VideoClip,
 } from "@picassio/core";
 import { expect, test } from "vitest";
 import { bringBackOps, cutWords, lockedAgainst } from "../src/dock/bring-back.ts";
-import { captionTrack, cutOps, search, shownWords } from "../src/dock/transcript.ts";
+import { captionTrack, cutOps, search } from "../src/dock/transcript.ts";
 
 const run = (doc: ProjectDoc, ops: OpInput[]) =>
   applyOps(
