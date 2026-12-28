@@ -40,9 +40,16 @@ const RUN = 3;
 /**
  * The shots of an ad: a close first look, one promise, true points, quick cuts, the price, and what to
  * do next. `beats` are the times of the music's beats. Every cut falls on one. Points that do not fit
- * are left out, and named in `left`.
+ * are left out, and named in `left`. `swapped` is a second order of the layouts, so that two ads of one
+ * seller do not look the same.
  */
-export function planAd(words: AdWords, pictures: AdPicture[], beats: number[], lengthMs: number) {
+export function planAd(
+  words: AdWords,
+  pictures: AdPicture[],
+  beats: number[],
+  lengthMs: number,
+  swapped = false,
+) {
   // What is sold, and for how much, is clear within the first seconds.
   const offer = [words.name, words.price].filter(Boolean).join(", ");
   const said = {
@@ -85,7 +92,7 @@ export function planAd(words: AdWords, pictures: AdPicture[], beats: number[], l
     const startMs = starts[i]!;
     const durationMs = (starts[i + 1] ?? lengthMs) - startMs;
     const picture = choose[i]!;
-    const { variant, ground, views } = lookOf(part, i % 2 === 1);
+    const { variant, ground, views } = lookOf(part, i % 2 === 1, swapped);
     // A second view needs time to be seen, and lands on a beat too.
     const middle = nearest(beats, startMs + durationMs * 0.45) - startMs;
     const two = views.length > 1 && middle > 600 && durationMs - middle > 1000;
@@ -113,14 +120,20 @@ export function planAd(words: AdWords, pictures: AdPicture[], beats: number[], l
 type View = "whole" | "product" | "detail";
 type Looks = Pick<AdShot, "variant" | "ground"> & { views: View[] };
 
-function lookOf(part: AdShot["part"], odd: boolean): Looks {
+function lookOf(part: AdShot["part"], odd: boolean, swapped: boolean): Looks {
   switch (part) {
     case "hook":
-      return { variant: "full", ground: "base", views: ["detail", "product"] };
+      return {
+        ...{ variant: swapped ? "poster" : "full", ground: swapped ? "alt" : "base" },
+        views: ["detail", "product"],
+      };
     case "promise":
-      return { variant: "poster", ground: "base", views: ["product", "detail"] };
+      return {
+        ...{ variant: swapped ? "full" : "poster", ground: "base" },
+        views: ["product", "detail"],
+      };
     case "point":
-      return odd
+      return odd !== swapped
         ? { variant: "poster", ground: "alt", views: ["product"] }
         : { variant: "full", ground: "base", views: ["detail"] };
     case "run":

@@ -174,7 +174,13 @@ export const productAd = defineTool({
       ...{ price: input.price, priceTitle: input.price_title },
       ...{ name: input.name, note: input.note, action: input.action },
     };
-    const { shots, left } = planAd(words, pictures, beats, lengthMs);
+    const { shots, left } = planAd(
+      words,
+      pictures,
+      beats,
+      lengthMs,
+      isSwapped(session.options.projectId),
+    );
 
     const draft = new Draft(doc);
     const old = doc.tracks.filter((t) => !t.locked).flatMap((t) => t.clips.map((c) => c.id));
@@ -229,6 +235,10 @@ const NAMES: Record<AdShot["part"], string> = {
   price: "Price",
   end: "What to do next",
 };
+
+/** The same for a project each time, so that an ad made again keeps its look. */
+const isSwapped = (projectId: string) =>
+  [...projectId].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 2 === 1;
 
 const isAd = (clip: { type: string; graphic?: Record<string, unknown> }) =>
   clip.type === "graphic" && clip.graphic?.template === "product";

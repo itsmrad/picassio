@@ -122,3 +122,12 @@ test("worn phrases are named", () => {
   ]);
   expect(worn(["Slow evenings start here"])).toEqual([]);
 });
+
+test("the second order of the layouts opens and goes on differently, with the same words", () => {
+  const [one, two] = [false, true].map(
+    (swapped) => planAd(words, three, every(500), 20_000, swapped).shots,
+  );
+  expect(two!.map((s) => s.content.title)).toEqual(one!.map((s) => s.content.title));
+  expect(two![0]!.variant).not.toBe(one![0]!.variant);
+  expect(two![1]!.variant).not.toBe(one![1]!.variant);
+});
