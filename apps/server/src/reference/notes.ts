@@ -466,6 +466,27 @@ const Chat = z.strictObject({
   createdAt: date,
   updatedAt: date,
 });
+const Offer = z
+  .strictObject({
+    kind: z.enum(["plan", "more"]).describe("A plan, or more money for one that stopped."),
+    lines: z.array(z.strictObject({ label: z.string(), text: z.string() })),
+    items: z.array(
+      z.strictObject({
+        kind: z.string(),
+        count: z.int(),
+        what: z.string(),
+        usd: z.number(),
+        model: z.string(),
+      }),
+    ),
+    free: z.string().optional().describe("The parts that cost nothing."),
+    notes: z.array(z.string()),
+    usd: z.number(),
+    upToUsd: z.number().describe("The most it will cost."),
+    status: z.enum(["open", "agreed", "declined"]),
+    budgetId: z.string().optional(),
+  })
+  .describe("A price that waits for a yes. Only a person can agree to it, in the chat.");
 const ChatMessage = z.strictObject({
   id: z.string(),
   chatId: z.string(),
@@ -482,6 +503,8 @@ const ChatMessage = z.strictObject({
         status: z.enum(["running", "done", "failed"]),
         summary: z.string().optional(),
         said: z.string().optional().describe("What it did, in one line."),
+        why: z.string().optional().describe("Why it failed, when you can do something about it."),
+        offer: Offer.optional(),
       }),
     ]),
   ),
@@ -503,12 +526,23 @@ const ChatMessage = z.strictObject({
     })
     .nullable()
     .describe("Edits that wait for a yes."),
+  waitsFor: z
+    .array(z.string())
+    .nullable()
+    .describe(
+      "Files that are being made for a plan. The chat goes on by itself when they are ready.",
+    ),
   costUsd: z.number().nullable(),
   durationMs: z.int().nullable(),
   createdAt: date,
 });
 const ChatModels = z.strictObject({
   default: z.string(),
+  defaultOutsideChat: z
+    .string()
+    .describe(
+      "The usual one for texts, translations, and scripts. Without a key, a linked program.",
+    ),
   models: z.array(
     z.strictObject({
       id: z.string(),
@@ -538,6 +572,7 @@ const ChatModels = z.strictObject({
         })
         .nullable()
         .describe("How much of a subscription was used at its last answer."),
+      alsoOutsideChat: z.boolean().describe("Also writes texts, translations, and scripts."),
     }),
   ),
 });

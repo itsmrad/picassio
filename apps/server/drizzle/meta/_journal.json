@@ -166,8 +166,22 @@
     {
       "idx": 23,
       "version": "7",
-      "when": 1798466335182,
-      "tag": "0023_scenes",
+      "when": 1798466335853,
+      "tag": "0023_chat_budgets",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798466636243,
+      "tag": "0024_chat_goes_on",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798468903167,
+      "tag": "0025_scenes",
       "breakpoints": true
     }
   ]
