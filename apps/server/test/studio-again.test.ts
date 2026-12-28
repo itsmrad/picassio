@@ -193,7 +193,7 @@ test("a scene can be made again after its picture was moved", async () => {
   await reach(runId, "succeeded");
   const twice = await project(projectId);
   expect(titles(twice)).toEqual(swapped);
-  const voiceOf = (made: typeof once) => clipsOf(made, "voice").find((c) => c.id.includes("s02"))!;
+  const voiceOf = (made: typeof once) => clipsOf(made, "voice").find((c) => c.id.includes("_s02_"))!;
   expect(voiceOf(twice).startMs).toBe(voiceOf(once).startMs);
 });
 
@@ -269,7 +269,7 @@ test("a finished video stays finished when a new scene does not work", async () 
   await scenes(runId, { id: "s02" });
   await reach(runId, "succeeded");
   expect(provider.voices).toEqual(["One bank is softer.", "One bank is softer."]);
-  const words = clipsOf(await project(projectId), "captions").filter((c) => c.id.includes("s02"));
+  const words = clipsOf(await project(projectId), "captions").filter((c) => c.id.includes("_s02_"));
   expect(words.flatMap((c) => (c.type === "caption" ? c.words.map((w) => w.text) : []))).toEqual(
     "One bank is softer.".split(" "),
   );
