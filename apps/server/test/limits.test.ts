@@ -441,3 +441,27 @@ test.runIf(process.env.TEST_DATABASE_URL)(
   },
   60_000,
 );
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be searched for clips and shared at once",
+  async () => {
+    const { ai, assets } = server.services;
+    const { userId: ownerId } = ana;
+    await saveKey(server.services, ownerId, "anthropic", "key");
+    const model = vi.spyOn(ai, "model").mockRejectedValue(new Error("Nobody is asked here."));
+    const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
+    for (let i = 0; i < 20; i++) {
+      const asset = await assets.create({
+        ...{ ownerId, kind: "video", name: "a", mime: "video/mp4", source: "upload" },
+        ...{ status: "ready", durationMs: 65_000, transcript: { language: "en", words } },
+      });
+      const both = await Promise.all([
+        ana("POST", "/api/smart/highlights", { assetId: asset.id }),
+        ana("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+    model.mockRestore();
+  },
+  60_000,
+);
