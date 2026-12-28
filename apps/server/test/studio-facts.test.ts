@@ -272,7 +272,7 @@ test("a chart opens with its first item, and then each figure lands as it is sai
 });
 
 test("a figure stands on screen in the size in which it is said", () => {
-  const cases: [string, object, object][] = [
+  const cases: [string, Record<string, unknown>, object][] = [
     [
       "She saved $24,000.",
       { value: 24, prefix: "$", label: "Savings, in thousands", decimals: 0 },
