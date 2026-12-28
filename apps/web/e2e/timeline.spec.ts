@@ -565,6 +565,9 @@ test("the focused clip keeps focus while it is out of sight", async ({ project }
   // Once the zoom is over too, and on to a clip that was not drawn.
   await page.waitForTimeout(300);
   await expect(project.clip("v1")).toBeFocused();
+  // Another window comes to the front: the browser says the clip lost focus, but it is still active.
+  await project.clip("v1").dispatchEvent("focusout");
+  await expect(project.clip("v1")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(project.clip("v2")).toBeFocused();
   await expect(project.clip("v2")).toBeInViewport();
