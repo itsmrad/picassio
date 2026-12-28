@@ -6,6 +6,7 @@ import { ApiKeys } from "../settings/api-keys.tsx";
 import { Connect } from "../settings/connect.tsx";
 import { DeleteAccount } from "../settings/delete-account.tsx";
 import { SETTINGS, type SettingsId } from "../settings/names.ts";
+import { ProgramToken } from "../settings/program-token.tsx";
 import { ProviderKeys } from "../settings/provider-keys.tsx";
 import { Spending } from "../settings/spending.tsx";
 import { Webhooks } from "../settings/webhooks.tsx";
@@ -25,7 +26,12 @@ const SECTIONS: Record<SettingsId, ComponentType> = {
   spending: Spending,
   "api-keys": ApiKeys,
   webhooks: Webhooks,
-  connect: Connect,
+  connect: () => (
+    <>
+      <ProgramToken />
+      <Connect />
+    </>
+  ),
 };
 
 export function SettingsPage({ section }: { section?: string }) {
