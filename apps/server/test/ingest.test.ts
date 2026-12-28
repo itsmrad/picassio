@@ -9,6 +9,8 @@ import {
 } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { eq, sql } from "drizzle-orm";
@@ -786,6 +788,21 @@ test("FFmpeg stops at once when cancelled, or when it takes too long", async () 
   await expect(run).rejects.toBe("cancelled");
   expect(reported).toBeGreaterThan(0);
   await expect(ffmpeg.run(endless, { timeoutMs: 300 })).rejects.toThrow(/stopped after/);
+});
+
+test("FFmpeg that ended just before it was stopped leaves nobody waiting for its output", async () => {
+  const controller = new AbortController();
+  const lines = ["-f", "lavfi", "-i", "color=s=16x16:d=1", "-f", "framecrc", "pipe:1"];
+  const run = server.services.ffmpeg.run(lines, {
+    signal: controller.signal,
+    read: async (stdout) => {
+      // Long over, and nobody has read what it wrote.
+      await sleep(1000);
+      controller.abort("cancelled");
+      for await (const _ of createInterface({ input: stdout }));
+    },
+  });
+  await expect(run).rejects.toBe("cancelled");
 });
 
 test("every input is limited to local files", () => {

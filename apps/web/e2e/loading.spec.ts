@@ -47,8 +47,7 @@ test("a project loads side by side, and its panels open without a connection", a
 test("a part that is slow shows that it is loading, and one that is lost can be tried again", async ({
   page,
 }) => {
-  await signUp(page);
-  await newProject(page);
+  // Before the first load: WebKit takes what it has loaded once from its memory, past a route.
   let arrive = () => {};
   const slow = new Promise<void>((resolve) => {
     arrive = resolve;
@@ -59,13 +58,16 @@ test("a part that is slow shows that it is loading, and one that is lost can be 
   });
   const recorder = "**/assets/recorder-*.js";
   await page.route(recorder, (route) => route.abort());
+  await signUp(page);
+  await newProject(page);
   await page.reload();
 
   const library = page.getByRole("tabpanel", { name: "Library" });
   await library.getByRole("radio", { name: "Stock" }).click();
   await expect(library.getByRole("status").filter({ hasText: "Loading" })).toBeVisible();
   const add = page.getByRole("button", { name: "Add comment" });
-  await add.click();
+  // Safari on a Mac gives a clicked button no focus.
+  await add.press("Enter");
   const comment = page.getByRole("dialog", { name: /^New comment at/ });
   await expect(comment.getByRole("status")).toBeVisible();
   arrive();
