@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
@@ -8,6 +8,7 @@ import type { AssetFiles } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, plainSound, seconds, TO_JPEG } from "./ffmpeg.ts";
 import type { AudioInfo, MediaInfo, VideoInfo } from "./info.ts";
 import { BT709, decoder, normalise, ON_WHITE, shrink, steady } from "./picture.ts";
@@ -61,8 +62,7 @@ export async function ingest(
     if (!(error instanceof AppError)) throw error;
     throw new PermanentError("This file was deleted.");
   });
-  await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-  const work = await mkdtemp(join(config.DATA_DIR, "work", "ingest-"));
+  const work = await newWork(config.DATA_DIR, "ingest", job.ownerId);
   // Without a usable original there is no point in making previews.
   const failure = new AbortController();
   const signal = AbortSignal.any([jobSignal, failure.signal]);
