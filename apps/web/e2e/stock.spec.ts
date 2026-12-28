@@ -46,8 +46,8 @@ test("a stock picture is found with its author, copied, and put on the timeline"
   await expect(panel.getByRole("listitem")).toHaveCount(21);
   await expect(panel.getByRole("button", { name: "Show more" })).toBeHidden();
 
-  await hill.getByRole("button", { name: "Add Hill-1 to your media" }).press("Enter");
-  const add = hill.getByRole("button", { name: "Add Hill-1 to the timeline" });
+  await hill.getByRole("button", { name: "Add to media: Hill-1" }).press("Enter");
+  const add = hill.getByRole("button", { name: "Add to timeline: Hill-1" });
   await expect(add).toBeFocused({ timeout: 20_000 });
   expect((await project.doc()).tracks.flatMap((t) => t.clips)).toEqual([]);
   await add.press("Enter");
@@ -96,8 +96,8 @@ test("a stock sound is found and copied", async ({ page, project: _ }) => {
   await expect(page.getByRole("combobox", { name: "Where to search" })).toBeHidden();
   await search(page, "rain");
   await expect(page.getByRole("button", { name: "Listen to Rain" })).toBeVisible();
-  await page.getByRole("button", { name: "Add Rain to your media" }).click();
-  await expect(page.getByRole("button", { name: "Add Rain to the timeline" })).toBeVisible({
+  await page.getByRole("button", { name: "Add to media: Rain" }).click();
+  await expect(page.getByRole("button", { name: "Add to timeline: Rain" })).toBeVisible({
     timeout: 20_000,
   });
 });

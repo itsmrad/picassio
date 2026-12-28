@@ -80,7 +80,9 @@ for (const [path, ending] of [
 const dispatch = Agent.prototype.dispatch;
 Agent.prototype.dispatch = function (options, handler) {
   const stands = String(options.origin) === STOCK_FILES;
-  return stands ? files.dispatch(options, handler) : dispatch.call(this, options, handler);
+  return stands
+    ? files.get(STOCK_FILES).dispatch(options, handler)
+    : dispatch.call(this, options, handler);
 };
 
 const real = globalThis.fetch;

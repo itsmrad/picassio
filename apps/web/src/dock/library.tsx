@@ -210,7 +210,7 @@ export function Library({ onUpload }: { onUpload(): void }) {
   const source = useShown((s) => s.source);
   return (
     <div className="flex h-full flex-col">
-      <div className="px-4 pt-1 pb-3">
+      <div className="px-4 pt-1 pb-2">
         <Segmented
           label="Where from"
           className="w-full"
@@ -219,7 +219,8 @@ export function Library({ onUpload }: { onUpload(): void }) {
           options={SOURCES}
         />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* The space above is for the ring around a field in focus. */}
+      <div className="min-h-0 flex-1 overflow-y-auto pt-1">
         {source === "media" ? (
           <YourMedia onUpload={onUpload} />
         ) : source === "stock" ? (

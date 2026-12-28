@@ -31,6 +31,8 @@ const SOURCES: Record<AssetKind, Source[]> = {
   video: ["pexels", "pixabay"],
   audio: ["openverse"],
 };
+/** Openverse needs no key, so it is not among the providers. */
+const nameOf = (id: Source) => (id === "openverse" ? "Openverse" : providerName(id));
 const ANY = "any";
 const LAST_PAGE = 20;
 
@@ -108,7 +110,7 @@ export function Stock() {
               onChange={(source: Asked["source"]) => useAsked.setState({ source })}
               options={[
                 { value: ANY, label: "Any source" },
-                ...SOURCES[kind].map((id) => ({ value: id, label: providerName(id) })),
+                ...SOURCES[kind].map((id) => ({ value: id, label: nameOf(id) })),
               ]}
             />
           )}
@@ -153,7 +155,11 @@ export function Stock() {
           <div role="alert" className="h-full">
             <EmptyState
               className="h-full"
-              title="The search did not work"
+              title={
+                (error as ApiError).code === "no_key"
+                  ? "A free key is needed"
+                  : "The search did not work"
+              }
               hint={<KeyMessage>{error.message}</KeyMessage>}
             />
           </div>
@@ -187,7 +193,7 @@ const linkLook = "underline-offset-2 hover:underline";
 
 /** Every source asks for this next to each result. */
 function Credit({ item }: { item: Item }) {
-  const from = [item.author, providerName(item.source)].filter(Boolean).join(", ");
+  const from = [item.author, nameOf(item.source)].filter(Boolean).join(", ");
   return (
     <div className="text-text-2 text-xs">
       <a
@@ -238,6 +244,7 @@ function useTake(item: Item) {
   };
   const ready = asset?.status === "ready";
   const failed = asset?.status === "failed";
+  const what = ready ? "Add to timeline" : failed ? "Try again" : "Add to media";
   return {
     problem: failed && (asset.error ?? "This file could not be used. Choose another one."),
     button: (
@@ -245,10 +252,10 @@ function useTake(item: Item) {
         size="sm"
         className="w-full"
         busy={asking || !assets || (!!asset && !ready && !failed)}
-        aria-label={ready ? `Add ${item.title} to the timeline` : `Add ${item.title} to your media`}
+        aria-label={`${what}: ${item.title}`}
         onClick={ready ? () => addToTimeline(asset) : copy}
       >
-        {ready ? "Add to timeline" : failed ? "Try again" : "Add to media"}
+        {what}
       </Button>
     ),
   };
