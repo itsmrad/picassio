@@ -34,7 +34,8 @@ Open http://localhost:5173. No database, cloud account, or key is needed. Your w
 ## 3. Make your account
 
 Choose **Create an account**, then enter your email and a password of 10 characters or more. The account
-lives on your own computer. Picassio sends no email, so **there is no password reset yet**.
+lives on your own computer. Forgot the password? See
+[troubleshooting](troubleshooting.md#you-forgot-your-password).
 
 ## 4. Make a project
 

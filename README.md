@@ -42,8 +42,7 @@ To add AI, copy `.env.example` to `.env.local`, fill in what you have, and start
   [Captions and text](docs/captions-and-text.md) · [Media](docs/media.md) · [Sharing](docs/sharing.md)
 - [Keys and spending limits](docs/keys-and-limits.md) ·
   [Connect your own program](docs/connect.md) ·
-  [Your own subscription in the chat](docs/own-subscription.md)
-- [Copy a style from videos](docs/styles.md)
+  [Copy a style from videos](docs/styles.md)
 - [Your own server](docs/self-hosting.md) · [Backup and restore](docs/backup-and-restore.md) ·
   [Updating](docs/updating.md) · [Troubleshooting](docs/troubleshooting.md)
 - For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) ·

@@ -46,8 +46,16 @@ Open **Settings**, then **Your keys**, and add the
 ## Signing in does not work
 
 If you see **Invalid origin**, open the page at exactly the address in `APP_URL` (default http://localhost:5173 with `npm run dev`,
-http://localhost:8787 with Docker). `127.0.0.1` is not the same as `localhost`. There is no password
-reset yet.
+http://localhost:8787 with Docker). `127.0.0.1` is not the same as `localhost`.
+
+## You forgot your password
+
+On the sign-in page, choose **Forgot password?** A link to choose a new one comes by email. It works
+once, for one hour. With `npm run dev` and no mail server, the link is written in the terminal. On your
+own server, set `SMTP_URL` and `MAIL_FROM` to [send email](../DEPLOYMENT.md).
+
+A new password signs you out everywhere, stops your API keys, pauses your webhooks, and removes the
+key of your own AI service, if you added one. Links you shared still work.
 
 ## "Not saved"
 
