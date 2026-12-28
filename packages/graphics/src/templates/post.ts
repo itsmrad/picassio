@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { alpha, mix } from "../color.ts";
-import { clamp01, EASE } from "../ease.ts";
+import { clamp01, EASE, lerp } from "../ease.ts";
 import { icon } from "../icons.ts";
 import { photo } from "../photos.ts";
 import { circle, panel, roundRect } from "../shapes.ts";
@@ -54,7 +54,12 @@ function draw(s: Stage, c: Content) {
   const head = 130 * u;
   const counts = c.likes !== undefined || c.comments !== undefined || c.date !== undefined;
   const foot = counts ? 96 * u : 0;
-  const pictureHeight = c.image && !wide ? inner * s.pick(0.6, 0.66, 0.4) : 0;
+  // Long words need the room more than the picture does.
+  const long = s.fitted ? clamp01((c.text.length - 90) / 120) : 0;
+  const pictureHeight =
+    c.image && !wide
+      ? inner * lerp(s.pick(0.6, s.phone ? 0.5 : 0.66, 0.4), s.pick(0.6, 0.3, 0.26), long)
+      : 0;
   const pictureWidth = beside ? inner * 0.42 : 0;
   const wordsWidth = inner - (beside ? pictureWidth + 40 * u : 0);
   const spare =
