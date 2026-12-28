@@ -14,7 +14,6 @@ import {
   projectMembers,
   projects as projectTable,
   runs as runTable,
-  shares,
   usage,
   user,
 } from "../src/db/schema.ts";
