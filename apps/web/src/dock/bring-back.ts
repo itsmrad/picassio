@@ -14,8 +14,8 @@ import {
   projectDurationMs,
   type Range,
   type SourcedClip,
-  type SpokenWord,
   sourceAfter,
+  spokenWords,
   type Track,
   type Transcripts,
   type TranscriptWord,
@@ -33,7 +33,6 @@ export interface CutWords {
   head: boolean;
   /** Where they go on the timeline. */
   atMs: number;
-  words: TranscriptWord[];
   /** What to play again of the file. */
   source: Range;
   /** All that was cut there from the file. */
@@ -79,7 +78,6 @@ export function cutWords(doc: ProjectDoc, transcripts: Transcripts): CutWords[] 
           clipId: clip.id,
           head,
           atMs: head ? clip.startMs : clipEnd(clip),
-          words,
           source: [
             Math.max(previous?.endMs ?? hole[0], first.startMs - PAUSE_MS),
             Math.min(following?.startMs ?? hole[1], last.endMs + PAUSE_MS),
@@ -122,7 +120,7 @@ const contentStart = (clip: Clip) =>
  * Makes room for cut words and plays them again, with what was cut from the other tracks there.
  * Captions get the words of the transcript, because a corrected spelling went with the cut.
  */
-export function bringBackOps(doc: ProjectDoc, cut: CutWords): OpInput[] {
+export function bringBackOps(doc: ProjectDoc, cut: CutWords, transcripts: Transcripts): OpInput[] {
   const { atMs } = cut;
   const ops: OpInput[] = [];
   let now = doc;
@@ -175,16 +173,13 @@ export function bringBackOps(doc: ProjectDoc, cut: CutWords): OpInput[] {
   }
 
   if (captions?.clips.length && !captions.locked) {
-    const words = cut.words.map((word): SpokenWord => {
-      const at = (ms: number) =>
-        Math.round(atMs + Math.min(lengthMs, Math.max(0, (ms - from) / clip.speed)));
-      return {
-        text: word.text,
-        startMs: at(word.startMs),
-        endMs: at(word.endMs),
-        clipId: clip.id,
-        clipEndMs: atMs + lengthMs,
-      };
+    // Someone else may have been talking at the same time, and is heard again too.
+    const words = spokenWords(now, transcripts).flatMap((word) => {
+      const middle = (word.startMs + word.endMs) / 2;
+      if (middle < atMs || middle >= atMs + lengthMs) return [];
+      const startMs = Math.max(atMs, word.startMs);
+      const endMs = Math.min(atMs + lengthMs, word.endMs);
+      return [{ ...word, startMs, endMs, clipEndMs: atMs + lengthMs }];
     });
     for (const cue of captionCues(words, captionStyleOf(captions).wordsPerCue))
       add({ type: "clip.add", trackId: captions.id, clip: cue });

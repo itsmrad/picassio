@@ -212,7 +212,7 @@ export function CaptionsPanel() {
               words={words}
               names={names}
               cuts={cuts}
-              onBringBack={(cut) => bringBack(editor, cut)}
+              onBringBack={(cut) => bringBack(editor, cut, said.transcripts)}
               find={find}
               onFind={setFind}
               matches={matches}

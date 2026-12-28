@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { applyOps, emptyProject, findCleanUp, Op, spokenWords } from "../src/index.ts";
+import {
+  applyOps,
+  emptyProject,
+  findCleanUp,
+  Op,
+  rangeOfWords,
+  spokenWords,
+} from "../src/index.ts";
 
 /** Two people, each recorded on a track of their own. Words are [text, startMs, endMs]. */
 type Said = [text: string, startMs: number, endMs: number][];
@@ -57,4 +64,17 @@ it("still cuts a filler that nobody talks over", () => {
     ["goes.", 1400, 4900],
   ];
   expect(cuts(ana, [["yes", 100, 400]])).toEqual([["filler", 975, 1325]]);
+});
+
+it("cuts a word that someone else talks over, and no more of what they say", () => {
+  const word = (text: string, startMs: number, endMs: number) => ({
+    ...{ text, startMs, endMs },
+    ...{ clipId: "clip", clipEndMs: 5000 },
+  });
+  const over = word("well", 1000, 1600);
+  const inside = word("yes", 1100, 1400);
+  const words = [word("Hello", 200, 700), over, inside, word("Right", 2000, 2400)];
+  expect(rangeOfWords(words, [inside])).toEqual([1100, 1400]);
+  expect(rangeOfWords(words, [over, inside])).toEqual([960, 1920]);
+  expect(rangeOfWords(words, [over])).toEqual([960, 1600]);
 });

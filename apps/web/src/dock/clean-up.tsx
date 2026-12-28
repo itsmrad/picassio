@@ -7,6 +7,7 @@ import {
   type ProjectDoc,
   rangeOfWords,
   type SpokenWord,
+  type Transcripts,
   totalMs,
 } from "@picassio/core";
 import { ArrowLeft } from "lucide-react";
@@ -44,11 +45,11 @@ export function cutVideo(editor: Editor, label: string, ops: OpInput[]) {
 }
 
 /** Plays cut words again, unless a locked part would get out of step. */
-export function bringBack(editor: Editor, cut: CutWords) {
+export function bringBack(editor: Editor, cut: CutWords, transcripts: Transcripts) {
   const { doc, commit, say } = editor.getState();
   const locked = staysBehind(doc, cut.atMs);
   if (locked) return say(unlock(locked.name, "bring the words back"), "error");
-  commit(`Bring back "${cut.text.slice(0, 40)}"`, bringBackOps(doc, cut));
+  commit(`Bring back "${cut.text.slice(0, 40)}"`, bringBackOps(doc, cut, transcripts));
 }
 
 /** Finds pauses, filler words, and repeated takes, and cuts the ones that stay ticked. */

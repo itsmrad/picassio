@@ -108,17 +108,22 @@ export function findWords(words: SpokenWord[], quote: string): SpokenWord[][] {
   return found;
 }
 
-/** The time to remove so that these words are gone and their neighbours keep their edges. */
+/**
+ * The time to remove so that these words are gone and their neighbours keep their edges. What someone
+ * else says at the same moment loses that moment too, and no more.
+ */
 export function rangeOfWords(words: SpokenWord[], chosen: SpokenWord[]): Range {
   const first = words.indexOf(chosen[0]!);
   const last = words.indexOf(chosen.at(-1)!);
-  const before = words[first - 1];
+  const latest = (some: SpokenWord[]) => some.reduce((ms, w) => Math.max(ms, w.endMs), 0);
+  const heardUntil = latest(words.slice(0, first));
   const after = words[last + 1];
   const start = chosen[0]!.startMs;
-  const end = chosen.at(-1)!.endMs;
+  const end = latest(chosen);
   // Take the pause after the words too, but leave the next word a breath.
-  const next = after && after.startMs - end < 1000 ? Math.max(end, after.startMs - 80) : end;
-  return [before ? Math.max(before.endMs, start - 40) : start, next];
+  const isPause = after && heardUntil <= end && after.startMs - end < 1000;
+  const next = isPause ? Math.max(end, after.startMs - 80) : end;
+  return [first && heardUntil <= start ? Math.max(heardUntil, start - 40) : start, next];
 }
 
 const FILLERS = new Set(

@@ -88,7 +88,7 @@ test.each([
   expect(more).toEqual([]);
   expect(gone!.text).toBe(textOf(said.slice(from, from + count)));
 
-  const whole = run(short, bringBackOps(short, gone!));
+  const whole = run(short, bringBackOps(short, gone!, transcripts));
   expect(cutWords(whole, transcripts)).toEqual([]);
   expect(textOf(spokenWords(whole, transcripts))).toBe(TEXT);
   expect(textOf(captions(whole))).toBe(TEXT);
@@ -103,7 +103,7 @@ test("one of several cuts comes back, and the others stay", () => {
   const short = cut(cut(talk(), 7, 1), 2, 2);
   const cuts = cutWords(short, transcripts);
   expect(cuts.map((c) => c.text)).toEqual(["goes in", "um"]);
-  const again = run(short, bringBackOps(short, cuts[0]!));
+  const again = run(short, bringBackOps(short, cuts[0]!, transcripts));
   expect(cutWords(again, transcripts).map((c) => c.text)).toEqual(["um"]);
   expect(textOf(captions(again))).toBe("Um water goes in slowly. Then we wait here.");
 });
@@ -112,13 +112,13 @@ test("a long cut comes back sentence by sentence, in any order", () => {
   const short = cut(talk(), 3, 6);
   const [first, second] = cutWords(short, transcripts);
   expect([first!.text, second!.text]).toEqual(["in slowly.", "Then we um wait"]);
-  const later = run(short, bringBackOps(short, second!));
+  const later = run(short, bringBackOps(short, second!, transcripts));
   expect(textOf(shown(later))).toBe("Um water goes Then we um wait here.");
   expect(plays(later, "trk_overlay")).toEqual(
     plays(later, "trk_main").map((p) => p?.replace("talk", "room") ?? null),
   );
   const [rest] = cutWords(later, transcripts);
-  const whole = run(later, bringBackOps(later, rest!));
+  const whole = run(later, bringBackOps(later, rest!, transcripts));
   expect(textOf(shown(whole))).toBe(TEXT);
   expect(plays(whole, "trk_main")).toEqual(plays(talk(), "trk_main"));
 });
@@ -128,7 +128,10 @@ test("words come back inside a caption that was grouped again after the cut", ()
   const { track } = captionTrack(short);
   const clips = captionCues(captions(short), 5);
   const grouped = run(short, [{ type: "captions.set", trackId: track.id, clips }]);
-  const whole = run(grouped, bringBackOps(grouped, cutWords(grouped, transcripts)[0]!));
+  const whole = run(
+    grouped,
+    bringBackOps(grouped, cutWords(grouped, transcripts)[0]!, transcripts),
+  );
   expect(textOf(captions(whole))).toBe(TEXT);
 });
 
@@ -145,9 +148,50 @@ test("a picture that was not cut lasts longer, so it never turns black", () => {
     { type: "clip.remove", clipIds: overlay.clips.map((c) => c.id) },
     { type: "clip.add", trackId: overlay.id, clip },
   ]);
-  const whole = run(covered, bringBackOps(covered, cutWords(covered, transcripts)[0]!));
+  const whole = run(
+    covered,
+    bringBackOps(covered, cutWords(covered, transcripts)[0]!, transcripts),
+  );
   const [only] = whole.tracks.find((t) => t.id === "trk_overlay")!.clips;
   expect(clipEnd(only!)).toBe(projectDurationMs(whole));
+});
+
+test("two people who talked at once both come back, with captions", () => {
+  const people = new Map([
+    [
+      "ana",
+      [
+        { text: "Hello", startMs: 200, endMs: 700 },
+        { text: "well", startMs: 1000, endMs: 1600 },
+      ],
+    ],
+    [
+      "ben",
+      [
+        { text: "yes", startMs: 1100, endMs: 1400 },
+        { text: "Right", startMs: 3000, endMs: 3400 },
+      ],
+    ],
+  ]);
+  const base = emptyProject();
+  for (const id of ["ana", "ben"]) base.assets[id] = { ...asset, id, kind: "audio" };
+  const voice = (id: string) =>
+    AudioClip.parse({ type: "audio", id, assetId: id, startMs: 0, durationMs: 6000 });
+  const both = run(base, [
+    { type: "track.add", track: { id: "trk_ben", kind: "audio", role: "voice", name: "Ben" } },
+    { type: "clip.add", trackId: "trk_voice", clip: voice("ana") },
+    { type: "clip.add", trackId: "trk_ben", clip: voice("ben") },
+  ]);
+  const { track, ops } = captionTrack(both);
+  const words = spokenWords(both, people);
+  const clips = captionCues(words, 5);
+  const doc = run(both, [...ops, { type: "captions.set", trackId: track.id, clips }]);
+  const short = run(doc, cutOps([rangeOfWords(words, words.slice(1, 3))]));
+  expect(textOf(captions(short))).toBe("Hello Right");
+
+  const whole = run(short, bringBackOps(short, cutWords(short, people)[0]!, people));
+  expect(cutWords(whole, people)).toEqual([]);
+  expect(textOf(captions(whole))).toBe("Hello well yes Right");
 });
 
 test("search finds whole words first, then parts of words", () => {
