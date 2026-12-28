@@ -285,7 +285,7 @@ function Clock() {
   return (
     <div className="truncate text-sm text-text-3 tabular-nums">
       <span ref={now} data-testid="time" className="text-text-1" />
-      <span className="ml-2 @max-md:hidden">{timecode(durationMs, fps)}</span>
+      <span className="ml-2 @max-xs:hidden touch:@max-md:hidden">{timecode(durationMs, fps)}</span>
     </div>
   );
 }

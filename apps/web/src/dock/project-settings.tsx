@@ -11,6 +11,7 @@ import {
   Toggle,
   useEdits,
 } from "./fields.tsx";
+import { UploadMedia } from "./upload-media.tsx";
 
 const FORMATS = [
   ["1080x1920", "Vertical 9:16"],
@@ -36,15 +37,25 @@ export function ProjectSettings() {
   });
   const size = `${canvas.width}x${canvas.height}`;
   const known = FORMATS.some(([value]) => value === size);
+  const lengthMs = projectDurationMs(doc);
   const even = (n: number) => 2 * Math.round(n / 2);
 
   return (
     <div className="pb-4">
       <div className="px-4 pt-1.5 pb-2.5">
-        <h2 className="truncate font-semibold">{name}</h2>
-        <p className="text-sm text-text-3">
-          {clock(projectDurationMs(doc))} long. Select a clip to change it.
-        </p>
+        <h2 className="truncate font-semibold leading-7 touch:leading-11">{name}</h2>
+        {lengthMs > 0 ? (
+          <p className="text-sm text-text-3">
+            {clock(lengthMs)} long. Select a clip to change it.
+          </p>
+        ) : (
+          <>
+            <p className="mb-2 text-sm text-text-3">
+              Nothing on the timeline yet. Upload media, then add it.
+            </p>
+            <UploadMedia />
+          </>
+        )}
       </div>
       <Section title="Picture">
         <ChoiceRow

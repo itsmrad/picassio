@@ -1,29 +1,46 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Redirect, Route, Switch } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
 import { BinPage } from "./pages/bin.tsx";
+import { Page } from "./pages/page.tsx";
 import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
 import { CommandMenu } from "./ui/command-menu.tsx";
 import { EmptyState } from "./ui/empty-state.tsx";
+import { Loading } from "./ui/loading.tsx";
 import { Shortcuts } from "./ui/shortcut-list.tsx";
 import { Toasts } from "./ui/toast.tsx";
 import { TooltipProvider } from "./ui/tooltip.tsx";
 
 const loadEditor = () => import("./pages/editor.tsx");
 const EditorPage = lazy(loadEditor);
-const SettingsPage = lazy(async () => ({
+/** A page that shows its frame at once, while its code is on its way. */
+function framed<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
+  const Content = lazy(load) as unknown as ComponentType<P>;
+  return (props: P) => (
+    <Suspense
+      fallback={
+        <Page>
+          <Loading />
+        </Page>
+      }
+    >
+      <Content {...props} />
+    </Suspense>
+  );
+}
+const SettingsPage = framed(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
 }));
-const StylesPage = lazy(async () => ({
+const StylesPage = framed(async () => ({
   default: (await import("./styles-ui/styles-page.tsx")).StylesPage,
 }));
-const StylePage = lazy(async () => ({
+const StylePage = framed(async () => ({
   default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
 

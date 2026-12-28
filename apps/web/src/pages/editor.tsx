@@ -144,7 +144,7 @@ function sizes() {
   const width = window.innerWidth;
   if (width >= 1920) return { chat: 400, dock: 340, timeline: 336 };
   if (width >= 1440) return { chat: 344, dock: 340, timeline: 320 };
-  return { chat: 320, dock: 336, timeline: 300 };
+  return { chat: 320, dock: 336, timeline: 308 };
 }
 type Sizes = ReturnType<typeof sizes>;
 
