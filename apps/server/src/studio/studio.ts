@@ -10,6 +10,7 @@ import {
   type Sound,
 } from "@picassio/core";
 import { TEMPLATES, THEMES } from "@picassio/graphics";
+import type { Logger } from "pino";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
 import { type Asset, Assets } from "../assets/service.ts";
@@ -97,6 +98,7 @@ export class Studio {
     ai: Ai;
     assets: Assets;
     generate: Generate;
+    log: Logger;
     projects: Projects;
     runs: Runs;
     speech: Speech;
@@ -550,6 +552,7 @@ export class Studio {
       // Money is for the person to decide about, and a step that was stopped has no result.
       if (error instanceof AppError && (error.status === 402 || error.code === "stopped"))
         throw error;
+      this.deps.log.warn({ err: error, run: ctx.run.id }, "a picture or sound was left out");
       return { output: { failed: reasonFor(error) } };
     }
   }

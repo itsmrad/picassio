@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { jobs as rows } from "../src/db/schema.ts";
+import { PlainError } from "../src/errors.ts";
 import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -27,6 +28,12 @@ beforeAll(async () => {
   jobs.handle("hopeless", async (ctx) => {
     count(ctx);
     throw new PermanentError("The file is damaged.");
+  });
+  jobs.handle("leaky", async () => {
+    throw new Error('Failed query: update "assets" set name = $1 params: secret.mp4');
+  });
+  jobs.handle("plain", async () => {
+    throw new PlainError("The website is busy. Try again.");
   });
   jobs.handle(
     "slow",
@@ -97,6 +104,16 @@ test("tries again after a failure, but not a permanent one", async () => {
   expect(attempts[hopeless.id]).toBe(1);
   expect((await reach(flaky.id, "succeeded")).error).toBeNull();
   expect(attempts[flaky.id]).toBe(2);
+});
+
+test("a failed job says only what was written for people", async () => {
+  const [leaky, plain] = await Promise.all([
+    enqueue("leaky", { maxAttempts: 1 }),
+    enqueue("plain", { maxAttempts: 1 }),
+  ]);
+  const { error } = await reach(leaky.id, "failed");
+  expect(error).toBe("Something went wrong on our side. Please try again.");
+  expect((await reach(plain.id, "failed")).error).toBe("The website is busy. Try again.");
 });
 
 test("reports progress, cancels, and runs again on request", async () => {

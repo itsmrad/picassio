@@ -19,13 +19,13 @@ const Content = z
     mood: z.enum(MOODS).optional().describe("how the counted people feel"),
     place: z.enum(PLACES).optional(),
   })
-  .refine((c) => c.count <= c.of, { error: "`count` must not be more than `of`", path: ["count"] })
+  .refine((c) => c.count <= c.of, { error: "the count must not be more than the number it is out of", path: ["count"] })
   .refine(
     (c) => {
       const told = sharesIn(c.headline);
       return !told.length || told.some((share) => tells(share, c));
     },
-    { error: "`count` and `of` must be the figure that the headline tells", path: ["count"] },
+    { error: "the count, and the number it is out of, must be the figure that the headline tells", path: ["count"] },
   );
 type Content = z.infer<typeof Content>;
 

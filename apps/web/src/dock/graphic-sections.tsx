@@ -150,7 +150,10 @@ function Advice({ spec, durationMs }: { spec: GraphicSpec; durationMs: number })
   const { width, height } = useEditor((s) => s.doc.canvas);
   const settled = useDeferredValue(spec);
   const problems = useMemo(
-    () => lintGraphic(settled, { width, height, durationMs }),
+    () =>
+      lintGraphic(settled, { width, height, durationMs })
+        // When each item arrives is set with the narration, and has no field here.
+        .filter((problem) => !problem.startsWith("beats: ")),
     [settled, width, height, durationMs],
   );
   if (!problems.length) return null;

@@ -4,7 +4,8 @@ import { addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts";
 import { type ChatRemote, type Message, toTurns } from "../src/chat/server.ts";
 import { createChat, type Request } from "../src/chat/store.ts";
 import { suggestions } from "../src/chat/suggestions.ts";
-import { clock, dollars, readClock, tooLong } from "../src/chat/words.ts";
+import { clock, dollars, readClock, tooLong, tooMany } from "../src/chat/words.ts";
+import { timecode } from "../src/timeline/view.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -470,8 +471,26 @@ test("a message that is too long says by how much", () => {
 
 test("times and costs read like people write them", () => {
   expect([0, 65_200, 60_000].map(clock)).toEqual(["0:00", "1:05.2", "1:00"]);
-  expect(["1:05.2", "12.5", "soon"].map(readClock)).toEqual([65_200, 12_500, null]);
+  expect(["1:05.2", "12.5", "soon"].map((text) => readClock(text, { fps: 30 }))).toEqual([65_200, 12_500, null]);
   expect([0, 0.0004, 0.012, 1.5].map(dollars)).toEqual(["$0", "under $0.001", "$0.012", "$1.50"]);
+});
+
+test("a time copied from the preview is the moment the preview showed", () => {
+  for (const fps of [24, 25, 30, 50, 60] as const) {
+    for (const ms of [5400, 61_000, 3_729_500]) {
+      const shown = timecode(ms, fps);
+      expect(Math.abs(readClock(shown, { fps })! - ms), shown).toBeLessThanOrEqual(500 / fps);
+    }
+  }
+  expect(readClock("0:05.12", { fps: 30 })).toBe(5400);
+});
+
+test("more clips than fit in a message are refused in plain words", () => {
+  const clips = (count: number) => [
+    { type: "clips" as const, clipIds: Array.from({ length: count }, (_, i) => `clip_${i}`) },
+  ];
+  expect(tooMany(clips(500))).toBeNull();
+  expect(tooMany(clips(501))).toMatch(/^Select up to 500 clips/);
 });
 
 test("an empty project gets no suggestions that need footage", () => {
