@@ -58,6 +58,7 @@ export function createEditor(
     let dragging = false;
     /** Set when an undo was refused, so that the next one passes over that edit. */
     let skip = false;
+    let closed = false;
     const sync = new ProjectSync(project, remote, {
       onDoc(doc, revision) {
         const clips = new Set(doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
@@ -73,7 +74,10 @@ export function createEditor(
       onStatus: (status) => set({ status }),
       onRefused(error, label, more) {
         const what = more ? `"${label}" and ${more} more were` : `"${label}" was`;
-        get().say(`${what} not saved. ${isGone(error) ? GONE : error.message}`, "error");
+        const text = `${what} not saved. ${isGone(error) ? GONE : error.message}`;
+        // After leaving, the editor that would show it is gone.
+        if (closed) toast(`${get().name}: ${text}`, { kind: "error" });
+        else get().say(text, "error");
       },
       onRemoved(clipIds) {
         // Whoever has a clip selected was working on it.
@@ -171,10 +175,14 @@ export function createEditor(
       catchUp: (revision) => sync.catchUp(revision),
       retry: sync.retry,
       async close() {
-        await sync.close();
-        // The editor that would show it is gone.
-        const { name, notice } = get();
-        if (notice?.kind === "error") toast(`${name}: ${notice.text}`, { kind: "error" });
+        closed = true;
+        const done = sync.close();
+        if (!sync.unsaved) return done;
+        // The editor's own warning went away with its screen.
+        const warn = (event: Event) => event.preventDefault();
+        window.addEventListener("beforeunload", warn);
+        await done;
+        window.removeEventListener("beforeunload", warn);
       },
     };
   });
