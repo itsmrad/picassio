@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { Acting } from "../src/act.ts";
 import { viewAt } from "../src/camera.ts";
-import { checkFilm } from "../src/check.ts";
+import { checkFilm, clearOfFaces } from "../src/check.ts";
 import { Figure, Film, type FilmInput, Place, planFilm, Score, Shot } from "../src/index.ts";
 import { kitText } from "../src/kit.ts";
 import { judgeLight } from "../src/light.ts";
@@ -152,6 +152,13 @@ test("refuses a picture that stands still, and an end without a face to read", (
 
   const far = shot({ id: "far", camera: { size: "wide" }, does: [{ who: "ivy", do: "wave" }] });
   expect(faults(first!, far)).toContain("shot far: it is the last picture, and no face in it");
+});
+
+test("a large word goes where it hides no face", () => {
+  const { plan: film } = plan();
+  const [face, floor] = [0.4, 0.9].map((y) => ({ x: 0.5, y, wide: 0.6, high: 0.08 }));
+  expect(clearOfFaces(film, [0.1, 1], [face!, floor!])).toBe(floor);
+  expect(clearOfFaces(film, [0.1, 1], [floor!, face!])).toBe(floor);
 });
 
 test("knows a picture that is nearly black from a dark one with somebody in it", () => {

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { Acting } from "./act.ts";
 import { faceOf } from "./animals.ts";
 import { personBetween, propBetween, propBounds, type View, viewAt } from "./camera.ts";
-import type { FilmPlan, PlannedDeed, PlannedShot } from "./plan.ts";
+import { type FilmPlan, FPS, type PlannedDeed, type PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import { PROPS } from "./ready.ts";
 import { SHAPES } from "./shapes.ts";
@@ -117,6 +117,13 @@ const READABLE_FACE = 0.1;
 /** How much of a face may lie under the captions: the chin, but not the mouth. */
 const COVERED = { flaw: 0.2, fault: 0.4 };
 
+interface Box {
+  x: number;
+  y: number;
+  wide: number;
+  high: number;
+}
+
 interface Seen {
   id: string;
   /** Why we cannot see the face well, and what to do about it. */
@@ -125,6 +132,8 @@ interface Seen {
   high: number;
   /** How much of the face the captions lie over, while they are there. */
   covered: number;
+  /** The middle and the size, as parts of the picture, from its top left. */
+  box: Box;
   /** Cut in half by the edge, near and large. */
   isHalf: boolean;
 }
@@ -201,10 +210,34 @@ function facesAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t:
           isSaid && turned < 1.4 && Math.abs(middle.x) - wide < 0.6
             ? Math.max(0, Math.min(foot, chin) - Math.max(top, chin - high)) / high
             : 0,
+        box: { x: 0.5 + middle.x / 2, y: chin - high / 2, wide, high },
         isHalf: !isOut && isCut && wide > 0.12,
       },
     ];
   });
+}
+
+/** The first of these boxes that hides no face at these times of the film, or the one that hides least. */
+export function clearOfFaces<B extends Box>(
+  { shape, shots }: FilmPlan,
+  times: number[],
+  boxes: B[],
+) {
+  const faces = times.flatMap((time) => {
+    const shot = shots.findLast((one) => one.from / FPS <= time);
+    if (!shot) return [];
+    return facesAt(shot, new Acting(shot), shape, time - shot.from / FPS).filter(
+      ({ fault }) => !["out", "back", "hidden"].includes(fault?.kind ?? ""),
+    );
+  });
+  const shared = (a: number, long: number, b: number, other: number) =>
+    Math.max(0, Math.min(a + long / 2, b + other / 2) - Math.max(a - long / 2, b - other / 2));
+  const hides = ({ x, y, wide, high }: Box) =>
+    faces.reduce(
+      (sum, { box }) => sum + shared(x, wide, box.x, box.wide) * shared(y, high, box.y, box.high),
+      0,
+    );
+  return boxes.reduce((best, box) => (hides(box) < hides(best) - 0.001 ? box : best));
 }
 
 /** Who or what stands between the lens and a face. Whoever steps out of the shot does not count. */

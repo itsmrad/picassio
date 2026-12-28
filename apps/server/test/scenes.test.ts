@@ -64,8 +64,11 @@ const SHOP = {
       sounds: [{ sound: "tap", at: 0.3, word: "Crash", hit: true }],
     },
     {
-      ...{ id: "door", place: "bakery", seconds: 0.7, camera: { on: "door", size: "close" } },
-      does: [{ who: "door", do: "try-handle" }],
+      ...{ id: "end", place: "bakery", seconds: 0.7, camera: { on: "tom", size: "close" } },
+      does: [
+        { who: "door", do: "try-handle" },
+        { who: "tom", do: "feel", feeling: "scared" },
+      ],
     },
   ],
   score: { parts: [{ shot: "claim", chords: "C F", tune: "E5 G5 C5 G5" }] },
@@ -115,8 +118,8 @@ test("a story becomes a film on the timeline, and a change films only the shot t
   }
 
   // One shot changes. Its cast is not sent again, and the other shots are taken from the first film.
-  await use("scene", { shots: [{ id: "door", camera: { angle: -20 } }] });
-  await use("scene_look", { shots: ["door"] });
+  await use("scene", { shots: [{ id: "end", camera: { angle: -20 } }] });
+  await use("scene_look", { shots: ["end"] });
   await use("film_scene", {});
   expect(main()).toHaveLength(1);
   const again = (main()[0] as { assetId: string }).assetId;

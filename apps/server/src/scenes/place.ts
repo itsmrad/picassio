@@ -11,6 +11,7 @@ import {
   type SpokenWord,
 } from "@picassio/core";
 import { type FilmPlan, FPS, type PlannedSound, SHAPES } from "@picassio/scenes";
+import { clearOfFaces } from "@picassio/scenes/check";
 import type { Draft } from "../agent/draft.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 
@@ -131,7 +132,7 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
     const wanted = speaks ? VOICE_LUFS - MUSIC_BELOW : ALONE_LUFS;
     add("music", music, at, wanted + ducked - (loudness[music.id] ?? wanted));
   }
-  addWords(draft, canvas, noises, ms, own);
+  addWords(draft, canvas, plan, ms, own);
   if (label)
     addText(draft, canvas, label, at, length, own, {
       y: isTall(canvas) ? SAFE.top + 0.02 : 0.06,
@@ -210,23 +211,39 @@ function addCaptions(draft: Draft, words: SpokenWord[], end: number, own: (id: s
 }
 
 const SHOWN_MS = 750;
-/** KNOCK and its like, large over the picture, a little askew. */
+/** KNOCK and its like, large over the picture, a little askew, and not over a face. */
 function addWords(
   draft: Draft,
   canvas: Canvas,
-  noises: PlannedSound["noises"],
+  plan: FilmPlan,
   ms: (time: number) => number,
   own: () => string,
 ) {
+  const { lines, noises } = plan.sound;
   const shown = noises.filter((n) => n.word);
+  const tall = isTall(canvas);
+  const size = tall ? 0.075 : 0.14;
   for (const [i, { word, from }] of shown.entries()) {
     const next = shown[i + 1];
     const long = Math.min(SHOWN_MS, next ? Math.max(200, ms(next.from) - ms(from)) : SHOWN_MS);
-    const tall = isTall(canvas);
+    const isSaid = lines.some((l) => from < l.from + l.seconds && from + long / 1000 > l.from);
+    const usual = tall ? [0.2, 0.26, 0.23][i % 3]! : 0.2;
+    // Where the captions are is free while nobody speaks.
+    const heights = tall ? [0.17, 0.33, 0.4, 0.47] : [0.12, 0.35, 0.5, 0.62];
+    const { x, y } = clearOfFaces(
+      plan,
+      [0, 0.1, 0.2, 0.3, 0.5, 0.7].map((k) => from + k),
+      [usual, ...heights, ...(isSaid ? [] : [tall ? 0.6 : 0.8])].map((y) => ({
+        x: [0.38, 0.6, 0.48][i % 3]!,
+        y,
+        wide: Math.min(0.9, (word!.length * 0.62 * size * canvas.height) / canvas.width),
+        high: size,
+      })),
+    );
     addText(draft, canvas, word!.toUpperCase(), ms(from), long, own, {
-      x: [0.38, 0.6, 0.48][i % 3]!,
-      y: tall ? [0.2, 0.26, 0.23][i % 3]! : 0.2,
-      size: tall ? 0.075 : 0.14,
+      x,
+      y,
+      size,
       weight: 900,
       rotation: [-8, 6, -4][i % 3]!,
       pop: true,
