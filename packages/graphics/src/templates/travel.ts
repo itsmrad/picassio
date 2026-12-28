@@ -98,7 +98,9 @@ function draw(s: Stage, c: Content) {
   const last = count - 1;
   // Water is flat, whatever moves over it.
   const way = place === "sea" || s.variant === "along" ? 0 : s.variant === "up" ? -1 : 1;
-  const steep = way * s.pick(0.23, 0.36, 0.28);
+  // On a phone a gentler climb keeps the first signs above the buttons.
+  const climb = s.phone && way < 0;
+  const steep = way * (climb ? 0.2 : s.pick(0.23, 0.36, 0.28));
 
   const spacing = s.w * s.pick(0.46, 0.62, 0.56);
   const ends = { first: w * s.pick(0.13, 0.12, 0.12), last: w * s.pick(0.74, 0.76, 0.77) };
@@ -115,7 +117,11 @@ function draw(s: Stage, c: Content) {
       way > 0
         ? lerp(floor - h * s.pick(0.1, 0.09), floor - h * 0.012, done)
         : way < 0
-          ? lerp(floor - h * 0.03, floor - h * s.pick(s.captions ? 0.1 : 0.2, 0.16, 0.1), done)
+          ? lerp(
+              floor - h * 0.03,
+              floor - h * s.pick(s.captions ? 0.1 : 0.2, climb ? 0.09 : 0.16, 0.1),
+              done,
+            )
           : floor - h * s.pick(s.captions ? 0.08 : 0.13, 0.06, 0.07);
     // It draws back so far that the first stop stays in view. This only ever falls, so the
     // land never jumps or comes closer again.
