@@ -80,6 +80,9 @@ test("a move by one frame never swaps main clips, and says why", () => {
   expect(can.frameLater.blocked?.()).toMatch(/^These clips stay together/);
   editor.getState().select(["w"]);
   expect(can.frameEarlier.blocked?.()).toMatch(/^These clips stay together/);
+  can.frameEarlier.run({} as KeyboardEvent);
+  expect(starts(), "a key runs it without asking first").toEqual(["v 0", "w 2000"]);
+  expect(editor.getState().notice?.text).toMatch(/^These clips stay together/);
 
   view.setState({ closeGaps: false });
   try {

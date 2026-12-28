@@ -75,7 +75,12 @@ export function timelineActions(editor: Editor) {
     const by = () => (direction * 1000) / doc().canvas.fps;
     return move(
       short,
-      () => act.nudge(editor, by()),
+      () => {
+        // A key runs this even when it is blocked.
+        const why = change() || act.cannotNudge(editor, by());
+        if (why) editor.getState().say(why);
+        else act.nudge(editor, by());
+      },
       () => act.cannotNudge(editor, by()),
     );
   };
