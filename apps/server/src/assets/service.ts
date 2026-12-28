@@ -265,8 +265,11 @@ export class Assets {
     return { received: have, hashes };
   }
 
-  /** Appends one part. `offset` must be where the last one ended, so a repeated part is harmless. */
-  async appendPart(asset: Asset, offset: number, body: Readable): Promise<number> {
+  /**
+   * Appends one part. `offset` must be where the last one ended, so a repeated part is harmless.
+   * `body` is no Node stream: one that breaks off before anybody reads it stops the whole server.
+   */
+  async appendPart(asset: Asset, offset: number, body: AsyncIterable<Uint8Array>): Promise<number> {
     if (asset.status !== "uploading")
       throw new AppError(409, "not_uploading", "This upload has already finished.");
     const have = await this.received(asset);
@@ -277,7 +280,7 @@ export class Assets {
     let room = asset.sizeBytes - offset;
     await pipeline(
       body,
-      async function* (source: AsyncIterable<Buffer>) {
+      async function* (source: AsyncIterable<Uint8Array>) {
         for await (const chunk of source) {
           room -= chunk.length;
           if (room < 0)
