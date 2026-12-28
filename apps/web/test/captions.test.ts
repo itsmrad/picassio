@@ -11,6 +11,7 @@ import {
   type OpInput,
   type ProjectDoc,
   rangeOfWords,
+  shownWords,
   spokenWords,
 } from "@picassio/core";
 import { expect, test } from "vitest";
@@ -23,7 +24,6 @@ import {
   follow,
   joinOps,
   rewordOps,
-  shownWords,
   splitOps,
   staysBehind,
   talkingAssets,

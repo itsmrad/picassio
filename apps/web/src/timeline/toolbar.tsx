@@ -19,7 +19,13 @@ import { Tooltip } from "../ui/tooltip.tsx";
 import { timelineActions } from "./actions.ts";
 import { useView, zoomRange, zoomTo } from "./view.ts";
 
-function Toggle(props: { on: boolean; hint: string; action: Action; children: ReactNode }) {
+function Toggle(props: {
+  on: boolean;
+  hint: string;
+  action: Action;
+  icon: ReactNode;
+  name: string;
+}) {
   const { shortcut, onClick } = asButton(props.action);
   return (
     <Tooltip label={props.hint} shortcut={shortcut}>
@@ -28,9 +34,9 @@ function Toggle(props: { on: boolean; hint: string; action: Action; children: Re
         size="md"
         aria-pressed={props.on}
         onClick={onClick}
-        className="px-2! text-sm! aria-pressed:bg-bg-3 aria-pressed:text-text-1 [&_svg]:size-3.5!"
+        className="px-2! text-sm! max-sm:min-w-11 aria-pressed:bg-bg-3 aria-pressed:text-text-1 [&_svg]:size-3.5!"
       >
-        {props.children}
+        {props.icon} <span className="max-sm:sr-only">{props.name}</span>
       </Button>
     </Tooltip>
   );
@@ -60,22 +66,25 @@ export function Toolbar() {
       aria-label="Timeline"
       className="flex h-9 touch:h-11 shrink-0 items-center gap-0.5 bg-bg-1 px-2"
     >
-      <Tooltip label={text.label} shortcut={text.shortcut}>
-        <Button look="quiet" onClick={text.onClick} className="px-2! text-sm! [&_svg]:size-3.5!">
-          <Type aria-hidden /> Text
-        </Button>
-      </Tooltip>
-      <span className="mx-1 h-4 w-px bg-line" />
-      <IconButton {...asButton(actions.split)}>
-        <SquareSplitHorizontal />
-      </IconButton>
-      <IconButton
-        {...asButton(actions.remove)}
-        aria-disabled={!some}
-        className="aria-disabled:opacity-45"
-      >
-        <Trash2 />
-      </IconButton>
+      {/* On a phone these are under the picture, for every tab. */}
+      <div className="flex items-center gap-0.5 max-sm:hidden">
+        <Tooltip label={text.label} shortcut={text.shortcut}>
+          <Button look="quiet" onClick={text.onClick} className="px-2! text-sm! [&_svg]:size-3.5!">
+            <Type aria-hidden /> Text
+          </Button>
+        </Tooltip>
+        <span className="mx-1 h-4 w-px bg-line" />
+        <IconButton {...asButton(actions.split)}>
+          <SquareSplitHorizontal />
+        </IconButton>
+        <IconButton
+          {...asButton(actions.remove)}
+          aria-disabled={!some}
+          className="aria-disabled:opacity-45"
+        >
+          <Trash2 />
+        </IconButton>
+      </div>
       <IconButton {...asButton(actions.marker)}>
         <BookmarkPlus />
       </IconButton>
@@ -84,23 +93,24 @@ export function Toolbar() {
         on={snapping}
         hint="Edges stick to the playhead, clips, and markers. Hold Alt while dragging to turn off."
         action={actions.snapping}
-      >
-        <Magnet aria-hidden /> Snap
-      </Toggle>
+        icon={<Magnet aria-hidden />}
+        name="Snap"
+      />
       <Toggle
         on={closeGaps}
         hint="Main clips stay together: deleting or trimming moves what follows."
         action={actions.closeGaps}
-      >
-        <UnfoldHorizontal aria-hidden /> Close gaps
-      </Toggle>
+        icon={<UnfoldHorizontal aria-hidden />}
+        name="Close gaps"
+      />
       <span className="flex-1" />
-      <IconButton {...asButton(actions.zoomOut)}>
+      {/* On a phone two fingers do this. */}
+      <IconButton {...asButton(actions.zoomOut)} className="max-sm:hidden">
         <Minus />
       </IconButton>
       <Slider
         label="Zoom"
-        className="w-28!"
+        className="w-28! max-sm:hidden"
         value={Math.max(0, Math.min(STEPS, position))}
         onDrag={(step) => {
           before.current ??= pxPerMs;
@@ -109,7 +119,7 @@ export function Toolbar() {
         }}
         onChange={(step) => zoom(least * (most / least) ** (step / STEPS))}
       />
-      <IconButton {...asButton(actions.zoomIn)}>
+      <IconButton {...asButton(actions.zoomIn)} className="max-sm:hidden">
         <Plus />
       </IconButton>
       <Tooltip label={actions.fit.label} shortcut={actions.fit.keys?.[0]}>

@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -547,6 +555,25 @@ test("an image inside a graphic is in the export", async () => {
   ]);
   const [red, lime] = stdout;
   expect(lime! - red!).toBeGreaterThan(40);
+}, 60_000);
+
+test("a cover is the chosen moment with a title on it, and nothing in the project changes", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const before = (await ana("GET", `/api/projects/${id}`)).body;
+  const bytes = async (settings: object) => {
+    const { path } = await exported(id, { format: "png", startMs: 1000, ...settings });
+    return readFileSync(path);
+  };
+  const [plain, bare, titled] = await Promise.all([
+    bytes({}),
+    bytes({ cover: "" }),
+    bytes({ cover: "Why rivers bend" }),
+  ]);
+  expect(bare.equals(plain)).toBe(true);
+  expect(titled.equals(plain)).toBe(false);
+  expect((await ana("GET", `/api/projects/${id}`)).body).toEqual(before);
+  const long = { format: "png", cover: "x".repeat(61) };
+  expect((await ana("POST", `/api/projects/${id}/exports`, long)).status).toBe(400);
 }, 60_000);
 
 test("keeps to the project as it was, and refuses what cannot work", async () => {
