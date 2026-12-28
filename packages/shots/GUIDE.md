@@ -94,6 +94,8 @@ Fonts: Montserrat to read, Anton for a large number, Fraunces, Space Grotesk, Ca
   it begins and where it ends.
 - **A camera in 3D that goes through the land.** Stay higher than the highest top, and look down a
   little. Say how high the land can be, and add 2.
+- **A 3D camera that stands too near.** An upright picture is narrow: with `fov` 50 it shows a width of
+  only half the distance. Two people beside each other need 6 to 8 metres.
 - **A picture that says it wrong.** The baby of that jellyfish is a stalk on a rock, not a small
   jellyfish. Ask yourself what the thing really looks like.
 - **A sentence that is almost true.** "As hot as the sun" is true for its surface only. Say so, in the
