@@ -15,9 +15,12 @@ import { Jobs } from "./jobs/queue.ts";
 import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
+import { Models } from "./smart/models.ts";
+import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
+import { Styles } from "./style/service.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
@@ -31,6 +34,8 @@ export interface Services {
   projects: Projects;
   assets: Assets;
   ffmpeg: Ffmpeg;
+  models: Models;
+  smartThread: SmartThread;
   auth: Auth;
   access: Access;
   webhooks: Webhooks;
@@ -40,13 +45,14 @@ export interface Services {
   speech: Speech;
   chats: Chats;
   runs: Runs;
+  styles: Styles;
 }
 
 export async function createServices(
   config: Config,
-  options: { database?: Database } = {},
+  options: { database?: Database; log?: Logger } = {},
 ): Promise<Services> {
-  const log = createLog(config);
+  const log = options.log ?? createLog(config);
   const database =
     options.database ??
     (await openDatabase({
@@ -61,13 +67,33 @@ export async function createServices(
   const projects = new Projects(database, events);
   const assets = new Assets({ database, events, jobs, storage, config });
   const ffmpeg = new Ffmpeg(config);
+  const models = new Models(config);
+  const smartThread = new SmartThread(config);
   const spending = new Spending(database, config);
-  const ai = new Ai(config, spending);
+  const ai = new Ai(database, config, spending);
   const access = new Access(database, events, projects);
-  const auth = createAuth(database.db, config, log);
-  const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
-  const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
+  const auth = createAuth(database.db, config, log, async (userId) => {
+    await access.revokeAll(userId);
+    await webhooks.pauseAll(userId);
+    // Its address may be a thief's, who would go on reading prompts.
+    await ai.keys.remove(userId, "custom");
+  });
+  const generate = new Generate({
+    ai,
+    assets,
+    config,
+    database,
+    ffmpeg,
+    jobs,
+    projects,
+    spending,
+    storage,
+  });
+  const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
+  const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
+  // Styles belong to a person, not to a project, so a key for one project cannot name them.
+  for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   const parts = {
     config,
@@ -79,6 +105,8 @@ export async function createServices(
     projects,
     assets,
     ffmpeg,
+    models,
+    smartThread,
     auth,
     access,
     webhooks,
@@ -87,6 +115,7 @@ export async function createServices(
     generate,
     speech,
     runs,
+    styles,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
   jobs.handle(TURN_JOB, (context) => runTurn(services, context));

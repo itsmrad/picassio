@@ -6,7 +6,7 @@ import { Tooltip } from "./tooltip.tsx";
 interface Props<T extends string> {
   /** null when the chosen things differ. */
   value: T | null;
-  onChange(value: T): void;
+  onChange(value: NoInfer<T>): void;
   /** With an `icon`, the label becomes a tooltip. */
   options: readonly { value: T; label: string; icon?: ReactNode; disabled?: boolean }[];
   label: string;
@@ -28,6 +28,7 @@ export function Segmented<T extends string>(props: Props<T>) {
       className={cx(
         "flex rounded-control bg-bg-2 p-0.5",
         size === "sm" ? "h-6 text-sm" : "h-7",
+        "max-md:h-11",
         className,
       )}
     >

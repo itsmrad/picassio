@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { figureAt } from "../src/data.ts";
 import { drawGraphic, lintGraphic, TEMPLATES, THEMES, textsIn } from "../src/index.ts";
 import { THING_NAMES } from "../src/things.ts";
 import { context, SHAPES } from "./templates.ts";
@@ -193,6 +194,17 @@ test("a figure keeps its size while it counts, and has no stray digits", () => {
       }
       expect(sizes.size, theme).toBe(1);
     }
+});
+
+test("a figure that falls to a small amount never passes zero", () => {
+  const stops = [
+    { value: 10_000, fromMs: 0, untilMs: 100 },
+    { value: 5, fromMs: 1000, untilMs: 1800 },
+  ];
+  for (let ms = 1000; ms <= 1800; ms += 5)
+    expect(figureAt(ms, stops).value).toBeGreaterThanOrEqual(5);
+  expect(figureAt(10, stops).value).toBeGreaterThan(0);
+  expect(figureAt(1, stops).value).toBe(0);
 });
 
 test("figures with tails do not touch the name under them", () => {

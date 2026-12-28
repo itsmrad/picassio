@@ -1,9 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Redirect, Route, Switch } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
+import { BinPage } from "./pages/bin.tsx";
 import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { Boundary } from "./ui/boundary.tsx";
@@ -13,14 +14,27 @@ import { Shortcuts } from "./ui/shortcut-list.tsx";
 import { Toasts } from "./ui/toast.tsx";
 import { TooltipProvider } from "./ui/tooltip.tsx";
 
-const EditorPage = lazy(() => import("./pages/editor.tsx"));
+const loadEditor = () => import("./pages/editor.tsx");
+const EditorPage = lazy(loadEditor);
+const SettingsPage = lazy(async () => ({
+  default: (await import("./pages/settings.tsx")).SettingsPage,
+}));
+const StylesPage = lazy(async () => ({
+  default: (await import("./styles-ui/styles-page.tsx")).StylesPage,
+}));
+const StylePage = lazy(async () => ({
+  default: (await import("./styles-ui/style-page.tsx")).StylePage,
+}));
 
 export function App() {
+  const [queries] = useState(createQueries);
   return (
     <TooltipProvider>
       <Boundary>
         <Suspense>
-          <Pages />
+          <QueryClientProvider client={queries}>
+            <Pages />
+          </QueryClientProvider>
         </Suspense>
       </Boundary>
       <Shortcuts />
@@ -49,7 +63,7 @@ function Pages() {
   if (!session.error) return <SignInPage />;
   return (
     <EmptyState
-      className="h-full"
+      className="h-full bg-bg-1"
       title="Can't reach the server"
       hint="Check your connection, then try again."
       action={<Button onClick={() => session.refetch()}>Try again</Button>}
@@ -67,11 +81,19 @@ function useSession() {
 
 function SignedIn() {
   const [queries] = useState(createQueries);
+  // From the start page, so that a project opens at once.
+  useEffect(() => void loadEditor().catch(() => {}), []);
   return (
     <QueryClientProvider client={queries}>
       <Switch>
         <Route path="/" component={ProjectsPage} />
+        <Route path="/bin" component={BinPage} />
+        <Route path="/settings/:section?">
+          {({ section }) => <SettingsPage section={section} />}
+        </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
+        <Route path="/styles" component={StylesPage} />
+        <Route path="/styles/:id">{({ id }) => <StylePage key={id} id={id} />}</Route>
         <Route>
           <Redirect to="/" replace />
         </Route>
