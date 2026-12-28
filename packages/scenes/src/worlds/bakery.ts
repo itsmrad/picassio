@@ -186,7 +186,7 @@ const PEOPLE: Spot[] = [
   },
   { at: [5.6, 4.1], facing: -120, doing: "eat" },
   { at: [-3.8, 6.8], facing: 90, doing: "eat" },
-  { at: [-1.4, 6.8], facing: -90, doing: "talk" },
+  { at: [-1.4, 6.8], facing: -90, doing: "eat" },
 ];
 export const BAKERY: World = {
   about:

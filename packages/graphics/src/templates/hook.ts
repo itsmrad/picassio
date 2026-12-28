@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
+import { timesOf } from "../cues.ts";
 import { fillBox } from "../shapes.ts";
 import type { Stage } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
@@ -33,6 +34,7 @@ export const hook = template({
   idealMs: (c) => Math.max(2200, readingMs(c)),
   items: (c) => c.phrases,
   overlay: true,
+  voiced: true,
   draw(s, c) {
     if (s.variant === "stack") stack(s, c);
     else if (s.variant === "build") build(s, c);
@@ -145,14 +147,19 @@ function build(s: Stage, c: Content) {
     maxLines: s.pick(5, 9, 7),
   });
   // Each piece's words light up one after another from its own beat.
-  const counts = c.phrases.map(
-    (phrase) => layout(s, phrase.text, safe, { role: "title" }).words.length,
-  );
-  const wordTimes = c.phrases.flatMap((_, i) => {
+  const pieces = c.phrases.map((phrase) => layout(s, phrase.text, safe, { role: "title" }).words);
+  const wordTimes = pieces.flatMap((words, i) => {
     const from = s.beat(i, count, 200);
-    const to = i < count - 1 ? s.beat(i + 1, count, 200) : from + 280 * counts[i]!;
-    const step = Math.min(300, (to - from) / Math.max(1, counts[i]!));
-    return Array.from({ length: counts[i]! }, (_, k) => from + step * k);
+    const next = i < count - 1 ? s.beat(i + 1, count, 200) : undefined;
+    const said = timesOf(
+      words.map((word) => word.text),
+      s.speech?.words ?? [],
+      from,
+      next ?? s.durationMs,
+    );
+    if (said) return said;
+    const step = Math.min(300, ((next ?? from + 280 * words.length) - from) / words.length);
+    return words.map((_, k) => from + step * k);
   });
   drawLayout(s, l, { wordTimes });
 }

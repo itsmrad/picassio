@@ -74,6 +74,12 @@ export const addMedia = defineTool({
       );
     }
     const name = quoted(asset.name);
+    // Only in work that a person agreed to, where nobody else looks at each clip.
+    const isNew = asset.kind === "video" && asset.generation && !session.doc.assets[asset.id];
+    if (isNew && session.options.budget && !session.seen.has(asset.id)) {
+      const text = `Look at ${name} with study_file before you place it.`;
+      throw new AppError(409, "not_seen", text);
+    }
     const draft = new Draft(session.doc);
     if (!draft.doc.assets[asset.id]) {
       draft.do({ type: "asset.add", asset: AssetRef.parse(Assets.ref(asset)) });

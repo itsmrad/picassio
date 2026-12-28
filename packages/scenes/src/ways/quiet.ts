@@ -26,7 +26,7 @@ THE WORDS
 - Each answer brings a new problem. The turn in the last third answers the first question, and the end leaves one new one.
 
 THE PICTURES
-- The first picture shows a face or somebody in action, near and clear, never a back or an empty room. Something moves in it.
+- The first picture shows a face or somebody in action, near and clear, never a back or an empty room. The strange thing is happening in it from the first frame.
 - 30 seconds are 9 to 13 shots. Lengths differ: most 1.5 to 3.5 seconds, one held longer in near silence before the turn.
 - At each cut change the size and the angle. Mix the camera: mostly still, sometimes a slow pan or a crash zoom, and close-ups of things, such as a handle, a lamp, or a bowl. A push only when somebody understands something.
 - Each shot shows one thing, and somebody does something in it: first the eyes go there (look), then the body (point, reach, step back), and then another person reacts. Feelings change within a shot (feel).

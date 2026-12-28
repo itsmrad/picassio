@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Acting } from "./act.ts";
+import { Acting, actingOf } from "./act.ts";
 import { faceOf } from "./animals.ts";
 import { personBetween, propBetween, propBounds, type View, viewAt } from "./camera.ts";
 import { thingOf } from "./deeds/table.ts";
@@ -265,7 +265,7 @@ export function clearOfFaces<B extends Box>(
   const faces = times.flatMap((time) => {
     const shot = shots.findLast((one) => one.from / FPS <= time);
     if (!shot) return [];
-    const acting = new Acting(shot);
+    const acting = actingOf(shot);
     const t = time - shot.from / FPS;
     const written = letteringOf(acting, shape).filter(({ effect }) =>
       isWith(effect, { at: t, for: 0.01 }),

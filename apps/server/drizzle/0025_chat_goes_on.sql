@@ -1,0 +1,2 @@
+ALTER TABLE "chat_messages" ADD COLUMN "waits_for" jsonb;--> statement-breakpoint
+CREATE INDEX "chat_messages_waiting" ON "chat_messages" USING btree ("chat_id") WHERE "chat_messages"."waits_for" is not null;

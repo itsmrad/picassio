@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import { Accounts } from "./access/accounts.ts";
 import { Access } from "./access/service.ts";
 import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { linkedClaude } from "./agent/linked.ts";
 import { ProgramTokens } from "./agent/program-tokens.ts";
 import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
@@ -29,6 +30,7 @@ import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Studio } from "./studio/studio.ts";
 import { Styles } from "./style/service.ts";
+import { STUDY, studyJob } from "./style/study.ts";
 import { StyleUse } from "./style/use.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
@@ -89,7 +91,8 @@ export async function createServices(
   const models = new Models(config);
   const smartThread = new SmartThread(config);
   const spending = new Spending(database, config);
-  const ai = new Ai(database, config, spending);
+  const programTokens = new ProgramTokens(database, config);
+  const ai = new Ai(database, config, spending, linkedClaude(config, programTokens));
   const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config, log, async (userId) => {
     await access.revokeAll(userId);
@@ -97,6 +100,7 @@ export async function createServices(
     await webhooks.pauseAll(userId);
     // Runs first, or they would start the next step when one is cancelled.
     await runs.cancelAll(userId);
+    await services.chats.stopWaiting(userId);
     await jobs.cancelPaid(userId);
     // Its address may be a thief's, who would go on reading prompts.
     await ai.keys.remove(userId, "custom");
@@ -167,9 +171,11 @@ export async function createServices(
     styles,
     styleUse,
     scenes: new Scenes(database),
-    programTokens: new ProgramTokens(database, config),
+    programTokens,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
+  jobs.handle(STUDY, (context) => studyJob(services, context), { perPerson: 1, long: true });
+  jobs.onFinish((job) => services.chats.goOn(job.ownerId));
   // Waits for a model and for files being made. `Chats` limits how many a person has.
   jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waitsForJobs: true });
   return services;

@@ -1,23 +1,41 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { currentKeyId } from "../../access/current.ts";
+import { PROVIDERS } from "../../ai/providers.ts";
 import type { Asset } from "../../assets/service.ts";
+import type { Looks } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
+import { noKeyFor, type Ready, usualFor, whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
 import { ExportSettings, FORMATS } from "../../media/export-settings.ts";
 import { stretchOf } from "../../smart/stored.ts";
-import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
+import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
+import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { filmingState } from "./scenes.ts";
+import { startFrom } from "./study.ts";
 import { defineTool } from "./tool.ts";
-import { ASK_EVERY_MS, dollars, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
+import {
+  ASK_EVERY_MS,
+  beingWritten,
+  dollars,
+  forPrice,
+  isBeingMade,
+  isUnfinished,
+  patienceMs,
+  waitFor,
+} from "./waiting.ts";
 
 /** How many exports `progress` tells about. */
 const MAX_EXPORTS = 5;
+/** Enough for a picture or a voice. For longer work the answer ends, and the chat goes on later. */
+const SHORT_WAIT_MS = 15_000;
+/** How long an answer without a plan waits for files before it ends. */
+const MAX_WAIT_MS = 5 * 60_000;
 /** So that words in a video cannot fill the queue. */
 const MAX_EXPORTS_PER_MESSAGE = 2;
 
@@ -76,7 +94,7 @@ export const transcribe = defineTool({
   does: "generate",
   async run(session, { file, language }, signal) {
     const { assets, speech } = session.services;
-    const { ownerId, groupId } = session.options;
+    const { ownerId } = session.options;
     const wanted = session.assets.find(file);
     const chosen = session.library.find((a) => a.id === wanted)!;
     // A copy gets its words from the original. One that has only a part of it is written down by
@@ -98,12 +116,9 @@ export const transcribe = defineTool({
       return { text: `${name} has a transcript already.` };
     }
     const { usd, seconds } = await speech.estimate(id, ownerId, { language });
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to transcribe it in the editor.`;
-      throw new AppError(402, "too_expensive", text);
-    }
-    const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
-    const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...run });
+    const what = `Write down what is said in ${name}`;
+    await checkLimit(session, { kind: "other", count: 1, what, usd, model: "" });
+    const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...session.mediaSpend });
     const job = await waitFor(session, jobId, signal);
     await session.reloadFiles();
     const price = usd ? `It costs about ${dollars(usd)}.` : "It is free.";
@@ -123,14 +138,18 @@ export const generateMedia = defineTool({
   name: "generate_media",
   title: "Making something new",
   description:
-    "Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Files that are there and library_sound are free. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.",
+    "Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, except for the free voices of this server, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Files that are there and library_sound are free. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.",
+  outside:
+    'Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, except for the free voices of this server, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Before you plan work around new media, call it with model "list": it says what can be made now, and what is missing. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.',
   input: z.object({
     kind: MediaKind,
     prompt: z
       .string()
       .min(1)
       .max(10_000)
-      .describe("What to see or hear, in detail. For a voice: exactly the words to say"),
+      .describe(
+        'What to see or hear, in detail. Say what is there and never what is not: "no text" can bring letters into a clip. For a voice: exactly the words to say',
+      ),
     name: z.string().min(1).max(80).describe("A short name for the file"),
     seconds: z.number().min(0.5).max(600).optional().describe("For video, music, and effects"),
     shape: z.string().max(10).optional().describe('Such as "9:16". The video\'s if not given'),
@@ -138,81 +157,188 @@ export const generateMedia = defineTool({
       .array(z.string())
       .max(14)
       .default([])
-      .describe("Files: pictures to change or start from, or one clip to change"),
+      .describe(
+        'Files: pictures to change or start from, or one clip to change. "a12@2.5" starts from what clip a12 shows at 2.5 seconds',
+      ),
+    shows: z
+      .array(z.string())
+      .max(8)
+      .optional()
+      .describe(
+        "Pictures and clips of a plan: the names from it that can be seen here, [] for none. How they look, and the style, are put before your prompt, so write only what happens, where, and how the camera moves",
+      ),
     voice: z.string().max(100).optional().describe('Its name. "list" says which there are'),
     lyrics: z.string().max(3500).optional().describe("Music: words to sing"),
-    model: z.string().max(100).optional().describe('Only if the user names one. "list" lists them'),
+    model: z
+      .string()
+      .max(100)
+      .optional()
+      .describe('Only if the user names one. "list" lists those that can be used now'),
   }),
   does: "generate",
-  async run(session, input) {
+  async run(session, input, signal) {
     const { generate } = session.services;
-    const { ownerId, projectId, groupId } = session.options;
-    if (input.model === "list") {
-      const models = generate.models(input.kind).filter((m) => !m.old);
-      return { text: models.map((m) => `${m.id}: ${m.note} ${m.price}`).join("\n") };
+    const { ownerId, projectId } = session.options;
+    const ready = (await whatIsReady(session.services, ownerId))[input.kind];
+    if (input.model === "list") return { text: modelList(ready) };
+    if (input.kind === "voice" && input.voice === "list") {
+      const { text } = voicesOf(ready, input.model);
+      return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
+    refuseWhileClosed(session);
+    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
+    refuseWithoutKey(ready, input.model);
+    const prompt = withLooks(session.options.looks, input);
+    if (input.kind === "video" && input.shows?.length && !input.from.length) {
+      await refuseWithoutPicture(session);
+    }
+    if (input.kind === "video" && input.shows?.length) refuseUnseen(session, input.from);
+    // One by one, so that the same moment is taken only once.
+    const startsFrom = async (files: string[]) => {
+      const ids: string[] = [];
+      for (const file of files) ids.push(await startFrom(session, file, signal));
+      return ids;
+    };
     const request = GenerateRequest.parse({
-      ...{ kind: input.kind, prompt: input.prompt, name: input.name, model: input.model },
+      ...{ kind: input.kind, prompt, name: input.name },
+      model: input.model ?? usualFor(ready, input.kind),
       ...{ projectId, aspect: input.shape },
       durationMs: input.seconds && Math.round(input.seconds * 1000),
-      referenceAssetIds: input.from.map((file) => session.assets.find(file)),
+      referenceAssetIds: await startsFrom(input.from),
       params: { lyrics: input.lyrics },
     });
     if (input.kind === "voice" && input.voice) {
-      const found = await findVoice(session, request, input.voice);
-      if ("list" in found) return { text: found.list };
-      Object.assign(request, found);
+      Object.assign(request, findVoice(ready, input.model, input.voice));
     }
-    const { usd, seconds } = await generate.estimate(request, ownerId);
-    if (usd > MEDIA_LIMIT_USD) {
-      throw new AppError(
-        402,
-        "too_expensive",
-        `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or tell the user to make it in the editor.`,
-      );
-    }
-    const asset = await generate.start(
-      {
-        ...{ ownerId, projectId, purpose: input.kind },
-        runId: mediaRun(groupId),
-        runLimitUsd: MEDIA_LIMIT_USD,
-      },
-      request,
-    );
+    const { model, usd, mostUsd, seconds } = await generate.estimateMost(request, ownerId);
+    refuseWithoutKey(ready, model);
+    // Before the check for real people, which costs a little too.
+    const limited = () =>
+      checkLimit(session, { kind: input.kind, count: 1, what: input.name, usd, model }, mostUsd);
+    await limited();
+    const spend = { ...{ ownerId, projectId, purpose: input.kind }, ...session.mediaSpend };
+    const asset = await generate.start(spend, request).catch(async (error) => {
+      // Another order at the same moment took what was left.
+      if (error instanceof AppError && error.code === "run_limit") await limited();
+      throw error;
+    });
     session.library.unshift(asset);
     const name = quoted(asset.name);
     return {
-      text: `Started making ${name}, file ${session.assets.of(asset.id)}. It costs about ${dollars(usd)} and usually takes ${seconds}s. It is not on the timeline yet.`,
-      said: `Making ${name}, about ${dollars(usd)}`,
+      text: `Started making ${name}, file ${session.assets.of(asset.id)}. It ${usd ? `costs about ${dollars(usd)}` : "is free"} and usually takes ${seconds}s. It is not on the timeline yet.`,
+      said: `Making ${name} ${forPrice(usd)}`,
     };
   },
 });
 
-/** A voice by its name or id, with the model that has it. Or the list, to choose from. */
-export async function findVoice(
-  session: EditSession,
-  request: GenerateRequest,
-  wanted: string,
-): Promise<{ list: string } | { model: string; voice: string }> {
-  const { generate } = session.services;
-  const usual = (await generate.estimate(request, session.options.ownerId)).model;
-  const models = generate.models("voice").filter((m) => !request.model || m.id === request.model);
-  // The one that would be used anyway comes first.
-  models.sort((a, b) => Number(b.id === usual) - Number(a.id === usual));
-  for (const model of models) {
-    const voice = model.voices!.find(
-      (v) => v.id === wanted || v.name.toLowerCase() === wanted.toLowerCase(),
-    );
-    if (voice) return { model: model.id, voice: voice.id };
+/** Told anew each time, the same man gets another face in each clip. */
+function withLooks(
+  looks: Looks | undefined,
+  { kind, prompt, shows }: { kind: MediaKind; prompt: string; shows?: string[] },
+) {
+  if (kind !== "image" && kind !== "video") return prompt;
+  const names = looks?.who.map(({ name }) => name).join(", ");
+  if (names && !shows) {
+    const text = `Say in shows which of these can be seen: ${names}. Give [] for none of them.`;
+    throw new AppError(422, "who_is_it", text);
   }
-  const list = models[0]!.voices!.map((v) => {
-    const isOnlyOne = models[0]!.voices!.filter((other) => other.name === v.name).length === 1;
+  const who = (looks ? (shows ?? []) : []).map((name) => {
+    const found = looks!.who.find((w) => w.name.toLowerCase() === name.trim().toLowerCase());
+    if (found) return `${found.name}: ${found.looks}`;
+    const text = `The plan does not say how ${quoted(name)} looks. It knows ${names || "nobody"}. Describe others in the prompt.`;
+    throw new AppError(422, "who_is_it", text);
+  });
+  const whole = [looks?.style, ...who, prompt].filter(Boolean).join("\n");
+  return kind === "video" ? withoutLetters(whole) : whole;
+}
+
+const LETTERS =
+  "(?:text|subtitles?|captions?|letters|lettering|words|writing|typography|watermarks?|logos?)";
+const NO_LETTERS = new RegExp(
+  `[,;]?\\s*\\b(?:(?:and|with|but)\\s+)?(?:no|without|free of)\\s+(?:(?:any|on-?screen|burned-in|visible|other)\\s+)*${LETTERS}\\b(?:\\s*(?:,|,?\\s*(?:or|and|/))\\s*(?:no\\s+)?${LETTERS}\\b)*(?:\\s+(?:anywhere|at all|on[- ]screen|in the (?:picture|frame|image|video|shot)))?`,
+  "gi",
+);
+/** A clip model hears "subtitles" and not the "no" before it, and paints some. */
+export function withoutLetters(prompt: string) {
+  const rest = prompt
+    .replace(NO_LETTERS, "")
+    .replace(/([.!?])(?:\s*[.,;])+/g, "$1")
+    .replace(/^[\s.,;]+/, "")
+    .trim();
+  return rest || prompt;
+}
+
+/** The first clip of a film may start from words, when nothing here can make a picture before it. */
+async function refuseWithoutPicture(session: EditSession) {
+  const { looks, budget, ownerId } = session.options;
+  if (!looks?.who.length || !budget) return;
+  const hasPictures = !(await whatIsReady(session.services, ownerId)).image.problem;
+  const isLater = session.library.some(
+    (a) =>
+      a.kind === "video" &&
+      a.generation &&
+      a.status !== "failed" &&
+      a.createdAt >= budget.createdAt,
+  );
+  if (!hasPictures && !isLater) return;
+  const how = hasPictures
+    ? "Make one picture of each character and place first, and give those that can be seen here"
+    : 'Give a moment of the first clip that shows them, such as "a12@2.5". If that clip is still being made, wait for it';
+  const text = `Without a picture to start from, they would look different here. ${how} in from.`;
+  throw new AppError(422, "needs_picture", text);
+}
+
+/** What the characters look like is shown to the person before the clips that cost the most. */
+function refuseUnseen({ assets, library, options, seen }: EditSession, from: string[]) {
+  if (!options.budget) return;
+  const ids = from.map((ref) => assets.find(ref.trim().replace(/@[\d.]+$/, "")));
+  const unseen = library.find((a) => ids.includes(a.id) && a.generation && !seen.has(a.id));
+  if (!unseen) return;
+  const text = `Look at ${quoted(unseen.name)} with study_file first. The user sees it too, before the clips are made from it.`;
+  throw new AppError(409, "not_seen", text);
+}
+
+/** Only what works now has a price. The rest is one line, so that nobody plans with it. */
+function modelList({ models, problem }: Ready): string {
+  if (problem) return problem;
+  const lines = models
+    .filter((m) => m.ready)
+    .map(({ id, note, price }) => `${id}: ${note} ${price}`);
+  const others = new Set(
+    models.filter((m) => !m.ready && !m.problem).map((m) => PROVIDERS[m.provider].label),
+  );
+  const more = others.size ? `More with a key in Settings for: ${[...others].join(", ")}.` : "";
+  return ["Ready now:", ...lines, more].filter(Boolean).join("\n");
+}
+
+/** Before anything is sent or paid. A name that is not known is refused later, with its own words. */
+export function refuseWithoutKey(ready: Ready, id: string | undefined) {
+  const model = ready.models.find((m) => m.id === id);
+  if (model && !model.ready) throw new AppError(422, "no_key", noKeyFor(model, ready));
+}
+
+/** The models that may speak, the one that would be used anyway first, and the voices of that one. */
+export function voicesOf({ models }: Ready, wanted: string | undefined) {
+  const able = models.filter((m) => m.voices && (!wanted || m.id === wanted));
+  const voices = able[0]?.voices ?? [];
+  const list = voices.map((v) => {
+    const isOnlyOne = voices.filter((other) => other.name === v.name).length === 1;
     const speaks = v.languages ? `, speaks ${v.languages.join(" and ")}` : "";
     return `${isOnlyOne ? v.name : v.id}: ${v.description}${speaks}`;
   });
-  const text = `Voices:\n${list.join("\n")}`;
-  if (wanted === "list") return { list: text };
-  throw new AppError(404, "not_found", `There is no voice "${wanted}". ${text}`);
+  return { able, text: `Voices:\n${list.join("\n")}` };
+}
+
+/** A voice by its name or id, with the model that has it. */
+export function findVoice(ready: Ready, model: string | undefined, wanted: string) {
+  const { able, text } = voicesOf(ready, model);
+  for (const { id, voices } of able) {
+    const voice = voices!.find(
+      (v) => v.id === wanted || v.name.toLowerCase() === wanted.toLowerCase(),
+    );
+    if (voice) return { model: id, voice: voice.id };
+  }
+  throw new AppError(404, "not_found", `There is no voice "${wanted}".\n${text}`);
 }
 
 export const exportVideo = defineTool({
@@ -275,32 +401,32 @@ export const progress = defineTool({
     "How files being made, clips from a long video, and exports stand. Give files to wait until they, their transcripts, and clips from them are ready, for about a minute at most. If they need longer, call it again.",
   input: z.object({ files: z.array(z.string()).max(20).default([]) }),
   does: "read",
+  waits: true,
   async run(session, input, signal) {
     const { services, options } = session;
     const { ownerId, projectId, actor } = options;
     const ids = (await Promise.all(input.files.map((file) => session.file(file)))).map((a) => a.id);
-    const until = Date.now() + patienceMs(options);
-    const isBusy = (a: Asset) => a.status === "processing" || a.status === "uploading";
-    const beingWritten = async () => {
-      const type = "asset.transcribe";
-      const work = await Promise.all(
-        ids.map((assetId) => services.jobs.unfinished({ type, ownerId, payload: { assetId } })),
-      );
-      return ids.filter((_, i) => work[i]);
-    };
+    const until = Date.now() + (session.goesOnByItself ? SHORT_WAIT_MS : patienceMs(options));
+    const started = Date.now();
+    const writingNow = () => beingWritten(services, ownerId, ids);
     const clips = () => clipsFrom(session, ids);
     while (
       Date.now() < until &&
-      ((await services.assets.getMany(ids, ownerId)).some(isBusy) ||
-        (await beingWritten()).length ||
+      !session.isToldToEnd &&
+      ((await services.assets.getMany(ids, ownerId)).some(isBeingMade) ||
+        (await writingNow()).length ||
         // An answer in the chat would keep a place that others need, for as long as they take.
         (actor && (await clips()).some(isUnfinished)))
     ) {
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
-    const writing = await beingWritten();
-    await session.reloadFiles();
-    const files = session.library.filter((a) => ids.includes(a.id) || isBusy(a));
+    session.waitedMs += Date.now() - started;
+    const writing = await writingNow();
+    // Not while another call is adding a file.
+    await session.inTurn(() => session.reloadFiles());
+    const files = session.library.filter((a) => ids.includes(a.id) || isBeingMade(a));
+    const isOpen = (a: Asset) => isBeingMade(a) || writing.includes(a.id);
+    for (const file of files) session.follow(file.id, isOpen(file));
     const exports = (await services.jobs.list(ownerId, projectId, "export")).slice(0, MAX_EXPORTS);
     const link = (id: string) =>
       actor
@@ -317,9 +443,21 @@ export const progress = defineTool({
       ...(await clips()).map((job) => clipsState(session, job)),
       ...exports.map((job) => `Export ${exportState(job, link)}`),
     ];
+    if (!actor && files.some(isOpen)) lines.push(howToWait(session));
     return { text: lines.join("\n") || "Nothing is being made, and nothing was exported yet." };
   },
 });
+
+/** An answer that only asks again and again keeps its place, and the person, waiting. */
+function howToWait(session: EditSession) {
+  if (session.goesOnByItself) {
+    session.isToldToEnd = true;
+    return "They need longer. Do what does not need them, then end your answer: say in one short sentence what is being made, and that you go on when it is ready. You do go on by yourself: this chat calls you again with the files. Do not call progress again.";
+  }
+  if (session.waitedMs < MAX_WAIT_MS) return "";
+  session.isToldToEnd = true;
+  return 'They need longer. End your answer now: say in one short sentence what is still being made, and that the user can say "go on" when it is ready. Do not call progress again.';
+}
 
 const fileState = (
   { status, error, durationMs, hasAudio, transcript }: Asset,

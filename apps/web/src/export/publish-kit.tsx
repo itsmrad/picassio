@@ -2,7 +2,7 @@ import { type Chapter, markerChapters, markersLeftOut, projectDurationMs } from 
 import { withCover } from "@picassio/render";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useEngines } from "../chat/server.ts";
+import { useWriters } from "../chat/server.ts";
 import { dollars } from "../chat/words.ts";
 import { clock } from "../dock/clock.ts";
 import { Row, Section } from "../dock/fields.tsx";
@@ -68,13 +68,11 @@ function Writer({ busy, again, failed }: { busy: boolean; again: boolean; failed
   const projectId = useEditor((s) => s.projectId);
   const revision = useEditor((s) => s.revision);
   const saved = useEditor((s) => s.status === "saved");
-  const engines = useEngines();
+  const { models, default: usual } = useWriters();
   const [chosen, choose] = useKept("picassio.publish.model", "");
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  // Programs on this computer only answer in the chat.
-  const models = engines.models.filter((m) => m.tier !== "own");
-  const model = models.some((m) => m.id === chosen) ? chosen : engines.default;
+  const model = models.some((m) => m.id === chosen) ? chosen : usual;
   const needsKey = models.find((m) => m.id === model)?.unavailable;
   const cost = useQuery({
     queryKey: ["publish-cost", projectId, model, revision],
@@ -133,6 +131,8 @@ function Writer({ busy, again, failed }: { busy: boolean; again: boolean; failed
         ) : cost.data ? (
           usd == null ? (
             "The price of this model is not known."
+          ) : usd === 0 ? (
+            "Uses your own plan."
           ) : (
             `${ready ? "Writing it again costs" : "Costs"} about ${dollars(usd)}.`
           )

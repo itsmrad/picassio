@@ -70,6 +70,35 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     ],
   },
 ];
+const MAKE = { kind: "video", prompt: "a toy car", name: "Toy car" };
+SCRIPT.push({
+  when: /toy car/,
+  pauseMs: 20,
+  steps: [
+    [{ tool: "generate_media", input: MAKE }],
+    ["To make this clip, add a key for fal in [Settings](/settings/your-keys#fal)."],
+  ],
+});
+const PLAN = {
+  lines: [
+    { label: "First line", text: "My wheel left without me." },
+    { label: "Story", text: "A toy car looks for its wheel and finds a friend." },
+    { label: "Look", text: "Blocky 3D, warm and bright" },
+    { label: "Length", text: "20 seconds, 6 shots" },
+  ],
+  make: [
+    { kind: "voice", count: 4, seconds: 60 },
+    { kind: "video", count: 6, seconds: 5 },
+  ],
+};
+SCRIPT.push(
+  {
+    when: /whole video/,
+    pauseMs: 10,
+    steps: [[{ tool: "show_plan", input: PLAN }], ["Here is the plan. Press the button to start."]],
+  },
+  { when: /^Yes, make it/, pauseMs: 10, steps: [["I start with the first shot."]] },
+);
 const PUBLISH = {
   titles: ["Our new kitchen", "What we changed", "Counter tops, one year on"],
   description: "A walk through the kitchen.\n\nSee what we changed, and why.",

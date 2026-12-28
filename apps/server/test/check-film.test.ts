@@ -343,7 +343,7 @@ test("a cut that leaves words at the start is told, and a film that was so befor
     { ...words, startMs: 4000, durationMs: 4000 },
   ];
   const { use } = await film({ main });
-  const cut = await use("cut", { remove: [{ from: 0, to: 4 }] });
+  const cut = await use("cut", { ranges: [{ from: 0, to: 4 }] });
   expect(cut.text).toContain("opens on words over a background now");
   const next = await use("text", { text: "Hello" });
   expect(next.text).not.toContain("opens on words");

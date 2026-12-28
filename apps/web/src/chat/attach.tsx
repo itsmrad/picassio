@@ -11,7 +11,7 @@ import { Popover } from "../ui/popover.tsx";
 import type { Attachment } from "./types.ts";
 import { attachmentName, clock, readClock } from "./words.ts";
 
-const useFiles = () => useAssets(useEditor((s) => s.projectId));
+export const useFiles = () => useAssets(useEditor((s) => s.projectId));
 
 export function useAttachmentName() {
   const doc = useEditor((s) => s.doc);
