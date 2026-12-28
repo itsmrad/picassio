@@ -35,9 +35,9 @@ export function Select<T extends string>(props: Props<T>) {
           "flex min-w-0 select-none items-center justify-between gap-1.5 text-left [&>span]:truncate",
           field,
           "data-placeholder:text-text-3",
-          size === "sm" && "h-6 px-2 text-sm max-md:h-11",
-          size === "md" && "h-7 px-2 max-md:h-11",
-          size === "lg" && "h-9 px-3 max-md:h-11",
+          size === "sm" && "h-6 px-2 text-sm touch:h-11",
+          size === "md" && "h-7 px-2 touch:h-11",
+          size === "lg" && "h-9 px-3 touch:h-11",
           props.className,
         )}
       >
@@ -60,7 +60,7 @@ export function Select<T extends string>(props: Props<T>) {
                 key={option.value}
                 value={option.value}
                 disabled={option.disabled}
-                className="flex select-none items-center gap-2 rounded-clip py-1 pr-2 pl-1.5 max-md:min-h-11 outline-none data-highlighted:bg-bg-3 data-disabled:opacity-45"
+                className="flex select-none items-center gap-2 rounded-clip py-1 pr-2 pl-1.5 touch:min-h-11 outline-none data-highlighted:bg-bg-3 data-disabled:opacity-45"
               >
                 <span className="size-3.5 shrink-0">
                   <Radix.ItemIndicator>

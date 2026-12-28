@@ -75,6 +75,11 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
     transcripts,
     loading: answers.some((a) => a.isPending),
     error: answers.find((a) => a.error)?.error,
+    files: assetIds.map((assetId, i) => ({
+      assetId,
+      loading: answers[i]!.isPending,
+      error: answers[i]!.error,
+    })),
     /** Files nobody has written down yet, with the last attempt. */
     missing: assetIds
       .filter((_, i) => loaded[i] === null)

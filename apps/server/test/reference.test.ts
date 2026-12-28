@@ -8,11 +8,13 @@ import {
   projects,
   revisions,
   runs,
+  runTasks,
   styleExamples,
   styles,
 } from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
+import { Plan } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -126,6 +128,36 @@ test("real answers match what the reference says", async () => {
   const run = await server.services.runs.create({
     ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
     ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },
+  });
+  const request = { projectId: id, brief: "Why rivers bend", voice: "none" };
+  await matches("POST /runs/estimate", "/runs/estimate", request);
+  const video = await matches("POST /runs", "/runs", request);
+  const row = { db: server.services.database.db, mine: eq(runs.id, video.id) };
+  const scene = {
+    ...{ id: "s01", chapter: 0, narration: "Rivers bend.", headline: "Bends", show: "A river" },
+    ...{ templates: ["title"], mustShow: [], picture: "graphic", continues: false },
+  };
+  const bible = {
+    ...{ message: "Banks differ", audience: "Adults", tone: ["calm"], arc: "Cause, result" },
+    ...{ theme: "newsprint", pace: "steady", music: "calm" },
+    ...{ cast: [], facts: [], avoid: [], say: [] },
+  };
+  const chapters = [{ title: "Bends", goal: "Explain" }];
+  const plan = Plan.parse({ version: 1, title: "Rivers", bible, chapters, scenes: [scene] });
+  await row.db.update(runs).set({ status: "review", plan }).where(row.mine);
+  await matches("PUT /runs/:id/plan", `/runs/${video.id}/plan`, plan);
+  await row.db.update(runs).set({ status: "succeeded" }).where(row.mine);
+  const done = { runId: video.id, title: "Done", needs: [], status: "succeeded" as const };
+  await row.db.insert(runTasks).values([
+    { ...done, key: "voice:s01", kind: "voice", position: 8, input: { scene: "s01" }, output: {} },
+    { ...done, key: "assemble", kind: "assemble", position: 9, input: {} },
+  ]);
+  const picture = { type: "text", id: `${video.id}_s01_picture`, text: "Bends" };
+  const place = { trackId: "trk_overlay", clip: { ...picture, startMs: 2000, durationMs: 1000 } };
+  const placed = { label: "Scene", ops: [{ type: "clip.add", ...place }] };
+  expect((await ana("POST", `/api/projects/${id}/commits`, placed)).status).toBe(200);
+  await matches("POST /runs/:id/scenes", `/runs/${video.id}/scenes`, {
+    scenes: [{ id: "s01", note: "Show the water" }],
   });
   await matches("GET /runs", `/runs?projectId=${id}`);
   await matches("GET /runs/:id", `/runs/${run.id}`);

@@ -9,11 +9,12 @@ export function Input({ size = "md", className, ...rest }: Props) {
   return (
     <input
       className={cx(
-        "w-full min-w-0",
+        // Below 16 pixels an iPhone zooms in on the field.
+        "w-full min-w-0 touch:text-lg",
         field,
-        size === "sm" && "h-6 px-2 text-sm",
-        size === "md" && "h-7 px-2 max-md:h-11",
-        size === "lg" && "h-9 px-3 max-md:h-11 max-md:text-lg",
+        size === "sm" && "h-6 px-2 text-sm touch:h-11",
+        size === "md" && "h-7 px-2 touch:h-11",
+        size === "lg" && "h-9 px-3 touch:h-11",
         className,
       )}
       {...rest}
