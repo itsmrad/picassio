@@ -930,9 +930,9 @@ const updateTask = (
   input: { scenes, spoken },
 });
 
-/** A lower third needs footage behind it, and the others need photos. */
+/** A lower third needs footage behind it, and the others need photos. A drawing is long to describe. */
 const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter"];
-const CHOICE = Object.values(TEMPLATES).filter((t) => !NEED_FILES.includes(t.id));
+const CHOICE = Object.values(TEMPLATES).filter((t) => !NEED_FILES.includes(t.id) && !t.pictured);
 const MENU: Menu = {
   templates: `${CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n")}
 

@@ -4,6 +4,7 @@ import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
 import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
 import { graphic, graphicTemplates } from "./graphics.ts";
+import { makeLike, readExampleTool } from "./like.ts";
 import { videoFromLink } from "./links.ts";
 import { exportVideo, generateMedia, look, progress, transcribe } from "./making.ts";
 import { makeClips } from "./many-clips.ts";
@@ -27,6 +28,8 @@ export function agentTools(_services: Services): AgentTool[] {
     arrange,
     addMedia,
     videoFromLink,
+    readExampleTool,
+    makeLike,
     librarySound,
     text,
     graphicTemplates,
