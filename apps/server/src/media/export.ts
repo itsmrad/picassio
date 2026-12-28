@@ -68,8 +68,11 @@ export async function requestExport(
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
   for (const asset of await sources(services, partOf(doc, plan), ownerId)) {
-    if (!sceneOf(asset)?.draft) continue;
-    const text = `${inQuotes(asset.name)} is still being filmed in full size. Export it when that is done.`;
+    const isDraft = sceneOf(asset)?.draft;
+    if (!isDraft && !(sceneOf(asset) && asset.status === "failed")) continue;
+    const text = asset.error
+      ? `${inQuotes(asset.name)} is not finished. ${asset.error}`
+      : `${inQuotes(asset.name)} is still being filmed in full size. Export it when that is done.`;
     throw new AppError(409, "not_ready", text);
   }
   const bytes = expectedBytes(plan, settings);

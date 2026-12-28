@@ -10,6 +10,7 @@ import { requireScope } from "../access/scope.ts";
 import { addFromLink } from "../assets/from-link.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
+import { filmAgain } from "../scenes/film.ts";
 import type { Services } from "../services.ts";
 import { shownAsset, shownJob } from "../shown.ts";
 import { plainName } from "../text.ts";
@@ -24,7 +25,10 @@ const DERIVED_TYPES = {
   peaks: "application/octet-stream",
 };
 
-export const assetRoutes = ({ assets, database, jobs, projects, storage }: Services) =>
+export const assetRoutes = (
+  services: Services,
+  { assets, database, jobs, projects, storage } = services,
+) =>
   new Hono<AppEnv>()
     .get(
       "/",
@@ -153,6 +157,10 @@ export const assetRoutes = ({ assets, database, jobs, projects, storage }: Servi
     .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {
       await assets.remove(c.req.param("id"), c.get("userId"));
       return c.json({ ok: true });
+    })
+    .post("/:id/film-again", requireScope("generate", { param: "id" }), async (c) => {
+      const asset = await filmAgain(services, c.req.param("id"), c.get("userId"));
+      return c.json(shownAsset(asset, c.get("userId")), 202);
     })
     .get("/:id/download", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));

@@ -1,5 +1,6 @@
 import { emptyProject } from "@picassio/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { failedFilms } from "../src/chat/film-problem.tsx";
 import { addStep, addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts";
 import { type ChatRemote, type Message, toTurns } from "../src/chat/server.ts";
 import { createChat, type Request } from "../src/chat/store.ts";
@@ -522,4 +523,17 @@ test("an empty project gets no suggestions that need footage", () => {
   expect(suggestions(emptyProject(), false)).toEqual([]);
   // Uploaded, and not on the timeline yet.
   expect(suggestions(emptyProject(), true)).toContain("Make a first cut from my files");
+});
+
+test("the chat tells of a film that failed, while it is on the timeline", () => {
+  type Films = Parameters<typeof failedFilms>[0];
+  const draft = { film: { draft: true }, status: "ready" };
+  const assets = [
+    { id: "failed", ...draft, error: "The server stopped. Film it again." },
+    { id: "going", ...draft, error: null },
+    { id: "elsewhere", ...draft, error: "Filming was stopped." },
+    { id: "upload", film: null, status: "ready", error: "It has no preview." },
+  ] as unknown as Films;
+  const clips = ["failed", "going", "upload"].map((assetId) => ({ type: "video", assetId }));
+  expect(failedFilms(assets, [{ clips }]).map((a) => a.id)).toEqual(["failed"]);
 });

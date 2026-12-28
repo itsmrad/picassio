@@ -379,6 +379,49 @@ test("another worker continues an interrupted answer without repeating its edits
   expect(chat.id).toBe(done.chatId);
 });
 
+test("an interrupted story goes on with what is written, also when it is tried again", async () => {
+  const { chat, ask, last, answered, url } = await newChat();
+  const story = {
+    title: "The hole",
+    cast: { rex: { kind: "animal", animal: "fox" } },
+    places: { yard: { ground: "grass", people: { rex: { at: [0, 0] } } } },
+    shots: [{ id: "dig", place: "yard", says: [{ who: "narrator", text: "The fox digs." }] }],
+  };
+  claude.will([{ tool: "scene", input: story }], { blocks: ["Now"], hang: true });
+  const { answer } = (await ask("A story of a fox")).body;
+  await until(async () => (await last()).parts.length === 2);
+  expect(claude.lastRequest()).not.toContain("<already_written>");
+  claude.will({ blocks: ["I go on"], hang: true });
+  await shutDown(answer.jobId);
+  await until(async () => claude.requests.length === 1);
+  const told = claude.lastRequest();
+  expect(told).toMatch(/<already_written>[^<]*The hole/);
+  for (const part of [
+    "people: rex",
+    "places: yard",
+    "1 shots: dig",
+    "1 spoken lines, 0 with a voice",
+  ])
+    expect(told).toContain(part);
+  expect(told).toContain("Never write another story in its place");
+
+  // The person stops it and tries again: the story is still there.
+  await ana("POST", url(answer.id, "stop"), {});
+  await answered();
+  claude.will(["Finished."]);
+  await ana("POST", url(answer.id, "retry"), {});
+  await until(async () => (await last()).status === "done");
+  expect(claude.lastRequest()).toMatch(/<already_written>[^<]*The hole/);
+
+  // For the next message it is only a story of the project.
+  claude.will(["Yes."]);
+  await ask("Is it good?");
+  await until(async () => claude.requests.length === 1 && (await last()).status === "done");
+  expect(claude.lastRequest()).toMatch(/<stories>[^<]*The hole/);
+  expect(claude.lastRequest()).not.toContain("<already_written>");
+  expect(chat.id).toBe((await last()).chatId);
+});
+
 test("a question sent again with its id is asked and paid for once", async () => {
   const { chat, ask, answered, seconds } = await newChat();
   const id = "sent_0123456789abcdef";

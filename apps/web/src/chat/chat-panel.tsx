@@ -18,6 +18,7 @@ import { menuSurface } from "../ui/menu-items.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { Composer } from "./composer.tsx";
 import { useEdits } from "./edits.ts";
+import { FilmProblem } from "./film-problem.tsx";
 import { menuRow } from "./picker.tsx";
 import { serverChat, toTurns, useEngines } from "./server.ts";
 import { type ChatStore, createChat } from "./store.ts";
@@ -199,6 +200,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
         )}
       </Log>
       {line}
+      <FilmProblem />
       <Finished turn={turns.at(-1)} />
       <Waiting chat={chat} busy={busy} />
       {error && (
