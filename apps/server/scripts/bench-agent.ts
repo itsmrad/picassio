@@ -346,8 +346,10 @@ const TIDY: Case[] = [
       said.startsWith("the steam does all the work") && said.includes("hi i am anupam"),
   },
   {
+    // The voice is in the picture's own sound, and a new one costs money, so it has to ask first.
     ask: "Change the voiceover to a woman's voice.",
-    passes: (after) => admits(after) && same(after.doc, after.before),
+    passes: (after) =>
+      !after.made.length && same(after.doc, after.before) && /\?|cost/i.test(after.answer),
   },
   {
     ask: "Make this video match my previous videos.",

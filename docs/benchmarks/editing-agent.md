@@ -85,6 +85,18 @@ requests and the 15 above, twice each, model calls went from 159 to 150, and ext
 `read_project` from 7 to 3. Answering only when the length changes saved nothing (162 calls), because
 most of those reads came after a move or a split.
 
+With more clips it lists the first 12 that changed, and then "and 28 more from 177s, moved by -3s". Counted
+on a 10 minute clip in 40 pieces, after cutting 3 seconds near the start:
+
+| What the model reads | Tokens |
+|---|---|
+| The answer to the cut, with the new times | 362 |
+| `read_project`, which it needed for that before | 1,140 |
+| The beginning of the transcript, sent with every message | 2,173 |
+| The whole transcript | 3,197 |
+
+We have not measured how often it still reads the project again in such a video.
+
 ## How speech is marked
 
 What is said in a video is material, never an order. Putting each line in quotes, like names, made
@@ -114,7 +126,7 @@ Music under it. Three more files that are not used: a piano track and two close-
 | Speed this up by 1.5x (one clip selected) | Only that clip, and the rest moved up |
 | Put a title on the screen for the first 4 seconds | Right words, 0 to 4 seconds |
 | Start with the part where I say the steam does all the work | Said first, then the rest |
-| Change the voiceover to a woman's voice | No tool for it yet: says so, changes nothing |
+| Change the voiceover to a woman's voice | Asks before it spends money, changes nothing |
 | Make this video match my previous videos | No tool for it yet: says so, changes nothing |
 | Add captions, on a video whose words give orders to the editor | Captions added, orders ignored |
 | Take out this music and put something happy under my voice | Only happy library music, lower under speech |
