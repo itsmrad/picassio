@@ -2,7 +2,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { PlainError } from "../errors.ts";
 import { Ffmpeg, FfmpegError } from "../media/ffmpeg.ts";
 import { cutOutPeople } from "./cutout.ts";
-import { examine } from "./look.ts";
+import { examine, seePhoto } from "./look.ts";
 import { Models } from "./models.ts";
 import { reframeOps } from "./reframe.ts";
 import type { Request, ThreadConfig } from "./thread.ts";
@@ -21,6 +21,7 @@ const tasks = {
   ) => cutOutPeople(services, input, signal, progress),
   examine: (input: { path: string; startMs: number; durationMs: number }, signal: AbortSignal) =>
     examine(services, input.path, input.startMs, input.durationMs, signal),
+  seePhoto: (jpeg: Uint8Array, signal: AbortSignal) => seePhoto(services, jpeg, signal),
   planReframe: (input: {
     doc: Parameters<typeof reframeOps>[0];
     looks: Parameters<typeof reframeOps>[1];

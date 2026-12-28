@@ -7,6 +7,7 @@ import { graphic, graphicTemplates } from "./graphics.ts";
 import { videoFromLink } from "./links.ts";
 import { exportVideo, generateMedia, look, progress, transcribe } from "./making.ts";
 import { makeClips } from "./many-clips.ts";
+import { lookAtPhotos, photoReel } from "./photos.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
@@ -42,6 +43,8 @@ export function agentTools(_services: Services): AgentTool[] {
     progress,
     exportVideo,
     undo,
+    lookAtPhotos,
+    photoReel,
   ];
 }
 
