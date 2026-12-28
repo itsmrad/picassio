@@ -559,6 +559,10 @@ describe("while an item waits for its word", () => {
     expect(texts({}, 2000)).toEqual(["to cross the street"]);
     expect(texts({ from: 7 }, 2000)).toContain("7.0");
     expect(texts({}, 6000)).toContain("9.4");
+    // It counts up to its landing at 5 seconds, but a time does not.
+    const time = { value: 12, suffix: " h 25 min" };
+    expect(texts({ value: 12, suffix: " h" }, 3700)).not.toContain("12 h");
+    expect(texts(time, 3700)).toContain("12 h 25 min");
   });
 });
 

@@ -15,6 +15,7 @@ import { Menu } from "../ui/menu.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { ExportList } from "./export-list.tsx";
 import { projectDownloads } from "./project-downloads.ts";
+import { PublishKit } from "./publish-kit.tsx";
 import { saveFile } from "./save-file.ts";
 import {
   type Choice,
@@ -304,6 +305,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           </div>
         </form>
       )}
+      {lengthMs > 0 && <PublishKit />}
       <ExportList projectId={projectId} startedId={startedId} />
     </Dialog>
   );

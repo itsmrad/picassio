@@ -1,36 +1,21 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { ago } from "../lib/format.ts";
 import { Page } from "../pages/page.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
-import { toast } from "../ui/toast.tsx";
 import { CaptionSample } from "./samples.tsx";
-import { createStyle, usePresets, useStyles } from "./server.ts";
+import { NEW_STYLE, usePresets, useStyles } from "./server.ts";
 
 export function StylesPage() {
   const [, go] = useLocation();
-  const queries = useQueryClient();
   const styles = useStyles();
   const presets = usePresets();
-  const create = useMutation({
-    mutationFn: createStyle,
-    onSuccess: ({ id }) => {
-      void queries.invalidateQueries({ queryKey: ["styles"] });
-      go(`/styles/${id}`);
-    },
-    onError: (error) => toast(error.message, { kind: "error" }),
-  });
   return (
-    <Page>
+    <Page wide>
       <div className="flex flex-col gap-8">
         <header className="flex items-center gap-2 touch:-mt-2">
           <h1 className="flex-1 font-semibold text-xl">Styles</h1>
-          <Button
-            look="primary"
-            busy={create.isPending}
-            onClick={() => create.mutate({ name: "My style" })}
-          >
+          <Button look="primary" onClick={() => go(`/styles/${NEW_STYLE}`)}>
             Copy a style
           </Button>
         </header>
@@ -77,16 +62,17 @@ export function StylesPage() {
               </Button>
             </p>
           )}
-          <ul className="-mx-2 grid gap-4 md:grid-cols-2">
+          <ul className="-mx-2 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {presets.data?.map(({ id, name, about, values }) => (
               <li key={id}>
                 <button
                   type="button"
-                  disabled={create.isPending}
-                  className="flex h-full flex-col gap-2 rounded-dialog p-2 text-left hover:bg-bg-2"
-                  onClick={() => create.mutate({ name, preset: id })}
+                  className="flex size-full flex-col gap-2 rounded-dialog p-2 text-left hover:bg-bg-2"
+                  onClick={() => go(`/styles/${id}`)}
                 >
-                  <CaptionSample values={values} height={150} />
+                  <span className="relative block aspect-video w-full overflow-hidden rounded-clip bg-bg-3">
+                    <CaptionSample values={values} card />
+                  </span>
                   <span>
                     <span className="block font-medium">{name}</span>
                     <span className="block text-sm text-text-2">{about}</span>

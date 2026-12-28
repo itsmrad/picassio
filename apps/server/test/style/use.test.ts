@@ -79,6 +79,7 @@ test("starts from a built-in style, edits a project in it, and undoes it in one 
   const preset = presets[0].id;
   const { body: mine } = await ann("POST", "/api/styles", { name: "Mine", preset });
   expect(mine.values).toEqual(presets[0].values);
+  expect(mine.parts).toEqual(presets[0].parts);
   expect((await ann("POST", "/api/styles", { name: "x", preset: "nope" })).status).toBe(400);
 
   const url = `/api/styles/${mine.id}`;
