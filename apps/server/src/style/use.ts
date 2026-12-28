@@ -10,7 +10,7 @@ import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
-import type { Projects } from "../projects/service.ts";
+import { author, type Projects } from "../projects/service.ts";
 import type { Storage } from "../storage.ts";
 import { analyse } from "./analyse.ts";
 import { planStyleInTurns } from "./apply.ts";
@@ -129,7 +129,7 @@ export class StyleUse {
       try {
         const { revision } = await projects.commit({
           ...{ projectId, ownerId, ops, baseRevision: project.revision, commitId: job.id },
-          ...{ label: `Style "${style.name}"`, author: "user" },
+          ...{ label: `Style "${style.name}"`, author: author() },
           // By this name it can be undone also after later edits.
           groupId: job.id,
           // Without it, the style's own work would later look like the person's.
