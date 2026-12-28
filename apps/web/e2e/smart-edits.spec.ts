@@ -36,8 +36,12 @@ test("reframe shows its progress, can be cancelled, and is one step to undo", as
   await page.getByRole("option", { name: "Square 1:1" }).click();
   await reframe.getByRole("button", { name: "Reframe" }).press("Enter");
   await expect(reframe.getByRole("button", { name: "Cancel Reframe" })).toBeFocused();
-  await expect(page.getByText("Reframed 1 clip to 1:1.").first()).toBeVisible({ timeout: 40_000 });
-  expect(await canvas()).toEqual([1080, 1080]);
+  // The message goes away again, so wait for it from now on, and for the project itself.
+  await Promise.all([
+    expect(page.getByText("Reframed 1 clip to 1:1.").first()).toBeVisible({ timeout: 60_000 }),
+    expect.poll(canvas, { timeout: 60_000 }).toEqual([1080, 1080]),
+  ]);
+  await expect(reframe.getByRole("combobox", { name: "New shape" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(canvas).toEqual([1920, 1080]);
 });
