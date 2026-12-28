@@ -169,6 +169,13 @@
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
   }
+  /* A canvas draws its text with what it inherits here, and an exported file inherits nothing.
+     `font` also resets the settings that a canvas cannot: digits, ligatures, font features. */
+  canvas {
+    font: 13px var(--font-sans);
+    letter-spacing: normal;
+    word-spacing: normal;
+  }
   button:not(:disabled),
   [role="button"] {
     cursor: default;
