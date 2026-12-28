@@ -44,7 +44,9 @@ export function Picker({
   /** The menu has keys of its own, which must not take what is meant for the field. */
   const onKeys = (event: KeyboardEvent<HTMLElement>) => {
     if (!field.current || event.nativeEvent.isComposing) return;
-    const first = event.currentTarget.querySelector<HTMLElement>("[role=menuitemradio]");
+    const first = event.currentTarget.querySelector<HTMLElement>(
+      "[role=menuitemradio]:not([data-disabled])",
+    );
     const { key, ctrlKey, metaKey, altKey } = event;
     if (event.target === field.current) {
       if (key === "Escape" || key === "Tab") return;

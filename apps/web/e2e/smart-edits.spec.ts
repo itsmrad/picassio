@@ -60,6 +60,7 @@ test("reframe shows its progress, can be cancelled, and is one step to undo", as
   await expect.poll(canvas, { timeout: 30_000 }).toEqual([1080, 1920]);
   await expect(reframe.getByRole("combobox", { name: "New shape" })).toBeVisible();
   await expect(reframe.getByRole("button", { name: "Cancel Reframe" })).toBeHidden();
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 const SAID = "Um today we make coffee. Water goes in slowly.".split(" ").map((text, i) => ({
