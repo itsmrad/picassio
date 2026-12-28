@@ -1,11 +1,11 @@
 import { Switch as Radix } from "radix-ui";
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 import { cx } from "./cx.ts";
 
 interface Props {
   checked: boolean;
   onChange(checked: boolean): void;
-  label: string;
+  label: ReactNode;
   /** Keeps the label for screen readers only, when the row already shows it. */
   hideLabel?: boolean;
   disabled?: boolean;
