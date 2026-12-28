@@ -35,6 +35,9 @@ export default defineConfig({
       name: "realtime",
       grep: /@realtime/,
       workers: 1,
+      // Its page stopped answering once, in two of these, and the cause is not known. A second try
+      // is reported as flaky.
+      retries: browserName === "firefox" ? 1 : 0,
       dependencies: ["app", "scripted"],
     },
   ],
