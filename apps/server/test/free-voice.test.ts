@@ -9,10 +9,12 @@ import { assets, usage } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import type { Making } from "../src/generate/maker.ts";
 import { Ffmpeg } from "../src/media/ffmpeg.ts";
+import { fetchFiles } from "../src/speech/fetch-files.ts";
 import { finishVoice } from "../src/speech/finish.ts";
 import * as freeVoice from "../src/speech/free-voice.ts";
 import { FREE_VOICES } from "../src/speech/free-voices.ts";
 import { misheard, wordsFromLetters } from "../src/speech/letters.ts";
+import { PHONON } from "../src/speech/phonon.ts";
 import { timesOfWritten } from "../src/speech/reading.ts";
 import type { Said, Wish } from "../src/speech/voice-child.ts";
 import { testServer, until } from "./helpers.ts";
@@ -277,6 +279,8 @@ const models = join(loadConfig({ DATA_DIR: tmpdir() }).MODELS_DIR, "voice");
 test.runIf(existsSync(join(models, "ear.onnx")))(
   "the real model says the words, and stops when it is told to",
   async () => {
+    const never = new AbortController().signal;
+    await fetchFiles(models, PHONON.files("finn"), { what: "voice", signal: never, say: () => {} });
     const speak = freeVoice.speakerIn(models);
     const maker = freeVoice.voiceMaker(models, ffmpeg, undefined, speak);
     const { transcript } = await say("The tiny fox ran over the hill.", { maker }).made;
