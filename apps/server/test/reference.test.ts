@@ -228,6 +228,18 @@ test("real answers match what the reference says", async () => {
     clips: [{ startMs: 0, endMs: 5000, title: "One" }],
   });
   await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
+  const cue = { type: "caption", id: "clip_cue", startMs: 0, durationMs: 500, words };
+  await ana("POST", `/api/projects/${id}/commits`, {
+    ...{
+      label: "Captions",
+      ops: [{ type: "captions.set", trackId: "trk_captions", clips: [cue] }],
+    },
+  });
+  const translate = `/projects/${id}/captions/translate`;
+  await matches("POST /projects/:id/captions/translate/estimate", `${translate}/estimate`, {
+    language: "hi",
+  });
+  await matches("POST /projects/:id/captions/translate", translate, { language: "hi" });
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
   await matches("DELETE /shares/:id", `/shares/${share.id}`);
