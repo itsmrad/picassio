@@ -155,6 +155,8 @@ export function paint(colour: string, material: Material = "plastic"): THREE.Mat
       made = toy({
         colour,
         ...FEEL[material],
+        // The cold edge is for people and things. A wall seen from its side would be all edge.
+        edge: ["plaster", "tiles", "brick", "stone", "wood", "grass"].includes(material) ? 0.12 : 1,
         picture: surface(material),
         opacity: isGlass ? 0.42 : 1,
       });

@@ -161,7 +161,7 @@ export const PROPS: Record<string, ReadyProp> = {
       box([0.26, 3.9, 0.42], [-1.1, 1.95, 0], DARK, "wood"),
       box([0.26, 3.9, 0.42], [1.1, 1.95, 0], DARK, "wood"),
       box([2.5, 0.28, 0.44], [0, 3.85, 0], DARK, "wood"),
-      box([1.9, 3.6, 0.04], [0, 1.8, -0.12], "#14305f", "glow"),
+      box([1.9, 3.6, 0.04], [0, 1.8, -0.07], "#14305f", "glow"),
     ],
     door: {
       hinge: [-0.95, 0, 0],
@@ -310,7 +310,7 @@ export const PROPS: Record<string, ReadyProp> = {
       tube([0.09, 2.2, 0.09], [0, 1.1, 0], "#3b2b20", "metal"),
       cone([1.0, 0.95, 1.0], [0, 2.5, 0], c, "glow"),
     ],
-    light: { at: [0, 2.2, 0.2], colour: "#ffc27a", power: 9, reach: 11 },
+    light: { at: [0, 2.2, 0.2], colour: "#ffa850", power: 11, reach: 12 },
   },
   streetlight: {
     about: "5 high, lit",
@@ -321,7 +321,7 @@ export const PROPS: Record<string, ReadyProp> = {
       box([1.3, 0.16, 0.2], [0.55, 5, 0], c, "metal"),
       box([0.5, 0.2, 0.4], [1.1, 4.86, 0], "#ffd890", "glow"),
     ],
-    light: { at: [1.1, 4.4, 0], colour: "#ffc878", power: 22, reach: 14 },
+    light: { at: [1.1, 4.4, 0], colour: "#ffb050", power: 22, reach: 14 },
   },
   crate: {
     about: "1.1 wide",

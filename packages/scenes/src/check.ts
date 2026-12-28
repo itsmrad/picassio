@@ -80,6 +80,8 @@ function checkPace(shots: PlannedShot[], { lines, noises }: FilmPlan["sound"]): 
   return found;
 }
 
+/** Where the captions lie, from the top: on a phone they stay above its buttons. */
+const CAPTIONS = { tall: [0.55, 0.66], wide: [0.74, 0.87] } as const;
 const SAMPLES = [0.03, 0.3, 0.6, 0.97];
 
 function lensOf(acting: Acting, t: number, shape: FilmPlan["shape"]) {
@@ -132,6 +134,10 @@ function checkFaces(
       const edge = new THREE.Vector3(...face)
         .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), half)
         .project(camera);
+      const mouth = new THREE.Vector3(face[0], face[1] - half * 0.6, face[2]).project(camera);
+      const [top, foot] = CAPTIONS[shape === "9:16" ? "tall" : "wide"];
+      const down = 0.5 - mouth.y / 2;
+      const isRead = shot.says.some((l) => t >= l.at && t < l.at + l.seconds);
       const wide = Math.abs(edge.x - middle.x);
       const high = wide * camera.aspect;
       const inside = middle.z < 1 && Math.abs(middle.x) < 1 && Math.abs(middle.y) < 1;
@@ -148,6 +154,11 @@ function checkFaces(
           once(
             `cut${id}`,
             `the face of ${id} is cut off by the edge at ${t.toFixed(1)}s. Use a wider size, or stand them closer together.`,
+          );
+        else if (isRead && turned < 1.2 && down > top && down < foot && Math.abs(mouth.x) < 0.6)
+          once(
+            `read${id}`,
+            `the captions cover the mouth of ${id} at ${t.toFixed(1)}s. Use another size, or a lower camera.`,
           );
         else if (turned > 1.75 && wanted.length === 1)
           once(

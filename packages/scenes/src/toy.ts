@@ -25,6 +25,8 @@ export const light = {
   key: colour(),
   /** Where the light from the front ends to all sides, as a cosine. */
   keyEdge: { value: 0.8 },
+  /** 1 where lamps make the picture, and 0 where the sun does. */
+  night: { value: 0 },
   rimWay: vec3(),
   rim: colour(),
   lampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector3()) },
@@ -56,7 +58,7 @@ const fragment = /* glsl */ `
   uniform vec3 above, below, sunWay, sun, keyAt, key, rimWay, rim, farColour, middle;
   uniform vec3 lampAt[${LAMPS}]; uniform vec3 lamp[${LAMPS}]; uniform float lampReach[${LAMPS}];
   uniform vec4 feet[${FEET}];
-  uniform vec2 far; uniform float keyEdge; uniform float sunShade; uniform float shadeDot;
+  uniform vec2 far; uniform float keyEdge; uniform float night; uniform float sunShade; uniform float shadeDot;
   uniform mat4 shadeFrom; uniform highp sampler2DShadow shade;
   #ifdef PICTURE
   uniform sampler2D picture;
@@ -105,6 +107,8 @@ const fragment = /* glsl */ `
     vec3 l = toKey / keyFar;
     float cone = smoothstep(keyEdge, keyEdge + 0.22, dot(l, normalize(keyAt - middle)));
     float lit = mix(dark, 1.0, sunShade) * cone;
+    // At night it belongs to the people. The room behind them is left to its lamps.
+    lit *= 1.0 - night * 0.72 * smoothstep(2.2, 5.5, distance(at, middle));
     // It goes round the edge a little, as light from a large soft lamp does.
     got += key * lit * max((dot(n, l) + 0.18) / 1.18, 0.0) * open;
 
@@ -117,10 +121,11 @@ const fragment = /* glsl */ `
     }
     // Strong enough to be seen on a dark wall, and yet it never burns a face that is close.
     float most = max(glow.r, max(glow.g, glow.b));
-    if (most > 0.0) got += glow / most * 0.95 * (1.0 - exp(-most * 1.05));
+    glow *= most > 0.0 ? 1.35 * (1.0 - exp(-most)) / most : 0.0;
     // Nothing burns out: what is over full light comes closer and closer to twice of it.
     got = min(got, 1.0) + (1.0 - exp(-max(got - 1.0, 0.0) * 0.8)) * 0.75;
-    vec3 c = base.rgb * got;
+    // A warm lamp also shows on blue paint, as it does to the eye.
+    vec3 c = base.rgb * got + mix(base.rgb, vec3(dot(base.rgb, vec3(0.3, 0.55, 0.15))) * 1.5, 0.6) * glow;
 
     // The edge that stands out from the dark behind.
     float side = 1.0 - nv;

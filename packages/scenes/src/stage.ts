@@ -15,7 +15,7 @@ import { FEET, LAMPS, light, SHADOWS } from "./toy.ts";
 /** Draws shots in a browser without a window. Each picture depends only on its shot and its time. */
 
 /** What the powers of the moods are measured against. */
-const FULL = { key: 40, rim: 46, lamp: 3.2, sun: 2.4 };
+const FULL = { key: 40, rim: 46, lamp: 1.7, sun: 2.4 };
 const SHADE = 1024;
 const WHITE = new THREE.Color("#ffffff");
 const vector = ([x, y, z]: Way) => new THREE.Vector3(x, y, z);
@@ -168,6 +168,7 @@ export function openStage(
       const withSun = !inside && sun.power > 1;
       light.sunShade.value = withSun ? 1 : 0;
       tone(light.sun, sun.colour, inside ? 0 : sun.power / FULL.sun);
+      light.night.value = withSun || mood.sun.power > 1 ? 0 : 1;
       light.sunWay.value.set(...sun.from).normalize();
       light.middle.value.copy(look);
       light.keyAt.value
@@ -175,7 +176,11 @@ export function openStage(
         .addScaledVector(side, reach * 0.78)
         .addScaledVector(right, hand * reach * 0.62);
       light.keyAt.value.y = look.y + reach * 0.62;
-      tone(light.key, shot.key ?? mood.key.colour, mood.key.power / FULL.key);
+      // A thing has the light of its room. Only people get one of their own at night.
+      const { on } = shot.camera;
+      const isThing = light.night.value > 0 && typeof on === "string" && !shot.cast[on];
+      const front = (isThing ? 0.4 : 1) * (mood.key.power / FULL.key);
+      tone(light.key, shot.key ?? mood.key.colour, front);
       light.rimWay.value
         .copy(side)
         .multiplyScalar(-3.6)
@@ -199,7 +204,7 @@ export function openStage(
         light.lampReach.value[i] = lamp.reach;
         colour
           .set(lamp.colour)
-          .lerp(WHITE, 0.25)
+          .lerp(WHITE, lamp.flame ? 0.06 : 0.02)
           .multiplyScalar((lamp.power / FULL.lamp) * mood.lamps * lamp.on * flicker);
       }
       const stands = [...bodies.values()].filter(({ root }) => root.visible);

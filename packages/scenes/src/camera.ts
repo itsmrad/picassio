@@ -31,7 +31,7 @@ interface Subject {
 /** How much of a person each size shows, in persons: height, width, and where the face is from the top. */
 const SHOWS: Record<Camera["size"], [number, number, number]> = {
   eyes: [0.4, 0.5, 0.47],
-  close: [0.84, 0.66, 0.4],
+  close: [0.84, 0.66, 0.37],
   medium: [1.12, 0.84, 0.36],
   full: [1.5, 0.9, 0.3],
   wide: [2.7, 2.2, 0.52],
@@ -262,7 +262,7 @@ function frame(acting: Acting, t: number, shape: Film["shape"], { turn, gone }: 
   const faceY = Math.max(...list.map((s) => s.face[1]));
   // Faces stand above the middle, so that there is room for words below them.
   // What room is left over goes above and below them alike.
-  const drop = (0.5 - from) * Math.min(needs, tall * needH);
+  const drop = (0.5 - from) * (one ? needs : Math.min(needs, tall * needH));
   const lookY = person ? faceY - drop : one!.face[1];
 
   const near = 1 - 0.2 * Math.min(2.5, c.much);
