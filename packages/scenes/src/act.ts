@@ -1,7 +1,7 @@
 import { faceOf } from "./animals.ts";
 import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Face, Pose, Way } from "./pose.ts";
-import type { FEELINGS, Standing } from "./schema.ts";
+import type { FEELINGS, Prop, Standing } from "./schema.ts";
 import {
   clamp,
   during,
@@ -184,9 +184,19 @@ export class Acting {
     const figure = this.shot.cast[what];
     if (figure) {
       const { x, z, up } = this.stand(what, t, false);
-      const { pose } = this.shot.people[what]!;
-      const low = pose === "lie" ? 0.25 : pose === "crouch" ? 0.75 : 1;
-      return [x, up + faceOf(figure).y * figure.size * low, z];
+      const own = this.shot.people[what] ?? {};
+      const { y, z: ahead } = faceOf(figure);
+      const s = figure.size;
+      const { flat } = this.posture(own, this.of(what), t);
+      const low = own.pose === "crouch" ? 0.75 : 1;
+      // Whoever lies has their head behind their feet, and looks up.
+      const yaw = flat ? this.home(what).yaw : 0;
+      const back = y * s * flat;
+      return [
+        x - Math.sin(yaw) * back,
+        up + mix(y * low, 0.34 + ahead, flat) * s,
+        z - Math.cos(yaw) * back,
+      ];
     }
     const prop = this.shot.place.props.find((p) => p.id === what);
     if (!prop) return;
@@ -212,18 +222,53 @@ export class Acting {
     return [x + Math.sin(yaw) * ahead, y - (1 - Math.cos(lean)) * long, z + Math.cos(yaw) * ahead];
   }
 
+  isLying(id: string, t: number) {
+    return this.posture(this.shot.people[id] ?? {}, this.of(id), t).flat > 0.5;
+  }
+
+  /** Where somebody is when the shot begins. Whoever lies near a bed lies in it, their head on the pillow. */
+  private home(
+    id: string,
+    withFacing = true,
+  ): { x: number; z: number; up: number; yaw: number; bed?: Prop } {
+    const own = this.shot.people[id] ?? {};
+    const figure = this.shot.cast[id]!;
+    const [x, z] = own.at ?? [0, 0];
+    const bed = this.shot.place.props.find(
+      (p) =>
+        own.pose === "lie" &&
+        p.prop === "bed" &&
+        (!own.at || Math.hypot(p.at[0] - x, p.at[2] - z) < 2.2 * p.size),
+    );
+    if (!bed) return { x, z, up: own.up ?? 0, yaw: withFacing ? this.facing(id, own, x, z, 0) : 0 };
+    const yaw = radians(bed.turn);
+    const feet = faceOf(figure).y * figure.size - 1.3 * bed.size;
+    return {
+      x: bed.at[0] + Math.sin(yaw) * feet,
+      z: bed.at[2] + Math.cos(yaw) * feet,
+      up: bed.at[1] + 0.8 * bed.size,
+      ...{ yaw, bed },
+    };
+  }
+
   private facing(id: string, own: Standing, x: number, z: number, t: number): number {
     const { facing = 0 } = own;
     if (typeof facing === "number") return radians(facing);
     if (facing === "away") return Math.PI;
-    const target = facing === id ? undefined : this.spot(facing, t);
+    if (facing === id) return 0;
+    // Two people who face each other: where they stand is enough to know.
+    if (this.shot.cast[facing]) {
+      const to = this.stand(facing, t, false);
+      return Math.atan2(to.x - x, to.z - z);
+    }
+    const target = this.spot(facing, t);
     return target ? Math.atan2(target[0] - x, target[2] - z) : 0;
   }
 
   stand(id: string, t: number, withFacing = true): Stand {
-    const own = this.shot.people[id] ?? {};
-    let [x, z] = own.at ?? [0, 0];
-    let yaw = withFacing ? this.facing(id, own, x, z, 0) : 0;
+    const home = this.home(id, withFacing);
+    let { x, z, up } = home;
+    let yaw = withFacing ? home.yaw : 0;
     let [pace, walked] = [0, 0];
     for (const deed of this.of(id)) {
       if (deed.at > t) break;
@@ -239,6 +284,16 @@ export class Acting {
           point ? Math.atan2(point[0] - x, point[2] - z) : target,
           ease((t - deed.at) / deed.for),
         );
+      }
+      if (home.bed && (deed.do === "sit" || deed.do === "stand")) {
+        // Up from the pillow, or out past the foot of the bed.
+        const k = ease((t - deed.at) / deed.for);
+        const { bed, yaw: way } = home;
+        const { size } = this.shot.cast[id]!;
+        const along = deed.do === "sit" ? -0.8 * size : 2.4 * bed.size;
+        x = mix(x, home.x + Math.sin(way) * along, k);
+        z = mix(z, home.z + Math.cos(way) * along, k);
+        up = mix(up, deed.do === "sit" ? bed.at[1] + 0.8 * bed.size - 0.5 * size : 0, k);
       }
       if (deed.do !== "walk" && deed.do !== "run") continue;
       const goal = deed.to === id ? undefined : this.spot(deed.to, deed.at);
@@ -263,7 +318,7 @@ export class Acting {
           ? Math.min(ease(k * takes * 5), ease((1 - k) * takes * 5)) * (deed.do === "run" ? 1 : 0.6)
           : 0;
     }
-    return { x, z, up: own.up ?? 0, yaw, pace, walked };
+    return { x, z, up, yaw, pace, walked };
   }
 
   /** `eye` is where the camera is, for those who look into it. */

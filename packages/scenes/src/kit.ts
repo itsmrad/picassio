@@ -62,6 +62,7 @@ A part begins with its shot and goes on until the next. One without chords and t
 
 HOLDING PEOPLE
 - Before any shot, decide: one strange rule or fact that is true here; one person, what they want, and what they are bad at; a thing we can see that means something else at the end; the turn that makes the first belief wrong; the last picture.
+- The first picture shows a face or somebody in action, near and clear, never a back or an empty room.
 - The first line is a claim or an action, never a greeting: "This cake has eaten three bakers." Something is moving in the first picture. By second 4 the viewer asks a question.
 - 30 seconds are 9 to 13 shots and 35 to 60 spoken words, 3 to 9 in a line. Lengths differ: most 1.5 to 3.5 seconds, one held longer in near silence before the turn.
 - At each cut change the size and the angle. Mix the camera: mostly still, sometimes a slow pan or a crash zoom, and close-ups of things, such as a handle, a lamp, or a bowl. A push only when somebody understands something.

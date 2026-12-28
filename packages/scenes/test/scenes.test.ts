@@ -1,4 +1,6 @@
 import { expect, test } from "vitest";
+import { Acting } from "../src/act.ts";
+import { viewAt } from "../src/camera.ts";
 import { checkFilm } from "../src/check.ts";
 import { Figure, Film, type FilmInput, Place, planFilm, Score, Shot } from "../src/index.ts";
 import { kitText } from "../src/kit.ts";
@@ -70,6 +72,27 @@ test("finds a cut that jumps, somebody in a wall, and a film where nothing sound
   expect(found).toContain("shot again: it looks almost like shot one");
   expect(found).toContain("shot wall: ivy stands in a wall");
   expect(found).toContain("There is no music");
+});
+
+test("whoever lies is in the bed, and the camera looks down at the face", () => {
+  const { plan: film } = plan({
+    places: { room: { from: "bedroom" } },
+    shots: [
+      shot({ place: "room", only: ["ivy"], people: { ivy: { pose: "lie" } } }),
+      shot({
+        ...{ id: "low", place: "room", only: ["ivy"], people: { ivy: { pose: "lie" } } },
+        camera: { on: "ivy", from: [-2.2, 0.4, 5], look: [-2.2, 1, -2] },
+      }),
+    ],
+  });
+  const acting = new Acting(film.shots[0]!);
+  const bed = film.shots[0]!.place.props.find((p) => p.prop === "bed")!;
+  const [x, y, z] = acting.face("ivy", 1);
+  expect(Math.hypot(x - bed.at[0], z - (bed.at[2] - 1.3))).toBeLessThan(0.1);
+  expect(viewAt(acting, 1, "9:16").eye[1]).toBeGreaterThan(y + 0.8);
+  const found = checkFilm(film).join("\n");
+  expect(found).not.toContain("shot one: ivy lies");
+  expect(found).toContain("shot low: ivy lies and looks up");
 });
 
 const played = (music: ReturnType<typeof playScore>) => {

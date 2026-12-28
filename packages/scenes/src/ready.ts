@@ -86,7 +86,8 @@ export const PROPS: Record<string, ReadyProp> = {
     ],
   },
   bed: {
-    about: "3.4 long, for lying at up 0.75",
+    about:
+      "3.4 long, the pillow at its back end. Whoever has the pose lie is in it, without at or up",
     colour: "#3f6d86",
     soft: true,
     parts: (c) => [

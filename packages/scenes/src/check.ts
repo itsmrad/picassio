@@ -27,6 +27,12 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): s
       say(
         `it stands for ${shot.seconds.toFixed(1)}s and nobody speaks. Two seconds hold people better.`,
       );
+    if (!Object.keys(shot.cast).length && shot.seconds > 2.2)
+      say(
+        `nobody is in it for ${shot.seconds.toFixed(1)}s. Put somebody in it, or make it 1 to 2 seconds.`,
+      );
+    if (!i && shot.seconds > 1.5 && !opensOnFace(shot, acting, shape))
+      say("it is the first picture and shows no face. Begin with somebody we can look at.");
     if (shot.seconds > 7)
       say(
         `it is ${shot.seconds.toFixed(1)}s long. Cut to another size or another person in between.`,
@@ -123,18 +129,28 @@ function checkFaces(
       if (pose.hidden || view.gone.includes(id)) continue;
       const face = acting.face(id, t);
       const toEye = Math.atan2(view.eye[0] - face[0], view.eye[2] - face[2]);
-      const turned = Math.abs(
-        Math.atan2(
-          Math.sin(toEye - pose.yaw - pose.head[0]),
-          Math.cos(toEye - pose.yaw - pose.head[0]),
-        ),
-      );
+      const isFlat = acting.isLying(id, t);
+      const [aside, over] = [
+        Math.hypot(view.eye[0] - face[0], view.eye[2] - face[2]),
+        view.eye[1] - face[1],
+      ];
+      const turned = isFlat
+        ? Math.atan2(aside, over)
+        : Math.abs(
+            Math.atan2(
+              Math.sin(toEye - pose.yaw - pose.head[0]),
+              Math.cos(toEye - pose.yaw - pose.head[0]),
+            ),
+          );
       const half = (figure.kind === "person" ? 0.62 : faceOf(figure).half * 0.8) * figure.size;
       const middle = new THREE.Vector3(...face).project(camera);
       const edge = new THREE.Vector3(...face)
         .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), half)
         .project(camera);
-      const mouth = new THREE.Vector3(face[0], face[1] - half * 0.6, face[2]).project(camera);
+      const chin = isFlat ? [Math.sin(pose.yaw), 0, Math.cos(pose.yaw)] : [0, -1, 0];
+      const mouth = new THREE.Vector3(...face)
+        .addScaledVector(new THREE.Vector3(...chin), half * 0.6)
+        .project(camera);
       const [top, foot] = CAPTIONS[shape === "9:16" ? "tall" : "wide"];
       const down = 0.5 - mouth.y / 2;
       const isRead = shot.says.some((l) => t >= l.at && t < l.at + l.seconds);
@@ -159,6 +175,11 @@ function checkFaces(
           once(
             `read${id}`,
             `the captions cover the mouth of ${id} at ${t.toFixed(1)}s. Use another size, or a lower camera.`,
+          );
+        else if (isFlat && turned > 1.2 && shot.camera.size !== "wide")
+          once(
+            `flat${id}`,
+            `${id} lies and looks up, and the camera is too low to see the face. Use the height "high", or let them sit.`,
           );
         else if (turned > 1.75 && wanted.length === 1)
           once(
@@ -217,8 +238,8 @@ function checkRoom(shot: PlannedShot, acting: Acting, say: (what: string) => voi
           dx * Math.sin(turn) + dz * Math.cos(turn) - middle[2] * prop.size,
         ];
         if (
-          Math.abs(own[0]) < (size[0] * prop.size) / 2 &&
-          Math.abs(own[2]) < (size[2] * prop.size) / 2
+          Math.abs(own[0]) < (size[0] * prop.size) / 2 + reach * 0.4 &&
+          Math.abs(own[2]) < (size[2] * prop.size) / 2 + reach * 0.4
         )
           once(
             prop.id ?? prop.prop,
@@ -227,6 +248,21 @@ function checkRoom(shot: PlannedShot, acting: Acting, say: (what: string) => voi
       }
     }
   }
+}
+
+function opensOnFace(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"]) {
+  const t = Math.min(0.5, shot.seconds / 2);
+  const { view, camera } = lensOf(acting, t, shape);
+  return Object.keys(shot.cast).some((id) => {
+    if (view.gone.includes(id) || acting.pose(id, t).hidden) return false;
+    const face = acting.face(id, t);
+    const { x, y, z } = new THREE.Vector3(...face).project(camera);
+    if (z > 1 || Math.abs(x) > 1 || Math.abs(y) > 1) return false;
+    if (acting.isLying(id, t)) return view.eye[1] - face[1] > 0.5;
+    const { yaw } = acting.stand(id, t);
+    const [dx, dz] = [view.eye[0] - face[0], view.eye[2] - face[2]];
+    return Math.sin(yaw) * dx + Math.cos(yaw) * dz > 0;
+  });
 }
 
 /** Whether anything in the picture is somewhere else after half a second. */

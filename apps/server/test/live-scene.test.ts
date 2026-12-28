@@ -8,7 +8,8 @@ import { testServer, until } from "./helpers.ts";
 
 /*
  * Films made by the chat from one sentence, with a real model that costs real money. Never more than
- * LIMIT_USD in all. Needs a key for Anthropic, and Chromium:
+ * LIMIT_USD in all. Needs a key for Anthropic, and Chromium. With SCENE_CLAUDE, the path of a Claude Code
+ * that is signed in, that one writes the story, as it does for people who use their own subscription:
  *
  *   LIVE_AI=1 npx vitest run apps/server/test/live-scene.test.ts -t scary
  *
@@ -19,7 +20,8 @@ const LIMIT_USD = 0.7;
 const VOICES_USD = 0.12;
 const { LIVE_AI, ANTHROPIC_API_KEY, ELEVENLABS_API_KEY, SCENES_SANDBOX, SCENE_MODEL } = process.env;
 const OUT = process.env.SCENE_OUT ?? "data/live/scene";
-const ready = !!(LIVE_AI && ANTHROPIC_API_KEY);
+const { SCENE_CLAUDE } = process.env;
+const ready = !!(LIVE_AI && (ANTHROPIC_API_KEY || SCENE_CLAUDE));
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -28,7 +30,8 @@ beforeAll(async () => {
   if (!ready) return;
   mkdirSync(OUT, { recursive: true });
   server = await testServer({
-    ...{ PLATFORM_LIMIT_USD: String(LIMIT_USD), ANTHROPIC_API_KEY: ANTHROPIC_API_KEY! },
+    ...{ PLATFORM_LIMIT_USD: String(LIMIT_USD), ANTHROPIC_API_KEY: ANTHROPIC_API_KEY ?? "" },
+    ...(SCENE_CLAUDE && { LOCAL_AGENTS: "true", CLAUDE_PATH: SCENE_CLAUDE }),
     ...(ELEVENLABS_API_KEY && { ELEVENLABS_API_KEY }),
     ...{ SCENES_SANDBOX: SCENES_SANDBOX ?? "true", SCENES_BROWSERS: "1" },
   });
@@ -50,7 +53,8 @@ describe.runIf(ready)("A film from one sentence", { timeout: 1_500_000 }, () => 
     mkdirSync(folder, { recursive: true });
     const { body: project } = await ana("POST", "/api/projects", { name });
     const { body: chat } = await ana("POST", "/api/chats", { projectId: project.id });
-    const model = SCENE_MODEL ? { model: SCENE_MODEL } : {};
+    const wanted = SCENE_CLAUDE ? "local/claude-code" : SCENE_MODEL;
+    const model = wanted ? { model: wanted } : {};
     const sent = await ana("POST", `/api/chats/${chat.id}/messages`, { text, ...model });
     expect(sent.status, JSON.stringify(sent.body)).toBe(201);
     const spentOn = async (what: (provider: string) => boolean) =>
@@ -62,7 +66,7 @@ describe.runIf(ready)("A film from one sentence", { timeout: 1_500_000 }, () => 
         throw new Error("The voices cost too much");
       const last = (await ana("GET", `/api/chats/${chat.id}`)).body.messages.at(-1);
       return last.role === "assistant" && !["queued", "running"].includes(last.status) && last;
-    }, 600_000);
+    }, 900_000);
     const { doc } = (await ana("GET", `/api/projects/${project.id}`)).body;
     const scenes = await server.services.scenes.list(ana.userId, project.id);
     const usd = {

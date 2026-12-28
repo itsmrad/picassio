@@ -1,5 +1,6 @@
 import type { Acting } from "./act.ts";
 import { faceOf } from "./animals.ts";
+import type { PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import { PROPS } from "./ready.ts";
 import type { Camera, Film, Prop } from "./schema.ts";
@@ -25,6 +26,8 @@ interface Subject {
   half: number;
   yaw: number;
   isPerson: boolean;
+  /** Whoever lies looks up, so the camera has to look down at them. */
+  isFlat?: boolean;
   id?: string;
 }
 
@@ -67,10 +70,14 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
       const now = acting.stand(id, t);
       const face = acting.face(id, t);
       const { z, high, half } = faceOf(figure);
-      const { yaw } = acting.stand(id, 0);
-      const ahead = figure.kind === "animal" ? z * figure.size : 0;
-      face[0] += Math.sin(yaw) * ahead;
-      face[2] += Math.cos(yaw) * ahead;
+      const isFlat = acting.isLying(id, 0);
+      const { yaw: own } = acting.stand(id, 0);
+      // Beds stand along walls. From their foot, but not through the wall there.
+      const front = Math.atan2(Math.sin(own), Math.cos(own));
+      const yaw = isFlat ? clamp(front, -0.8, 0.8) : own;
+      const ahead = figure.kind === "animal" && !isFlat ? z * figure.size : 0;
+      face[0] += Math.sin(now.yaw) * ahead;
+      face[2] += Math.cos(now.yaw) * ahead;
       return [
         {
           face,
@@ -79,6 +86,7 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
           half: half * figure.size,
           yaw,
           isPerson: true,
+          isFlat,
           id,
         },
       ];
@@ -109,7 +117,9 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
 }
 
 /** Turns to try, nearest first, when something stands between the lens and a face. */
-const TURNS = [0, 10, -10, 20, -20, 30, -30, 40, -40, 52, -52, 65, -65, 80, -80, 100, -100];
+const TURNS = [
+  0, 10, -10, 20, -20, 30, -30, 40, -40, 52, -52, 65, -65, 80, -80, 100, -100, 125, -125, 150, -150,
+];
 type Clear = { turn: number; gone: string[] };
 const cleared = new WeakMap<Acting, Clear>();
 
@@ -133,6 +143,7 @@ function clearView(acting: Acting, shape: Film["shape"]): Clear {
     for (const k of [0.02, 0.5, 0.98]) {
       const t = k * shot.seconds;
       const { eye } = frame(acting, t, shape, { turn, gone: [] });
+      if (isBehindWall(shot.place, eye)) cost += 1;
       for (const { face, id, half } of subjects(acting, on, t)) {
         for (const other of Object.keys(shot.people)) {
           if (other === id || !personBetween(acting, other, t, eye, face, half * 0.8)) continue;
@@ -151,10 +162,16 @@ function clearView(acting: Acting, shape: Film["shape"]): Clear {
   return best;
 }
 
+/** Walls step aside for the lens, but their doors do not, and behind them there is nothing to see. */
+function isBehindWall({ inside, room = [8.4, 5, 10] }: PlannedShot["place"], [x, , z]: Way) {
+  return !!inside && (z < -2.8 || Math.abs(x) > room[0] / 2);
+}
+
 /** `wide` is half of the face, which has to be free on both sides. */
 function personBetween(acting: Acting, id: string, t: number, eye: Way, face: Way, wide: number) {
   const figure = acting.shot.cast[id]!;
   const { x, z, up } = acting.stand(id, t, false);
+  if (acting.isLying(id, t)) return false;
   const { high, half } = faceOf(figure);
   const [dx, dz] = [face[0] - eye[0], face[2] - eye[2]];
   const long = dx * dx + dz * dz;
@@ -230,7 +247,10 @@ function frame(acting: Acting, t: number, shape: Film["shape"], { turn, gone }: 
   const base = one ? one.yaw : 0;
   const angle =
     base + radians(c.angle + turn + swing * c.much * (e - 0.5) * (c.move === "around" ? 1.6 : 1));
-  const tip = typeof c.height === "number" ? c.height : HEIGHTS[c.height];
+  const wished = typeof c.height === "number" ? c.height : HEIGHTS[c.height];
+  const tip = one?.isFlat
+    ? 48 + clamp(wished, -16, 60) * 0.5
+    : Math.max(wished, list.some((s) => s.isFlat) ? 24 : -90);
   const rise = c.move === "up" ? 12 : c.move === "down" ? -12 : 0;
   const pitch = radians(clamp(tip + rise * c.much * (e - 0.5) * 2, -60, 89));
   const right: Way = [Math.cos(angle), 0, -Math.sin(angle)];

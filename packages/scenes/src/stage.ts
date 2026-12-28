@@ -176,10 +176,11 @@ export function openStage(
         .addScaledVector(side, reach * 0.78)
         .addScaledVector(right, hand * reach * 0.62);
       light.keyAt.value.y = look.y + reach * 0.62;
-      // A thing has the light of its room. Only people get one of their own at night.
+      // A thing has the light of its room, and people one of their own at night. Neither is ever black.
       const { on } = shot.camera;
       const isThing = light.night.value > 0 && typeof on === "string" && !shot.cast[on];
-      const front = (isThing ? 0.4 : 1) * (mood.key.power / FULL.key);
+      if (isThing) light.night.value = 0.35;
+      const front = (isThing ? 0.7 : 1) * (mood.key.power / FULL.key);
       tone(light.key, shot.key ?? mood.key.colour, front);
       light.rimWay.value
         .copy(side)
