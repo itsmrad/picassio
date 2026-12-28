@@ -113,6 +113,32 @@ test("the example picture of a graphic is not asked for", async ({ page, project
   expect(asked).toEqual([]);
 });
 
+test("the gallery leaves room between its cards for a click or a key", async ({
+  page,
+  project: _,
+}) => {
+  const count = await page.evaluateHandle(() => {
+    const count = { drawn: new Set<HTMLCanvasElement>(), most: 0 };
+    const atOnce = new Set<HTMLCanvasElement>();
+    const { clearRect } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.clearRect = function (...area) {
+      const { canvas } = this;
+      if (canvas instanceof HTMLCanvasElement && canvas.closest("[role=tabpanel]")) {
+        count.drawn.add(canvas);
+        if (!atOnce.size) setTimeout(() => atOnce.clear());
+        atOnce.add(canvas);
+        count.most = Math.max(count.most, atOnce.size);
+      }
+      return clearRect.apply(this, area);
+    };
+    return count;
+  });
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await expect.poll(() => count.evaluate((c) => c.drawn.size)).toBeGreaterThan(20);
+  // A frame draws for a few milliseconds, so how many fit in one depends on the computer.
+  expect(await count.evaluate((c) => c.most)).toBeLessThanOrEqual(14);
+});
+
 test("a graphic of a newer version is named on its clip and before an export", async ({
   page,
   project,

@@ -11,6 +11,7 @@ import {
   type OpInput,
   type ProjectDoc,
   rangeOfWords,
+  shownWords,
   spokenWords,
 } from "@picassio/core";
 import { expect, test } from "vitest";
@@ -23,7 +24,6 @@ import {
   follow,
   joinOps,
   rewordOps,
-  shownWords,
   splitOps,
   staysBehind,
   talkingAssets,
@@ -199,6 +199,8 @@ test("subtitle files are read and written with the same times", () => {
     [1000, 2000, "Two lines"],
     [3000, 1000, "late"],
   ]);
+  const signs = "WEBVTT\n\n00:01.000 --> 00:03.000\nR&amp;B &lt;3&nbsp;you &amp;lt;\n";
+  expect(textOf((readSubtitles(signs)[0] as ClipOf<"caption">).words)).toBe("R&B <3 you &lt;");
   expect(() => readSubtitles("hello")).toThrow("no subtitles");
   expect(srtToVtt("1\n00:00:01,000 --> 00:00:02,500\nR&D, <now>\n")).toBe(
     "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nR&amp;D, &lt;now&gt;\n",

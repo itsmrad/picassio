@@ -79,6 +79,13 @@ const Version = z.strictObject({
   auto: z.boolean().describe("Saved by Picassio. The newest 50 of these are kept."),
   createdAt: date,
 });
+const Comment = z.strictObject({
+  id: z.string(),
+  atMs: z.int().describe("Where on the timeline."),
+  text: z.string(),
+  done: z.boolean(),
+  createdAt: date,
+});
 const Asset = z.strictObject({
   id: z.string(),
   projectId: nullableText,
@@ -464,6 +471,7 @@ export const ANSWERS = {
   Commit,
   Revision,
   Version,
+  Comment,
   Asset,
   Job,
   Export,
@@ -534,6 +542,17 @@ export const NOTES: Record<string, Note> = {
     about: "This is a new edit, so it can be undone.",
     answer: Commit,
   },
+  "GET /projects/:id/comments": {
+    title: "List comments",
+    about: "By their time. They are not part of the project document, so no export has them.",
+    answer: z.array(Comment),
+  },
+  "POST /projects/:id/comments": { title: "Write a comment", answer: Comment },
+  "PATCH /projects/:id/comments/:commentId": {
+    title: "Mark a comment as done or not done",
+    answer: Comment,
+  },
+  "DELETE /projects/:id/comments/:commentId": { title: "Delete a comment", answer: Ok },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
   "POST /projects/:id/exports": {
     title: "Export a project",
@@ -651,6 +670,22 @@ export const NOTES: Record<string, Note> = {
     about:
       "One job for each clip. Each makes a project in the new shape, with captions, and has its projectId in the result, and a note when nobody was found to keep in view.",
     answer: z.array(Job),
+  },
+  "POST /smart/publish/estimate": {
+    title: "Ask what the text to publish with would cost",
+    about:
+      "usd is null when the price of the model is not known. unheard counts the files without a transcript: what is said there is left out. Nothing is charged.",
+    answer: z.strictObject({
+      model: z.string(),
+      usd: z.number().nullable(),
+      unheard: z.number(),
+    }),
+  },
+  "POST /smart/publish": {
+    title: "Write the text to publish a video with",
+    about:
+      "The video needs a transcript or captions. This can cost money. When the job is done, its result has titles, description, tags, chapters (atMs and title), and the revision it was written from. chapters is empty when the video is too short for them. Nothing is posted anywhere.",
+    answer: Job,
   },
   "POST /smart/:name": {
     title: "Run a one-click edit",

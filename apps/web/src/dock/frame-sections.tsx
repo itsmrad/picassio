@@ -65,8 +65,6 @@ function PlaceSection({ clips, pictures }: { clips: AnimatedClip[]; pictures: bo
 
   const valueNow = (clip: AnimatedClip, prop: AnimatableProp) =>
     animated(clip.transform, prop, animationTime(clip, timeMs));
-  const now = (clip: AnimatedClip) =>
-    Object.fromEntries(PROPS.map((p) => [p, valueNow(clip, p)])) as Record<AnimatableProp, number>;
 
   /** Connects a value of the clip to the number people see. */
   const number = (
@@ -99,7 +97,7 @@ function PlaceSection({ clips, pictures }: { clips: AnimatedClip[]; pictures: bo
     [(v: number) => (v - 0.5) * size, (v: number) => v / size + 0.5] as const;
   const keyframes = (props: AnimatableProp[], label: string) =>
     clips.length === 1 && only ? (
-      <KeyframeButton clip={only} props={props} label={label} timeMs={timeMs} now={now(only)} />
+      <KeyframeButton clip={only} props={props} label={label} timeMs={timeMs} />
     ) : null;
 
   const changed = clips.some((c) => {
@@ -237,7 +235,9 @@ function PlaceSection({ clips, pictures }: { clips: AnimatedClip[]; pictures: bo
         <KeyframeSteps
           clip={only}
           timeMs={timeMs}
-          onClear={() => save("Remove keyframes", (c) => clearKeyframes(PROPS, now(c)))}
+          onClear={() =>
+            save("Remove keyframes", (c) => clearKeyframes(c, PROPS, playback.getState().timeMs))
+          }
         />
       )}
     </Section>
@@ -249,18 +249,17 @@ function KeyframeButton({
   props,
   label,
   timeMs,
-  now,
 }: {
   clip: AnimatedClip;
   props: AnimatableProp[];
   label: string;
   timeMs: number;
-  now: Record<AnimatableProp, number>;
 }) {
   const { save } = useClipEdit([clip]);
   const away = usePlayback((s) => !isUnder(clip, s.timeMs));
   const keys = props.flatMap((p) => clip.transform.keyframes[p] ?? []);
-  const here = keys.length > 0 && !!keyframeAt(keys, animationTime(clip, timeMs));
+  const isAt = (ms: number) => !!keyframeAt(keys, animationTime(clip, ms));
+  const here = isAt(timeMs);
   return (
     <IconButton
       size="sm"
@@ -269,10 +268,10 @@ function KeyframeButton({
       disabled={away}
       className={`-mr-1 ${keys.length ? "text-text-1" : ""}`}
       onClick={() => {
+        // `timeMs` stands still during playback, and the keyframe belongs at the time the person sees.
         playback.getState().pause();
-        save(here ? "Remove keyframe" : "Add keyframe", (c) =>
-          toggleKeyframe(c, props, now, playback.getState().timeMs),
-        );
+        const ms = playback.getState().timeMs;
+        save(isAt(ms) ? "Remove keyframe" : "Add keyframe", (c) => toggleKeyframe(c, props, ms));
       }}
     >
       <Diamond className={here ? "fill-current" : ""} />
