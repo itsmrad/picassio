@@ -1,7 +1,16 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { ZodType } from "zod";
-import { assets, chatMessages, jobs, projects, revisions, runs, styles } from "../src/db/schema.ts";
+import {
+  assets,
+  chatMessages,
+  jobs,
+  projects,
+  revisions,
+  runs,
+  styleExamples,
+  styles,
+} from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { testServer } from "./helpers.ts";
@@ -200,6 +209,15 @@ test("real answers match what the reference says", async () => {
     .set({ measured: { "pace.shotMs": measured } })
     .where(eq(styles.id, style.id));
   await matches("GET /styles/:id", `/styles/${style.id}`);
+  await server.services.database.db
+    .update(styleExamples)
+    .set({ status: "failed" })
+    .where(eq(styleExamples.id, example.id));
+  await matches(
+    "POST /styles/:id/examples/:exampleId/retry",
+    `${learning}/${example.id}/retry`,
+    {},
+  );
   await matches("GET /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id", `/styles/${style.id}`);
