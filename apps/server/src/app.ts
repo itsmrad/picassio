@@ -14,6 +14,7 @@ import type { Scope } from "./access/service.ts";
 import { TURN_JOB } from "./agent/chats.ts";
 import { mcpRoutes } from "./agent/mcp.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
+import { isAtHome } from "./env.ts";
 import { AppError, notFound } from "./errors.ts";
 import { createHealth } from "./health.ts";
 import { inlineScripts, pagePolicy } from "./page-policy.ts";
@@ -23,6 +24,7 @@ import { accountRoutes } from "./routes/account.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
+import { commentRoutes } from "./routes/comments.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
@@ -67,6 +69,22 @@ export function createApp(services: Services) {
   if (config.NODE_ENV === "production" && new URL(config.APP_URL).protocol === "http:") {
     log.warn(
       "APP_URL starts with http, so sign-in cookies can be read on the way. Before other people use this server, put HTTPS in front of it and set APP_URL to the https address.",
+    );
+  }
+
+  if (
+    config.NODE_ENV === "production" &&
+    config.APP_URL.startsWith("https:") &&
+    !config.TRUSTED_PROXY
+  ) {
+    log.warn(
+      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the sign-in limit for all. Set it to the address of the HTTPS proxy in front of this server.",
+    );
+  }
+  for (const name of ["ALLOW_LOCAL_MODELS", "WEBHOOK_ALLOW_PRIVATE"] as const) {
+    if (!config[name] || isAtHome(config.APP_URL)) continue;
+    log.warn(
+      `${name} is on, so anyone who signs up can make this server call addresses in its own network. Turn it off unless only you use this server.`,
     );
   }
 
@@ -162,8 +180,11 @@ export function createApp(services: Services) {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
     if (type === TURN_JOB) return ["edit", "generate"];
-    if (type.startsWith("asset.transcribe")) return ["generate"];
-    if (/^(asset|smart)\./.test(type)) return ["edit"];
+    if (type.startsWith("webhook.") && c.get("grant")) {
+      throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
+    }
+    if (type.startsWith("asset.transcribe") || type === "style.example") return ["generate"];
+    if (/^(asset|smart|style)\./.test(type)) return ["edit"];
     return [type.startsWith("export") ? "export" : "generate"];
   };
 
@@ -203,6 +224,7 @@ export function createApp(services: Services) {
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/projects", exportRoutes(services))
+    .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))

@@ -10,8 +10,10 @@ import {
   projectDurationMs,
 } from "@picassio/core";
 import { imagesIn, readGraphic } from "@picassio/graphics";
+import { withCover } from "@picassio/render";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
+import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -52,39 +54,49 @@ export async function requestExport(
   services: Services,
   input: { projectId: string; ownerId: string; settings: ExportSettings; runId?: string },
 ) {
-  const { projects, jobs, storage, config } = services;
+  const { projects, jobs, storage, config, assets, database } = services;
   const { projectId, ownerId, settings, runId } = input;
   const project = await projects.get(projectId, ownerId);
+  const { format, cover, startMs } = settings;
   const plan = planExport(project.doc, settings);
-  if (FORMATS[settings.format].kind === "audio" && !hasSound(project.doc)) {
+  const doc =
+    format === "png" && cover !== undefined ? withCover(project.doc, cover, startMs) : project.doc;
+  if (FORMATS[format].kind === "audio" && !hasSound(doc)) {
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
-  await sources(services, project.doc, ownerId);
+  await sources(services, doc, ownerId);
   const bytes = expectedBytes(plan, settings);
-  await services.assets.checkRoom(ownerId, bytes + (await unfinishedBytes(services, ownerId)));
+  const checkRoom = async (tx: Db | Tx) =>
+    assets.checkRoom(ownerId, bytes + (await unfinishedBytes(tx, ownerId)), tx);
+  // Refused before the project is saved, when that is clear already.
+  await checkRoom(database.db);
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");
   const file = join(folder, snapshot.replace("/", "-"));
   await mkdir(folder, { recursive: true });
   try {
-    await writeFile(file, JSON.stringify(project.doc));
+    await writeFile(file, JSON.stringify(doc));
     await storage.putFile(snapshot, file, "application/json");
   } finally {
     await rm(file, { force: true });
   }
   const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes, runId };
-  return jobs
-    .enqueue({ type: "export", ownerId, projectId, payload: { ...payload } })
-    .catch(async (error) => {
-      // Without a job, nobody would ever delete it.
-      await storage.remove([snapshot]);
-      throw error;
+  try {
+    return await database.db.transaction(async (tx) => {
+      // Again, because several asked for at once must not all see the same free room.
+      await lockOwner(tx, ownerId);
+      await checkRoom(tx);
+      return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } }, tx);
     });
+  } catch (error) {
+    await storage.remove([snapshot]);
+    throw error;
+  }
 }
 
 /** The room that this person's other exports will take once they are done. */
-async function unfinishedBytes({ database: { db } }: Services, ownerId: string): Promise<number> {
+async function unfinishedBytes(db: Db | Tx, ownerId: string): Promise<number> {
   const [row] = await db
     .select({ bytes: sql<number>`coalesce(sum((${jobTable.payload}->>'bytes')::float8), 0)` })
     .from(jobTable)

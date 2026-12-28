@@ -86,6 +86,18 @@ export const captionWords = (doc: ProjectDoc, trackId: string): SpokenWord[] =>
       : [],
   );
 
+/** The text to read and edit: captions, with their corrected spelling, and what no caption shows. */
+export function shownWords(spoken: SpokenWord[], captions: SpokenWord[]): SpokenWord[] {
+  if (!captions.length) return spoken;
+  let next = 0;
+  const uncovered = spoken.filter((word) => {
+    const middle = (word.startMs + word.endMs) / 2;
+    while (next < captions.length && captions[next]!.endMs <= middle) next++;
+    return !(next < captions.length && captions[next]!.startMs <= middle);
+  });
+  return [...captions, ...uncovered].sort((a, b) => a.startMs - b.startMs);
+}
+
 export const CaptionLook = z.enum(["classic", "bold", "box", "karaoke", "pop", "clean"]);
 export type CaptionLook = z.infer<typeof CaptionLook>;
 

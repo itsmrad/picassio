@@ -102,7 +102,9 @@ async function fill(person: Person) {
   const ops = [{ type: "clip.add", trackId: "trk_overlay", clip: title }];
   await made(`/api/projects/${projectId}/commits`, { ops, label: "Add a title" });
   await made(`/api/projects/${projectId}/versions`, { name: "First" });
+  await made(`/api/projects/${projectId}/comments`, { atMs: 100, text: "Too fast here" });
   const inBin = (await made("/api/projects", { name: "Old" })).id;
+  await made(`/api/projects/${inBin}/comments`, { atMs: 0, text: "Not this one" });
   await person("DELETE", `/api/projects/${inBin}`);
   // The same content and the same sound for everybody.
   const assetId = await upload(person, projectId);

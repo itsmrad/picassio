@@ -20,7 +20,8 @@ can lie between two, so that cutting a fast or slow clip does not move its pictu
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
-Nothing else writes to a document.
+Nothing else writes to a document. An edit after which the project could not be read again, such as one
+with too many clips, is refused.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
@@ -41,6 +42,8 @@ differs, the content is read again. So nothing may write to `projects.doc` witho
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
+A graphic that this version cannot read is drawn as nothing. `lostGraphics(doc)` names those, and the
+editor and the export window warn about them.
 For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
 same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
 
@@ -70,6 +73,12 @@ The side panels follow once the project is open, so import a panel in `dock.tsx`
 `npm run size --workspace @picassio/web` fails when a page is more than a tenth over
 `apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
 
+## Help
+
+The guides in `docs/*.md` and their pictures are built into the app (`apps/web/src/help`), so their
+text has one home. A link from one guide to another stays in the app; a link to a source file is
+shown as plain text.
+
 ## Sound library
 
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
@@ -82,8 +91,7 @@ the video needs.
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
-A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
-and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
+`stopped` cleans up after a job that failed or was cancelled.
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
@@ -164,6 +172,11 @@ up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. Exports of one person run one after the other. The result is an asset with the source `export`.
 
+A PNG with a `cover` is drawn from `withCover(doc, title, atMs)`: no captions, and the title graphic on
+top. The export window draws its preview from the same. The text to publish with is a `publish.write` job
+(`smart/publish.ts`). The model names lines of what is said, never times, and `chaptersFrom` in
+`packages/core` keeps only chapters that video sites accept.
+
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
 document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
@@ -233,6 +246,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
+  costs counts towards the same $1.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
@@ -302,6 +317,9 @@ keeps the request, so it can be repeated or varied. Once a provider has taken a 
 written down before anything else happens, so a second worker asks for the result instead of paying
 again. Money goes back only when the provider cannot have charged.
 
+A voice must be on our list, or, with a person's own key, be a professional clone that ElevenLabs says
+is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
+
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
 base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
@@ -337,7 +355,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `revisions`, `versions`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |

@@ -4,7 +4,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useEditor, useEditorStore } from "../editor/store.ts";
-import { RunLine } from "../runs/run-line.tsx";
+import { useKept } from "../lib/kept.ts";
+import { RunLine, useRunNews } from "../runs/run-line.tsx";
 import { useRun } from "../runs/server.ts";
 import { openKeys } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
@@ -35,6 +36,7 @@ export function ChatPanel() {
   const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
   const { run } = newest;
+  useRunNews(newest, video);
   const state = run && `${run.id} ${run.status} ${run.message ?? ""}`;
   const [seen, setSeen] = useKept<string>(`picassio.video.seen.${projectId}`, "");
   if (video && state && state !== seen) setSeen(state);
@@ -415,24 +417,4 @@ function PastChats({ chat }: { chat: ChatStore }) {
       />
     </>
   );
-}
-
-/** Remembered on this device. Works without storage, for example in a private window. */
-function useKept<T extends string>(key: string, first: T): [T, (value: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      return (localStorage.getItem(key) as T) ?? first;
-    } catch {
-      return first;
-    }
-  });
-  return [
-    value,
-    (next) => {
-      setValue(next);
-      try {
-        localStorage.setItem(key, next);
-      } catch {}
-    },
-  ];
 }

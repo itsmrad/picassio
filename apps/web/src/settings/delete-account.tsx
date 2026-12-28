@@ -22,7 +22,7 @@ const whatGoes = (account: Account) =>
     count(account.apiKeys, "API key"),
     count(account.providerKeys, "saved provider key"),
     count(account.webhooks, "webhook"),
-    "Your chats, history, name, and email address",
+    "Your chats, comments, history, name, and email address",
   ].filter((line) => line !== false);
 
 /** What they wrote and did not send is kept in the browser, which somebody else may use next. */
