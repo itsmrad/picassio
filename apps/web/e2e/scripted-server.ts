@@ -9,14 +9,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { AssetRef, Op, type TranscriptWord } from "@picassio/core";
+import { AssetRef, newId, Op, type TranscriptWord } from "@picassio/core";
 import { createApp } from "@picassio/server/app";
 import { Assets } from "../../server/src/assets/service.ts";
+import { styleExamples } from "../../server/src/db/schema.ts";
 import { loadConfig } from "../../server/src/env.ts";
 import { registerMediaJobs } from "../../server/src/media/index.ts";
 import { createServices } from "../../server/src/services.ts";
 import { shownJob } from "../../server/src/shown.ts";
 import { registerSmartJobs } from "../../server/src/smart/index.ts";
+import { ANIME_SCENE, BLOCKY_JOKE } from "../../server/src/style/recipe-examples.ts";
 import { endListening, startListening } from "../../server/test/listening.ts";
 import { scriptModel } from "./script-model.ts";
 
@@ -115,6 +117,36 @@ app.post("/test/listen/:id", async (c) =>
 );
 app.post("/test/transcript/:id", async (c) => {
   await endListening(services, c.req.param("id"), await c.req.json());
+  return c.json({});
+});
+/** A video in a style, as if it had been read, or could not be. Reading costs money. */
+app.post("/test/read/:styleId", async (c) => {
+  const session = await services.auth.api.getSession({ headers: c.req.raw.headers });
+  const ownerId = session!.user.id;
+  const { id: styleId } = await services.styles.get(c.req.param("styleId"), ownerId);
+  const { error, drawn } = await c.req.json<{ error?: string; drawn?: boolean }>();
+  const recipe = drawn ? ANIME_SCENE : BLOCKY_JOKE;
+  const shotPictures = [];
+  // The last shot has no picture, as can happen.
+  for (const { id: shot, startMs } of recipe.shots.slice(0, -1)) {
+    const source = `testsrc2=s=180x320,trim=start=${startMs / 1000}`;
+    const { stdout } = await services.ffmpeg.run(
+      ["-f", "lavfi", "-i", source, "-frames:v", "1", "-f", "mjpeg", "pipe:1"], //
+    );
+    shotPictures.push({ shot, jpeg: stdout.toString("base64") });
+  }
+  const { durationMs } = recipe;
+  const analysis = {
+    ...{ version: 1, durationMs, width: 720, height: 1280, fps: 30, shots: [], measures: {} },
+    ...{ thumbnails: [], looked: true, notes: [], recipe, shotPictures },
+  };
+  await services.database.db.insert(styleExamples).values({
+    ...{ id: newId("exm"), ownerId, styleId, name: "YouTube video", keep: false },
+    sourceUrl: "https://www.youtube.com/watch?v=abcdefghijk",
+    status: error ? "failed" : "ready",
+    error,
+    analysis: error ? null : analysis,
+  });
   return c.json({});
 });
 const dist = fileURLToPath(new URL("../dist", import.meta.url));

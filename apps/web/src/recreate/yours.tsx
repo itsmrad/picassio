@@ -1,21 +1,22 @@
 import { ImagePlus, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { uploadReference } from "../styles-ui/server.ts";
+import { addFiles } from "../dock/uploads.ts";
 import { Button } from "../ui/button.tsx";
+import { Checkbox } from "../ui/checkbox.tsx";
 import { Field } from "../ui/field.tsx";
 import { SavedText } from "../ui/saved-text.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { toast } from "../ui/toast.tsx";
-import { type Mine, nameOf } from "./recipe.ts";
+import { type Mine, NOBODY_YET, nameOf, type Player } from "./recipe.ts";
 import type { StepProps } from "./recreate-page.tsx";
-import { pictureOf } from "./server.ts";
+import { ShotPicture } from "./shot-picture.tsx";
 
 const MOST_PICTURES = 4;
 
 /** What the person's own video is about, and who is in it. */
-export function Yours({ item, onChange }: StepProps) {
-  const { id, recipe, mine } = item;
-  const set = (change: Partial<Mine>) => onChange({ mine: { ...mine, ...change } });
+export function Yours({ item, onMine }: StepProps) {
+  const { recipe, mine, picture } = item;
+  const set = (change: Partial<Mine>) => onMine((now) => ({ ...now, ...change }));
   return (
     <div className="flex max-w-208 flex-col gap-8">
       <section className="flex flex-col gap-3">
@@ -59,15 +60,21 @@ export function Yours({ item, onChange }: StepProps) {
         <ul className="flex flex-col gap-5">
           {recipe.cast.map((person) => {
             const name = nameOf(person.id);
-            const own = mine.cast[person.id] ?? { words: "", pictures: [] };
-            const change = (what: Partial<typeof own>) =>
-              set({ cast: { ...mine.cast, [person.id]: { ...own, ...what } } });
+            const own = mine.cast[person.id] ?? NOBODY_YET;
+            const change = (what: (own: Player) => Partial<Player>) =>
+              onMine((now) => {
+                const before = now.cast[person.id] ?? NOBODY_YET;
+                return {
+                  ...now,
+                  cast: { ...now.cast, [person.id]: { ...before, ...what(before) } },
+                };
+              });
             return (
               <li key={person.id} className="flex gap-3">
-                <img
+                <ShotPicture
                   alt={`${name} in the video`}
-                  src={pictureOf(id, person.bestShot ?? recipe.shots[0]!.id)}
-                  className="h-32 w-18 shrink-0 rounded-clip bg-bg-0 object-cover"
+                  src={picture(person.bestShot ?? recipe.shots[0]!.id)}
+                  className="h-32 w-18"
                 />
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <h3>
@@ -81,13 +88,9 @@ export function Yours({ item, onChange }: StepProps) {
                     placeholder="For example: a small robot with a yellow raincoat"
                     value={own.words}
                     max={600}
-                    onSave={(words) => change({ words })}
+                    onSave={(words) => change(() => ({ words }))}
                   />
-                  <Pictures
-                    name={name}
-                    ids={own.pictures}
-                    onChange={(pictures) => change({ pictures })}
-                  />
+                  <Pictures name={name} own={own} onChange={change} />
                 </div>
               </li>
             );
@@ -98,47 +101,78 @@ export function Yours({ item, onChange }: StepProps) {
   );
 }
 
-function Pictures(props: { name: string; ids: string[]; onChange(ids: string[]): void }) {
-  const { name, ids, onChange } = props;
+/** The files of this visit, to show before the server has made its small ones. */
+const previews = new Map<string, string>();
+
+interface PicturesProps {
+  name: string;
+  own: Player;
+  onChange(change: (own: Player) => Partial<Player>): void;
+}
+function Pictures({ name, own, onChange }: PicturesProps) {
+  const ids = own.pictures;
   const chooser = useRef<HTMLInputElement>(null);
+  const adder = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const add = async (files: File[]) => {
     setBusy(true);
     const added: string[] = [];
-    try {
-      for (const file of files.slice(0, MOST_PICTURES - ids.length)) {
-        const assetId = await uploadReference(file, () => {}, new AbortController().signal);
-        if (assetId) added.push(assetId);
-      }
-    } catch (error) {
-      toast((error as Error).message, { kind: "error" });
-    }
-    if (added.length) onChange([...ids, ...added]);
+    const pictures = files.filter((file) => file.type.startsWith("image/"));
+    const problems = await addFiles(
+      pictures.slice(0, MOST_PICTURES - ids.length),
+      null,
+      (id, file) => {
+        added.push(id);
+        previews.set(id, URL.createObjectURL(file));
+      },
+    );
+    if (pictures.length < files.length) problems.push("Only pictures can be added here.");
+    if (problems.length) toast(problems.join(" "), { kind: "error" });
+    if (added.length) onChange(({ pictures }) => ({ pictures: [...pictures, ...added] }));
     setBusy(false);
   };
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {ids.map((assetId, i) => (
-        <span key={assetId} className="relative">
-          <img
-            alt={`Number ${i + 1} of your own for ${name}`}
-            src={`/api/assets/${assetId}/files/thumb`}
-            className="size-14 rounded-clip bg-bg-0 object-cover"
-          />
-          <button
-            type="button"
-            aria-label={`Remove picture ${i + 1} of ${name}`}
-            className="absolute top-0 right-0 grid size-6 place-items-center rounded-clip bg-bg-1 text-text-1 hover:bg-bg-3"
-            onClick={() => onChange(ids.filter((other) => other !== assetId))}
+    <div className="flex flex-col gap-2">
+      <Checkbox
+        label="I add my own pictures. They show me, or I may use them."
+        checked={own.allowed}
+        // Without the permission, no picture stays.
+        onChange={(allowed) => onChange(() => ({ allowed, ...(!allowed && { pictures: [] }) }))}
+      />
+      {own.allowed && (
+        <div className="flex flex-wrap items-center gap-2">
+          {ids.map((assetId, i) => (
+            <span key={assetId} className="relative">
+              <ShotPicture
+                alt={`Number ${i + 1} of your own for ${name}`}
+                src={previews.get(assetId) ?? `/api/assets/${assetId}/files/thumb`}
+                className="block size-14"
+              />
+              <button
+                type="button"
+                aria-label={`Remove picture ${i + 1} of ${name}`}
+                className="absolute top-0 right-0 grid size-6 place-items-center rounded-clip bg-bg-1 text-text-1 hover:bg-bg-3"
+                onClick={() => {
+                  onChange(({ pictures }) => ({
+                    pictures: pictures.filter((other) => other !== assetId),
+                  }));
+                  // The button is gone, so the keyboard goes on from the nearest one that stays.
+                  adder.current?.focus();
+                }}
+              >
+                <X aria-hidden className="size-3.5" />
+              </button>
+            </span>
+          ))}
+          <Button
+            ref={adder}
+            busy={busy}
+            disabled={ids.length >= MOST_PICTURES}
+            onClick={() => chooser.current?.click()}
           >
-            <X aria-hidden className="size-3.5" />
-          </button>
-        </span>
-      ))}
-      {ids.length < MOST_PICTURES && (
-        <Button busy={busy} onClick={() => chooser.current?.click()}>
-          <ImagePlus aria-hidden /> {ids.length ? "Add another" : "Add your pictures"}
-        </Button>
+            <ImagePlus aria-hidden /> {ids.length ? "Add another" : `Add up to ${MOST_PICTURES}`}
+          </Button>
+        </div>
       )}
       <input
         ref={chooser}

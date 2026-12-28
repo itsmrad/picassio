@@ -3,17 +3,17 @@ import { CircleHelp } from "lucide-react";
 import { clock } from "../chat/words.ts";
 import { Button } from "../ui/button.tsx";
 import { guesses, shotAt } from "./recipe.ts";
-import { pictureOf } from "./server.ts";
+import { ShotPicture } from "./shot-picture.tsx";
 
 interface Props {
-  id: string;
+  picture(shotId: string): string;
   recipe: Recipe;
   part: RecipePart;
   onRight(): void;
 }
 
 /** Marks a guess, with the moment it comes from. Changing the part, or saying yes, ends it. */
-export function NotSure({ id, recipe, part, onRight }: Props) {
+export function NotSure({ picture, recipe, part, onRight }: Props) {
   if (!guesses(recipe).includes(part)) return null;
   const { unclear, atMs } = recipe.sure[part];
   return (
@@ -24,10 +24,10 @@ export function NotSure({ id, recipe, part, onRight }: Props) {
         {unclear || "This is a guess. Change it if it is wrong."}
       </p>
       {atMs !== undefined && (
-        <img
+        <ShotPicture
           alt={`The video at ${clock(atMs)}`}
-          src={pictureOf(id, shotAt(recipe, atMs).id)}
-          className="h-14 shrink-0 rounded-clip bg-bg-0"
+          src={picture(shotAt(recipe, atMs).id)}
+          className="size-14"
         />
       )}
       <Button onClick={onRight}>It is right</Button>

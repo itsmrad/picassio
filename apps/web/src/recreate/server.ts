@@ -1,53 +1,151 @@
-import type { Recipe } from "@picassio/server/recipe";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { read } from "../lib/api.ts";
-import type { First, Mine, Recreation } from "./recipe.ts";
+import type { Recipe, RecipeChange } from "@picassio/server/recipe";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { dollars } from "../chat/words.ts";
+import { api, read } from "../lib/api.ts";
+import {
+  type Analysis,
+  addExample,
+  createStyle,
+  type Example,
+  removeStyle,
+  useAnalyses,
+  useStyle,
+  useStyles,
+} from "../styles-ui/server.ts";
+import { toast } from "../ui/toast.tsx";
+import type { First, Mine } from "./recipe.ts";
 
-/** The only file that knows how the server spells recreations. */
+/**
+ * The only file that knows how the server spells this. A video to make one like is an example of a
+ * style, read together with its recipe.
+ */
 
-// shortcut: written by hand until the routes are in main, then `api.recreations` types them.
-const ask = <T>(path: string, method = "GET", json?: unknown): Promise<T> =>
-  read<T>(
-    fetch(`/api/recreations${path}`, {
-      method,
-      ...(json !== undefined && {
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(json),
-      }),
-    }),
-  );
+const example = api.styles[":id"].examples[":exampleId"];
 
-export const useRecreations = () =>
+/** What may be read, and the most it costs. */
+export const useLimits = () =>
   useQuery({
-    queryKey: ["recreations"],
-    queryFn: () => ask<Pick<Recreation, "id" | "name" | "status" | "updatedAt">[]>(""),
+    queryKey: ["recipe-limits"],
+    queryFn: () => read(api.styles.recipe.$get()),
+    staleTime: Number.POSITIVE_INFINITY,
   });
 
-const keyOf = (id: string) => ["recreation", id];
-export const useRecreation = (id: string) =>
+/** What reading a video will probably cost. Of a link nobody knows the length yet. */
+export const useReadingPrice = (known: { durationMs?: number } = {}) =>
   useQuery({
-    queryKey: keyOf(id),
-    queryFn: () => ask<Recreation>(`/${id}`),
-    refetchInterval: ({ state }) => (state.data?.status === "reading" ? 1000 : false),
+    queryKey: ["reading-price", known.durationMs],
+    queryFn: async () => {
+      const query = known.durationMs ? { durationMs: String(known.durationMs) } : {};
+      const { usd, lengthKnown } = await read(api.styles.recipe.estimate.$get({ query }));
+      const range =
+        usd.low === usd.high ? dollars(usd.high) : `${dollars(usd.low)} to ${dollars(usd.high)}`;
+      return `${lengthKnown ? "about" : "usually"} ${range}`;
+    },
   });
 
-/** Shows a change at once. The server's answer takes its place, also when it refuses. */
-export function useChange(id: string) {
+/** The videos that were begun before, newest first. */
+export function useStarted() {
+  const { data } = useStyles();
+  return data?.filter((style) => style.recreates) ?? [];
+}
+
+const FIRST_NAME = "Like a video I found";
+/** Starts reading a video, and answers the id of the style that keeps it. */
+export async function begin(from: { url: string } | { assetId: string }): Promise<string> {
+  const style = await createStyle({ name: FIRST_NAME });
+  try {
+    await addExample(style.id, { ...from, recipe: true });
+  } catch (error) {
+    // An empty style would be left behind.
+    await removeStyle(style.id).catch(() => {});
+    throw error;
+  }
+  return style.id;
+}
+/** Until the person or the kind of video has given it a better one. */
+export const isUnnamed = (name: string) => name === FIRST_NAME;
+
+/** The style, and the video in it to make one like. */
+export function useRecreation(id: string) {
+  const style = useStyle(id);
+  const analyses = useAnalyses(style.data ?? NO_EXAMPLES);
+  const examples = style.data?.examples ?? [];
+  const video = examples.find((e) => e.hasRecipe) ?? examples.at(-1);
+  const analysis = video && analyses.get(video.id);
+  return { style, video, analysis, recipe: analysis?.recipe };
+}
+const NO_EXAMPLES = { id: "", examples: [] as Example[] };
+
+/** Corrects a recipe. It shows at once, and the changes are saved one after another. */
+export function useCorrect(styleId: string, video: Example) {
   const queries = useQueryClient();
-  return async (change: { recipe?: Recipe; mine?: Mine }) => {
-    queries.setQueryData<Recreation>(keyOf(id), (old) => old && { ...old, ...change });
-    try {
-      queries.setQueryData(keyOf(id), await ask<Recreation>(`/${id}`, "PATCH", change));
-    } catch (error) {
-      await queries.invalidateQueries({ queryKey: keyOf(id) });
-      throw error;
-    }
+  const key = ["style-example", video.id, video.canRetry];
+  const show = (recipe: Partial<Recipe>) =>
+    queries.setQueryData<{ analysis: Analysis | null }>(
+      key,
+      (old) =>
+        old?.analysis?.recipe && {
+          ...old,
+          analysis: { ...old.analysis, recipe: { ...old.analysis.recipe, ...recipe } },
+        },
+    );
+  const saving = ["correct", video.id];
+  const { mutate } = useMutation({
+    mutationKey: saving,
+    scope: { id: saving.join(" ") },
+    mutationFn: (json: RecipeChange) =>
+      read(example.recipe.$patch({ param: { id: styleId, exampleId: video.id }, json })),
+    onSuccess: (saved) => {
+      // A later change is on the screen already, and its own answer follows.
+      if (queries.isMutating({ mutationKey: saving }) === 1) show(saved);
+    },
+    onError: (error) => {
+      toast(error.message, { kind: "error" });
+      void queries.invalidateQueries({ queryKey: key });
+    },
+  });
+  return (change: RecipeChange, now: Partial<Recipe>) => {
+    show({ ...change, ...now });
+    mutate(change);
   };
 }
 
-export const addVideo = (from: { url: string } | { assetId: string }) =>
-  ask<{ id: string }>("", "POST", from);
-export const readAgain = (id: string) => ask<Recreation>(`/${id}/retry`, "POST", {});
-export const make = (id: string, json: { first: First; budgetUsd: number }) =>
-  ask<{ projectId: string }>(`/${id}/make`, "POST", json);
-export const pictureOf = (id: string, shotId: string) => `/api/recreations/${id}/shots/${shotId}`;
+export const pictureOf = (styleId: string, exampleId: string, shotId: string) =>
+  `/api/styles/${styleId}/examples/${exampleId}/shots/${shotId}`;
+
+interface Wanted {
+  mine: Mine;
+  first: First;
+}
+export interface Price {
+  lowUsd: number;
+  highUsd: number;
+  minutes: number;
+}
+// shortcut: written by hand until the route is in main, then `api` types it.
+const post = <T>(styleId: string, exampleId: string, path: string, json: unknown): Promise<T> =>
+  read<T>(
+    fetch(`/api/styles/${styleId}/examples/${exampleId}/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(json),
+    }),
+  );
+export const usePrice = (styleId: string, exampleId: string, wanted: Wanted) =>
+  useQuery({
+    queryKey: ["recreate-price", exampleId, wanted],
+    queryFn: () => post<Price>(styleId, exampleId, "make/estimate", wanted),
+  });
+export const make = (
+  styleId: string,
+  exampleId: string,
+  { key, ...json }: Wanted & { budgetUsd: number; key: string },
+) =>
+  read<{ projectId: string; runId: string }>(
+    fetch(`/api/styles/${styleId}/examples/${exampleId}/make`, {
+      method: "POST",
+      // Pressing twice, or again after a lost answer, starts one video.
+      headers: { "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify(json),
+    }),
+  );

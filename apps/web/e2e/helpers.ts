@@ -1,4 +1,4 @@
-import { expect, type Page, type Request } from "@playwright/test";
+import { expect, type Locator, type Page, type Request } from "@playwright/test";
 
 export const PASSWORD = "correct horse battery";
 
@@ -108,3 +108,23 @@ export const savedTitles = async (page: Page): Promise<string[]> => {
   const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
   return titlesIn(doc);
 };
+
+/** Presses Tab until the control has the focus. Every stop on the way must show where it is. */
+export async function tabTo(page: Page, control: Locator, key = "Tab") {
+  for (let i = 0; i < 60; i++) {
+    if (await control.evaluate((e) => e === document.activeElement).catch(() => false)) return;
+    await page.keyboard.press(key);
+    const hidden = await page.evaluate(() => {
+      const at = document.activeElement!;
+      const shown = (e: Element | null): boolean => {
+        const style = e && getComputedStyle(e);
+        return (
+          !!style && style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0
+        );
+      };
+      return at === document.body || shown(at) || shown(at.parentElement) ? null : at.outerHTML;
+    });
+    expect(hidden, "a stop without a visible focus").toBeNull();
+  }
+  throw new Error(`Tab does not reach ${control}`);
+}

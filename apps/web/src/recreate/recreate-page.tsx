@@ -1,17 +1,25 @@
-import type { Recipe } from "@picassio/server/recipe";
-import { useState } from "react";
+import type { Recipe, RecipeChange } from "@picassio/server/recipe";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
+import { dollars } from "../chat/words.ts";
 import { ApiError } from "../lib/api.ts";
+import { useKept } from "../lib/kept.ts";
 import { Page } from "../pages/page.tsx";
+import {
+  changeStyle,
+  type Example,
+  retryExample,
+  type Style,
+  useJob,
+} from "../styles-ui/server.ts";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Loading } from "../ui/loading.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { toast } from "../ui/toast.tsx";
 import { MakeIt } from "./make-it.tsx";
-import type { Mine, Recreation } from "./recipe.ts";
-import { readAgain, useChange, useRecreation } from "./server.ts";
+import { type Mine, NOTHING_YET } from "./recipe.ts";
+import { isUnnamed, pictureOf, useCorrect, useReadingPrice, useRecreation } from "./server.ts";
 import { Understood } from "./understood.tsx";
 import { Yours } from "./yours.tsx";
 
@@ -21,20 +29,26 @@ const STEPS = [
   { path: "make", label: "Make it" },
 ];
 
-/** What every step gets. A change is shown at once and saved. */
+/** What every step gets. */
 export interface StepProps {
-  item: Recreation & { recipe: Recipe };
-  onChange(change: { recipe?: Recipe; mine?: Mine }): void;
+  item: {
+    styleId: string;
+    videoId: string;
+    recipe: Recipe;
+    mine: Mine;
+    picture(shotId: string): string;
+  };
+  /** `now` is what the server will make of it, to show at once. */
+  onCorrect(change: RecipeChange, now: Partial<Recipe>): void;
+  /** Gets the newest one, because an upload can end after more was typed. */
+  onMine(change: (mine: Mine) => Mine): void;
 }
 
 export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
   const [, go] = useLocation();
-  const { data: item, error, refetch } = useRecreation(id);
-  const change = useChange(id);
-  const save: StepProps["onChange"] = (what) =>
-    void change(what).catch((problem: Error) => toast(problem.message, { kind: "error" }));
-
-  if (!item) {
+  const { style, video, analysis, recipe } = useRecreation(id);
+  const { data, error } = style;
+  if (!data) {
     const missing = error instanceof ApiError && error.status === 404;
     return (
       <Page>
@@ -47,7 +61,7 @@ export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
               missing ? (
                 <Button onClick={() => go("/recreate")}>Choose a video</Button>
               ) : (
-                <Button onClick={() => refetch()}>Try again</Button>
+                <Button onClick={() => style.refetch()}>Try again</Button>
               )
             }
           />
@@ -57,18 +71,42 @@ export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
       </Page>
     );
   }
-  const { recipe } = item;
-  if (!recipe) return <Reading item={item} onAgain={() => void refetch()} />;
+  if (video && recipe) return <Steps style={data} video={video} recipe={recipe} step={step} />;
+  const loading = video?.hasRecipe && !analysis;
+  return (
+    <Page>
+      <h1 tabIndex={-1} className="mb-6 truncate font-semibold text-xl">
+        {data.name}
+      </h1>
+      {loading ? <Loading /> : <Reading styleId={id} video={video} />}
+    </Page>
+  );
+}
+
+function Steps(props: { style: Style; video: Example; recipe: Recipe; step: string }) {
+  const { style, video, recipe, step } = props;
+  const { id, name } = style;
+  const [, go] = useLocation();
+  const [mine, setMine] = useMine(video.id);
+  const correct = useCorrect(id, video);
+  useName(style, recipe.kind);
   const at = Math.max(
     0,
     STEPS.findIndex((s) => s.path === step),
   );
   const next = STEPS[at + 1];
-  const props = { item: { ...item, recipe }, onChange: save };
+  const steps: StepProps = {
+    item: {
+      ...{ styleId: id, videoId: video.id, recipe, mine },
+      picture: (shotId) => pictureOf(id, video.id, shotId),
+    },
+    onCorrect: correct,
+    onMine: setMine,
+  };
   return (
     <Page wide>
       <h1 tabIndex={-1} className="mb-3 truncate font-semibold text-xl">
-        {item.name}
+        {isUnnamed(name) ? shortKind(recipe.kind) : name}
       </h1>
       <nav aria-label="Steps" className="mb-6 border-line border-b">
         <ol className="flex gap-5">
@@ -93,12 +131,14 @@ export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
           ))}
         </ol>
       </nav>
-      {at === 0 && <Understood {...props} />}
-      {at === 1 && <Yours {...props} />}
-      {at === 2 && <MakeIt {...props} />}
+      {/* A new step starts at its top, also for the keyboard. */}
+      <Step key={at} moved={at > 0}>
+        {at === 0 && <Understood {...steps} />}
+        {at === 1 && <Yours {...steps} />}
+        {at === 2 && <MakeIt {...steps} />}
+      </Step>
       {next && (
         <div className="sticky bottom-0 -mx-4 mt-8 -mb-8 flex items-center justify-end gap-3 border-line border-t bg-bg-1 px-4 py-3 sm:-mx-6 sm:px-6">
-          <span className="text-sm text-text-2 max-sm:hidden">Your changes are saved.</span>
           <Button
             look="primary"
             size="lg"
@@ -113,54 +153,111 @@ export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
   );
 }
 
-function Reading({ item, onAgain }: { item: Recreation; onAgain(): void }) {
-  const [busy, setBusy] = useState(false);
-  const failed = item.status === "failed";
+function Step({ moved, children }: { moved: boolean; children: React.ReactNode }) {
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moved) return;
+    top.current?.focus({ preventScroll: true });
+    top.current?.closest("main")?.scrollTo(0, 0);
+  }, [moved]);
   return (
-    <Page>
-      <h1 tabIndex={-1} className="mb-6 truncate font-semibold text-xl">
-        {item.name}
-      </h1>
-      {failed ? (
-        <EmptyState
-          isError
-          className="py-16"
-          title="We could not look at this video"
-          hint={item.error}
-          action={
-            <>
-              <Button
-                look="primary"
-                busy={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  await readAgain(item.id).catch((error: Error) =>
-                    toast(error.message, { kind: "error" }),
-                  );
-                  onAgain();
-                  setBusy(false);
-                }}
-              >
-                Try again
-              </Button>
-              <Link
-                href="/recreate"
-                className="inline-flex h-7 touch:h-11 items-center px-3 font-medium text-text-2 hover:text-text-1"
-              >
-                Choose another
-              </Link>
-            </>
-          }
-        />
-      ) : (
-        <div role="status" className="flex max-w-140 flex-col gap-2">
-          <p className="font-medium">{item.message ?? "Waiting to start"}</p>
-          <Progress value={item.progress} label="Looking at the video" />
-          <p className="text-text-2">
-            This takes a minute or two. You can close this page and come back to it.
-          </p>
-        </div>
-      )}
-    </Page>
+    <div ref={top} tabIndex={-1} className="outline-none">
+      {children}
+    </div>
+  );
+}
+
+/** Kept on this device, so that leaving and coming back loses nothing. */
+function useMine(videoId: string): [Mine, StepProps["onMine"]] {
+  const [kept, keep] = useKept<string>(`picassio.recreate.${videoId}`, "");
+  let mine = NOTHING_YET;
+  try {
+    mine = { ...NOTHING_YET, ...JSON.parse(kept || "{}") };
+  } catch {}
+  const newest = useRef(mine);
+  return [
+    mine,
+    (change) => {
+      newest.current = change(newest.current);
+      keep(JSON.stringify(newest.current));
+    },
+  ];
+}
+
+const shortKind = (kind: string) => (kind.length > 80 ? `${kind.slice(0, 79).trim()}…` : kind);
+
+/** Names the style after the kind of video, unless the person has named it. */
+function useName({ id, name }: Style, kind: string) {
+  const first = useRef(kind);
+  useEffect(() => {
+    if (isUnnamed(name)) void changeStyle(id, { name: shortKind(first.current) }).catch(() => {});
+  }, [id, name]);
+}
+
+function Reading({ styleId, video }: { styleId: string; video: Example | undefined }) {
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [, go] = useLocation();
+  const { data: job } = useJob(video?.jobId ?? "");
+  const price = useReadingPrice();
+  if (!video) {
+    return (
+      <EmptyState
+        className="py-16"
+        title="There is no video here"
+        hint="It was removed. Start again with a link or a file."
+        action={<Button onClick={() => go("/recreate")}>Choose a video</Button>}
+      />
+    );
+  }
+  const working = job
+    ? job.status === "queued" || job.status === "running"
+    : video.status === "waiting" || video.status === "analysing";
+  if (working) {
+    return (
+      <div role="status" className="flex max-w-140 flex-col gap-2">
+        <p className="font-medium">{job?.message ?? "Waiting to start"}</p>
+        <Progress value={job?.progress ?? 0} label="Looking at the video" />
+        <p className="text-text-2">
+          This takes a minute or two. You can close this page and come back to it.
+        </p>
+      </div>
+    );
+  }
+  const why = refused ?? video.error ?? job?.error ?? video.notes.join(" ");
+  return (
+    <EmptyState
+      isError
+      className="py-16"
+      title="We could not read this video"
+      hint={
+        <>
+          {why || "Try again, or choose another one."}
+          {video.costUsd > 0 && ` It has cost ${dollars(video.costUsd)}.`}
+        </>
+      }
+      action={
+        <>
+          {video.canRetry && (
+            <Button
+              look="primary"
+              busy={busy}
+              disabled={!price.data}
+              onClick={async () => {
+                setBusy(true);
+                setRefused(null);
+                await retryExample(styleId, video.id).catch((error: Error) =>
+                  setRefused(error.message),
+                );
+                setBusy(false);
+              }}
+            >
+              Try again{price.data && `, ${price.data}`}
+            </Button>
+          )}
+          <Button onClick={() => go("/recreate")}>Choose another</Button>
+        </>
+      }
+    />
   );
 }

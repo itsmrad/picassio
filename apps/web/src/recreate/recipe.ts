@@ -5,23 +5,18 @@ export interface Mine {
   about: string;
   /** Keeps what happens in each shot, and changes only who and where. */
   sameStory: boolean;
-  cast: Record<string, { words: string; pictures: string[] }>;
+  cast: Record<string, Player>;
 }
+export interface Player {
+  words: string;
+  /** Ids of the person's own pictures. */
+  pictures: string[];
+  /** The person said that they may use the pictures. */
+  allowed: boolean;
+}
+export const NOTHING_YET: Mine = { about: "", sameStory: false, cast: {} };
+export const NOBODY_YET: Player = { words: "", pictures: [], allowed: false };
 export type First = "pictures" | "shot" | "all";
-export interface Recreation {
-  id: string;
-  name: string;
-  status: "reading" | "ready" | "failed";
-  progress: number;
-  message: string | null;
-  error: string | null;
-  recipe: Recipe | null;
-  mine: Mine;
-  /** The most that each way to begin can cost, and what the whole video usually does. */
-  costs: { pictures: number; shot: number; all: [low: number, high: number]; minutes: number };
-  projectId: string | null;
-  updatedAt: string;
-}
 
 export const LOOK = {
   rendering: "How it is made",
