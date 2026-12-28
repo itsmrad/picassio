@@ -159,6 +159,10 @@ Until `proxy` is made, the preview plays the original, but only one that looks a
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
 `apps/web/src/preview/original.ts`. For other files it says how far the copy is.
 
+Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
+its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
+for a cut-out, which stretch. Clips then point at the copy. One that nothing uses any more is removed.
+
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on

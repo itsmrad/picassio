@@ -1,5 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { Ffmpeg } from "../media/ffmpeg.ts";
+import { Ffmpeg, FfmpegError } from "../media/ffmpeg.ts";
+import { cutOutPeople } from "./cutout.ts";
 import { examine } from "./look.ts";
 import { Models } from "./models.ts";
 import { reframeOps } from "./reframe.ts";
@@ -10,7 +11,13 @@ import type { Request, ThreadConfig } from "./thread.ts";
 const config = workerData as ThreadConfig;
 const services = { ffmpeg: new Ffmpeg(config), models: new Models(config) };
 
+type Progress = (fraction: number) => void;
 const tasks = {
+  cutOutPeople: (
+    input: Parameters<typeof cutOutPeople>[1],
+    signal: AbortSignal,
+    progress: Progress,
+  ) => cutOutPeople(services, input, signal, progress),
   examine: (input: { path: string; startMs: number; durationMs: number }, signal: AbortSignal) =>
     examine(services, input.path, input.startMs, input.durationMs, signal),
   planReframe: (input: {
@@ -27,10 +34,12 @@ parentPort!.on("message", async ({ id, task, input }: Request) => {
   const controller = new AbortController();
   running.set(id, controller);
   try {
-    const run = tasks[task] as (input: unknown, signal: AbortSignal) => unknown;
-    parentPort!.postMessage({ id, result: await run(input, controller.signal) });
+    const run = tasks[task] as (input: unknown, signal: AbortSignal, progress: Progress) => unknown;
+    const progress = (fraction: number) => parentPort!.postMessage({ id, progress: fraction });
+    parentPort!.postMessage({ id, result: await run(input, controller.signal, progress) });
   } catch (error) {
-    parentPort!.postMessage({ id, error });
+    const reason = error instanceof FfmpegError ? error.reason : undefined;
+    parentPort!.postMessage({ id, error, reason });
   } finally {
     running.delete(id);
   }

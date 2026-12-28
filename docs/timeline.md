@@ -84,4 +84,8 @@ stacking two people; it is offered for videos and pictures on the main track. **
 words** needs a transcript ([Captions](captions-and-text.md)): press **Choose parts**, untick what you
 want to keep, then cut. **Clean voice** has a **Clean** button for a clip with speech: it lowers noise
 and evens out loudness, and takes music out too. A copy of the file is made, and **Use original** brings
-the first sound back. All three are free, and one undo takes any of them back.
+the first sound back. **Remove background** keeps only the people in a video or picture, so tracks below
+or the project's background show around them. It works on up to 60 seconds of a clip and takes a few
+minutes, while you go on editing; **Use original** brings the background back. Sitting, talking, and
+walking people come out best. Things that people hold can flicker. Everything here is free, and one undo
+takes any of it back.

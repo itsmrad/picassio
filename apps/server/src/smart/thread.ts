@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import type { Config } from "../env.ts";
+import { type FailureReason, FfmpegError } from "../media/ffmpeg.ts";
 import type { Tasks } from "./worker.ts";
 
 export type ThreadConfig = Pick<Config, "FFMPEG_PATH" | "FFPROBE_PATH" | "MODELS_DIR">;
@@ -9,7 +10,14 @@ export interface Request {
   task?: keyof Tasks;
   input?: unknown;
 }
-type Answer = { id: number; result?: unknown; error?: Error };
+/** `progress` comes before the answer. `reason` is that of an `FfmpegError`, which loses its class. */
+type Answer = {
+  id: number;
+  progress?: number;
+  result?: unknown;
+  error?: Error;
+  reason?: FailureReason;
+};
 
 /** One worker thread, started when it is first needed, which keeps its models loaded. */
 export class SmartThread {
@@ -26,6 +34,7 @@ export class SmartThread {
     task: T,
     input: Parameters<Tasks[T]>[0],
     signal?: AbortSignal,
+    onProgress?: (fraction: number) => void,
   ): Promise<Awaited<ReturnType<Tasks[T]>>> {
     signal?.throwIfAborted();
     const id = ++this.lastId;
@@ -33,13 +42,15 @@ export class SmartThread {
     const stop = () => worker.postMessage({ id } satisfies Request);
     signal?.addEventListener("abort", stop);
     try {
-      const { result, error } = await new Promise<Omit<Answer, "id">>((resolve) => {
-        this.waiting.set(id, resolve);
+      const { result, error, reason } = await new Promise<Omit<Answer, "id">>((resolve) => {
+        this.waiting.set(id, (answer) =>
+          answer.progress === undefined ? resolve(answer) : onProgress?.(answer.progress),
+        );
         worker.ref();
         worker.postMessage({ id, task, input } satisfies Request);
       });
       signal?.throwIfAborted();
-      if (error) throw error;
+      if (error) throw reason ? new FfmpegError(error.message, reason) : error;
       return result as Awaited<ReturnType<Tasks[T]>>;
     } finally {
       signal?.removeEventListener("abort", stop);

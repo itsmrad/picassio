@@ -15,7 +15,7 @@ import type { Events } from "../events.ts";
 import type { Jobs } from "../jobs/queue.ts";
 import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
 import { shownAsset } from "../shown.ts";
-import { lookKeys } from "../smart/stored.ts";
+import { COPIES, lookKeys } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
 
 export async function hashOf(content: Readable): Promise<string> {
@@ -387,7 +387,11 @@ export class Assets {
       .where(
         and(
           eq(assets.source, "edited"),
-          sql`${assets.generation}->>'how' like 'clean-voice-%'`,
+          or(
+            ...Object.values(COPIES).map(
+              (how) => sql`${assets.generation}->>'how' like ${`${how}%`}`,
+            ),
+          ),
           isNull(assets.deletedAt),
           lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
           not(usedInProject(Date.now(), { orHistory: true })),
