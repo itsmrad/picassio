@@ -30,7 +30,7 @@ export const gable = piece("gable");
 export const roof = piece("roof");
 export const spire = piece("spire");
 export const foliage = piece("foliage");
-/** `wide` is how wide the longest words may get. */
+/** `wide` and `high` are how large the words may get. */
 export const words = (
   text: string,
   wide: number,
@@ -38,8 +38,9 @@ export const words = (
   colour: string,
   name?: string,
   turn?: Way,
+  high = wide * 0.3,
 ): Piece => ({
-  ...{ shape: "words", size: [wide, wide / 2, 0.02], at, colour, material: "plastic", text },
+  ...{ shape: "words", size: [wide, high, 0.02], at, colour, material: "plastic", text },
   ...(name && { name }),
   ...(turn && { turn }),
 });
@@ -100,6 +101,8 @@ export interface Surroundings {
   sides?: SideOf[];
   /** What lies on the ground or hangs high, and hides nobody. */
   floor?: Piece[];
+  /** Small things on the ground, such as leaves and grass. They take no shadow. */
+  litter?: Piece[];
   /** Single things, each of which steps aside by itself. */
   loose?: { pieces: Piece[]; at: Way; turn?: number; half: number }[];
   lights?: Glow[];

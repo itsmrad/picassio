@@ -159,8 +159,8 @@ function room(isNight: boolean): Surroundings {
       ]),
     ],
     lights: [
-      { at: [0.9, 3.6, -0.4], colour: "#ffc070", power: 9, reach: 9 },
-      { at: [-4.4, 1.6, -0.8], colour: "#ff8a3a", power: 9, reach: 8, flame: true },
+      { at: [0.9, 3.6, -0.4], colour: "#ffc880", power: 5, reach: 8 },
+      { at: [-4.4, 1.6, -0.8], colour: "#ff8a3a", power: 6, reach: 6, flame: true },
     ],
   };
 }
@@ -192,8 +192,8 @@ export const BAKERY: World = {
   about:
     "a warm bakery: bread on shelves, cakes on the counter, an oven, a baker at work, guests at tables. Id: door. Words: menu, sign, poster",
   place: {
-    ...{ inside: true, ground: "tiles", groundColour: "#f3cfa0", room: [WIDE, 5.6, DEEP] },
-    ...{ wall: "plaster", wallColour: "#ffd9a0", mood: "warm" },
+    ...{ inside: true, ground: "tiles", groundColour: "#e8c49a", room: [WIDE, 5.6, DEEP] },
+    ...{ wall: "plaster", wallColour: "#ffe0b0", mood: "warm" },
     props: [{ prop: "door", id: "door", at: [5.8, 0, -0.8], turn: -90, colour: "#2f8f8a" }],
   },
   crowd: 8,

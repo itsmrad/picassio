@@ -68,14 +68,15 @@ export function joined(root: THREE.Object3D): THREE.Group {
   return made;
 }
 
-function words(text: string, width: number, colour: string) {
+/** `high` is the most that one line may take, in blocks. */
+function words(text: string, width: number, colour: string, high = width * 0.215) {
   if (typeof document === "undefined") return group();
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
   canvas.height = 512;
   const pen = canvas.getContext("2d")!;
   const lines = text.length > 14 ? halves(text) : [text];
-  let size = 220 / Math.sqrt(lines.length);
+  let size = Math.min(440, (high / width) * 1024) / Math.sqrt(lines.length);
   const font = () => {
     pen.font = `900 ${size}px "Scene Sans", sans-serif`;
   };
@@ -234,7 +235,7 @@ function around(world: World, place: Place, name: string): Around {
       pieces.filter((p) => p.shape === "words"),
     ];
     const signs = written.map((p) => {
-      const sign = words((p.name && said[p.name]) ?? p.text ?? "", p.size[0], p.colour);
+      const sign = words((p.name && said[p.name]) ?? p.text ?? "", p.size[0], p.colour, p.size[1]);
       sign.position.set(...p.at);
       if (p.turn) sign.rotation.set(...(p.turn.map(radians) as [number, number, number]));
       return sign;
@@ -263,6 +264,7 @@ function around(world: World, place: Place, name: string): Around {
     floor.userData.isFloor = true;
     things.push(floor);
   }
+  if (all.litter) things.push(made(all.litter, true));
   for (const { pieces, at, turn = 0, half } of all.loose ?? []) {
     const one = made(pieces);
     one.position.set(...at);
@@ -275,6 +277,7 @@ function around(world: World, place: Place, name: string): Around {
     place.crowd ?? world.crowd,
     name,
     (prop) => buildProp({ prop, at: [0, 0, 0], turn: 0, size: 1 }).root,
+    loose,
   );
   const lamps = (all.lights ?? []).map(({ at, flame = false, ...it }): Lamp => {
     const spot = new THREE.Object3D();
@@ -310,6 +313,15 @@ function nearestFirst({ root, loose }: StageSet) {
     for (const [i, [, it]] of far.entries()) inOrder(it, 1 + i);
   };
 }
+/** Rooms have no sun, so what comes in through the windows is a lamp before the people. */
+function daylight({ room = [8.4, 5, 10], mood }: Place, root: THREE.Object3D): Lamp {
+  const spot = new THREE.Object3D();
+  spot.position.set(0, room[1] * 0.62, 3.4);
+  root.add(spot);
+  const colour = mood === "day" ? "#fff2dc" : MOOD[mood!].key.colour;
+  return { spot, colour, power: 7, reach: 15, flame: false, on: 1 };
+}
+
 const LAST = 200;
 const inOrder = (it: THREE.Object3D, n: number) => it.traverse((m) => (m.renderOrder = n));
 
@@ -470,6 +482,8 @@ export function buildSet(place: Place, name: string): StageSet {
       set.loose.push({ root: one, half: 1.2 * scale });
     }
   }
+  if (place.inside && place.mood && MOOD[place.mood].sun.power > 1)
+    set.lamps.push(daylight(place, root));
   const order = nearestFirst(set);
   root.userData.live = ((t, eye, look, scene) => {
     order(eye);
@@ -507,7 +521,9 @@ function room(
     wall === "wood"
       ? [-1, 1].map((s) => mesh("box", [0.32, h, 0.32], [s * w * 0.31, h / 2, -2.85], beam))
       : [];
-  const skirting = paint(mood === "day" ? "#efe7d6" : "#3c2a20", "wood");
+  const isPale = wall === "plaster" || wall === "tiles";
+  const above = isPale ? paint(pale(wallColour), "plaster") : side;
+  const skirting = paint(mood === "day" || mood === "warm" ? "#efe7d6" : "#3c2a20", "wood");
   add(
     joined(
       group(
@@ -532,15 +548,10 @@ function room(
       [(s * w) / 2, 0, 0],
     );
   const beams = Array.from({ length: Math.floor(long / 2.4) }, (_, i) =>
-    mesh("box", [w, 0.26, 0.26], [0, h - 0.13, -1.6 + i * 2.4], beam, 0.04),
+    mesh("box", [w, 0.26, 0.26], [0, h - 0.13, -1.6 + i * 2.4], isPale ? skirting : beam, 0.04),
   );
   add(
-    joined(
-      group(
-        mesh("box", [w + 0.6, 0.3, long], [0, h + 0.15, z], side, 0.02),
-        ...(wall === "wood" || wall === "stone" ? beams : []),
-      ),
-    ),
+    joined(group(mesh("box", [w + 0.6, 0.3, long], [0, h + 0.15, z], above, 0.02), ...beams)),
     [0, 1, 0],
     [0, h, 0],
   );
@@ -551,6 +562,9 @@ function room(
     [0, 0, -3 + d],
   );
 }
+
+const pale = (colour: string) =>
+  `#${new THREE.Color(colour).lerp(new THREE.Color("#fff3dc"), 0.6).getHexString()}`;
 
 /** A sky that is light at its foot, with what belongs to the hour. */
 export function buildSky(mood: keyof typeof MOOD) {

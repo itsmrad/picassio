@@ -841,6 +841,28 @@ export const PROPS: Record<string, ReadyProp> = {
     ],
     light: { at: [2.8, 0.9, 0], colour: "#fff0c0", power: 5, reach: 8 },
   },
+  bus: {
+    about: "9 long, 4 high, looks to the right",
+    colour: "#e0392c",
+    parts: (c) => [
+      box([9, 1.7, 2.5], [0, 1.35, 0], c),
+      box([9, 0.24, 2.56], [0, 2.1, 0], "#fff3dc"),
+      box([8.9, 1.5, 2.44], [0, 2.95, 0], c),
+      box([9, 0.24, 2.5], [0, 3.8, 0], "#fff3dc"),
+      ...[-3.6, -2.2, -0.8, 0.6, 2].flatMap((x) =>
+        [-1.24, 1.24].map((z) => box([1.16, 1.06, 0.06], [x, 2.96, z], "#8fd0f0", "pane")),
+      ),
+      ...[-1.26, 1.26].map((z) => box([1, 2.4, 0.06], [3.5, 1.9, z], "#5fa8d0", "pane")),
+      box([0.08, 1.3, 2.1], [4.48, 2.9, 0], "#8fd0f0", "pane"),
+      ...[-2.9, 2.6].flatMap((x) =>
+        [-1.1, 1.1].flatMap((z) => [
+          tube([1.2, 0.4, 1.2], [x, 0.6, z], "#17181b", "plastic", [90, 0, 0]),
+          tube([0.6, 0.44, 0.6], [x, 0.6, z], "#c8d2dc", "metal", [90, 0, 0]),
+        ]),
+      ),
+      ...[-0.8, 0.8].map((z) => box([0.08, 0.3, 0.4], [4.5, 1.1, z], "#fff0c0", "glow")),
+    ],
+  },
   robot: {
     about: "a toy, 1 high",
     colour: "#7f9aa8",
@@ -942,78 +964,6 @@ export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
       ],
     },
   },
-  bedroom: {
-    about: "a child's room at night. Ids: bed, door, lamp",
-    place: {
-      ...{
-        inside: true,
-        ground: "wood",
-        groundColour: "#6b4a3a",
-        room: [8.4, 5, 10],
-        wall: "plaster",
-        wallColour: "#4d6a8c",
-        mood: "moonlight",
-      },
-      props: [
-        { prop: "bed", id: "bed", at: [-2.2, 0, -0.9] },
-        { prop: "door", id: "door", at: [2.6, 0, -2.8], colour: "#c9b08a" },
-        { prop: "window", at: [0.2, 0, -2.8] },
-        { prop: "lamp", id: "lamp", at: [-3.6, 0, -2.4], size: 0.85 },
-        { prop: "rug", at: [0.9, 0, 0.9], colour: "#3f6d86" },
-        { prop: "bookcase", at: [3.75, 0, 0.2], turn: -90, size: 0.85 },
-        { prop: "robot", at: [1.5, 0, -2.2] },
-        { prop: "ball", at: [0.9, 0, -2.3], size: 0.8 },
-      ],
-    },
-  },
-  kitchen: {
-    about: "bright, a table with stools at [-1.7,0.75] and [1.7,0.75]. Ids: fridge, table, window",
-    place: {
-      ...{
-        inside: true,
-        ground: "tiles",
-        groundColour: "#d8cdb8",
-        room: [9, 5, 10],
-        wall: "plaster",
-        wallColour: "#e8b86a",
-        mood: "day",
-      },
-      props: [
-        { prop: "fridge", id: "fridge", at: [-3.3, 0, -2.3] },
-        { prop: "counter", at: [0.4, 0, -2.3], colour: "#4f8a86" },
-        { prop: "window", id: "window", at: [0.4, 0.3, -2.8], colour: "#bfe4ff" },
-        { prop: "shelf", at: [3.2, 0.1, -2.65] },
-        { prop: "table", id: "table", at: [0, 0, 0.75] },
-        { prop: "stool", at: [-1.7, 0, 0.75] },
-        { prop: "stool", at: [1.7, 0, 0.75] },
-        { prop: "cup", at: [0.4, 1.1, 0.8] },
-      ],
-    },
-  },
-  shop: {
-    about: "a counter with a till, full shelves. Ids: counter, door",
-    place: {
-      ...{
-        inside: true,
-        ground: "tiles",
-        groundColour: "#c9b9a0",
-        room: [10, 5, 10],
-        wall: "wood",
-        wallColour: "#7f9a72",
-        mood: "cosy",
-      },
-      props: [
-        { prop: "counter", id: "counter", at: [0, 0, -0.6] },
-        { prop: "bookcase", at: [-3, 0, -2.6] },
-        { prop: "bookcase", at: [3, 0, -2.6] },
-        { prop: "shelf", at: [0, 0.4, -2.65] },
-        { prop: "door", id: "door", at: [4.8, 0, 1.4], turn: -90 },
-        { prop: "crate", at: [-4, 0, 0.4] },
-        { prop: "barrel", at: [-4, 0, 1.9] },
-        { prop: "lantern", at: [0, 3.2, 0.8] },
-      ],
-    },
-  },
   dungeon: {
     about: "stone walls, bars, torches. Ids: bars, chest",
     place: {
@@ -1104,37 +1054,6 @@ export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
       scatter: [
         { prop: "gravestone", count: 16, nearest: 5, farthest: 16 },
         { prop: "dead-tree", count: 10, nearest: 9, farthest: 22, size: 1.4 },
-      ],
-    },
-  },
-  beach: {
-    about: "sand and sea by day",
-    place: {
-      ...{ ground: "sand", mood: "day" },
-      props: [
-        {
-          prop: "built",
-          id: "sea",
-          at: [0, 0, -34],
-          parts: [
-            {
-              shape: "box",
-              size: [80, 0.3, 56],
-              at: [0, 0.02, 0],
-              colour: "#2f8fb8",
-              material: "glass",
-            },
-            {
-              shape: "box",
-              size: [80, 0.2, 0.5],
-              at: [0, 0.12, 28],
-              colour: "#eaf7ff",
-              material: "snow",
-            },
-          ],
-        },
-        { prop: "umbrella", at: [-3, 0.2, -1.6], size: 1.3 },
-        { prop: "rock", at: [3.6, 0, -2.4] },
       ],
     },
   },

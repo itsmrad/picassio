@@ -201,7 +201,7 @@ function shopFront(
     ...awning(glass + 0.5, stripes, [x, 3.55, 0.1]),
     box([w - 0.5, 0.95, 0.2], [0, 4.35, 0.16], tone, "wood"),
     box([w - 0.7, 0.76, 0.1], [0, 4.35, 0.25], "#fff7e6"),
-    words(sign, Math.min(w - 1, 5), [0, 4.35, 0.32], "#3a2114", name),
+    words(sign, Math.min(w - 1, 5), [0, 4.35, 0.32], "#3a2114", name, undefined, 0.95),
   ];
 }
 

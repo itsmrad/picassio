@@ -142,8 +142,10 @@ function plain(shape: Piece["shape"], [w, h, d]: Piece["size"], covers: number) 
       : shape === "cylinder"
         ? new THREE.CylinderGeometry(0.5, 0.5, 1, 18).scale(w, h, d)
         : shape === "sphere"
-          ? new THREE.SphereGeometry(0.5, 8, 6).scale(w, h, d)
-          : undefined;
+          ? new THREE.SphereGeometry(0.5, 10, 8).scale(w, h, d)
+          : shape === "cone"
+            ? new THREE.ConeGeometry(0.5, 1, 6).scale(w, h, d)
+            : undefined;
   if (!made) return;
   const [at, normal] = [made.getAttribute("position")!, made.getAttribute("normal")!];
   const uv = made.getAttribute("uv") as THREE.BufferAttribute;
@@ -168,7 +170,7 @@ function shapeOf(
   if (shape === "spire") return kept(key, () => spireOf(w, h, d, covers));
   if (shape === "foliage") return kept(key, () => foliageOf(w, h, d));
   if (shape === "words") return;
-  if (isFar && ["box", "cylinder", "sphere"].includes(shape) && material !== "pane")
+  if (isFar && ["box", "cylinder", "sphere", "cone"].includes(shape) && material !== "pane")
     return kept(`${key}/far`, () => plain(shape, size, covers)!);
   if (!isOwn(material)) return;
   return kept(`${key}/${material === "pane"}`, () => {

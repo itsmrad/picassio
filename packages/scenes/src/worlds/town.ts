@@ -95,7 +95,7 @@ function backRow(night: boolean): Piece[] {
     ),
   ];
 }
-const sideRow = (night: boolean, isLeft: boolean): Piece[] =>
+export const sideRow = (night: boolean, isLeft: boolean): Piece[] =>
   row(
     isLeft
       ? [
@@ -191,7 +191,7 @@ const sideRow = (night: boolean, isLeft: boolean): Piece[] =>
           },
         ],
   );
-function school(night: boolean): Piece[] {
+export function school(night: boolean): Piece[] {
   const brick = "#c8694c";
   const lit = night
     ? { colour: "#ffa64a", material: "glow" as const }
@@ -218,7 +218,7 @@ function school(night: boolean): Piece[] {
     box([5.2, 0.5, 2.6], [0, 4.1, 1.8], "#fff3dc"),
     ...[-2.3, 2.3].map((x) => tube([0.5, 3.9, 0.5], [x, 2, 2.8], "#fff3dc")),
     box([5.6, 1.3, 0.24], [0, 5.6, 0.96], "#1f4f7a", "wood"),
-    words("SCHOOL", 4.6, [0, 5.6, 1.1], "#fff7e6", "school"),
+    words("SCHOOL", 4.6, [0, 5.6, 1.1], "#fff7e6", "school", undefined, 1.3),
     tube([1.9, 0.2, 1.9], [0, 8.2, 0.96], "#fff7e6", "plastic", [90, 0, 0]),
     box([0.12, 0.7, 0.06], [0, 8.5, 1.1], "#1d2a4a"),
     box([0.5, 0.1, 0.06], [0.22, 8.2, 1.1], "#1d2a4a"),
@@ -314,7 +314,7 @@ export const stall = (
     ),
   ]),
   box([2.6, 0.66, 0.1], [0, 0.66, 0.7], "#fff7e6"),
-  words(sign, 2.3, [0, 0.66, 0.78], "#8a2f1c", name),
+  words(sign, 2.3, [0, 0.66, 0.78], "#8a2f1c", name, undefined, 0.62),
 ];
 export const seat: Piece[] = [
   ...[0.36, 0.62].map((z) => box([2.8, 0.12, 0.24], [0, 0.55, z - 0.4], "#b8743c", "wood")),
@@ -338,7 +338,7 @@ export const planter = (tone: string): Piece[] => [
 ];
 
 /** A line of small flags from one side to the other, that hangs through a little. */
-function bunting(from: Way, to: Way): Piece[] {
+export function bunting(from: Way, to: Way): Piece[] {
   const long = Math.hypot(to[0] - from[0], to[2] - from[2]);
   const count = Math.round(long / 0.85);
   const turn = (-Math.atan2(to[2] - from[2], to[0] - from[0]) * 180) / Math.PI;
@@ -510,7 +510,8 @@ export function town([x, z]: [number, number], night: boolean, isAutumn = true):
   return {
     sides,
     loose: [...loose, ...posts.map((at) => ({ pieces: lampPost(night), at: here(at), half: 0.4 }))],
-    floor: moved([...ground, ...(isAutumn ? fallen(170, 11) : []), ...FLAGS]),
+    floor: moved([...ground, ...FLAGS]),
+    litter: isAutumn ? moved(fallen(190, 11)) : [],
     passing: CARS.map((c) => ({ ...c, from: here(c.from), to: here(c.to) })),
     lights: night ? posts.map((at) => lampLight(here(at))) : [],
     birds: night ? 0 : 7,

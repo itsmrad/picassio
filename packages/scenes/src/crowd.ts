@@ -195,8 +195,22 @@ function isInTheWay(x: number, z: number, eye: THREE.Vector3, look: THREE.Vector
   const along = ((x - eye.x) * dx + (z - eye.z) * dz) / long;
   if (along < -0.8 || along > long + 0.4) return false;
   const beside = Math.abs((x - eye.x) * dz - (z - eye.z) * dx) / long;
-  // The nearer to the lens, the more of the picture somebody fills.
-  return beside < 1.1 + Math.max(0, along) * 0.32;
+  // They may stand at the edge of the picture, but not before the faces, and not right at the lens.
+  const before = 0.7 + Math.min(1.7, long * 0.3) * Math.max(0, along / long);
+  return (
+    beside < before || (along < Math.max(3, long * 0.6) && beside < 0.8 + 0.42 * Math.max(0, along))
+  );
+}
+
+const [line, near] = [new THREE.Line3(), new THREE.Vector3()];
+/** Whether the stage takes a thing out of the picture, as it does with all that stands before the lens. */
+function stepsAside(
+  { root: { position }, half }: { root: THREE.Object3D; half: number },
+  eye: THREE.Vector3,
+  look: THREE.Vector3,
+) {
+  line.set(eye, look).closestPointToPoint(near.copy(position).setY(look.y), true, near);
+  return Math.hypot(near.x - position.x, near.z - position.z) <= half + 0.7;
 }
 
 let blot: THREE.Material | undefined;
@@ -226,6 +240,7 @@ export function buildCrowd(
   count: number,
   name: string,
   propOf: (name: string) => THREE.Object3D,
+  loose: { root: THREE.Object3D; half: number }[],
 ) {
   const root = group();
   root.userData.isCrowd = true;
@@ -240,7 +255,10 @@ export function buildCrowd(
     paintedFar(body.root);
     const shade = under();
     root.add(body.root, shade);
-    return { spot, own, body, shade };
+    const seat = loose.find(
+      ({ root: it }) => Math.hypot(it.position.x - spot.at[0], it.position.z - spot.at[1]) < 0.7,
+    );
+    return { spot, own, body, shade, seat };
   });
   return {
     root,
@@ -249,11 +267,12 @@ export function buildCrowd(
       const others = (scene?.children ?? []).filter(
         ({ userData }) => !userData.live && !userData.isAir,
       );
-      for (const { spot, own, body, shade } of all) {
+      for (const { spot, own, body, shade, seat } of all) {
         const pose = doingAt(spot, own, t);
         const [x, , z] = pose.at;
         pose.hidden =
           isInTheWay(x, z, eye, look) ||
+          (seat && stepsAside(seat, eye, look)) ||
           others.some((o) => o.visible && Math.hypot(o.position.x - x, o.position.z - z) < ROOM);
         body.show(pose);
         shade.visible = !pose.hidden;

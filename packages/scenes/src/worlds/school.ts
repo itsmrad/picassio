@@ -61,7 +61,7 @@ export const poster = (
 ): Piece[] => [
   box([w, h, 0.04], [x, y, 0.04], ink),
   box([w - 0.14, h - 0.14, 0.04], [x, y, 0.06], paper),
-  words(text, w * 0.86, [x, y, 0.1], ink, name),
+  words(text, w * 0.86, [x, y, 0.1], ink, name, undefined, h * 0.4),
 ];
 /** The lower part of a wall, of boards. */
 export const boards = (wide: number, high: number, tone: string, rail: string): Piece[] => [
@@ -134,7 +134,15 @@ function room(isNight: boolean): Surroundings {
             ),
           ),
           ...range(9).map((i) =>
-            words("ABCDEFGHI"[i]!, 0.9, [-3 + i * 0.62, 4.62, 0.1], CREAM, undefined),
+            words(
+              "ABCDEFGHI"[i]!,
+              0.9,
+              [-3 + i * 0.62, 4.62, 0.1],
+              CREAM,
+              undefined,
+              undefined,
+              0.5,
+            ),
           ),
         ],
       },
@@ -224,11 +232,14 @@ function room(isNight: boolean): Surroundings {
       },
     ],
     floor: [
+      ...[-3.6, 0.4, 4.2].flatMap((x, i) => [
+        box([0.05, 0.9, 0.05], [x, 5.1, 0.6 + i * 0.5], DARK),
+        ball([0.9, 0.8, 0.9], [x, 4.4, 0.6 + i * 0.5], "#ffe6b0", "glow"),
+      ]),
       box([5, 0.03, 3.4], [0, 0.02, 0.9], "#d8573c", "cloth"),
       box([4.5, 0.034, 2.9], [0, 0.022, 0.9], "#f7d9a0", "cloth"),
       box([4.1, 0.038, 2.5], [0, 0.024, 0.9], "#d8573c", "cloth"),
     ],
-    lights: [{ at: [0, 4.6, 1], colour: "#ffd9a0", power: 5, reach: 10 }],
   };
 }
 
