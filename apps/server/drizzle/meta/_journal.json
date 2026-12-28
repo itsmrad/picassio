@@ -110,8 +110,15 @@
     {
       "idx": 15,
       "version": "7",
-      "when": 1798434506381,
-      "tag": "0015_project_people",
+      "when": 1798433085354,
+      "tag": "0015_delete_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798434817029,
+      "tag": "0016_project_people",
       "breakpoints": true
     }
   ]

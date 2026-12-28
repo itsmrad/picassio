@@ -287,7 +287,7 @@ export async function lookAt(
   }
 }
 
-const workFolder = ({ config }: Services, job: Job) =>
+const workFolder = ({ config }: Pick<Services, "config">, job: Job) =>
   join(config.DATA_DIR, "work", `export-${job.id}`);
 
 /** A failed export keeps its finished parts for another try. A cancelled one starts from nothing. */
@@ -315,6 +315,25 @@ export async function forgetSnapshots({ database: { db }, storage }: Services, s
       .returning();
     if (row) await storage.remove([(payload as unknown as ExportPayload).snapshot]);
   }
+}
+
+/** Deletes an export that is not running, with everything it stored, also one that stopped halfway. */
+export async function eraseExport(
+  services: Pick<Services, "config" | "database" | "storage">,
+  job: Job,
+) {
+  const { database, storage } = services;
+  const { snapshot } = job.payload as Partial<ExportPayload>;
+  await rm(workFolder(services, job), { recursive: true, force: true });
+  const original = `exports/${job.id}/original`;
+  // It may be in the library of somebody else by now.
+  const used = await database.db.$count(
+    assetTable,
+    sql`${assetTable.files}->>'original' = ${original}`,
+  );
+  const made = used ? [] : [original, `exports/${job.id}/thumb`];
+  await storage.remove(snapshot ? [snapshot, ...made] : made);
+  await database.db.delete(jobTable).where(eq(jobTable.id, job.id));
 }
 
 async function text(stream: AsyncIterable<Buffer>) {

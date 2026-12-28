@@ -278,7 +278,8 @@ export class Jobs {
       .where(and(eq(jobs.ownerId, ownerId), UNFINISHED, workIn(projectId)));
   }
 
-  private async cancelAll(ownerId: string, ...which: (SQL | undefined)[]) {
+  /** Cancels all of a person's work, or what of it is `which`. */
+  async cancelAll(ownerId: string, ...which: (SQL | undefined)[]) {
     const rows = await this.db
       .select({ id: jobs.id, type: jobs.type })
       .from(jobs)

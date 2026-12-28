@@ -38,6 +38,8 @@ export const user = pgTable("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
+  /** From the moment they delete their account until the last file is gone. See access/accounts.ts. */
+  deletedAt: time("deleted_at"),
   createdAt,
   updatedAt,
 });
@@ -669,7 +671,8 @@ export const usage = pgTable(
   "usage",
   {
     id: text("id").primaryKey(),
-    ownerId,
+    /** null once the account is deleted: the server's own limit still counts what it spent. */
+    ownerId: text("owner_id").references(() => user.id, { onDelete: "set null" }),
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** Creative run, agent turn, or other unit with its own budget. */
     runId: text("run_id"),

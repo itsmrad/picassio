@@ -20,6 +20,7 @@ import { createHealth } from "./health.ts";
 import { inlineScripts, pagePolicy } from "./page-policy.ts";
 import { referencePage } from "./reference/page.ts";
 import { describeApi } from "./reference/spec.ts";
+import { accountRoutes } from "./routes/account.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
@@ -242,6 +243,7 @@ export function createApp(services: Services) {
     .route("/styles", styleRoutes(services))
     .route("/imports", importRoutes())
     .route("/smart", smartRoutes(services))
+    .route("/account", accountRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
     .route("/connections", connectionRoutes(services))
     .route("/webhooks", webhookRoutes(services))
