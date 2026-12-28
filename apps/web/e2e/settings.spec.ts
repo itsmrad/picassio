@@ -155,3 +155,17 @@ test("connecting a program puts a new key in the line to paste", async ({ page }
     "Read, Edit",
   );
 });
+
+test("on a phone, the open settings page is in view in the list", async ({ page }) => {
+  await signUp(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings/connect");
+  const list = page.getByRole("navigation", { name: "Settings" });
+  await expect(list.getByRole("link", { name: "Claude Code and Codex" })).toBeInViewport({
+    ratio: 1,
+  });
+  await page.goto("/settings/api-keys");
+  await page.getByRole("main").getByRole("link", { name: "Your keys" }).last().click();
+  await expect(page.getByRole("heading", { name: "Your keys" })).toBeVisible();
+  await expect(list.getByRole("link", { name: "Your keys" })).toBeInViewport({ ratio: 1 });
+});

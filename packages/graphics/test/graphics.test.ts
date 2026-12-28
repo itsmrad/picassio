@@ -7,12 +7,14 @@ import {
   type GraphicSpec,
   lintGraphic,
   parseGraphic,
+  readGraphic,
   TEMPLATES,
   THEMES,
   Theme,
   textsIn,
   timeToNarration,
 } from "../src/index.ts";
+import { judge } from "../src/lint.ts";
 import { context, SHAPES } from "./templates.ts";
 
 const themes = Object.keys(THEMES);
@@ -180,6 +182,21 @@ describe("lintGraphic", () => {
       });
     expect(judged(64).join()).toMatch(/lines.0: too long to read at this size/);
     expect(judged(30)).toEqual([]);
+  });
+
+  test("asks for fewer items where a text is too short to cut", () => {
+    const box = { x: 100, y: 100, w: 80, h: 30 };
+    const look = { role: "label", color: "#000000", on: "#ffffff", opacity: 1 } as const;
+    const small = { text: "$100", size: 20, minSize: 26, broken: false, prop: false };
+    const frame = { width: 1080, height: 1080, durationMs: 6000 };
+    const safe = { x: 0, y: 0, w: 1080, h: 1080 };
+    const said = judge(
+      [{ atMs: 3000, records: [{ ...small, ...look, box, ink: box }] }],
+      {},
+      { ...frame, safe },
+    ).join();
+    expect(said).toContain("too small to read. Use fewer items");
+    expect(said).not.toContain("characters");
   });
 
   test("names the field that is too long", () => {
@@ -659,4 +676,56 @@ test("the catalogue names every template and theme, and stays short", () => {
   const catalogue = describeTemplates();
   for (const name of [...Object.keys(TEMPLATES), ...themes]) expect(catalogue).toContain(name);
   expect(catalogue.length / Object.keys(TEMPLATES).length).toBeLessThan(900);
+});
+
+describe("a saved graphic with texts longer than its template allows now", () => {
+  const size = { width: 1920, height: 1080, durationMs: 9000, localMs: 8000 };
+  const { ctx } = context(size.width, size.height);
+
+  test("is drawn with the whole text", () => {
+    const label = "Everything that was put in, *year after year*, and never taken out";
+    const bars = [
+      { label, value: 107 },
+      { label: "Put in", value: 100 },
+    ];
+    const saved = { template: "bars", theme: "storybook", content: { title: "One year", bars } };
+    // New content still has to keep to the limit.
+    expect(parseGraphic(saved).ok).toBe(false);
+    const spec = readGraphic(saved)!;
+    expect(spec.content).toMatchObject({ bars });
+    expect(saved.content.bars).toBe(bars);
+    const seen = textsIn(ctx, spec, size).map((t) => t.text);
+    expect(seen.join(" ")).toContain("Everything");
+  });
+
+  test("is drawn by every template", () => {
+    const longer = (value: unknown, key = ""): unknown => {
+      if (typeof value === "string")
+        return /^(cue|image|prefix|suffix)$/.test(key) ? value : `${value} and ${value}`;
+      if (Array.isArray(value)) return value.map((item) => longer(item, key));
+      if (value && typeof value === "object")
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, longer(v, k)]));
+      return value;
+    };
+    let helped = 0;
+    for (const { id, example } of Object.values(TEMPLATES))
+      for (const [name, value] of Object.entries(example as Record<string, unknown>)) {
+        const content = { ...(example as object), [name]: longer(value, name) };
+        const saved = { template: id, theme: "signal", content };
+        const spec = !parseGraphic(saved).ok && readGraphic(saved);
+        if (!spec) continue;
+        helped++;
+        expect(() => drawGraphic(ctx, spec, size), `${id}.${name}`).not.toThrow();
+      }
+    expect(helped).toBeGreaterThan(20);
+  });
+
+  test("is still not drawn when something else is wrong", () => {
+    const content = {
+      title: "A title that is much longer than sixty letters, so it is over the limit",
+    };
+    expect(readGraphic({ template: "bars", theme: "storybook", content })).toBeNull();
+    expect(readGraphic({ template: "gone", theme: "storybook", content })).toBeNull();
+    expect(readGraphic({ template: "bars", theme: "storybook" })).toBeNull();
+  });
 });

@@ -16,9 +16,12 @@ import type { Editor, EditorState } from "../editor/store.ts";
 import {
   accepts,
   type Copied,
+  closeGapAt,
   copyClips,
   detachAudio,
+  gapAt,
   insertClips,
+  mainTrack,
   moveClips,
   removeClips,
   setSpeeds,
@@ -89,7 +92,10 @@ export function addText(editor: Editor) {
 /** `flip` does the opposite of the "close gaps" setting, once. */
 export function remove(editor: Editor, flip = false) {
   const { doc, selection, commit, say } = editor.getState();
-  if (!selection.length) return say("Select a clip first.");
+  if (!selection.length) {
+    const gap = mainGap(editor);
+    return gap ? closeGap(editor, gap.id) : say("Select a clip first.");
+  }
   const ops = removeClips(
     doc,
     selection,
@@ -97,6 +103,28 @@ export function remove(editor: Editor, flip = false) {
   );
   if (!ops.length) return explainLocked(editor);
   commit(`Delete ${plural(selection.length, "clip")}`, ops);
+}
+
+/** Whether the playhead stands in an empty place of this track that something follows. */
+export const inGap = (doc: ProjectDoc, trackId: string) => {
+  const track = doc.tracks.find((t) => t.id === trackId);
+  return !!track && !track.locked && gapAt(track, playheadFrame(doc)) !== null;
+};
+
+/** The main track, when nothing is selected and the playhead stands in a gap of it. */
+export function mainGap(editor: Editor): Track | null {
+  const { doc, selection } = editor.getState();
+  const main = mainTrack(doc);
+  return !selection.length && main && inGap(doc, main.id) ? main : null;
+}
+
+export function closeGap(editor: Editor, trackId: string) {
+  const { doc, commit, say } = editor.getState();
+  const { ops, lost } = closeGapAt(doc, trackId, playheadFrame(doc));
+  if (!ops.length || !commit("Close gap", ops) || !lost) return;
+  say(
+    `Gap closed. ${plural(lost, "1 clip")} over it had no room and went too. Undo brings it back.`,
+  );
 }
 
 export function copy(editor: Editor) {
@@ -130,6 +158,15 @@ function insert(editor: Editor, label: string, items: Copied[], atMs: number) {
 export function selectAll(editor: Editor) {
   const { doc, select } = editor.getState();
   select(doc.tracks.filter((t) => !t.locked).flatMap((t) => t.clips.map((c) => c.id)));
+}
+
+/** Selects everything that starts with the first selected clip or later, to make or close room. */
+export function selectOnwards(editor: Editor) {
+  const { doc, selection, select } = editor.getState();
+  const starts = selection.map((id) => findClip(doc, id)?.clip.startMs ?? 0);
+  const from = starts.length ? Math.min(...starts) : playheadFrame(doc);
+  const tracks = doc.tracks.filter((t) => !t.locked);
+  select(tracks.flatMap((t) => t.clips.filter((c) => c.startMs >= from).map((c) => c.id)));
 }
 
 /** The selected clip under the playhead, or else the main one. */
@@ -177,6 +214,13 @@ function firstSelected(editor: Editor) {
   return { clip, track: found.track };
 }
 
+/** Why a move by a frame is not possible: main clips that stay together could only swap places. */
+export function cannotNudge(editor: Editor, shiftMs: number): string | null {
+  if (firstSelected(editor)?.track.role === "main" && closeGaps())
+    return "These clips stay together. Turn off Close gaps to move one by a frame.";
+  return nudgeBy(editor, shiftMs) ? null : "It cannot go further.";
+}
+
 /** Moves the selection by a time, or one place along the main track. */
 export function nudge(editor: Editor, shiftMs: number) {
   const by = nudgeBy(editor, shiftMs);
@@ -194,7 +238,8 @@ export function nudgeBy(editor: Editor, shiftMs: number): number {
     const next = others[others.indexOf(clip) + Math.sign(shiftMs)];
     return next ? Math.sign(shiftMs) * next.durationMs : 0;
   }
-  return Math.max(Math.round(shiftMs), -clip.startMs);
+  const toMs = snapToFrame(clip.startMs + shiftMs, editor.getState().doc.canvas);
+  return Math.max(0, toMs) - clip.startMs;
 }
 
 function moveBy(editor: Editor, { clip, track }: { clip: Clip; track: Track }, shiftMs: number) {

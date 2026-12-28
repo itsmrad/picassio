@@ -290,6 +290,62 @@ export function removeClips(
   return ops;
 }
 
+/** The empty time on a track at `atMs`, when something comes after it. */
+export function gapAt(track: Track, atMs: number): { startMs: number; endMs: number } | null {
+  const next = track.clips.find((c) => clipEnd(c) > atMs);
+  if (!next || next.startMs <= atMs) return null;
+  const before = track.clips[track.clips.indexOf(next) - 1];
+  return { startMs: before ? clipEnd(before) : 0, endMs: next.startMs };
+}
+
+/**
+ * Moves what follows a gap back over it. What belongs to the main clips goes along. What stands over
+ * the gap itself stays, as long as there is room before the next clip; `lost` counts what had none.
+ */
+export function closeGapAt(
+  doc: ProjectDoc,
+  trackId: string,
+  atMs: number,
+): { ops: OpInput[]; lost: number } {
+  const track = doc.tracks.find((t) => t.id === trackId);
+  const gap = track && !track.locked && gapAt(track, atMs);
+  if (!gap) return { ops: [], lost: 0 };
+  if (reach(doc, track) === "track") {
+    const by = gap.startMs - gap.endMs;
+    const later = track.clips.filter((c) => c.startMs >= gap.endMs);
+    const moves = later.map((c) => ({ clipId: c.id, trackId, startMs: c.startMs + by }));
+    return { ops: [{ type: "clip.move", moves }], lost: 0 };
+  }
+  const ops: OpInput[] = [{ type: "range.delete", ...gap }];
+  const closed = tryOps(doc, ops);
+  if (!closed) return { ops: [], lost: 0 };
+  let now: ProjectDoc = closed;
+  let lost = 0;
+  for (const { id, clips } of doc.tracks) {
+    for (const clip of clips) {
+      if (findClip(now, clip.id)) continue;
+      const kept = shortenedToFit(doc, now.tracks.find((t) => t.id === id)!, clip);
+      const back: OpInput[] = kept ? [{ type: "clip.add", trackId: id, clip: kept }] : [];
+      const after = kept && tryOps(now, back);
+      if (after) {
+        ops.push(...back);
+        now = after;
+      } else lost++;
+    }
+  }
+  return { ops, lost };
+}
+
+/** The clip as it was in `doc`, ending where the next one on `track` begins. Null without room. */
+function shortenedToFit(doc: ProjectDoc, track: Track, clip: Clip): Clip | null {
+  const next = track.clips.find((c) => clipEnd(c) > clip.startMs)?.startMs ?? Infinity;
+  if (next >= clipEnd(clip)) return clip;
+  if (next - clip.startMs < frameMs(doc.canvas)) return null;
+  const trim: OpInput = { type: "clip.trim", clipId: clip.id, edge: "end", toMs: next };
+  const cut = tryOps(doc, [trim]);
+  return cut && findClip(cut, clip.id)!.clip;
+}
+
 export function splitClips(doc: ProjectDoc, ids: readonly string[], atMs: number): OpInput[] {
   // Both parts last a frame at least. Nobody could see or grab a shorter one.
   const least = Math.floor(frameMs(doc.canvas));

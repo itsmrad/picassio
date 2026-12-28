@@ -49,12 +49,18 @@ export function FieldRow({ field, style, analyses, onSet, onRelease }: Props) {
         label={label}
       />
       {locked && !measured ? (
-        <IconButton size="sm" label={`Remove from this style: ${label}`} onClick={remove}>
+        <IconButton
+          size="sm"
+          className="max-md:justify-self-end"
+          label={`Remove from this style: ${label}`}
+          onClick={remove}
+        >
           <X aria-hidden />
         </IconButton>
       ) : (
         <IconButton
           size="sm"
+          className="max-md:justify-self-end"
           pressed={locked}
           label={
             locked

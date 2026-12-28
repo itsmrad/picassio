@@ -8,6 +8,10 @@ Open **Graphics** and click a card: a title, a lower third (a name over the pict
 list, a chart, a map, and more. It is added at the playhead. **Theme** changes its colours and fonts.
 It holds example words: change them in **Inspect**, which opens next.
 
+Titles, captions, and graphics can be written in Simplified and Traditional Chinese, Japanese, and
+Korean; you do not have to choose a font. A rare letter that no font has is reported. In a Chinese or
+Japanese transcript a whole sentence may count as one word, so it is highlighted in one sweep.
+
 ## Change what is selected
 
 Click a clip on the timeline and open **Inspect**. You find its text, style, position, size, crop,
@@ -16,12 +20,18 @@ selected, **Inspect** shows the settings of the whole video, such as its format.
 
 ## Captions from speech
 
-This needs a key for ElevenLabs or Sarvam on the server, and it **costs money**. See
-[keys](keys-and-limits.md#keys-for-ai-providers).
+With a [key](keys-and-limits.md#keys-for-ai-providers) for ElevenLabs or Sarvam this works in many
+languages and **costs money**. Without one, English is free: your server writes it down itself. Choose
+**English** as the spoken language, not **Detect the language**. The first time, the server downloads a
+speech model (210 MB), and while it listens it needs about 1.5 GB of memory.
 
 1. Put a video with speech, or a voice recording, on the timeline.
 2. Open **Captions**, choose the spoken language, and press **Transcribe**.
 3. Press **Add captions**.
+
+Before you press **Transcribe**, you see what it costs: the price is on the button, or the line under it
+says **Free.** (English without a key). It also says about how long it takes. When you make a voice
+with AI, open the list of voices and press the play button beside one to hear it before you choose.
 
 ## Subtitle files
 

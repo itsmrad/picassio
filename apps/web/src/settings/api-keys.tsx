@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
+import { Link } from "wouter";
 import { api, read } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { useProjects } from "../pages/use-projects.ts";
@@ -57,7 +58,19 @@ export function ApiKeys() {
     <>
       <Section
         title="API keys"
-        intro="Let your own programs work with your projects. Make one key for each program."
+        intro={
+          <>
+            Let your own programs work with your projects. Make one key for each program. To add a
+            key from an AI company, go to{" "}
+            <Link
+              href="/settings/your-keys"
+              className="font-medium text-text-1 underline underline-offset-2 hover:no-underline"
+            >
+              Your keys
+            </Link>
+            .
+          </>
+        }
         action={!!keys.data?.length && add}
       >
         <Loaded query={keys} what="keys">

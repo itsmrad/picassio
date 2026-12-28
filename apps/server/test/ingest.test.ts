@@ -432,6 +432,36 @@ test("cancelled, deleted, or crashed before it starts: nothing is left waiting",
   await quiet.close();
 }, 60_000);
 
+test("three long imports of one person leave a place for another person's file", async () => {
+  const { assets, config, database, jobs } = server.services;
+  const { db } = database;
+  const bob = await server.signUp("bob");
+  const path = await make("turns.mp4", "V");
+  const type = "asset.ingest";
+  // Two are at work somewhere, for as long as this test needs.
+  const long = { type, ownerId: ana.userId, payload: {}, status: "running" as const };
+  const leaseUntil = new Date(Date.now() + 600_000);
+  const running = ["tsk_long_1", "tsk_long_2"].map((id) => ({ ...long, id, leaseUntil }));
+  await db.insert(jobTable).values(running);
+  const add = async (ownerId: string) => {
+    const upload = join(config.DATA_DIR, `up-${crypto.randomUUID()}`);
+    copyFileSync(path, upload);
+    const file = { name: "file", mime: "video/mp4", sizeBytes: statSync(path).size };
+    const about = { kind: "video", status: "uploading", source: "upload" } as const;
+    const made = await assets.create({ ownerId, projectId: null, ...about, ...file });
+    await assets.ingest(made, upload);
+    const ofAsset = sql`${jobTable.payload}->>'assetId' = ${made.id}`;
+    const [row] = await db.select({ id: jobTable.id }).from(jobTable).where(ofAsset);
+    return async () => (await jobs.get(row!.id, ownerId)).status;
+  };
+  const third = await add(ana.userId);
+  const other = await add(bob.userId);
+  await until(async () => (await other()) === "succeeded", 40_000);
+  expect(await third()).toBe("queued");
+  for (const { id } of running) await db.delete(jobTable).where(eq(jobTable.id, id));
+  await until(async () => (await third()) === "succeeded", 40_000);
+});
+
 test("previews that take too long are not tried again, and the file still works", async () => {
   const { ffmpeg, database } = server.services;
   const run = ffmpeg.run.bind(ffmpeg);
