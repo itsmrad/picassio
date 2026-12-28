@@ -5,7 +5,7 @@ import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { registerFonts } from "@picassio/render/node";
 import { FPS, frameOf } from "./media.ts";
 import { expect, type TestProject, test } from "./project.ts";
-import { levels, listenIn, readNumber, record } from "./watch.ts";
+import { type Level, levels, listenIn, readNumber, record } from "./watch.ts";
 
 const video = ({ assets }: TestProject, clip: object = {}): OpInput => ({
   type: "clip.add",
@@ -107,9 +107,16 @@ test("music that repeats goes on without a dip", { tag: "@realtime" }, async ({ 
   });
   await open([part("a", 0), part("b", 3000)]);
   await page.keyboard.press("Space");
-  await page.waitForTimeout(4500);
+  // Some sound devices take a moment to start, so count from the first sound.
+  const startOf = (heard: Level[]) => heard.find((l) => l.peak > 0.2)?.at ?? Infinity;
+  await expect
+    .poll(async () => {
+      const heard = await levels(page);
+      return (heard.at(-1)?.at ?? 0) - startOf(heard);
+    })
+    .toBeGreaterThan(3.3);
   const heard = await levels(page);
-  const start = heard.find((l) => l.peak > 0.2)!.at;
+  const start = startOf(heard);
   const around = heard.filter((l) => Math.abs(l.at - start - 3) < 0.2);
   expect(around.length).toBeGreaterThan(30);
   for (const { at, peak } of around) {
