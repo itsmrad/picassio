@@ -7,6 +7,7 @@ import { createQueries } from "./lib/queries.ts";
 import { BinPage } from "./pages/bin.tsx";
 import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
+import { ApplyNews } from "./styles-ui/apply-news.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
 import { CommandMenu } from "./ui/command-menu.tsx";
@@ -100,6 +101,7 @@ function SignedIn() {
           <Redirect to="/" replace />
         </Route>
       </Switch>
+      <ApplyNews />
     </QueryClientProvider>
   );
 }
