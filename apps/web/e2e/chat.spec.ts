@@ -278,3 +278,38 @@ test("after undo the focus is on what says the result", async ({ page }) => {
   await page.getByRole("button", { name: "Undo this turn" }).press("Enter");
   await expect(page.getByRole("heading", { name: "1 change, undone" })).toBeFocused();
 });
+
+test("a long list of models is searched by name", async ({ page }) => {
+  await page.route("**/api/chats/models", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const many = Array.from({ length: 400 }, (_, i) => ({
+      ...body.models[0],
+      id: `openrouter/made/up-${i}`,
+      label: `Made up ${i}`,
+    }));
+    await route.fulfill({ response, json: { ...body, models: [...body.models, ...many] } });
+  });
+  await page.reload();
+  const model = page.getByRole("button", { name: /^Model:/ });
+  const rows = page.getByRole("menuitemradio");
+  await model.press("Enter");
+  const field = page.getByRole("searchbox", { name: "Find: Model" });
+  await expect(field).toBeFocused();
+  await rows.last().scrollIntoViewIfNeeded();
+  await page.keyboard.type("up made 399");
+  // It forgives typing mistakes, so there are more, but this one is the best.
+  await expect(rows.first()).toContainText("Made up 399");
+  await expect(rows.first()).toBeInViewport();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("xyz");
+  await expect(page.getByText("Nothing has this name. Try another word.")).toBeVisible();
+  await field.fill("Made up 398");
+  await expect(rows.first()).toContainText("Made up 398");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Model: Made up 398" })).toBeFocused();
+});
