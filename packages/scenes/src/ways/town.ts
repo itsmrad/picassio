@@ -1,6 +1,15 @@
 import type { Way } from "./index.ts";
 
+const SHAPES = [
+  "THE EXCEPTION",
+  "THE WRONG WINNER",
+  "THE FIRST DAY",
+  "WE KNOW, THE HERO DOES NOT",
+  "THE SNOWBALL",
+];
+
 export const town: Way = {
+  shapes: SHAPES,
   about:
     "fast, for a funny, strange, or warm story, and for one that the user tells. The usual one",
   pace: {
@@ -15,9 +24,9 @@ IF THE USER TOLD A STORY, it stays theirs. The same people, events, order, and e
 
 ELSE CHOOSE A SHAPE, the one that the request asks for, and say in one line why. Never the people or the place of a story that this project has, unless the user wants the next part of it.
 - THE EXCEPTION. Everybody keeps one odd rule, except me. Three people keep it, each sillier. I break it and get away with it, until the day when it matters. Turn: what they laughed at is what the town needs, or it sends me the bill. Last picture: all of them do it my way, and I alone keep the old rule.
-- THE WRONG WINNER. A contest, one prize. I get ready in a way that looks stupid, with an exact number, and I tell nobody why. The perfect one is far ahead, and I get a nickname. Then one ordinary thing comes: rain, a bell, a hungry goat. Turn: the perfect way breaks because it is perfect, and we see why mine does not. Nobody explains it. Last picture: the prize in the wrong hands.
+- THE WRONG WINNER. A contest, one prize. I get ready in a way that looks stupid, with an exact number, and I tell nobody why. The perfect one is far ahead, and I get a nickname. Then one ordinary thing comes, which nobody thought of. Turn: the perfect way breaks because it is perfect, and we see why mine does not. Nobody explains it. Last picture: the prize in the wrong hands.
 - THE FIRST DAY. A new job with one order: never do this. Three customers, each odder, and each leaves something small behind. Turn: the small things belong together and show what this job is. Last picture: I give the same order to the next new one, with the face my boss had.
-- WE KNOW, THE HERO DOES NOT. By second 4 we see the secret: who is under the hat, what is in the soup. The hero gets three signs, each nearer, and explains each one wrongly and proudly. Turn: the hero finds out, and it is kinder or worse than we thought. Last picture: the hero keeps it from somebody else.
+- WE KNOW, THE HERO DOES NOT. By second 4 we see the secret: who somebody is, or what a thing does. The hero gets three signs, each nearer, and explains each one wrongly and proudly. Turn: the hero finds out, and it is kinder or worse than we thought. Last picture: the hero keeps it from somebody else.
 - THE SNOWBALL. One small deed for a small reason. It makes the next one happen, and that the next: other people each time, twice as big, with numbers, until the whole town is in it. Turn: it arrives at the door of the one who began. Last picture: everybody, and in the middle the small first thing.
 
 FOR EACH SHAPE, write these lines before the first sentence:
@@ -28,7 +37,7 @@ FOR EACH SHAPE, write these lines before the first sentence:
 - The chain, in four steps joined by "so" and "but", never "and then". If a child asks why, begin again.
 Names, jobs, places, and animals come from the request, or are new and fit its country. None from this text. No mayor, no baker, no best friend who gets ill, no three cures: those have been told.
 
-THE WORDS, before any shot: 18 to 24 sentences of 2 to 12 words, in the language and letters of the user, as people talk there.
+THE WORDS, before any shot: 18 to 24 sentences of 2 to 12 words, in the language and letters of the user, as people talk there. Count them: over 150, take sentences out.
 - The first is the odd fact, as if it were normal, or the hero in the middle of a deed. No greeting, no "this is a story about".
 - Numbers and names instead of "many" and "somebody". Write numbers as words.
 - Somebody else than the narrator says one or two short lines.

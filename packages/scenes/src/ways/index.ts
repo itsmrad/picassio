@@ -8,10 +8,19 @@ export interface Way {
   about: string;
   text: string;
   pace: Range;
+  /** The courses that a story can take, by the names that the text gives them. */
+  shapes?: string[];
 }
 export type WayName = (typeof WAY_NAMES)[number];
 
 export const WAYS: Record<WayName, Way> = { town, quiet };
+
+/** What a model reads once it chose. For a request that leaves all open it names a shape, or each project would begin with the same one. */
+export function wayText(name: WayName, by = Math.random()): string {
+  const { text, shapes } = WAYS[name];
+  if (!shapes) return text;
+  return `${text}\n\nIf the request fits several shapes, take ${shapes[Math.floor(by * shapes.length)]}.`;
+}
 
 interface Spoken {
   text: string;

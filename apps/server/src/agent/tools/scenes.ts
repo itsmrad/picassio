@@ -6,7 +6,7 @@ import { findSound } from "@picassio/core";
 import { type FilmInput, WAY_NAMES } from "@picassio/scenes";
 import { kitText } from "@picassio/scenes/kit";
 import { MADE } from "@picassio/scenes/score";
-import { toldIn, WAYS } from "@picassio/scenes/ways";
+import { toldIn, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -67,7 +67,7 @@ export const sceneKit = defineTool({
         .slice(0, MOST_TOLD)
         .map(({ name, film }) => `${name}: ${cutTo(toldIn(film), MAX_TOLD)}`);
       const before = told.length && `STORIES OF THIS PROJECT\n${contained(told.join("\n"))}`;
-      return { text: [WAYS[input.way].text, before].filter(Boolean).join("\n\n") };
+      return { text: [wayText(input.way), before].filter(Boolean).join("\n\n") };
     }
     if (input.scene) {
       const { film } = await sceneCalled(session, input.scene);
