@@ -28,6 +28,7 @@ import {
   type SeenShots,
   type ShotToSee,
   standing,
+  toLookAt,
 } from "../../scenes/seen.ts";
 import { storySheets } from "../../scenes/sheet.ts";
 import { contactsFor, musicFor, roomsFor } from "../../scenes/sounds.ts";
@@ -58,7 +59,9 @@ const SceneName = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,30}$/, "use small letters, digits, and -")
   .default("film")
-  .describe("Leave out unless the project has several");
+  .describe(
+    "Leave out for the first story and its changes. A new story gets a new name, such as film-2",
+  );
 const saw = z
   .array(Answer)
   .max(80)
@@ -123,7 +126,7 @@ export const scene = defineTool({
   name: "scene",
   title: "Writing the scene",
   description:
-    "Write a film with blocky 3D toy figures, or change it. Free, and no video service is needed. Read scene_kit first. Send only what is new or different: cast, places, and shots are kept by name, and a shot by its id. It answers with everything that is wrong. Send a new story in parts, or it gets too long: first cast, places, and score, then five or six shots in each call.",
+    "Write a film with blocky 3D toy figures, or change it. Free, and no video service is needed. Read scene_kit first. Send only what is new or different: cast, places, and shots are kept by name, and a shot by its id. It answers with everything that is wrong. Send a new story in parts, or it gets too long: first cast and places, then the whole narration with the first five or six shots, then the others, and the score last.",
   input: z.object({
     scene: SceneName,
     title: z.string().max(80).optional(),
@@ -162,8 +165,10 @@ export const scene = defineTool({
     ]);
     // They are about the shots as they were until now.
     const unheard = old && saw.length ? (await keepAnswers(session, old, saw)).problems : [];
-    if (!old) change.way ??= "town";
+    if (!old || change.start_over) change.way ??= "town";
     const made = changed(old?.film, change as Change, known);
+    const isOtherPace =
+      !!old && made.film.pace !== old.film.pace && linesOf(made.film).some((line) => line.voice);
     const problems = [...made.problems, ...nameFiles(session, made.film)];
     if (JSON.stringify(made.film).length > MAX_SCENE) {
       throw new AppError(422, "too_large", "This scene is too large. Use fewer parts and shots.");
@@ -176,6 +181,8 @@ export const scene = defineTool({
         problems.length &&
           `These parts were NOT saved. Send them again, corrected:\n${lines(problems)}`,
         notCounted(unheard),
+        isOtherPace &&
+          "The voices that are there keep their old pace. Call scene_voices with again: true for the new one, and tell the user the price.",
         report(checked),
         planText(checked),
         !problems.length &&
@@ -201,6 +208,10 @@ export const sceneVoices = defineTool({
       .record(z.string(), z.string().max(100))
       .describe('Who speaks with which voice, such as {"ivy":"Alice"}. {} lists the voices'),
     model: z.string().max(100).optional().describe("Only if the user names one"),
+    again: z
+      .boolean()
+      .default(false)
+      .describe("Speak lines anew that have a voice: for another voice, or after a change of pace"),
   }),
   does: "generate",
   async run(session, input) {
@@ -214,9 +225,12 @@ export const sceneVoices = defineTool({
       return { text: "list" in found ? found.list : "" };
     }
     const wanted = linesOf(film).filter(
-      (line) => !line.voice && Object.hasOwn(input.voices, speakerOf(line)),
+      (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
     );
-    if (!wanted.length) return { text: "Every line of these speakers has a voice already." };
+    if (!wanted.length)
+      return {
+        text: "Every line of these speakers has a voice already. To make them anew, send again: true.",
+      };
     const why = await whyMute(session, film);
     if (why && !input.model) throw new AppError(422, "no_key", why);
     // Read whole, because one line alone does not tell whose words it quotes.
@@ -288,12 +302,8 @@ export const sceneLook = defineTool({
     if (!plan) throw new AppError(422, "bad_scene", report(checked));
     const kept = await keepAnswers(session, found, input.saw ?? [], plan);
     const toSee = shotsToSee(film, plan);
-    const { unseen, unanswered } = standing(kept.seen, toSee);
-    const open = [...unseen, ...unanswered];
-    const wanted = input.shots ?? (open.length ? open : toSee.map(({ id }) => id));
-    const all = plan.shots.flatMap(({ id }, i) => (wanted.includes(id) ? [i] : []));
-    const chosen = all.slice(0, MOST_SHOTS);
-    if (!chosen.length) {
+    const all = toLookAt(kept.seen, toSee, input.shots);
+    if (!all.length) {
       const ids = plan.shots.map((shot) => shot.id).join(", ");
       throw new AppError(422, "unknown_ref", `There is no such shot. There are: ${ids}.`);
     }
@@ -304,6 +314,8 @@ export const sceneLook = defineTool({
       throw new AppError(429, "busy", "The server is drawing for others. Try again in 20 seconds.");
     }
     looking.add(ownerId);
+    // A program that waits too long gets nothing at all.
+    const until = Date.now() + patienceMs(session.options) / 2;
     try {
       const camera = await openCamera(config, signal);
       const drawn = await storySheets(
@@ -311,8 +323,10 @@ export const sceneLook = defineTool({
         plan,
         film,
         toSee.map((shot) => shot.heard),
-        chosen,
+        all.slice(0, MOST_SHOTS),
+        until,
       ).finally(camera.close);
+      const chosen = all.slice(0, drawn.shown);
       const now = chosen.map((i) => toSee[i]!);
       const seen: SeenShots = Object.fromEntries(
         now.map(({ id, look }) => [id, looked(kept.seen[id], look, drawn.dark.get(id))]),
@@ -323,7 +337,10 @@ export const sceneLook = defineTool({
           notCounted(kept.problems),
           `Each shot stands under its words, with the frames before, at, and after what happens. In [ ] is what is said during this shot. Captions and sound words are as the viewer sees them: they must hide no face and nothing that the shot is about.\n${contained(now.map(({ id, heard }) => `${id}: ${heardText(heard)}`).join("\n"))}`,
           all.length > chosen.length &&
-            `${all.length - chosen.length} more are left. Call scene_look again for them.`,
+            `Not shown yet: ${all
+              .slice(chosen.length)
+              .map((i) => toSee[i]!.id)
+              .join(", ")}. Send saw for the shots above, then call scene_look again.`,
           'Judge each one as somebody without sound: {"shot","sees","tells","fix"} in saw. If tells is no, repair it with scene and look again.',
           drawn.notes.length && `The light:\n${lines(drawn.notes)}`,
           report(checked),
@@ -601,7 +618,7 @@ function forget(film: FilmInput, ids: string[]) {
 const shotsToSee = (film: FilmInput, plan: FilmPlan): ShotToSee[] =>
   heardIn(plan).map((heard, i) => {
     const { id } = plan.shots[i]!;
-    return { id, heard, look: lookOf(film, id, heard) };
+    return { id, heard, look: lookOf(film, plan, i, heard) };
   });
 
 /** Keeps what was answered about the shots as they are now. */

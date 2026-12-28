@@ -23,11 +23,13 @@ export interface Looked {
   notes: string[];
   /** Why a shot is too dark to see, by its id. */
   dark: Map<string, string>;
+  /** How many of the chosen shots there was time for. */
+  shown: number;
 }
 
 /**
  * Shows each shot under the words that are spoken in it, before, at, and after what happens, with its
- * captions and sound words, as the viewer gets it.
+ * captions and sound words, as the viewer gets it. After `until` it begins no other picture.
  */
 export async function storySheets(
   camera: SceneCamera,
@@ -35,6 +37,7 @@ export async function storySheets(
   film: { title: string; label?: string },
   heard: Heard[][],
   chosen: number[],
+  until = Number.POSITIVE_INFINITY,
 ): Promise<Looked> {
   const { shots, shape } = plan;
   const finish = finisher(plan, film);
@@ -44,9 +47,10 @@ export async function storySheets(
   const columns = Math.max(1, Math.floor(LARGEST / wide));
   const each = columns * Math.max(1, Math.floor(LARGEST / tall));
   await camera.open(shots, size);
-  const looked: Looked = { pictures: [], notes: [], dark: new Map() };
+  const looked: Looked = { pictures: [], notes: [], dark: new Map(), shown: 0 };
   const notes = new Set<string>();
   for (let from = 0; from < chosen.length; from += each) {
+    if (from && Date.now() > until) break;
     const here = chosen.slice(from, from + each);
     const across = Math.min(columns, here.length);
     const sheet = createCanvas(across * wide, Math.ceil(here.length / columns) * tall);
@@ -83,6 +87,7 @@ export async function storySheets(
       if (dark.length > 1) looked.dark.set(shot.id, dark[0]!);
     }
     looked.pictures.push(sheet.toBuffer("image/jpeg", 82));
+    looked.shown += here.length;
   }
   looked.notes = [...notes];
   return looked;

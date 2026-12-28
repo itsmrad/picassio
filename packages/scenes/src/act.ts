@@ -485,7 +485,13 @@ export class Acting {
       },
     };
     // Nobody stands like a stone.
-    const { seat, low, flat } = this.posture(own, deeds, t);
+    const { seat, flat, ...posture } = this.posture(own, deeds, t);
+    // Hands that work near the ground kneel by themselves.
+    const works = Math.max(
+      0,
+      ...deeds.filter(isHandDeed).map((d) => during(t, d.at, d.for + 0.2, 0.2)),
+    );
+    const low = posture.low * (1 - works);
     const stir = this.feel(pose, own, deeds, t);
     if (!seat && !flat) {
       heft(this, pose, id, t);

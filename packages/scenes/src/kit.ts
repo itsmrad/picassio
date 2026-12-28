@@ -52,7 +52,7 @@ mood: ${Object.entries(MOOD)
     .join(", ")}. weather: ${list(WEATHER)}.
 props: {"prop":"chest","id":"chest","at":[2,0,-1],"turn":20,"size":1,"colour":"#8a5733"}. id only if a shot speaks of it. "built" with parts makes anything.
 ${about(PROPS)}
-people: at [x,z], facing (degrees, 0 is to the viewer and 90 to the right, or a name, "camera", "away"), pose (stand, sit, crouch, lie), feeling (${list(FEELINGS)}), holds (${list(Object.keys(PROPS).filter((p) => PROPS[p]!.held))}), up (height of the floor under them), glow (colour of shining eyes). Keep 1.6 between two people, and let nobody stand where a table or a counter is. They may face somebody whom the shot leaves out.
+people: at [x,z], facing (degrees, 0 is to the viewer and 90 to the right, or a name, "camera", "away"), pose (stand, sit, crouch, lie), feeling (${list(FEELINGS)}), holds (${list(Object.keys(PROPS).filter((p) => PROPS[p]!.held))}), up (height of the floor under them), size (times as large as in the cast; it stays so, as after grow, so never put one person into the cast twice), glow (colour of shining eyes). Keep 1.6 between two people, and let nobody stand where a table or a counter is. They may face somebody whom the shot leaves out.
 
 SHOTS, in order
 {"id":"crash","place":"bakery","on":"The troll","only":["ivy"],"people":{"ivy":{"feeling":"surprised"}},"camera":{"on":"ivy","size":"close","angle":25,"move":"push"},"does":[{"who":"ivy","do":"pick-up","thing":"book","on":"has"}],"effects":[{"show":"word","text":"-1","to":"ivy","on":"cold"}],"sounds":[{"sound":"hit-deep","at":0.2,"word":"CRASH","hit":true}]}
