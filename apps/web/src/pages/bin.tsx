@@ -11,13 +11,13 @@ export function BinPage() {
   const { restore } = useProjectActions();
   return (
     <Page wide>
-      <div className="mb-4 flex items-center gap-2 max-md:-mt-2">
+      <div className="mb-4 flex items-center gap-2 touch:-mt-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Bin
         </h1>
         <Link
           href="/"
-          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center touch:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           All projects
         </Link>
