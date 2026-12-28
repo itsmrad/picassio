@@ -41,6 +41,8 @@ type PricedModel = (typeof MEDIA_MODELS)[number];
 /** Stored on the asset: what was asked for, and where the work stands. */
 export interface Generation {
   request: FinalRequest;
+  /** Its words were found to be fine as part of a longer text, see `checkScript`. */
+  checked?: true;
   context: Omit<SpendContext, "ownerId" | "jobId" | "workerId">;
   costUsd: number;
   usageId: string;
@@ -99,10 +101,33 @@ export class Generate {
 
   /** The most a request would cost with its check, and how long it usually takes. */
   async estimate(input: GenerateRequest, ownerId?: string) {
+    const { model, usd, seconds, check } = await this.price(input, ownerId);
+    return { model, usd: usd + check.mostUsd, seconds };
+  }
+
+  /** The same, with the price of the check by itself. */
+  async price(input: GenerateRequest, ownerId?: string) {
     const { model, request } = await this.check(input, ownerId);
     await this.checkVoice(model, request, ownerId);
-    const usd = model.cost(request) + (await priceOfCheck(this.deps.ai, request, ownerId));
-    return { model: model.id, usd, seconds: model.seconds };
+    const check = await priceOfCheck(this.deps.ai, request, ownerId);
+    return { model: model.id, usd: model.cost(request), seconds: model.seconds, check };
+  }
+
+  /**
+   * Refuses a script in which the narrator speaks as a real person. Its parts can then be spoken as
+   * `checked`: read alone, a quote does not say whose words it is.
+   */
+  async checkScript(
+    context: SpendContext,
+    voice: Pick<GenerateRequest, "model" | "voice">,
+    prompt: string,
+  ) {
+    const { ai, database } = this.deps;
+    const { ownerId } = context;
+    // A whole script may be longer than one voice call, so only the choice of the voice is checked.
+    const { request } = await this.check({ ...voice, kind: "voice", prompt: "a" }, ownerId);
+    const script = { ...request, prompt };
+    await recordRefusal(database.db, ownerId, script, refuseRealPeople(ai, context, script));
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
@@ -116,8 +141,13 @@ export class Generate {
    * A caller that may be stopped chooses the `id` and writes it down first, and then finds with
    * `pickUp` what became of it. Under that id, nothing is sent twice.
    */
-  async makeNow(context: SpendContext, input: GenerateRequest, id?: string): Promise<Asset> {
-    return this.finish(await this.prepare(context, input, false, id), !!id);
+  async makeNow(
+    context: SpendContext,
+    input: GenerateRequest,
+    id?: string,
+    checked = false,
+  ): Promise<Asset> {
+    return this.finish(await this.prepare(context, input, false, id, checked), !!id);
   }
 
   private async finish(asset: Asset, keepPaid: boolean): Promise<Asset> {
@@ -227,14 +257,20 @@ export class Generate {
       this.markOf(key) === old.sentWith &&
       Date.now() - Date.parse(sent.at!) < TICKET_LASTS_MS;
     if (!reuse && !mayPay) return null;
-    // Checked again, because a voice or a picture may not be theirs to use any more.
-    const generation = reuse
-      ? { ...old, tryId }
-      : await this.setAside(
-          { ...old.context, ownerId },
-          (await this.check(old.request, ownerId)).request,
-          tryId,
-        );
+    let generation: Generation = { ...old, tryId };
+    if (!reuse) {
+      // Checked again, because a voice or a picture may not be theirs to use any more.
+      const { request } = await this.check(old.request, ownerId);
+      // The person asks for it now, so it is not held to the budget of the message or run before.
+      const { projectId, purpose } = old.context;
+      const paid = await this.setAside(
+        { ownerId, projectId, purpose },
+        request,
+        tryId,
+        old.checked,
+      );
+      generation = { ...paid, context: old.context };
+    }
     let claimed: Asset | null = null;
     try {
       claimed = await database.db.transaction(async (tx) => {
@@ -270,6 +306,7 @@ export class Generate {
     input: GenerateRequest,
     enqueue: boolean,
     id?: string,
+    checked = false,
   ): Promise<Asset> {
     const { ownerId } = context;
     const projectId = input.projectId ?? context.projectId ?? undefined;
@@ -279,7 +316,7 @@ export class Generate {
     if (canvas && model.aspects && !input.aspect && fromScratch) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
     }
-    return this.reserve({ ...context, projectId }, request, enqueue, id);
+    return this.reserve({ ...context, projectId }, request, enqueue, id, checked);
   }
 
   /** Checks the voice and the words of one try, and sets its money aside. */
@@ -287,6 +324,7 @@ export class Generate {
     context: SpendContext,
     request: FinalRequest,
     tryId: string,
+    checked = false,
   ): Promise<Generation> {
     const { ai, database, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
@@ -297,7 +335,7 @@ export class Generate {
     if (asker) await database.db.transaction((tx) => lockAsker(tx, asker));
     const check = async () => {
       await this.checkVoice(model, request, ownerId);
-      await refuseRealPeople(ai, context, request);
+      if (!checked) await refuseRealPeople(ai, context, request);
     };
     await recordRefusal(database.db, ownerId, request, check());
     const costUsd = model.cost(request);
@@ -307,7 +345,8 @@ export class Generate {
       paidBy,
       maxUsd: model.mostCost?.(request) ?? costUsd,
     });
-    return { request, context: rest, costUsd, usageId, paidBy, sent: null, tryId };
+    const about = { request, ...(checked && { checked }), context: rest };
+    return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
   }
 
   /** The money, the asset, and its job: all of them, or none. */
@@ -316,9 +355,10 @@ export class Generate {
     request: FinalRequest,
     enqueue: boolean,
     id = newId("ast"),
+    checked = false,
   ) {
     const { assets, database, spending } = this.deps;
-    const generation = await this.setAside(context, request, newId("tsk"));
+    const generation = await this.setAside(context, request, newId("tsk"), checked);
     try {
       return await database.db.transaction(async (tx) => {
         const asset = await assets.create(

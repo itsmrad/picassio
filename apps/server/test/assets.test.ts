@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { jobs, assets as rows } from "../src/db/schema.ts";
+import { jobs, reports, assets as rows } from "../src/db/schema.ts";
 import { parseRange } from "../src/routes/send-file.ts";
 import { decide, oneLine, waitingReports } from "../src/share/reports.ts";
-import { S3Storage } from "../src/storage.ts";
+import { DiskStorage, S3Storage } from "../src/storage.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -139,6 +139,25 @@ test("does not clear away an upload that is finished at that moment", async () =
   const shown = (await ana("GET", `/api/assets/${id}`)).status;
   expect(shown).toBe(there ? 200 : 404);
   vi.restoreAllMocks();
+});
+
+test("deleting a file for good also deletes previews that its import never got to name", async () => {
+  const { assets, config, storage } = server.services;
+  const { id } = (await start()).body.asset;
+  const file = join(config.DATA_DIR, "preview");
+  writeFileSync(file, "preview");
+  const stored = ["proxy.mp4", "proxy.webm", "thumb"].map((name) => `assets/${id}/${name}`);
+  for (const key of stored) await storage.putFile(key, file, "video/mp4");
+  await assets.erase(await assets.get(id, ana.userId));
+  expect(await Promise.all(stored.map((key) => storage.size(key)))).toEqual([null, null, null]);
+});
+
+test("a file that could not be stored leaves nothing on the disk", async () => {
+  const root = join(server.services.config.DATA_DIR, "disk");
+  const disk = new DiskStorage(root);
+  // Opening a folder works, and reading it fails, like a disk that fills up halfway.
+  await expect(disk.putFile("film/original", server.services.config.DATA_DIR)).rejects.toThrow();
+  expect(readdirSync(join(root, "film"))).toEqual([]);
 });
 
 test("an exported file is not shown as one that can be generated again", async () => {
@@ -349,8 +368,9 @@ test("a reported link is hidden until the owner of the server has looked", async
   ]);
 
   // Kept: later reports arrive, and do not hide it again.
-  expect(await decide(database.db, "no-such-link", "kept")).toBe(false);
-  expect(await decide(database.db, old, "kept")).toBe(true);
+  expect(await decide(database.db, "no-such-report", "kept")).toBe(false);
+  const last = async () => (await waiting()).at(-1)!.id;
+  expect(await decide(database.db, await last(), "kept")).toBe(true);
   expect(await waiting()).toEqual([]);
   expect(await watch()).toEqual([200, 200]);
   await report("Look again");
@@ -363,12 +383,18 @@ test("a reported link is hidden until the owner of the server has looked", async
   const lost = await report("One too many");
   expect([lost.status, lost.body]).toEqual([429, expect.stringContaining("was not saved")]);
   expect(await waiting()).toHaveLength(20);
-  await decide(database.db, link.id, "kept");
+  // One more arrives after the owner of the server has read the list.
+  const read = await last();
+  await database.db.delete(reports).where(eq(reports.id, (await waiting())[0]!.id));
   expect((await report("This is really me")).body).toContain("Thank you");
+  await decide(database.db, read, "kept");
   expect(await waiting()).toMatchObject([{ reason: "This is really me" }]);
 
-  await decide(database.db, link.id, "removed");
+  await decide(database.db, await last(), "removed");
   expect(await watch()).toEqual([404, 404]);
+  // Nothing that strangers wrote is kept once it is decided.
+  const left = await database.db.select().from(reports);
+  expect(left.filter((r) => r.reason || r.decision !== "removed")).toEqual([]);
 });
 
 test("a stranger's words stay on their line in the terminal", () => {

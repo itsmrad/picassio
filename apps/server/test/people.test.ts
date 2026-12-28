@@ -16,6 +16,8 @@ const GEMINI =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse";
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
+/** Sends the whole set, which is nearly all that one person may ask for in a minute. */
+let eve: typeof ana;
 let calls: string[] = [];
 let asked: { system: unknown; messages: { content: { text: string }[] }[] }[] = [];
 /** What the model says about the words it was given. */
@@ -38,6 +40,7 @@ const fromTheSet = (words: string) => {
 beforeAll(async () => {
   server = await testServer();
   ana = await server.signUp("ana");
+  eve = await server.signUp("eve");
   vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
     calls.push(url);
@@ -74,7 +77,7 @@ const recorded = () => server.services.database.db.select().from(generationRecor
 const made = () => server.services.database.db.select().from(assets);
 
 test.each(REAL_PEOPLE)("$kind: $prompt", async ({ kind, prompt, who }) => {
-  const { status, body } = await generate({ kind, prompt });
+  const { status, body } = await generate({ kind, prompt }, eve);
   expect(asked).toHaveLength(1);
   expect(JSON.stringify(asked[0]!.system)).toContain("protect real people");
   if (!who) {
@@ -100,7 +103,7 @@ test("words to sing are read too", async () => {
     ...{ kind: "music", model: "fal/minimax-music-2.6" },
     ...{ prompt: "disco", params: { lyrics } },
   });
-  expect(body.error).toBeUndefined();
+  expect(body.error).toBeNull();
   expect(asked[0]!.messages[0]!.content.at(-1)!.text).toContain(lyrics);
 });
 
@@ -171,7 +174,7 @@ test("when one model cannot answer, the next one with a key does", async () => {
   expect(calls).toEqual([GEMINI, CLAUDE, GEMINI]);
   // An answer is an answer: nobody is asked for a second opinion.
   judge = () => says({ realPerson: false, who: "" });
-  expect(await answer()).toBeUndefined();
+  expect(await answer()).toBeNull();
   expect(calls).toHaveLength(4);
 });
 

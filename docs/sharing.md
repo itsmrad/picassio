@@ -53,12 +53,13 @@ If you run the server, look for "a public link was reported" in its log, or ask 
 
 ```sh
 npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts
-npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts keep LINK
-npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts remove LINK
+npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts keep REPORT
+npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts remove REPORT
 ```
 
-The first line shows each report, with the video. `keep` shows the video again, and later reports do not
-hide it. `remove` hides it for good. With Docker, put `docker compose exec` and the name of the service in
+The first line shows each report, with the video. `REPORT` is the newest one you have read about a video.
+`keep` shows the video again, and later reports do not hide it. `remove` hides it for good. Both also
+delete what was written in the reports you have read, so copy it first if you still need it. With Docker, put `docker compose exec` and the name of the service in
 front, and leave out `--env-file-if-exists`. Without `DATABASE_URL`, stop the server first.
 
 To see what a person made with AI, ask the database. `made_sha256` finds who made a file that you have:

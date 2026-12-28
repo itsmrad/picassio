@@ -62,6 +62,8 @@ export interface TaskResult {
   plan?: Data;
   /** Stops the run here until the person continues it. The text tells them what to do. */
   review?: string;
+  /** With `review`: this step is not done, and starts again when the person continues. */
+  unfinished?: boolean;
   /** Something the person should know when the run is done. */
   note?: string;
 }
@@ -303,7 +305,11 @@ export class Runs {
       // Here too, so that no step goes on paying if this server dies before it stops them below.
       if (stopped.length)
         await tx.update(jobRows).set({ cancelRequested: true }).where(inArray(jobRows.id, stopped));
-      if (tasks.some(isLater)) return this.dropLater(tx, runId, "Stopped. The video is as it was.");
+      if (tasks.some(isLater))
+        return {
+          ...(await this.dropLater(tx, runId, "Stopped. The video is as it was.")),
+          stopped: true,
+        };
       return {
         patch: {
           status: "cancelled",
@@ -535,11 +541,15 @@ export class Runs {
 
   /**
    * The only way a run changes. Locks it, makes the edit, starts what can start, and tells
-   * browsers.
+   * browsers. `stopped` says that the person ended it, so `onFinish` is not called.
    */
   private async change(
     runId: string,
-    edit: (tx: Tx, run: Run, tasks: TaskState[]) => Promise<{ patch?: Partial<Run> }>,
+    edit: (
+      tx: Tx,
+      run: Run,
+      tasks: TaskState[],
+    ) => Promise<{ patch?: Partial<Run>; stopped?: boolean }>,
   ) {
     await this.db.transaction((tx) => this.changeIn(tx, runId, edit));
   }
@@ -548,7 +558,7 @@ export class Runs {
     const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for("update");
     if (!run) return;
     const before = await this.tasksOf(tx, runId);
-    const { patch } = await edit(tx, run, before);
+    const { patch, stopped } = await edit(tx, run, before);
     if (patch?.status === "active" && run.status !== "active") await this.checkRoom(tx, run);
     const next = await this.advance(tx, { ...run, ...patch });
     const [after] = await tx
@@ -558,7 +568,7 @@ export class Runs {
       .returning();
     await this.announce(tx, after!, before);
     const { status } = after!;
-    if (status !== run.status && (status === "succeeded" || status === "failed"))
+    if (!stopped && status !== run.status && (status === "succeeded" || status === "failed"))
       for (const listener of this.finishListeners) await listener(after!, tx);
   }
 
@@ -742,7 +752,11 @@ export class Runs {
       await this.add(tx, runId, tasks, result.spawn ?? [], task.key);
       await tx
         .update(runTasks)
-        .set({ status: "succeeded", output: result.output ?? {}, finishedAt: NOW })
+        .set(
+          result.unfinished
+            ? { status: "pending", jobId: null }
+            : { status: "succeeded", output: result.output ?? {}, finishedAt: NOW },
+        )
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
       return {
         patch: {

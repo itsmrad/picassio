@@ -130,6 +130,8 @@ becomes a plain title, which the run says.
 
 A person approves a script by its version, so a change made in another tab is never approved unread,
 and a run that was stopped before anyone read its script goes back to that script.
+`cast` first has the whole narration read for real people, once, because a quote alone does not say whose
+words it is. A script that speaks as one goes back to its reader before a voice is paid for.
 When a limit stops a run, `pausedBy` says whose limit it was.
 
 Voices and generated pictures are paid for by the piece. The step saves the id of the asset before it
@@ -233,6 +235,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
+  costs counts towards the same $1.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
@@ -311,7 +315,7 @@ when the one before it cannot, never a service of the person's own or one of the
 Without a clear answer nothing is made. `estimate` includes the most that one answer can cost. Without a
 key for the check it refuses, and so does a run with a voice or media, before its script is paid for.
 Faces in the pictures a request starts from are not looked at yet; that check belongs in
-`refuseRealPeople`.
+`refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
 
 `generate/records.ts` writes a row in `generation_records` before anything is sent, and for each refusal
 that protects a person: who asked, when, the model, the words, the voice, and SHA-256 of the files it

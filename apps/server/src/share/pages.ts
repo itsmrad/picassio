@@ -90,8 +90,8 @@ export function sharePages(db: Db, storage: Storage) {
             ${
               // A GIF is a picture to a browser, and does not play as a video.
               mime === "image/gif"
-                ? html`<img src="${here}/video" alt="" />`
-                : html`<video controls playsinline preload="metadata" src="${here}/video"
+                ? html`<img src="${here}/video" alt="${row.title}" />`
+                : html`<video aria-label="${row.title}" controls playsinline preload="metadata" src="${here}/video"
                     ${files.thumb ? html`poster="${here}/poster"` : ""}></video>`
             }
             <h1>${row.title}</h1>

@@ -321,7 +321,8 @@ export function openrouterPrice({ overrides = [], ...usual }: OpenRouterModel["p
   const perMillion = (price: OpenRouterPrice): TokenPrice => ({
     input: Number(price.prompt) * 1e6,
     cacheRead: Number(price.input_cache_read ?? price.prompt) * 1e6,
-    cacheWrite: Number(price.input_cache_write ?? price.prompt) * 1e6,
+    // Some list only what storing costs, on top of the prompt. A prompt never costs less than its price.
+    cacheWrite: Math.max(Number(price.prompt), Number(price.input_cache_write ?? 0)) * 1e6,
     output: Number(price.completion) * 1e6,
   });
   const dearest = (a: TokenPrice, b: TokenPrice): TokenPrice => ({
@@ -472,7 +473,10 @@ function metered(
     wrapGenerate: async ({ doGenerate, params }) => {
       const call = () => patiently(provider, key, params, doGenerate);
       const { reservation, result } = await send(params, call);
-      await settle(reservation, readUsage(result.usage));
+      // Somebody's own service may not say what it used. That does not make the call free.
+      if (result.usage.outputTokens.total === undefined)
+        await reservation.writeOff().catch(() => {});
+      else await settle(reservation, readUsage(result.usage));
       return result;
     },
     wrapStream: async ({ doStream, params }) => {

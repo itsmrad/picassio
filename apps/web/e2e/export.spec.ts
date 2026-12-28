@@ -64,15 +64,16 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   expect(frames.toString().match(/^0,/gm)).toHaveLength(60);
 
   // The link works for a stranger, until the person stops sharing.
-  await item.getByRole("button", { name: "Create a public link" }).click();
-  await expect(
-    page.getByText("Link copied. Anyone who has it can watch.", { exact: true }),
-  ).toBeVisible();
+  await item.getByRole("button", { name: "Create a public link" }).press("Enter");
+  // In the dialog, not a message that would take the Escape that closes it.
+  await expect(item.getByRole("status")).toHaveText("Link copied. Anyone who has it can watch.");
+  await expect(item.getByLabel("Public link")).toBeFocused();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   await expect(item.getByLabel("Public link")).toHaveValue(url);
   const stranger = await page.context().newPage();
   const played = stranger.waitForResponse((response) => response.url().endsWith("/video"));
   await stranger.goto(url);
+  await expect(stranger.getByLabel("Test", { exact: true })).toHaveAttribute("controls", "");
   expect((await played).ok()).toBe(true);
   // A stranger who reports it hides it, and the person who shared it can see that.
   await stranger.getByRole("link", { name: "Report this video" }).click();
@@ -83,8 +84,8 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await page.reload();
   await open();
   await expect(item.getByText("Somebody reported this video.")).toBeVisible();
-  await item.getByRole("button", { name: "Stop sharing" }).click();
-  await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
+  await item.getByRole("button", { name: "Stop sharing" }).press("Enter");
+  await expect(item.getByRole("button", { name: "Create a public link" })).toBeFocused();
   await expect(item.getByRole("status")).toContainText("Sharing stopped.");
   expect((await fetch(url)).status).toBe(404);
 
