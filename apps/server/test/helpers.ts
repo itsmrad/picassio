@@ -2,10 +2,14 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "pino";
+import type { KeyInput } from "../src/ai/keys.ts";
+import type { ProviderId } from "../src/ai/providers.ts";
+import { seal } from "../src/ai/seal.ts";
 import { createApp } from "../src/app.ts";
 import { type Database, openDatabase } from "../src/db/client.ts";
+import { providerKeys } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
-import { createServices } from "../src/services.ts";
+import { createServices, type Services } from "../src/services.ts";
 
 const ORIGIN = "http://localhost:5173";
 
@@ -30,6 +34,7 @@ export async function testServer(
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
+    MODELS_DIR: process.env.MODELS_DIR,
     ...settings,
   });
   const services = await createServices(config, {
@@ -42,7 +47,7 @@ export async function testServer(
     (cookie: string) =>
     async (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) => {
       const raw = body instanceof Uint8Array;
-      const response = await app.request(path, {
+      const init = {
         method,
         headers: {
           cookie,
@@ -51,7 +56,9 @@ export async function testServer(
           ...(body !== undefined && !raw && { "content-type": "application/json" }),
         },
         ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
-      });
+      };
+      const here = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+      const response = await app.request(path, init, here);
       const text = await response.text();
       const json = response.headers.get("content-type")?.includes("json");
       return {
@@ -93,6 +100,20 @@ export async function testServer(
       rmSync(config.DATA_DIR, { recursive: true, force: true });
     },
   };
+}
+
+/** Gives a person a key without asking its provider whether it works. */
+export async function saveKey(
+  { database, config }: Services,
+  ownerId: string,
+  provider: ProviderId,
+  key: string,
+  more: Omit<KeyInput, "key"> = {},
+) {
+  const sealedKey = seal(key, config.ENCRYPTION_KEY, [ownerId, provider]);
+  await database.db
+    .insert(providerKeys)
+    .values({ ownerId, provider, sealedKey, lastFour: key.slice(-4), ...more });
 }
 
 export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 10_000) {
