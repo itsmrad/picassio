@@ -314,7 +314,7 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
           <Input
             type="search"
             aria-label="Search media"
-            placeholder="Search media"
+            placeholder="Search"
             value={search}
             onChange={(e) => show({ search: e.target.value })}
           />
