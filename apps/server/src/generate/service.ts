@@ -15,7 +15,7 @@ import type { Asset, Assets } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
-import { AppError } from "../errors.ts";
+import { AppError, inQuotes } from "../errors.ts";
 import type { Job, JobContext, Jobs } from "../jobs/queue.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import { convert, isSeeThrough } from "../media/convert.ts";
@@ -581,8 +581,8 @@ export class Generate {
     return ids.map((id) => {
       const asset = found.find((a) => a.id === id);
       if (!asset) throw new AppError(404, "not_found", `There is no asset ${id}.`);
-      if (asset.status !== "ready") refuse(`"${asset.name}" is not ready yet.`);
-      if (asset.kind === "audio") refuse(`"${asset.name}" is not a picture or a video.`);
+      if (asset.status !== "ready") refuse(`${inQuotes(asset.name)} is not ready yet.`);
+      if (asset.kind === "audio") refuse(`${inQuotes(asset.name)} is not a picture or a video.`);
       return asset;
     });
   }
