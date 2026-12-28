@@ -517,6 +517,67 @@ test("thousands of jobs from one person do not slow down the next person's", asy
   await db.delete(rows).where(eq(rows.type, "crowded"));
 });
 
+/** What `claim` gives to workers that all look at the same moment. */
+const claims = (queue: Jobs, count: number) => {
+  const look = queue as unknown as {
+    claim(takes: () => boolean, served: string[]): Promise<Job | null>;
+  };
+  return Promise.all(Array.from({ length: count }, () => look.claim(() => true, [])));
+};
+const insertJobs = (type: string, ownerId: string, count: number, extra = {}) =>
+  server.services.database.db.insert(rows).values(
+    Array.from({ length: count }, () => ({
+      ...{ id: `tsk_${crypto.randomUUID()}`, type, ownerId, payload: {}, runAt: new Date(0) },
+      ...extra,
+    })),
+  );
+
+// Embedded Postgres has one connection, so only a real one looks for two workers at once.
+test.runIf(realDatabase).each([1, 8])(
+  "workers that look at once give one person no more than %i places",
+  async (perPerson) => {
+    const { db } = server.services.database;
+    const queue = worker();
+    const type = `rush.${perPerson}`;
+    queue.handle(type, async () => ({}), { waits: true, perPerson });
+    const dan = await server.signUp("dan");
+    const running = { status: "running" as const, leaseUntil: new Date(Date.now() + 60_000) };
+    for (let round = 0; round < 20; round++) {
+      for (const { userId } of [ana, dan]) {
+        // One place is left.
+        if (perPerson > 1) await insertJobs(type, userId, perPerson - 1, running);
+        await insertJobs(type, userId, 12);
+      }
+      const taken = await claims(queue, 10);
+      const of = (id: string) => taken.filter((job) => job?.ownerId === id).length;
+      expect([of(ana.userId), of(dan.userId)]).toEqual([1, 1]);
+      await db.delete(rows).where(eq(rows.type, type));
+    }
+  },
+  30_000,
+);
+
+test.runIf(realDatabase)(
+  "a worker that hangs on one person's job holds up nobody else",
+  async () => {
+    const { db } = server.services.database;
+    const queue = worker();
+    queue.handle("stuck", async () => ({}), { waits: true, perPerson: 1 });
+    const eli = await server.signUp("eli");
+    await insertJobs("stuck", ana.userId, 2);
+    await insertJobs("stuck", eli.userId, 1);
+    await db.transaction(async (tx) => {
+      const key = `claim:stuck:${ana.userId}`;
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+      const taken = await claims(queue, 1);
+      expect(taken.map((job) => job?.ownerId)).toEqual([eli.userId]);
+      expect(await claims(queue, 1)).toEqual([null]);
+    });
+    expect((await claims(queue, 1))[0]?.ownerId).toBe(ana.userId);
+    await db.delete(rows).where(eq(rows.type, "stuck"));
+  },
+);
+
 test("streams changes, only to their owner", async () => {
   const bob = await server.signUp("bob");
   const listen = async (cookie: string) => {
