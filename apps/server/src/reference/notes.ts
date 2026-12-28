@@ -100,7 +100,7 @@ const Asset = z.strictObject({
   hasAudio: z.boolean(),
   tags: z.array(z.string()),
   files: z
-    .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
+    .array(z.enum(["original", "proxy", "parts", "thumb", "strip", "peaks"]))
     .describe("What can be read now, with Read a file made from the media."),
   hasTranscript: z.boolean(),
   generation: z
@@ -612,7 +612,7 @@ export const NOTES: Record<string, Note> = {
   "GET /assets/:id/parts/:name": {
     title: "Read a preview that is still being made",
     about:
-      "For videos. name is parts.m3u8, a playlist that grows, or a file named in it. They go away an hour or two after the proxy file is made.",
+      "While files lists parts. name is parts.m3u8, a playlist that grows, or a file named in it. They go away an hour or two after the proxy file is made.",
     answers: "file",
   },
   "GET /smart": {

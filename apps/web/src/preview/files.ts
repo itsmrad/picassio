@@ -14,15 +14,11 @@ const LONGEST = 2560;
 const RECENT_MS = 2000;
 /** A file that did not open is not asked for again before this. */
 const RETRY_MS = 3000;
-/** The first part of a copy has four seconds, and is there once the copy is a little longer. */
-const FIRST_PART_MS = 5000;
-
-type AnyFile = PreviewFile | "parts";
 
 interface Kind<T> {
   /** The best file that can be opened now. */
-  made(assetId: string): AnyFile | undefined;
-  open(assetId: string, file: AnyFile): Promise<T>;
+  made(assetId: string): PreviewFile | undefined;
+  open(assetId: string, file: PreviewFile): Promise<T>;
   size(value: T): number;
   most: number;
   close(value: T): void;
@@ -30,7 +26,7 @@ interface Kind<T> {
 }
 
 interface Opening<T> {
-  file: AnyFile;
+  file: PreviewFile;
   value: Promise<T>;
   failed: boolean;
   /** Set when it is open, but the file it replaces is still being read. */
@@ -41,7 +37,7 @@ export class Shelf<T> {
   private readonly kind: Kind<T>;
   private readonly onProblem: (assetId: string, error: unknown) => void;
   /** Longest unused first. */
-  private readonly open = new Map<string, { value: T; file: AnyFile; usedAt: number }>();
+  private readonly open = new Map<string, { value: T; file: PreviewFile; usedAt: number }>();
   private readonly opening = new Map<string, Opening<T>>();
   private closed = false;
 
@@ -159,8 +155,8 @@ export class Files {
       onProblem();
     };
     const open =
-      <T>(read: (assetId: string, file: AnyFile) => Promise<T>) =>
-      async (assetId: string, file: AnyFile) => {
+      <T>(read: (assetId: string, file: PreviewFile) => Promise<T>) =>
+      async (assetId: string, file: PreviewFile) => {
         const value = await read(assetId, file);
         faulty.delete(assetId);
         this.problems.delete(assetId);
@@ -170,12 +166,8 @@ export class Files {
       {
         // Making a copy can take minutes. Until then the original plays, or what is made so far.
         made: (id) => {
-          const plays = (file: AnyFile) => !this.unplayable.has(urlOf(id, file));
-          const file = madeFile(this.known, id, plays("original") ? PLAYABLE : ["proxy"]);
-          if (file || !this.isVideo(id) || !plays("parts")) return file;
-          const { durationMs } = this.known.data!.find((a) => a.id === id)!;
-          const madeMs = ((this.known.preparing?.[id] ?? 0) / 100) * (durationMs ?? 0);
-          return madeMs > FIRST_PART_MS ? "parts" : undefined;
+          const plays = PLAYABLE.filter((file) => !this.unplayable.has(urlOf(id, file)));
+          return madeFile(this.known, id, plays);
         },
         open: open(async (id, file) => {
           const url = urlOf(id, file);
@@ -226,9 +218,9 @@ export class Files {
   }
 }
 
-const PLAYABLE: PreviewFile[] = ["proxy", "original"];
+const PLAYABLE: PreviewFile[] = ["proxy", "original", "parts"];
 
-const urlOf = (assetId: string, file: AnyFile) =>
+const urlOf = (assetId: string, file: PreviewFile) =>
   file === "parts" ? `/api/assets/${assetId}/parts/parts.m3u8` : fileUrl(assetId, file);
 
 /** A file opened, but a part of it cannot be read. */
@@ -241,7 +233,7 @@ function unfinished(asset: Asset, percent?: number): string | null {
   if (!lacksPreview(asset)) return null;
   // The server gives a file without a preview an error only when none will come.
   if (status === "ready" && error) return `"${name}" has no preview. ${error}`;
-  const share = percent && percent >= 1 ? `, ${Math.floor(percent)}% done` : "";
+  const share = percent ? `, ${percent}% done` : "";
   return `"${name}" is getting ready${share}. It plays here as soon as it is.`;
 }
 

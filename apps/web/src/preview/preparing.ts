@@ -4,7 +4,7 @@ import type { Asset } from "../dock/assets.ts";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 
-/** By asset id: how many percent of its preview are made, to a tenth. */
+/** By asset id: how many percent of its preview are made. */
 export type Preparing = Readonly<Record<string, number>>;
 const NOTHING: Preparing = {};
 
@@ -54,5 +54,5 @@ export const lacksPreview = ({ kind, files }: Asset) =>
 function after(known: Preparing, { assetId, status, progress }: News): Preparing {
   if (!assetId) return known;
   const { [assetId]: _, ...others } = known;
-  return status === "running" ? { ...others, [assetId]: Math.floor(progress * 1000) / 10 } : others;
+  return status === "running" ? { ...others, [assetId]: Math.floor(progress * 100) } : others;
 }

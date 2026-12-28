@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -59,9 +59,12 @@ export async function ingest(
     const path = await locate(services, asset, upload, join(work, "original"), signal);
     const info = await inspect(ffmpeg, path, signal);
     const mime = info.mimes.includes(asset.mime) ? asset.mime : info.mimes[0]!;
+    // Parts from an earlier try are made again.
+    let files: AssetFiles = { ...asset.files, parts: undefined };
     await assets.update(assetId, {
       ...(!ready && { status: "processing" }),
       error: null,
+      files,
       kind: info.kind,
       mime,
       durationMs: info.kind === "image" ? null : info.durationMs,
@@ -71,7 +74,6 @@ export async function ingest(
       hasAudio: info.audio !== null,
     });
 
-    let files: AssetFiles = asset.files;
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
       const key = `assets/${assetId}/${name}${ending}`;
       await storage.putFile(key, file, type);
@@ -98,11 +100,17 @@ export async function ingest(
       leftOut = true;
       await assets.update(assetId, { hasAudio: false });
     };
+    const parts = assets.partsPath(assetId);
     const tryProxy = () =>
       makeProxy(ffmpeg, path, info, join(work, "proxy.mp4"), {
         signal,
-        parts: assets.partsPath(assetId),
-        onProgress: (ms) => progress(ms / info.durationMs, "Making a smooth preview"),
+        parts,
+        onProgress: (ms) => {
+          progress(ms / info.durationMs, "Making a smooth preview");
+          if (files.parts || !existsSync(join(parts, PARTS_LIST))) return;
+          files = { ...files, parts: `assets/${assetId}/parts` };
+          if (ready) assets.update(assetId, { files }).catch((error) => failure.abort(error));
+        },
       });
     const copy = tryProxy()
       .catch(async (error) => {
@@ -135,6 +143,7 @@ export async function ingest(
         info.durationMs = durationMs;
         await assets.update(assetId, { durationMs });
       }
+      files = { ...files, parts: undefined };
       const container = small.video?.transparent ? "webm" : "mp4";
       await add("proxy", file, `${info.kind}/${container}`, `.${container}`);
       // Only now: until there is a preview, an error means that there will be none.
@@ -190,7 +199,7 @@ export async function ingestStopped({ assets }: Services, job: Job) {
   } else if (asset.kind !== "image" && !asset.files.proxy) {
     // It works, so it stays usable without a preview, and says why it has none.
     const error = cancelled ? "Making it was cancelled." : job.error;
-    await assets.update(assetId, { error });
+    await assets.update(assetId, { error, files: { ...asset.files, parts: undefined } });
   }
 }
 
@@ -295,6 +304,7 @@ async function makeThumb(
 
 const soundFilters = ({ channels }: AudioInfo) => `${plainSound(channels)},${FROM_ZERO}`;
 
+const PARTS_LIST = "parts.m3u8";
 /** Seconds in each part. A part begins with a whole picture. */
 const PART_S = 4;
 /** In front of what the "tee" output of FFmpeg reads as its own signs. */
@@ -303,7 +313,7 @@ const forTee = (path: string) => path.replace(/[\\'|]/g, "\\$&");
 /**
  * A small copy with a keyframe every half second, so that scrubbing is smooth. See-through videos
  * become WebM, because MP4 cannot hold transparency. The preview plays the `parts` of other videos
- * until the copy is whole: the same pictures and sound, listed in `parts.m3u8` as they are finished.
+ * until the copy is whole: the same pictures and sound, listed in `PARTS_LIST` as they are finished.
  */
 async function makeProxy(
   ffmpeg: Ffmpeg,
@@ -331,7 +341,7 @@ async function makeProxy(
   const list = `hls_time=${PART_S}:hls_playlist_type=event:hls_segment_type=fmp4:hls_flags=temp_file`;
   const both = [
     `[f=mp4:movflags=+faststart]${forTee(to)}`,
-    `[f=hls:onfail=ignore:${list}]${forTee(join(parts, "parts.m3u8"))}`,
+    `[f=hls:onfail=ignore:${list}]${forTee(join(parts, PARTS_LIST))}`,
   ];
   // What an earlier try left there would be older parts of the same film.
   await rm(parts, { recursive: true, force: true });

@@ -263,11 +263,11 @@ test("the current frame is a picture at the size of the project, without handles
 });
 
 /** The list as it was before the preview was made, until `made` sends a real event. */
-async function beforeCopy({ page, assets }: TestProject) {
+async function beforeCopy({ page, assets }: TestProject, files = ["original", "thumb"]) {
   const { id } = assets.counter;
   const asset = await (await page.request.get(`/api/assets/${id}`)).json();
   await page.route(/\/api\/assets\?projectId=/, (route) =>
-    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
+    route.fulfill({ json: [{ ...asset, files }] }),
   );
   const asked: string[] = [];
   page.on("request", (r) => {
@@ -378,7 +378,6 @@ test("a file that needs a copy says how far that is, and shows once it is made",
   const { page, assets, open } = project;
   const { asked, made } = await beforeCopy(project);
   await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
-  await page.route(/\/parts\//, (route) => route.fulfill({ status: 404 }));
   await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
     route.fulfill({ json: [{ assetId: assets.counter.id, status: "running", progress: 0.42 }] }),
   );
@@ -399,7 +398,7 @@ test("a file that needs a copy says how far that is, and shows once it is made",
 
 test("the finished parts of a copy play while the rest is made", async ({ project }) => {
   const { page, assets, open } = project;
-  const { asked, made } = await beforeCopy(project);
+  const { asked, made } = await beforeCopy(project, ["original", "thumb", "parts"]);
   const { id } = assets.counter;
   await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
   await page.route(/\/jobs\?type=asset\.ingest/, (route) =>

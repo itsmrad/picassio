@@ -146,12 +146,16 @@ test("the parts of a copy can be read while it is made, and hold the same pictur
   const whole = ingest(film, "video/mp4", "video", project.id);
   const early = await until(async () => {
     const [asset] = await assets.list(ana.userId, { projectId: project.id });
-    const list = asset && (await ana("GET", `/api/assets/${asset.id}/parts/parts.m3u8`));
-    return list?.status === 200 && { list, now: await assets.get(asset!.id, ana.userId) };
+    return asset?.files.parts && asset;
   }, 40_000);
-  expect(early.now.files.proxy).toBeUndefined();
+  expect(early).toMatchObject({ status: "ready", files: { original: expect.any(String) } });
+  expect(early.files.proxy).toBeUndefined();
+  expect((await ana("GET", `/api/assets/${early.id}/parts/parts.m3u8`)).status).toBe(200);
 
-  const { id, stored } = await whole;
+  const { id, stored, files } = await whole;
+  // The copy takes their place, but someone may still be playing them.
+  expect(files).toMatchObject({ proxy: expect.any(String) });
+  expect(files.parts).toBeUndefined();
   const url = `/api/assets/${id}/parts`;
   const names = ["init.mp4", ...Array.from({ length: 10 }, (_, i) => `parts${i}.m4s`)];
   const pieces = names.map((name) => readFileSync(join(assets.partsPath(id), name)));
