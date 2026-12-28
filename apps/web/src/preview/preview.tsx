@@ -16,6 +16,7 @@ import { Spinner } from "../ui/spinner.tsx";
 import { Handles } from "./handles.tsx";
 import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
+import { PickColor } from "./pick-color.tsx";
 import { frameAt, Player } from "./player.ts";
 import { usePreparing } from "./preparing.ts";
 
@@ -28,6 +29,7 @@ export function Preview() {
   const project = useEditor((s) => s.doc.canvas);
   const empty = useEditor((s) => projectDurationMs(s.doc) === 0);
   const guides = useOptions((s) => s.guides);
+  const picking = useOptions((s) => s.picking);
   const zoom = useOptions((s) => s.zoom);
   const root = useRef<HTMLDivElement>(null);
   const space = useRef<HTMLDivElement>(null);
@@ -99,7 +101,11 @@ export function Preview() {
                 aria-label="Picture at the playhead"
                 className="block size-full"
               />
-              {!full && <Handles scale={scale} guides={guides} />}
+              {picking ? (
+                <PickColor clipId={picking} />
+              ) : (
+                !full && <Handles scale={scale} guides={guides} />
+              )}
               {empty && (
                 <p
                   style={{ color: inkOn(project.background) }}

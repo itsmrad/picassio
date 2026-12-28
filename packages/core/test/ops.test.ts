@@ -357,6 +357,21 @@ describe("other operations", () => {
     ).toBe("invalid");
   });
 
+  it("removes a colour with the usual settings, changes one of them, and puts it back", () => {
+    const before = run(base(), video("a", 0, 1000));
+    const set = (doc: ProjectDoc, removeColor: object | null) =>
+      run(doc, { type: "clip.update", clipId: "a", patch: { removeColor } });
+    const removed = (doc: ProjectDoc) => (findClip(doc, "a")!.clip as ClipOf<"video">).removeColor;
+    expect(removed(before)).toBeNull();
+    const on = set(before, { color: "#1020ff" });
+    expect(removed(on)).toEqual({ color: "#1020ff", amount: 0.4, softness: 0.5, spill: 1 });
+    const softer = set(on, { softness: 0.9 });
+    expect(removed(softer)).toEqual({ color: "#1020ff", amount: 0.4, softness: 0.9, spill: 1 });
+    expect(() => set(on, { amount: 2 })).toThrow(OpError);
+    expect(removed(set(softer, null))).toBeNull();
+    expect(revertEffects(on, diffDocs(before, on)).doc).toEqual(before);
+  });
+
   it("accepts keyframes on a clip that had none", () => {
     const doc = run(base(), {
       type: "clip.update",

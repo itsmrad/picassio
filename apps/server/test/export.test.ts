@@ -379,6 +379,30 @@ test("two exports that begin together share the memory", async () => {
   after.done();
 }, 20_000);
 
+test("a green wall is gone from the export, also when the film fills the frame", async () => {
+  // A gray square in front of green, as large as the project, so that nothing else asks for drawing.
+  const film = await importFile("green.mp4", "video/mp4", [
+    ...["-f", "lavfi", "-i", "color=0x12a53d:s=320x180:r=30:d=1"],
+    ...["-vf", "drawbox=x=120:y=50:w=80:h=80:color=0x828282:t=fill,format=yuv420p"],
+    ...["-c:v", "libx264", "-crf", "12"],
+  ]);
+  const clip = { type: "video", assetId: film, startMs: 0, durationMs: 1000 } as const;
+  const canvas = { width: 320, height: 180, fps: 30 as const, background: "#c02080" };
+  const id = await project([{ role: "main", clips: [{ ...clip, removeColor: {} }] }], canvas);
+  const { path } = await exported(id, { resolution: "source" });
+  const { stdout } = await server.services.ffmpeg.run([
+    ...["-i", path, "-vf", "scale=320:180:out_range=pc,format=rgb24", "-frames:v", "1"],
+    ...["-f", "rawvideo", "pipe:1"],
+  ]);
+  const at = (x: number, y: number) => [
+    ...stdout.subarray((y * 320 + x) * 3, (y * 320 + x) * 3 + 3),
+  ];
+  const off = (found: number[], wanted: number[]) =>
+    Math.max(...found.map((v, i) => Math.abs(v - wanted[i]!)));
+  expect(off(at(40, 40), [0xc0, 0x20, 0x80]), String(at(40, 40))).toBeLessThan(12);
+  expect(off(at(160, 90), [0x82, 0x82, 0x82]), String(at(160, 90))).toBeLessThan(12);
+}, 30_000);
+
 test("see-through videos stay see-through, from import to export", async () => {
   const { ffmpeg, assets, config } = server.services;
   // Red on the right. The left is see-through, with green hidden in it.

@@ -41,6 +41,8 @@ differs, the content is read again. So nothing may write to `projects.doc` witho
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
+A colour made see-through (`removeColor` of a clip) is worked out pixel by pixel in ordinary code, in
+`remove-color.ts`, and not on the graphics chip, so that it too is the same in both.
 For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
 same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
 

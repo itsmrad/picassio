@@ -76,6 +76,18 @@ sounds of the later clips move with them. What stands over the space stays if th
 Each track has buttons to mute, hide, and lock it. Click the track name to rename it, change its
 volume, move it up or down, or delete it.
 
+## Green screen
+
+Put the new background on the main track and the video with the green wall on a track above it. Select
+the video, open **Inspect**, then **Remove a colour**, and tick **Make one colour see-through**. It starts
+with studio green. Press the dropper and click the wall in the picture to take its exact colour.
+
+- **Amount**: raise it when some of the wall is left, lower it when the person gets holes.
+- **Soft edge**: raise it to keep thin hair, lower it for a harder edge.
+- **Less shine**: takes the wall's colour off the edges of the person.
+
+It works for any colour, and for pictures too. An even, well-lit wall gives the best edges.
+
 ## One-click edits
 
 Select a clip and open **Inspect**: **Smart edits** lists what fits it, and the clip's right-click menu
