@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Installs what this server needs to make free pictures: scripts/install-pictures [folder]
+#
+# The program is stable-diffusion.cpp (MIT). The model is FLUX.2 klein 4B by Black Forest Labs, which
+# reads your words with Qwen3 4B (both Apache 2.0). 5.5 GB to download.
+set -euo pipefail
+
+folder="${1:-$HOME/.cache/picassio/pictures}"
+if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then
+  echo "There is a program only for Linux on Intel or AMD. Use a service that makes pictures instead." >&2
+  exit 1
+fi
+if ! command -v unzip >/dev/null; then
+  echo "Install unzip, then run this again." >&2
+  exit 1
+fi
+
+program=https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1352-400a530
+models=https://huggingface.co
+mkdir -p "$folder/bin" "$folder/models"
+
+# A download that was cut off goes on where it stopped.
+get() { # get <file> <sha256> <address>
+  [ -f "$folder/$1" ] && return
+  echo "Getting $1"
+  curl --fail --location --silent --show-error --continue-at - -o "$folder/$1.part" "$3"
+  if ! echo "$2  $folder/$1.part" | sha256sum --check --quiet; then
+    rm "$folder/$1.part"
+    echo "$1 is not the file we expected. Run this again." >&2
+    exit 1
+  fi
+  mv "$folder/$1.part" "$folder/$1"
+}
+get bin/program.zip d4ea6a1a1e3d98ae55efb136ea62c1e86406547896766fc14dd75cc75e9393dd \
+  "$program/sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64.zip"
+get models/flux2-vae.safetensors ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04 \
+  "$models/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors"
+get models/Qwen3-4B-Q4_K_M.gguf 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5 \
+  "$models/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"
+get models/flux-2-klein-4b-Q4_K_M.gguf 0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15 \
+  "$models/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q4_K_M.gguf"
+
+unzip -qo "$folder/bin/program.zip" -d "$folder/bin"
+"$folder/bin/sd-cli" --version | head -n 1
+echo "Add this to your settings, then restart: LOCAL_PICTURES=$folder"

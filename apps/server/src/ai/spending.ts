@@ -68,7 +68,14 @@ export class Spending {
   /** Sets money aside before a call. Refuses if it could pass a limit. */
   async reserve(
     context: SpendContext,
-    call: { provider: string; model: string; paidBy: "user" | "platform"; maxUsd: number },
+    call: {
+      provider: string;
+      model: string;
+      paidBy: "user" | "platform";
+      maxUsd: number;
+      /** For what is free, and still takes much of this server. */
+      mostPerDay?: number;
+    },
   ): Promise<Reservation> {
     const id = newId("tsk");
     const keyId = currentKeyId();
@@ -95,6 +102,14 @@ export class Spending {
             "platform_limit",
             `This server's ${call.provider} allowance is used up. Add your own key in Settings to continue.`,
           );
+        }
+      }
+      if (call.mostPerDay !== undefined) {
+        const mine = and(eq(usage.ownerId, context.ownerId), eq(usage.provider, call.provider));
+        const lately = gte(usage.createdAt, sql`now() - interval '1 day'`);
+        if ((await tx.$count(usage, and(mine, lately))) >= call.mostPerDay) {
+          const message = `You can make ${call.mostPerDay} free pictures in 24 hours. Try again later, or choose another model.`;
+          throw new AppError(429, "daily_limit", message);
         }
       }
       if (keyId) await checkKey(tx, keyId, call.maxUsd);

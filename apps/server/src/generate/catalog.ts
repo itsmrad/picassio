@@ -41,6 +41,8 @@ export interface MediaModel {
   price: string;
   /** How long it usually takes. */
   seconds: number;
+  /** How many are made at the same time. The rest wait. Left out: as many as are asked for. */
+  atOnce?: number;
 }
 
 /** How many times longer than short each picture is, by its id. */
@@ -119,6 +121,16 @@ function numberIn(from: unknown, name: string): number | undefined {
   const value = (from as Record<string, unknown> | null | undefined)?.[name];
   return typeof value === "number" && value >= 0 ? value : undefined;
 }
+
+/** One second of the machine in deploy/modal/video.py. Modal billed $0.0011 on 2026-12-28. */
+const USD_PER_SECOND = 0.0012;
+/** It waits this long for another clip before it stops. */
+const STOP_SECONDS = 30;
+
+/** What it costs when it ran for so many seconds. */
+export const modalCost = (seconds: number) => USD_PER_SECOND * (seconds + STOP_SECONDS);
+/** A minute to start, which only the first of several clips needs, and the work. A little more than we measured. */
+export const modalSeconds = (request: FinalRequest) => 60 + 18 * seconds(request);
 
 /** Prices checked on 2026-12-28. */
 export const MEDIA_MODELS: PricedModel[] = [
@@ -233,6 +245,22 @@ export const MEDIA_MODELS: PricedModel[] = [
     cost: (r) => geminiPicture(r) + TOKEN_PRICES.google.thought * 1000,
     mostCost: (r) => geminiPicture(r) + TOKEN_PRICES.google.thought * GEMINI_LONGEST_ANSWER,
   },
+  // Last, so that nobody with a key gets the slow one without choosing it.
+  {
+    id: "server/flux-2-klein-4b",
+    kind: "image",
+    provider: "server",
+    label: "Free pictures on this server",
+    note: "Free and slow. One picture at a time, about 900 pixels on its longer side.",
+    // It reads about 500 words.
+    maxPrompt: 2000,
+    aspects: WIDE_FIRST,
+    references: { image: { min: 0, max: 3 }, roles: 3 },
+    price: "Free, slow: about 3 minutes a picture",
+    seconds: 180,
+    atOnce: 1,
+    cost: () => 0,
+  },
   // Video ----------------------------------------------------------------------------------------
   {
     id: "fal/h3-max",
@@ -324,6 +352,22 @@ export const MEDIA_MODELS: PricedModel[] = [
     seconds: 180,
     cost: (r) =>
       pick({ "480p": 0.2205, "720p": 0.473, "1080p": 1.164, "4k": 1.84 }, r) * seconds(r),
+  },
+  {
+    id: "modal/ltx-2.3",
+    kind: "video",
+    provider: "modal",
+    label: "LTX-2.3",
+    note: "Talks, with sound, on your own Modal account. Write what is said in quotes, and its language.",
+    maxPrompt: 5000,
+    aspects: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+    durationMs: { min: 2000, max: 10_000, default: 5000, whole: true },
+    references: { image: { min: 0, max: 1 } },
+    sound: true,
+    price: "About $0.20 for 5 seconds, and half for each clip right after it. $30 a month is free",
+    seconds: 180,
+    atOnce: 1,
+    cost: (r) => modalCost(modalSeconds(r)),
   },
   {
     id: "fal/wan-2.7-edit",

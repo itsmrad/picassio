@@ -39,7 +39,7 @@ test("the background changes from scene to scene, and stays while a scene contin
     ...piece(`s0${i}`, 1000),
     scene: scene(`s0${i}`, { continues }),
   }));
-  expect(varyLooks(pieces).map(({ graphic }) => graphic.look)).toEqual([0, 1, 1, 2]);
+  expect(varyLooks(pieces).map(({ graphic }) => graphic?.look)).toEqual([0, 1, 1, 2]);
 });
 
 test("captions take their colours from the theme and keep clear of the edge", () => {
@@ -75,7 +75,8 @@ const sound = (id: string, durationMs: number) => ({
   height: null,
   hasAudio: true,
 });
-const piece = (id: string, durationMs: number, extra: Partial<Piece> = {}): Piece => ({
+type Drawn = Piece & Required<Pick<Piece, "graphic">>;
+const piece = (id: string, durationMs: number, extra: Partial<Drawn> = {}): Drawn => ({
   scene: scene(id),
   graphic: { template: "title", theme: "newsprint", content: { title: id } },
   voiced: {

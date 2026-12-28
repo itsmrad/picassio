@@ -31,6 +31,8 @@ import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
+import { modalMaker } from "./modal.ts";
+import { serverMaker } from "./on-server.ts";
 import { tryFor } from "./once.ts";
 import { priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
@@ -74,6 +76,7 @@ const TICKET_LASTS_MS = 23 * 3600_000;
 
 const MAKERS: Partial<Record<string, Maker>> = {
   fal: falMaker,
+  modal: modalMaker,
   elevenlabs: elevenlabsMaker,
   openai: openaiMaker,
   google: googleMaker,
@@ -84,6 +87,7 @@ const VOICERS: Partial<Record<string, Voicer>> = {
 };
 
 export class Generate {
+  private readonly makers: Partial<Record<string, Maker>>;
   private readonly deps: {
     ai: Ai;
     assets: Assets;
@@ -98,6 +102,12 @@ export class Generate {
 
   constructor(deps: Generate["deps"]) {
     this.deps = deps;
+    this.makers = { ...MAKERS, server: serverMaker(deps.config) };
+    deps.jobs.handle("generate.server", (job) => this.runJob(job), {
+      inLine: true,
+      perPerson: 4,
+      stopped: (job) => this.jobStopped(job),
+    });
     deps.jobs.handle("generate", (job) => this.runJob(job), {
       waits: true,
       // Half of those that wait at once. Videos take minutes, and other people's files wait here too.
@@ -108,8 +118,13 @@ export class Generate {
 
   /** Everything that can be made, with its limits and price. */
   models(kind?: MediaKind): MediaModel[] {
-    return MEDIA_MODELS.filter((m) => !kind || m.kind === kind).map(
-      ({ cost, mostCost, realCost, ...model }) => model,
+    return this.offered(kind).map(({ cost, mostCost, realCost, ...model }) => model);
+  }
+
+  private offered(kind?: MediaKind) {
+    const here = !!this.deps.config.LOCAL_PICTURES;
+    return MEDIA_MODELS.filter(
+      (m) => (!kind || m.kind === kind) && (m.provider !== "server" || here),
     );
   }
 
@@ -167,23 +182,27 @@ export class Generate {
   /**
    * Like `start`, but waits for the provider. For quick things that the caller needs at once.
    * A caller that may be stopped chooses the `id` and writes it down first, and then finds with
-   * `pickUp` what became of it. Under that id, nothing is sent twice.
+   * `pickUp` what became of it. Under that id, nothing is sent twice. `signal` ends only what is made
+   * on this server: anything else may be paid for once it is on its way.
    */
   async makeNow(
     context: SpendContext,
     input: GenerateRequest,
     id?: string,
-    checked = false,
+    { checked = false, signal }: { checked?: boolean; signal?: AbortSignal } = {},
   ): Promise<Asset> {
     return this.finish(
       await this.prepare(context, input, false, id ? { id } : undefined, checked),
       !!id,
+      signal,
     );
   }
 
-  private async finish(asset: Asset, keepPaid: boolean): Promise<Asset> {
+  private async finish(asset: Asset, keepPaid: boolean, stop?: AbortSignal): Promise<Asset> {
+    const isHere = findModel(generationOf(asset).request.model).provider === "server";
+    const signal = (isHere && stop) || new AbortController().signal;
     try {
-      return await this.make(asset, new AbortController().signal, () => {});
+      return await this.make(asset, signal, () => {});
     } catch (error) {
       const { tryId, sent } = generationOf(asset);
       const message = error instanceof AppError ? error.message : "This could not be made.";
@@ -371,7 +390,7 @@ export class Generate {
     tryId: string,
     checked = false,
   ): Promise<Generation> {
-    const { ai, assets, database, spending } = this.deps;
+    const { ai, assets, config, database, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
     // The size is not known yet. Refused only when nothing fits, because a paid file is always kept.
     await assets.checkRoom(ownerId, 1);
@@ -393,6 +412,7 @@ export class Generate {
       model: nameOf(model),
       paidBy,
       maxUsd: mostUsd,
+      mostPerDay: model.provider === "server" ? config.LOCAL_PICTURES_A_DAY : undefined,
     });
     const about = { request, ...(checked && { checked }), context: rest };
     return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
@@ -445,9 +465,10 @@ export class Generate {
   }
 
   private enqueue(asset: Asset, tx: Tx) {
+    const { provider } = findModel(generationOf(asset).request.model);
     return this.deps.jobs.enqueue(
       {
-        type: "generate",
+        type: provider === "server" ? "generate.server" : "generate",
         ownerId: asset.ownerId,
         projectId: asset.projectId,
         payload: { assetId: asset.id, tryId: generationOf(asset).tryId },
@@ -540,23 +561,25 @@ export class Generate {
       };
       const path = assets.uploadPath(asset.id);
       const settle = (usd?: number) => reservation.settle(usd, unitsOf(request));
-      const made = await runMaker(making, model).catch(async (error) => {
-        // Without having sent it, this may be a worker that lost the job, and another has sent it.
-        if (wasFree(error)) {
-          if (generation.sent) await save(null);
-        }
-        // Paid for, but looking at the same refused result again would not help.
-        else if (error instanceof ProviderError) {
-          const { reason, costUsd } = error;
-          if (reason === "refused" || costUsd !== undefined) {
-            await settle(costUsd);
-            await save({});
+      const made = await runMaker(making, model, this.makers[model.provider]).catch(
+        async (error) => {
+          // Without having sent it, this may be a worker that lost the job, and another has sent it.
+          if (wasFree(error)) {
+            if (generation.sent) await save(null);
           }
-        }
-        const reason = error instanceof AppError ? error.message : "It was stopped.";
-        await recordResult(database.db, usageId, { outcome: "failed", reason });
-        throw error;
-      });
+          // Paid for, but looking at the same refused result again would not help.
+          else if (error instanceof ProviderError) {
+            const { reason, costUsd } = error;
+            if (reason === "refused" || costUsd !== undefined) {
+              await settle(costUsd);
+              await save({});
+            }
+          }
+          const reason = error instanceof AppError ? error.message : "It was stopped.";
+          await recordResult(database.db, usageId, { outcome: "failed", reason });
+          throw error;
+        },
+      );
       await settle(made.costUsd);
       if (signal.reason === "cancelled") signal.throwIfAborted();
       // From here on it is paid for, so no error may lose the request that leads to the file.
@@ -783,10 +806,10 @@ export class Generate {
     video: boolean,
     ownerId?: string,
   ) {
-    const fitting = MEDIA_MODELS.filter((m) => {
+    const fitting = this.offered(input.kind).filter((m) => {
       const { min, max } = m.references?.image ?? { min: 0, max: 0 };
       const fits = !!m.references?.video === video && images >= min && images <= max;
-      return m.kind === input.kind && !m.old && fits && !problemWithRoles(m, input);
+      return !m.old && fits && !problemWithRoles(m, input);
     });
     if (!fitting.length) {
       // One that takes this many pictures says what else is wrong, or the one that takes the most.
@@ -923,19 +946,21 @@ function problemWithRoles(
   return undefined;
 }
 
-async function runMaker(making: Making, model: MediaModel): Promise<Made> {
+async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promise<Made> {
+  // It is free, so there is nothing to remember: after a stop it is simply made again.
+  if (model.provider === "server") return maker!.make(making);
   // Sent, but with no address to ask about it, so a second try could pay twice.
   if (making.sent && !making.sent.status) {
     const message = "The server stopped while making this. Try again.";
     throw new ProviderError("unavailable", message, true);
   }
-  if (model.provider !== "fal") {
+  if (!making.sent && model.provider !== "fal") {
     // Made ready first, so that a picture we cannot read is not taken for one that was sent.
     const ready = await making.references();
     making.references = async () => ready;
     await making.save({ at: new Date().toISOString() });
   }
-  if (model.kind !== "voice") return MAKERS[model.provider]!.make(making);
+  if (model.kind !== "voice") return maker!.make(making);
 
   const { key, request } = making;
   const { bytes, mime, requestId, ...transcript } = await VOICERS[model.provider]!.speak(key, {
@@ -1005,7 +1030,8 @@ function fitLength(
 
 const nameOf = (model: MediaModel) => model.id.slice(model.provider.length + 1);
 
-const nearestAspect = (aspects: string[], wanted: number) => {
+/** The one of these shapes that is closest to a width divided by a height. */
+export const nearestAspect = (aspects: string[], wanted: number) => {
   const distance = (aspect: string) => {
     const [w, h] = aspect.split(":").map(Number) as [number, number];
     return Math.abs(Math.log(w / h / wanted));

@@ -163,6 +163,23 @@ their own clips stay where they are. Clip ids are `<run>_<scene>_picture`, `_voi
 which is how a scene is found again after a person has moved it. `docs/benchmarks` has the measurements
 behind these choices.
 
+### A video like a reference
+
+With `recreate`, a run makes a video of the same kind as a reference. It reads a recipe
+(`style/recipe.ts`), never the reference itself. The scenes of the plan are its shots.
+
+    plan -> (the person reads it) -> cast -> a picture of each character and place
+         -> the first picture of each shot -> (the person looks) -> voices -> clips -> assemble
+
+- `shots.ts`: the recipe fixes the shots, their lengths, and the parts of the story. A model fills them
+  with a new story, and code checks it.
+- `medium.ts` writes the prompts, with words of its own for each medium. Everybody in a shot is made from
+  the same one picture of them, which is why they stay the same.
+- `film.ts` has the steps. `first` says what the person sees before the rest is paid for: all pictures, one
+  whole shot, or nothing. A sentence that runs over a cut is one recording, cut at the next shot.
+- `look` is a gate: once the person has gone on, a picture that is made again does not stop them again.
+- `test/live-film.test.ts` makes two videos of ten seconds with real models, with a limit in dollars.
+
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
@@ -219,6 +236,12 @@ the library, and are deleted once measured unless the user keeps them. Links are
 separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
+
+An example can also be read into a **recipe** (`recipe.ts`): what kind of video it is, who and what is in
+it, the story's formula, and what each shot does, so that a new one of the same kind can be made. Times,
+cuts, words, and music in it are measured. `read-recipe.ts` shows a model several pictures of every shot
+for the rest, and fits its answer around them, so a poor answer never changes what was measured. It lives
+in the example's `analysis`, together with what the person corrected.
 
 A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
 and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,

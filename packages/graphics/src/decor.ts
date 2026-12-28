@@ -45,6 +45,14 @@ const hush = (s: Stage, quiet: boolean, by = 0.3) => {
   if (quiet) s.ctx.globalAlpha *= by;
 };
 
+/** For quiet art that comes in from the right: from the left where a language starts at the right. */
+function fromTheSide(s: Stage, area: Box, quiet: boolean): Box {
+  if (!quiet || !s.rtl) return area;
+  s.ctx.translate(s.w, 0);
+  s.ctx.scale(-1, 1);
+  return s.along(area, { x: 0, w: s.w });
+}
+
 // Printed paper.
 
 const sheets: Art = (s, area, quiet) => {
@@ -402,17 +410,20 @@ const mushrooms: Art = (s, area, quiet) => {
   });
 };
 
-const bough: Art = (s, area, quiet) => {
+const bough: Art = (s, place, quiet) => {
   const { colors, u } = s;
+  const area = fromTheSide(s, place, quiet);
   hush(s, quiet, 0.4);
-  // Hangs in from the side of the frame.
-  const from = { x: area.x + area.w * 1.15, y: area.y + area.h * (quiet ? 0.9 : 0.12) };
+  // Hangs in from the side of the frame. In a corner of a wide frame only the upper part is seen.
+  const low = s.pick(0.44, 0.9, 0.44);
+  const rise = s.pick(-0.22, -0.5, -0.22);
+  const from = { x: area.x + area.w * 1.15, y: area.y + area.h * (quiet ? low : 0.12) };
   const sway = noise(s.realMs / 1800, s.seed) * area.h * 0.012;
   const branch = curvePoints(
     from,
     { x: area.x + area.w * 0.8, y: from.y - area.h * 0.06 },
     { x: area.x + area.w * 0.4, y: from.y + area.h * 0.12 },
-    { x: area.x + area.w * 0.08, y: from.y + area.h * (quiet ? -0.5 : 0.52) + sway },
+    { x: area.x + area.w * 0.08, y: from.y + area.h * (quiet ? rise : 0.52) + sway },
     30,
   );
   const grown = s.grow(0, 1600);
@@ -826,15 +837,23 @@ const ridges: Art = (s, area, quiet) => {
   }
 };
 
-const beam: Art = (s, area, quiet) => {
+const beam: Art = (s, place, quiet) => {
   const { ctx, colors, u } = s;
-  hush(s, quiet, 0.4);
-  const from = { x: area.x + area.w * 1.02, y: quiet ? area.y + area.h * 0.2 : -20 * u };
+  const area = fromTheSide(s, place, quiet);
+  const corner = quiet && s.shape !== "tall";
+  hush(s, quiet, corner ? 0.6 : 0.4);
+  // In a corner of a wide frame it comes in through the side and lands inside the frame.
+  const from = corner
+    ? { x: s.w + 30 * u, y: area.y + area.h * s.pick(-0.05, 0, 0.14) }
+    : { x: area.x + area.w * 1.02, y: quiet ? area.y + area.h * 0.2 : -20 * u };
   const p = s.grow(100, 1500);
   const shine = isDark(colors.bg) ? colors.accent : mix(colors.bg, "#ffffff", 0.75);
-  const wide = area.w * 1.1 * (0.6 + 0.4 * p);
-  const foot = area.y + area.h * 1.02;
-  const centre = area.x + area.w * 0.44 + noise(s.realMs / 3000, s.seed) * 14 * u;
+  const wide = area.w * (corner ? 0.6 : 1.1) * (0.6 + 0.4 * p);
+  const foot = corner ? s.h * 0.985 : area.y + area.h * 1.02;
+  const centre =
+    area.x +
+    area.w * (corner ? s.pick(0.02, 0, 0.2) : 0.44) +
+    noise(s.realMs / 3000, s.seed) * 14 * u;
   const light = ctx.createLinearGradient(from.x, from.y, centre, foot);
   // Above the art stand the words, so there the light is not to be seen yet.
   const words = Math.max(0, (area.y - from.y) / (foot - from.y));
@@ -986,8 +1005,12 @@ const balloon: Art = (s, area, quiet) => {
   const { x, y, r } = middle(area);
   const seconds = s.realMs / 1000;
   if (quiet) {
-    cloud(s, x - seconds * 3 * u, y + r * 0.2, r * 0.8, alpha(colors.surface, 0.8));
-    return;
+    // A small one far away, in the part of the corner that is inside the frame.
+    const left = Math.max(0, area.x);
+    const w = Math.min(s.w, area.x + area.w) - left;
+    hush(s, quiet, 0.55);
+    const top = area.y + area.h * s.pick(0, 0, 0.2);
+    return balloon(s, { x: left, y: top, w, h: s.h - top }, false);
   }
   cloud(s, x + r * 0.75 - seconds * 6 * u, y - r * 0.55, r * 0.42, colors.surface);
   const p = s.arrive(0, 1100);

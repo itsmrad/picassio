@@ -177,7 +177,7 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
     .get("/:id/parts/:name", requireScope("read", { param: "id" }), async (c) => {
       const name = c.req.param("name");
       if (!/^(parts\.m3u8|init\.mp4|parts\d+\.m4s)$/.test(name)) throw notFound("File");
-      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"), { words: false });
       // Read at once, because the list is replaced while the copy is made. A part has a few seconds.
       const data = await readFile(join(assets.partsPath(asset.id), name)).catch(() => null);
       if (!data) throw notFound("File");

@@ -16,6 +16,8 @@ import {
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { Plan } from "../src/studio/plan.ts";
+import type { Analysis } from "../src/style/analyse.ts";
+import { BLOCKY_JOKE } from "../src/style/recipe-examples.ts";
 import { testServer } from "./helpers.ts";
 import { findsNobody } from "./provider.ts";
 
@@ -315,6 +317,8 @@ test("real answers match what the reference says", async () => {
   });
   await matches("GET /styles", "/styles");
   await matches("GET /styles/presets", "/styles/presets");
+  await matches("GET /styles/recipe", "/styles/recipe");
+  await matches("GET /styles/recipe/estimate", "/styles/recipe/estimate?durationMs=45000");
   await matches("POST /styles/:id/apply", `/styles/${style.id}/apply`, { projectId: id });
   await server.services.database.db.insert(styleUses).values({
     ...{ styleId: style.id, projectId: id, ownerId: ana.userId, looks: {} },
@@ -352,6 +356,26 @@ test("real answers match what the reference says", async () => {
     {},
   );
   await matches("GET /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
+  await server.services.database.db
+    .update(styleExamples)
+    .set({ analysis: { recipe: BLOCKY_JOKE } as Analysis })
+    .where(eq(styleExamples.id, example.id));
+  await matches(
+    "PATCH /styles/:id/examples/:exampleId/recipe",
+    `${learning}/${example.id}/recipe`,
+    { kind: "Two figures joke." },
+  );
+  const like = { mine: { about: "Two figures and a bicycle." } };
+  await matches(
+    "POST /styles/:id/examples/:exampleId/make/estimate",
+    `${learning}/${example.id}/make/estimate`,
+    like,
+  );
+  await matches(
+    "POST /styles/:id/examples/:exampleId/make",
+    `${learning}/${example.id}/make`,
+    like,
+  );
   await matches("DELETE /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id", `/styles/${style.id}`);
   await matches("GET /sounds", "/sounds");

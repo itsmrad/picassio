@@ -8,11 +8,16 @@ import { assets, jobs, styleExamples, usage } from "../../src/db/schema.ts";
 import { AppError } from "../../src/errors.ts";
 import { PermanentError } from "../../src/jobs/queue.ts";
 import { type Look, readLook } from "../../src/style/measure/look.ts";
+import { lookAtShots, type Seen } from "../../src/style/read-recipe.ts";
 import { testServer, until } from "../helpers.ts";
 import { INK, makeReference } from "./references.ts";
 
 /** What happens when something goes wrong while a video is measured. No real model is called. */
 
+vi.mock("../../src/style/read-recipe.ts", async (real) => ({
+  ...(await real()),
+  lookAtShots: vi.fn(),
+}));
 vi.mock("../../src/style/measure/look.ts", async (real) => ({
   ...(await real()),
   readLook: vi.fn(),
@@ -394,4 +399,102 @@ test("one person's videos are watched one at a time, so that others get their tu
   answer();
   const { examples } = await settled(style, 2);
   expect(examples.map((e: { status: string }) => e.status)).toEqual(["ready", "ready"]);
+}, 90_000);
+
+const sure = { sure: 0.9, shot: "s01", unclear: "" };
+const SEEN: Seen = {
+  cast: [{ id: "ball", role: "Rolls", look: "A red ball", voice: "", bestShot: "s01" }],
+  places: [{ id: "desk", look: "A white desk", bestShot: "s01" }],
+  shots: [
+    {
+      ...{ id: "s01", framing: "All of it", camera: "Still", moves: true, cast: ["ball"] },
+      ...{ place: "desk", action: "It rolls", text: "", sound: "", layout: "full", beside: "" },
+    },
+  ],
+  ...{ speakers: [], wordsFit: true, medium: "cartoon-2d", kind: "A drawn ball rolls." },
+  look: {
+    ...{ rendering: "Flat", lighting: "", lens: "", colours: "", background: "" },
+    imperfections: "",
+  },
+  format: {
+    ...{ hook: "It moves", turn: "", ending: "It stops", loops: false },
+    beats: [{ name: "rolling", startsAtSecond: 0 }],
+  },
+  ...{ narratorManner: "", musicMood: "" },
+  sure: {
+    ...{ kind: sure, medium: sure, look: sure, cast: sure, places: sure, format: sure },
+    ...{ shots: sure, speakers: sure },
+  },
+};
+
+test("a recipe that could not be read is read later without the video, and can be corrected", async () => {
+  vi.mocked(lookAtShots).mockRejectedValueOnce(new AppError(402, "run_limit", "Too much."));
+  const style = await newStyle();
+  const { body } = await add(style, { assetId: await upload(), recipe: true, language: "en" });
+  const url = `/api/styles/${style}/examples/${body.id}`;
+  const shown = async () => (await ann("GET", url)).body;
+  await settled(style);
+  const before = await shown();
+  expect(before).toMatchObject({ status: "ready", canRetry: true, hasRecipe: false });
+  expect(before.notes.join()).toContain("no recipe yet");
+  expect(before.analysis.unread).toBeUndefined();
+  expect(await references()).toHaveLength(0);
+
+  vi.mocked(lookAtShots).mockResolvedValue(SEEN);
+  // "Ready" shows a moment before its job has ended, and until then nothing can be retried.
+  await until(async () => (await ann("POST", `${url}/retry`)).status === 202);
+  const after = await until(async () => {
+    const now = await shown();
+    return now.hasRecipe && now;
+  }, 20_000);
+  expect(after).toMatchObject({ canRetry: false, notes: before.notes.slice(0, -1) });
+  const { recipe } = after.analysis;
+  expect(recipe).toMatchObject({ medium: "cartoon-2d", cast: [{ id: "ball" }] });
+  expect(after.analysis.shotPictures).toBeUndefined();
+  const see = (shot: string, cookie = ann.cookie, tag = "") =>
+    server.app.request(`${url}/shots/${shot}`, { headers: { cookie, "if-none-match": tag } });
+  for (const { id } of recipe.shots) {
+    const picture = await see(id);
+    expect(picture.headers.get("content-type")).toBe("image/jpeg");
+    expect(picture.headers.get("cache-control")).toBe("private, no-cache");
+    expect([...new Uint8Array(await picture.arrayBuffer()).slice(0, 2)]).toEqual([0xff, 0xd8]);
+    expect((await see(id, ann.cookie, picture.headers.get("etag")!)).status).toBe(304);
+  }
+  expect((await see("s99")).status).toBe(404);
+  const guess = async (query: string) =>
+    (await ann("GET", `/api/styles/recipe/estimate${query}`)).body;
+  expect(await guess("?durationMs=66100&shots=6")).toEqual({
+    ...{ usd: { low: 0.05, high: 0.09 }, mostUsd: 0.8, lengthKnown: true },
+  });
+  expect(await guess("")).toMatchObject({ usd: { low: 0.02, high: 0.16 }, lengthKnown: false });
+  // The first try and this one share one limit, which is higher than for a style alone.
+  const [, context, material] = vi.mocked(lookAtShots).mock.lastCall!;
+  expect(context).toMatchObject({ runId: body.id, runLimitUsd: 0.8 });
+  expect(material.sheets.length).toBe(recipe.shots.length);
+
+  const wrong = await ann("PATCH", `${url}/recipe`, { places: [], medium: "steam" });
+  expect(wrong.status).toBe(400);
+  const gone = await ann("PATCH", `${url}/recipe`, { kind: "A ball.", cast: [] });
+  expect(gone.body.shots[0].cast).toEqual([]);
+  expect((await shown()).analysis.recipe).toMatchObject({
+    ...{ kind: "A ball.", cast: [], sure: { kind: { sure: 1 }, places: { sure: 0.9 } } },
+  });
+  const bob = await server.signUp("bob-recipe");
+  expect((await bob("PATCH", `${url}/recipe`, { kind: "Mine" })).status).toBe(404);
+  expect((await see("s01", bob.cookie)).status).toBe(404);
+  await ann("DELETE", `/api/styles/${style}`);
+  expect((await see("s01")).status).toBe(404);
+}, 60_000);
+
+test("a video that is added again is read again only for another language", async () => {
+  vi.mocked(lookAtShots).mockReset().mockResolvedValue(SEEN);
+  const again = async (more: object) => {
+    const style = await newStyle();
+    await add(style, { url: "https://youtu.be/dQw4w9WgXcQ", recipe: true, ...more });
+    expect((await settled(style)).examples[0]).toMatchObject({ status: "ready", hasRecipe: true });
+    return vi.mocked(lookAtShots).mock.calls.length;
+  };
+  expect(await again({})).toBe(1);
+  expect(await again({})).toBe(1);
+  expect(await again({ language: "de" })).toBe(2);
 }, 90_000);

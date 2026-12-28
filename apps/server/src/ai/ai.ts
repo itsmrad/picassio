@@ -96,7 +96,9 @@ export class Ai {
   /** Every language model, and whether this person can use it now. */
   async models(ownerId: string): Promise<(LanguageModelInfo & { available: boolean })[]> {
     const providers = await this.keys.list(ownerId);
-    const available = new Set(providers.filter((p) => p.saved || p.shared).map((p) => p.id));
+    const available = new Set<ProviderId>(
+      providers.filter((p) => p.saved || p.shared).map((p) => p.id),
+    );
     // Their list is long and theirs to change, so it is only fetched for people who use it.
     const more = available.has("openrouter") ? await this.openrouterModels().catch(() => []) : [];
     // A key that cannot be read any more is reported when it is used, and must not hide the rest.
@@ -111,6 +113,10 @@ export class Ai {
   async keyFor(ownerId: string, provider: ProviderId): Promise<FoundKey> {
     const found = await this.keys.find(ownerId, provider);
     if (found) return found;
+    if (provider === "server") {
+      const message = "This server makes no free pictures any more. Choose another model.";
+      throw new AppError(422, "not_possible", message);
+    }
     const { label } = PROVIDERS[provider];
     throw new AppError(422, "no_key", `Add a key for ${label} in Settings to use this model.`);
   }
