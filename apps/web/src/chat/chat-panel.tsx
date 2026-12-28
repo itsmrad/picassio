@@ -56,6 +56,8 @@ export function ChatPanel() {
               size="sm"
               look="quiet"
               onClick={() => {
+                // Or a reload would open the brief again.
+                history.replaceState(null, "");
                 setVideo(false);
                 setWasOpen(true);
               }}

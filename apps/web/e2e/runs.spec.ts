@@ -135,6 +135,21 @@ test("a new person starts from words, and hears about a missing voice key before
   await page.getByRole("switch", { name: "A narrator speaks" }).click();
   await writeScript(page);
 
+  // A chat that was hidden in another project opens for the brief.
+  const chat = page.getByRole("complementary", { name: "Chat" });
+  await page.keyboard.press("ControlOrMeta+j");
+  await expect(chat).not.toBeInViewport();
+  await page.goto("/");
+  await button(page, "New project").click();
+  await page.getByRole("menuitem", { name: "From words" }).click();
+  await expect(about).toBeInViewport();
+
+  // Once the person goes back to the chat, a reload stays there.
+  await button(page, "Back to chat").click();
+  await page.reload();
+  await expect(button(page, "Make a whole video")).toBeVisible();
+  await expect(about).toHaveCount(0);
+
   // On a phone, where one tab shows at a time, it is the one that opens.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
