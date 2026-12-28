@@ -249,8 +249,8 @@ export const sceneVoices = defineTool({
     // Read whole, because one line alone does not tell whose words it quotes.
     const script = wanted.map((line) => `${speakerOf(line)}: ${spokenText(line.text)}`);
     const whole = { kind: "voice" as const, prompt: script.join("\n\n"), params: {} };
-    let usd = (await generate.priceOfCheck(whole, ownerId)).mostUsd;
-    let mostUsd = usd;
+    const check = (await generate.priceOfCheck(whole, ownerId)).mostUsd;
+    let [usd, mostUsd] = [check, check];
     const requests = [];
     for (const line of wanted) {
       const text = spokenText(line.text);
@@ -258,11 +258,13 @@ export const sceneVoices = defineTool({
       const pace = film.pace ?? (film.way && usualPace(film.way));
       if (pace) request.params = { speed: speedOf(pace) };
       Object.assign(request, findVoice(ready, input.model, input.voices[speakerOf(line)]!));
-      const price = await generate.price(request, ownerId);
-      usd += price.usd;
-      mostUsd += price.mostUsd;
+      const cost = await generate.price(request, ownerId);
+      usd += cost.usd;
+      mostUsd += cost.mostUsd;
       requests.push({ line, request });
     }
+    // A free voice is free, although reading its words can cost a part of a cent.
+    const price = forPrice(usd === check ? 0 : usd);
     const model = requests[0]!.request.model!;
     const what = `${wanted.length} voices`;
     await checkLimit(session, { kind: "voice", count: wanted.length, what, usd, model }, mostUsd);
@@ -279,8 +281,8 @@ export const sceneVoices = defineTool({
       await scenes.save(ownerId, projectId, name, film);
     }
     return {
-      text: `Making ${wanted.length} voices ${forPrice(usd)}. film_scene waits for them and fits the shots to them.`,
-      said: `Making ${wanted.length} voices ${forPrice(usd)}`,
+      text: `Making ${wanted.length} voices ${price}. film_scene waits for them and fits the shots to them.`,
+      said: `Making ${wanted.length} voices ${price}`,
     };
   },
 });
