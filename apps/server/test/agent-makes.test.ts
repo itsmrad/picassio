@@ -34,6 +34,8 @@ let falIsSlow = false;
 /** What the model does in each step of an answer, and everything it was sent. */
 let steps: Parameters<typeof stream>[0]["blocks"][] = [];
 let asked: { messages: { role: string }[] }[] = [];
+/** The model says nothing before this many answers have asked it. */
+let answersTogether = 0;
 
 const WORDS = "Rice is grown on eleven percent of all farm land today"
   .split(" ")
@@ -79,6 +81,7 @@ beforeAll(async () => {
     if (url.startsWith("https://api.anthropic.com/")) {
       const request = JSON.parse(String(init?.body)) as (typeof asked)[number];
       asked.push(request);
+      await until(async () => asked.length >= answersTogether, 30_000);
       const blocks = steps[request.messages.filter((m) => m.role === "assistant").length];
       const headers = { "content-type": "text/event-stream" };
       return new Response(stream({ blocks: blocks ?? ["Done."] }), { headers });
@@ -422,9 +425,11 @@ test("answers that wait for a file leave room to prepare it", { timeout: 60_000 
 });
 
 test("many answers that wait for a file leave room to make it", { timeout: 90_000 }, async () => {
-  // One person may have three answers at once, so 18 fill every place for answers and two wait.
+  // One person may have three answers at once, so 18 fill all 16 places and two wait.
   const people = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => server.signUp(`crowd${n}`)));
   steps = [[makeRice], [waitForRice], ["Here it is."]];
+  asked = [];
+  answersTogether = 16;
   const answers = await Promise.all(
     people.flatMap((person) =>
       [1, 2, 3].map(async () => {
@@ -440,7 +445,10 @@ test("many answers that wait for a file leave room to make it", { timeout: 90_00
       }),
     ),
   );
-  for (const answer of await Promise.all(answers.map((ended) => ended()))) {
+  const ended = await Promise.all(answers.map((wait) => wait())).finally(() => {
+    answersTogether = 0;
+  });
+  for (const answer of ended) {
     expect(answer).toMatchObject({ status: "done", error: null });
     expect(answer.parts[1].summary).toContain('"Rice": ready');
   }
