@@ -1,6 +1,7 @@
 import { type AssetRef, type Clip, isSourced, type Track } from "@picassio/core";
+import type { readGraphic } from "@picassio/graphics";
 import { VolumeX } from "lucide-react";
-import { lazy, memo, Suspense } from "react";
+import { lazy, memo, Suspense, useEffect, useState } from "react";
 import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
 import { gainToY } from "./drag.ts";
 import { HEADER_PX, SOUND_PX, spoken, useView } from "./view.ts";
@@ -38,6 +39,20 @@ export function clipName(clip: Clip, assets: Record<string, AssetRef>): string {
   return assets[clip.assetId]?.name ?? "File missing";
 }
 
+/** Whether a graphic stays empty. What reads graphics is large, so it loads after the timeline. */
+function useIsLost(clip: Clip): boolean {
+  const [read, setRead] = useState<typeof readGraphic>();
+  const isGraphic = clip.type === "graphic";
+  useEffect(() => {
+    if (!isGraphic) return;
+    import("../dock/lost-graphics.tsx").then(
+      (loaded) => setRead(() => loaded.readGraphic),
+      () => {},
+    );
+  }, [isGraphic]);
+  return isGraphic && !!read && !read(clip.graphic);
+}
+
 export interface ClipViewProps {
   clip: Clip;
   track: Track;
@@ -65,7 +80,8 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   span.width = Math.min(width - 1, to - left) - span.left;
   const roomy = width >= COLORLESS_PX;
   const pictured = clip.type === "video" || clip.type === "image";
-  const missing = "assetId" in clip && !asset;
+  const lost = useIsLost(clip) ? "Can't be shown" : "";
+  const missing = lost || ("assetId" in clip && !asset);
   const sounds = isSourced(clip) && (clip.type === "audio" || !!asset?.hasAudio);
   const off = track.hidden || (sounds && (track.muted || clip.muted) && clip.type === "audio");
   const grabbable = still && !track.locked && width >= HANDLES_MIN_PX;
@@ -73,7 +89,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const soundHeight = track.role === "main" && sounds && !clip.muted ? SOUND_PX : 0;
   const speed = isSourced(clip) && clip.speed !== 1 ? `${clip.speed}x` : "";
   const silent = sounds && clip.muted ? "Muted" : "";
-  const title = [name, speed, silent].filter(Boolean).join(" ");
+  const title = [name, speed, silent, lost].filter(Boolean).join(" ");
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a grid cell that is positioned by time
@@ -160,6 +176,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
               {name}
             </span>
             {speed && <span className="opacity-80"> {speed}</span>}
+            {lost && <span className="truncate opacity-80">{lost}</span>}
             {silent && <VolumeX className="size-3 shrink-0" aria-label={silent} />}
           </div>
         </>
