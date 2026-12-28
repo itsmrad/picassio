@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button, type ButtonProps } from "../ui/button.tsx";
+import { isFocusFree } from "../ui/keep-focus.ts";
 import { Progress } from "../ui/progress.tsx";
 import { Select } from "../ui/select.tsx";
 import { useAssets } from "./assets.ts";
@@ -88,6 +89,10 @@ function useServerEdit(name: ServerEdit) {
       editor.getState().say((error as Error).message, "error");
     }
     setAsking(false);
+    // The answer swaps the button for another one, which takes the focus with it. React Query tells
+    // of it in a timer of its own, before this one.
+    await new Promise((swapped) => setTimeout(swapped));
+    if (isFocusFree()) useDock.setState({ wanted: name });
     return now;
   };
   return {
@@ -300,24 +305,14 @@ function Edit({
   );
 }
 
-/**
- * Takes the focus when the clip's menu asked for this edit, unless the person has moved on. One
- * that goes away while it has the focus, such as Reframe, leaves it to the next, such as Cancel.
- */
+/** Takes the focus when the clip's menu asked for this edit, unless the person has moved on. */
 function EditButton({ name, ...rest }: ButtonProps & { name: SmartName }) {
   const button = useRef<HTMLButtonElement>(null);
   const wanted = useDock((s) => s.wanted === name);
   useEffect(() => {
     if (!wanted || rest.busy) return;
-    if (document.activeElement === document.body) button.current?.focus();
+    if (isFocusFree()) button.current?.focus();
     useDock.setState({ wanted: null });
   }, [wanted, rest.busy]);
-  useLayoutEffect(() => {
-    const here = button.current;
-    return () => {
-      // The list of parts to cut takes the focus itself.
-      if (name !== "cut" && document.activeElement === here) useDock.setState({ wanted: name });
-    };
-  }, [name]);
   return <Button ref={button} size="sm" {...rest} />;
 }

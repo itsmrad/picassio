@@ -63,6 +63,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [chosenPart, setPart] = useState<[startMs: number, endMs: number] | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [started, setStarted] = useState(false);
 
   const change = (some: Partial<Choice>) => {
     setChoice({ ...choice, ...some });
@@ -86,6 +87,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const start = async () => {
     setBusy(true);
+    setStarted(false);
     try {
       // After playing, the playhead rests at the very end, where there is no picture.
       const lastFrameMs = Math.max(0, lengthMs - frameMs(canvas));
@@ -104,6 +106,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           },
         }),
       );
+      setStarted(true);
       await queries.invalidateQueries({ queryKey: ["exports", projectId] });
     } catch (error) {
       setProblem((error as Error).message);
@@ -271,6 +274,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               {status === "saved" || busy ? "Export" : WAITS[status]}
             </Button>
           </div>
+          <p role="status" className="sr-only">
+            {started && "Export started. It is in the list below."}
+          </p>
           {problem && (
             <p role="alert" className="text-danger text-sm">
               {problem}

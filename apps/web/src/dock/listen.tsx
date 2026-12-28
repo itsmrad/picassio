@@ -1,5 +1,6 @@
 import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useEditorStore } from "../editor/store.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 
 /** Only one sound plays at a time. */
@@ -7,6 +8,7 @@ let playing: HTMLAudioElement | null = null;
 
 /** Plays a sound from the start, before it is on the timeline. */
 export function Listen({ name, src }: { name: string; src: string }) {
+  const editor = useEditorStore();
   const player = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false);
   useEffect(() => {
@@ -19,7 +21,14 @@ export function Listen({ name, src }: { name: string; src: string }) {
     playing?.pause();
     playing = audio;
     audio.currentTime = 0;
-    void audio.play();
+    // Without this, one that failed is not asked for again.
+    if (audio.error) audio.load();
+    audio.play().catch((error: Error) => {
+      // Stopped before it began.
+      if (error.name === "AbortError") return;
+      setOn(false);
+      editor.getState().say(`${name} did not load. Try again.`, "error");
+    });
   };
   return (
     <>

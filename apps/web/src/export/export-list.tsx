@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Link } from "lucide-react";
+import { useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
@@ -46,6 +47,8 @@ export function ExportList({ projectId }: { projectId: string }) {
 function Item({ item }: { item: Export }) {
   const { id, settings, status, progress, message, error, assetId } = item;
   const name = describe(settings);
+  const made = when.format(new Date(item.createdAt));
+  const which = `${name}, ${made}`;
   const param = { id };
   const projectId = useEditor((s) => s.projectId);
   const deleted = useIsDeleted(projectId, assetId);
@@ -55,12 +58,13 @@ function Item({ item }: { item: Export }) {
       <div className="flex min-h-6 items-center gap-2">
         <p className="min-w-0 flex-1 truncate">
           {name}
-          <span className="ml-2 text-sm text-text-3">{when.format(new Date(item.createdAt))}</span>
+          <span className="ml-2 text-sm text-text-3">{made}</span>
         </p>
         {isActive(item) && (
           <Button
             size="sm"
             look="quiet"
+            aria-label={`Cancel ${which}`}
             onClick={() => attempt(() => read(api.jobs[":id"].cancel.$post({ param })))}
           >
             Cancel
@@ -69,13 +73,14 @@ function Item({ item }: { item: Export }) {
         {(status === "failed" || status === "cancelled") && (
           <Button
             size="sm"
+            aria-label={`Try again: ${which}`}
             onClick={() => attempt(() => read(api.jobs[":id"].retry.$post({ param })))}
           >
             Try again
           </Button>
         )}
         {file && (
-          <Button size="sm" onClick={() => download(file)}>
+          <Button size="sm" aria-label={`Download ${which}`} onClick={() => download(file)}>
             <Download /> Download
           </Button>
         )}
@@ -91,15 +96,16 @@ function Item({ item }: { item: Export }) {
       {status === "failed" && <p className="text-danger text-sm">{error}</p>}
       {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
       {deleted && <p className="text-sm text-text-3">Deleted</p>}
-      {file && isMoving(settings.format) && <Share assetId={file} />}
+      {file && isMoving(settings.format) && <Share assetId={file} which={which} />}
     </li>
   );
 }
 
 /** A page anyone with the link can watch, until the person stops sharing. */
-function Share({ assetId }: { assetId: string }) {
+function Share({ assetId, which }: { assetId: string; which: string }) {
   const queries = useQueryClient();
   const title = useEditor((s) => s.name);
+  const [stopped, setStopped] = useState(false);
   const queryKey = ["share", assetId];
   const { data: share, isPending } = useQuery({
     queryKey,
@@ -113,44 +119,62 @@ function Share({ assetId }: { assetId: string }) {
       toast("The link could not be copied. Select it and copy it yourself.", { kind: "error" });
     }
   };
+  // Not a toast, which would take the Escape that closes the dialog.
+  const told = (
+    <p role="status" className="sr-only">
+      {stopped && "Sharing stopped. The link no longer works."}
+    </p>
+  );
   if (isPending) return null;
   if (!share)
     return (
-      <Button
-        size="sm"
-        className="self-start"
-        onClick={() =>
-          attempt(async () => {
-            const made = await read(api.shares.$post({ json: { assetId, title } }));
-            queries.setQueryData(queryKey, made);
-            await copy(made.url);
-          })
-        }
-      >
-        <Link /> Create a public link
-      </Button>
+      <>
+        <Button
+          size="sm"
+          className="self-start"
+          aria-label={`Create a public link to ${which}`}
+          onClick={() =>
+            attempt(async () => {
+              const made = await read(api.shares.$post({ json: { assetId, title } }));
+              queries.setQueryData(queryKey, made);
+              setStopped(false);
+              await copy(made.url);
+            })
+          }
+        >
+          <Link /> Create a public link
+        </Button>
+        {told}
+      </>
     );
   return (
-    <div className="flex gap-2">
-      <Input
-        readOnly
-        aria-label="Public link"
-        className="min-w-0 flex-1 text-sm"
-        value={share.url}
-        onFocus={(event) => event.target.select()}
-      />
-      <Button onClick={() => copy(share.url)}>Copy</Button>
-      <Button
-        look="quiet"
-        onClick={() =>
-          attempt(async () => {
-            await read(api.shares[":id"].$delete({ param: { id: share.id } }));
-            queries.setQueryData(queryKey, null);
-          })
-        }
-      >
-        Stop sharing
-      </Button>
-    </div>
+    <>
+      <div className="flex gap-2">
+        <Input
+          readOnly
+          aria-label={`Public link to ${which}`}
+          className="min-w-0 flex-1 text-sm"
+          value={share.url}
+          onFocus={(event) => event.target.select()}
+        />
+        <Button aria-label={`Copy the link to ${which}`} onClick={() => copy(share.url)}>
+          Copy
+        </Button>
+        <Button
+          look="quiet"
+          aria-label={`Stop sharing ${which}`}
+          onClick={() =>
+            attempt(async () => {
+              await read(api.shares[":id"].$delete({ param: { id: share.id } }));
+              queries.setQueryData(queryKey, null);
+              setStopped(true);
+            })
+          }
+        >
+          Stop sharing
+        </Button>
+      </div>
+      {told}
+    </>
   );
 }
