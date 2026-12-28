@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TranscriptWord } from "@picassio/core";
+import { PEAKS_PER_SECOND, type TranscriptWord } from "@picassio/core";
 import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { callProvider, cutShort, wasFree } from "../ai/http.ts";
@@ -103,10 +103,11 @@ export class Speech {
     context: SpendContext,
     input: { text: string; voice?: string; model?: string; language?: string; name?: string },
     id?: string,
+    checked?: boolean,
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
     const { text, language, ...rest } = input;
     const request = { kind: "voice" as const, prompt: text, params: { language }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request, id);
+    const asset = await this.deps.generate.makeNow(context, request, id, checked);
     return { asset, words: asset.transcript?.words ?? [] };
   }
 
@@ -125,7 +126,11 @@ export class Speech {
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
-      await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("no key update");
+      await tx
+        .select({ id: assetTable.id })
+        .from(assetTable)
+        .where(eq(assetTable.id, assetId))
+        .for("no key update");
       const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
       if (onItsWay) {
         const { language } = onItsWay.payload as { language?: string };
@@ -152,11 +157,14 @@ export class Speech {
   }
 
   /** What a transcript would cost, and about how long it takes. No provider: here, for free. */
-  async estimate(assetId: string, ownerId: string, wish: Wish) {
+  async estimate(assetId: string, ownerId: string, wish: Wish = {}) {
     const { asset, provider } = await this.checkSound(assetId, ownerId, wish.language);
     const listener = provider ? LISTENERS[provider]! : this.local!;
-    const long = (asset.durationMs ?? 0) / 1000;
     if (isWritten(asset, wish)) return { provider, model: listener.model, usd: 0, seconds: 1 };
+    // Only the sound is paid for, and it can end before the picture does. The waveform knows its length.
+    const { peaks } = asset.files;
+    const buckets = peaks && (await this.deps.storage.size(peaks));
+    const long = buckets ? buckets / PEAKS_PER_SECOND : (asset.durationMs ?? 0) / 1000;
     const seconds = Math.ceil(5 + long * (provider ? 0.1 : 0.5));
     return { provider, model: listener.model, usd: costOf(listener, long), seconds };
   }
@@ -207,7 +215,10 @@ export class Speech {
     const { assets, ffmpeg, storage } = this.deps;
     const asset = await assets.get(payload.assetId, job.ownerId);
     // Looked at here and not when it was asked for, so that "try again" is not paid for either.
-    if (isWritten(asset, payload)) return wrote(asset.id, asset.transcript!);
+    if (isWritten(asset, payload)) {
+      await assets.giveWordsToCopies(asset, asset.transcript!);
+      return wrote(asset.id, asset.transcript!);
+    }
     // An earlier try stopped while listening. Its answer is lost, but may have to be paid for.
     if (payload.sent) throw new PermanentError("The server stopped while listening. Try again.");
     const { db } = this.deps.database;
@@ -261,11 +272,12 @@ export class Speech {
       // keeps what was paid for.
       if (signal.reason !== "shutdown") signal.throwIfAborted();
       await assets.update(asset.id, { transcript });
+      await assets.giveWordsToCopies(asset, transcript);
       return wrote(asset.id, transcript);
     };
     if (provider === null) {
       if (!this.local) throw new AppError(422, "no_key", "Add a key for ElevenLabs in Settings.");
-      const say = (message: string) => progress(0.3, message);
+      const say = (message: string, done = 0) => progress(done, message);
       // Free, so there is nothing to set aside or to count.
       return done(await this.local.listen("", sound, { signal, say }));
     }

@@ -1,4 +1,4 @@
-import type { ProjectDoc, Transcripts } from "@picassio/core";
+import { type ProjectDoc, type Transcripts, wordsOf } from "@picassio/core";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useEffect, useMemo } from "react";
@@ -58,7 +58,7 @@ function useSaid(
   });
   const loaded = answers.map((a) => a.data);
   const transcripts = useMemo<Transcripts>(
-    () => new Map(assetIds.flatMap((id, i) => (loaded[i] ? [[id, loaded[i].words]] : []))),
+    () => new Map(assetIds.flatMap((id, i) => (loaded[i] ? [[id, wordsOf(loaded[i])]] : []))),
     // `loaded` is a new list each time, so its parts are compared instead.
     [key, ...loaded],
   );
@@ -119,6 +119,13 @@ function useSaid(
         const job = latest(assetId);
         return { assetId, job, active: !!job && isActive(job) };
       }),
+    /** Rejects with a message for people. */
+    async stop(id: string) {
+      const job = await read(api.jobs[":id"].cancel.$post({ param: { id } }));
+      queries.setQueryData<Job[]>(jobsKey, (known = []) =>
+        known.map((k) => (k.id === id ? job : k)),
+      );
+    },
     /** Starts listening to a file. Rejects with a message for people. */
     async transcribe(assetId: string, language?: string) {
       const job = await read(

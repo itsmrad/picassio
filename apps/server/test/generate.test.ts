@@ -2,6 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { currentAsker } from "../src/access/current.ts";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
 import { gptImageTokens } from "../src/generate/catalog.ts";
@@ -9,6 +10,7 @@ import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
 import { localWhisper } from "../src/speech/whisper.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
+import { findsNobody } from "./provider.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -41,11 +43,14 @@ beforeAll(async () => {
   server = await testServer();
   const { config, jobs, assets } = server.services;
   config.FAL_KEY = "fal-secret";
+  config.ANTHROPIC_API_KEY = "claude-secret";
   config.ELEVENLABS_API_KEY = "eleven-secret";
   ana = await server.signUp("ana");
   vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
     const method = init.method ?? "GET";
+    const checked = findsNobody(url, init);
+    if (checked) return checked;
     const file = init.body instanceof Blob ? init.body : null;
     calls.push({ method, url, body: String(init.body ?? ""), file });
     const answer = answers[`${method} ${url.split("?")[0]}`];
@@ -344,13 +349,16 @@ function standstill() {
   };
   return { pass, takeOver, goOn };
 }
-/** Stands still right before the money is marked as sent, which is right before sending. */
+/** Stands still in a job, right before the money is marked as sent, which is right before sending. */
 function stallBeforeSending(pass: () => Promise<void>) {
   const { spending } = server.services;
   const resume = spending.resume.bind(spending);
   return vi.spyOn(spending, "resume").mockImplementation((id) => {
     const reservation = resume(id);
-    return { ...reservation, sent: () => pass().then(reservation.sent) };
+    return {
+      ...reservation,
+      sent: () => (currentAsker() ? reservation.sent() : pass().then(reservation.sent)),
+    };
   });
 }
 
@@ -439,7 +447,9 @@ test("trying again is a new wish, so the budget of the message before does not r
   const { generate: service } = server.services;
   // It may have been charged, so it goes on counting for the message.
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 504);
-  const message = { runId: "run_message-media", runLimitUsd: 0.006 };
+  // Just enough for one picture and its check.
+  const { usd: runLimitUsd } = await service.estimate({ kind: "image", prompt: "x" }, ana.userId);
+  const message = { runId: "run_message-media", runLimitUsd };
   const context = { ownerId: ana.userId, purpose: "image", ...message };
   const { id } = await service.start(context, { kind: "image", prompt: "x" });
   expect(await booked(await settled(id))).toMatchObject({ status: "unknown", costUsd: 0.006 });
@@ -458,7 +468,8 @@ test("two retries at once start one try and set money aside once", async () => {
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = refused;
   const { id } = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
   const { db } = server.services.database;
-  const before = (await db.select().from(usage)).length;
+  const pictures = () => db.select().from(usage).where(eq(usage.purpose, "image"));
+  const before = (await pictures()).length;
   answers = falPicture();
   calls = [];
   const tries = await Promise.all(
@@ -467,7 +478,7 @@ test("two retries at once start one try and set money aside once", async () => {
   expect(tries.map((t) => t.status).sort()).toEqual([200, 409, 409, 409, 409]);
   expect((await settled(id)).status).toBe("ready");
   expect(posts()).toHaveLength(1);
-  const rows = await db.select().from(usage);
+  const rows = await pictures();
   expect(rows).toHaveLength(before + 1);
   expect(rows.some((r) => r.status === "reserved")).toBe(false);
 });
@@ -915,7 +926,11 @@ test("money for something that a job started is not given back when that job end
 describe("pictures straight from OpenAI and Google", () => {
   const OPENAI = "POST https://api.openai.com/v1/images";
   const GOOGLE = "POST https://generativelanguage.googleapis.com/v1beta/interactions";
-  const flare = { kind: "image", model: "openai/gpt-image-2.5-flare", prompt: "a red bicycle" };
+  const flare = {
+    kind: "image" as const,
+    model: "openai/gpt-image-2.5-flare",
+    prompt: "a red bicycle",
+  };
   const banana = { ...flare, model: "google/gemini-nano-banana-2.1" };
   // As in their documents.
   const drawn = {
@@ -986,7 +1001,8 @@ describe("pictures straight from OpenAI and Google", () => {
   test("thinking has its own room in the books, and the shown price stays the usual one", async () => {
     const held = Promise.withResolvers<Response>();
     answers = { [GOOGLE]: () => held.promise as unknown as Response };
-    const { body: price } = await ana("POST", "/api/generate/estimate", banana);
+    // Without the check for real people, which has a price of its own.
+    const price = await server.services.generate.price(banana);
     expect(price.usd).toBeCloseTo(0.041, 3);
     const { body } = await generate(banana);
     await until(async () => calls.length === 1);

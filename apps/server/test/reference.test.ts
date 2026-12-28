@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { ZodType } from "zod";
 import {
   assets,
@@ -17,6 +17,7 @@ import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { Plan } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
+import { findsNobody } from "./provider.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 let server: Server;
@@ -27,7 +28,10 @@ beforeAll(async () => {
   ana = await server.signUp("ana");
   spec = (await server.anonymous("GET", "/api/openapi.json")).body;
 });
-afterAll(() => server.close());
+afterAll(() => {
+  vi.unstubAllGlobals();
+  return server.close();
+});
 
 const operations = () =>
   Object.entries(spec.paths).flatMap(([path, methods]) =>
@@ -207,7 +211,14 @@ test("real answers match what the reference says", async () => {
   });
   await matches("POST /projects/:id/exports", `/projects/${id}/exports`, { format: "mp4" });
   await matches("GET /projects/:id/exports", `/projects/${id}/exports`);
-  Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
+  const keys = { FAL_KEY: "x", ELEVENLABS_API_KEY: "x", ANTHROPIC_API_KEY: "x" };
+  Object.assign(server.services.config, keys);
+  const real = fetch;
+  vi.stubGlobal(
+    "fetch",
+    async (url: string | URL, init?: RequestInit) =>
+      findsNobody(String(url), init) ?? real(url, init),
+  );
   const wish = { kind: "image", prompt: "A cup", projectId: id };
   await matches("GET /generate/models", "/generate/models");
   await matches("POST /generate/estimate", "/generate/estimate", wish);
@@ -225,7 +236,6 @@ test("real answers match what the reference says", async () => {
   await server.services.assets.update(asset.id, {
     ...{ durationMs: 90_000, transcript: { language: "en", words } },
   });
-  Object.assign(server.services.config, { ANTHROPIC_API_KEY: "x" });
   await matches("POST /smart/highlights/estimate", "/smart/highlights/estimate", {
     assetId: asset.id,
   });
@@ -450,6 +460,8 @@ test("a zero character is refused in ids and names, and replaced in edits", asyn
     await ana("POST", `/api/projects/${id}/versions`, { name }),
     await ana("POST", "/api/assets", { name, mime: "video/mp4", sizeBytes: 1 }),
     await ana("POST", `/api/projects/${id}/undo`, { groupId: name }),
+    await ana("POST", `/api/projects/${id}/undo`, { commitId: name }),
+    await ana("POST", `/api/projects/${id}/redo`, { commitId: name }),
   ];
   expect(refused.map((r) => [r.status, r.body.error.code])).toEqual(
     refused.map(() => [400, "invalid"]),

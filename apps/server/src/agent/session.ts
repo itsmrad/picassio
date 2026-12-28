@@ -9,6 +9,7 @@ import {
   spokenWords,
   type Track,
   type Transcripts,
+  wordsOf,
 } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
@@ -101,7 +102,7 @@ export class EditSession {
     const byId = new Map([...added, ...used].map((a) => [a.id, a]));
     this.library = [...byId.values()];
     this.transcripts = new Map(
-      this.library.flatMap((a) => (a.transcript ? [[a.id, a.transcript.words]] : [])),
+      this.library.flatMap((a) => (a.transcript ? [[a.id, wordsOf(a.transcript)]] : [])),
     );
   }
 
@@ -256,7 +257,7 @@ export class EditSession {
     if (!ops.length) return "Nothing changed: it was already like that.";
     const before = this.durationMs;
     const { projects } = this.services;
-    const { projectId, ownerId, groupId, actor, versionName } = this.options;
+    const { projectId, ownerId, groupId, actor } = this.options;
     if (this.options.propose) {
       const draft = this.tryOut(ops);
       if (draft === this.doc) return "Nothing changed: it was already like that.";
@@ -268,10 +269,7 @@ export class EditSession {
     if (!this.edited) {
       // Refuse a bad edit before saving a version for it.
       this.tryOut(ops);
-      if (versionName && !(await this.ownEdits()).length) {
-        await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
-      }
-      this.edited = true;
+      await this.keepVersion();
     }
     const base = this.revision;
     try {
@@ -304,6 +302,17 @@ export class EditSession {
     return orRefuse(() => applyOps(this.doc, ops));
   }
 
+  /** Saves the project as it was before this answer, once, so that all of it can be taken back. */
+  private async keepVersion() {
+    if (this.edited) return;
+    const { projectId, ownerId, groupId, versionName } = this.options;
+    const { projects } = this.services;
+    if (versionName && !(await projects.editsInGroup(projectId, ownerId, groupId)).length) {
+      await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
+    }
+    this.edited = true;
+  }
+
   private async ownEdits() {
     const { projectId, ownerId, groupId } = this.options;
     const done = await this.services.projects.editsInGroup(projectId, ownerId, groupId);
@@ -333,6 +342,8 @@ export class EditSession {
         : "There is nothing to undo.";
       throw new AppError(409, "nothing_to_undo", text);
     }
+    // An edit after an undo ends the chance to redo, so the version is the only way back.
+    await this.keepVersion();
     const base = this.revision;
     let kept = 0;
     try {

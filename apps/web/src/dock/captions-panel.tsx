@@ -333,6 +333,21 @@ export function ToWriteDown({
                     {job.message ?? "Waiting to start"}
                   </p>
                   <Progress value={job.progress} label={`Listening to ${name}`} />
+                  {/* Others are paid for once they have started, so stopping saves nothing. */}
+                  {job.type === "asset.transcribe.local" && (
+                    <Button
+                      size="sm"
+                      className="mt-2"
+                      aria-label={`Stop listening to ${name}`}
+                      onClick={() =>
+                        said
+                          .stop(job.id)
+                          .catch((e: Error) => editor.getState().say(e.message, "error"))
+                      }
+                    >
+                      Stop
+                    </Button>
+                  )}
                 </>
               )}
               {job?.status === "failed" && job.error && (
