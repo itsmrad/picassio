@@ -287,13 +287,13 @@ export const progress = defineTool({
       const work = await Promise.all(
         ids.map((assetId) => services.jobs.unfinished({ type, ownerId, payload: { assetId } })),
       );
-      return ids.filter((_, i) => work[i]);
+      return new Map(ids.flatMap((id, i) => (work[i] ? [[id, work[i].progress]] : [])));
     };
     const clips = () => clipsFrom(session, ids);
     while (
       Date.now() < until &&
       ((await services.assets.getMany(ids, ownerId)).some(isBusy) ||
-        (await beingWritten()).length ||
+        (await beingWritten()).size ||
         (mayWait(session) && (await clips()).some(isUnfinished)))
     ) {
       await sleep(ASK_EVERY_MS, undefined, { signal });
@@ -309,7 +309,7 @@ export const progress = defineTool({
     const lines = [
       ...files.map(
         (a) =>
-          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a, writing.includes(a.id))}`,
+          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a, writing.get(a.id))}`,
       ),
       ...(await clips()).map((job) => clipsState(session, job)),
       ...exports.map((job) => `Export ${exportState(job, link)}`),
@@ -320,14 +320,16 @@ export const progress = defineTool({
 
 const fileState = (
   { status, error, durationMs, hasAudio, transcript }: Asset,
-  isBeingWritten: boolean,
+  /** How much of what is said is written down, while somebody is doing that. */
+  written: number | undefined,
 ) => {
   if (status === "ready") {
-    const words = isBeingWritten
-      ? ", what is said is still being written down"
-      : hasAudio && !transcript
-        ? ", no transcript"
-        : "";
+    const words =
+      written !== undefined
+        ? `, what is said is still being written down, ${Math.round(written * 100)}% done`
+        : hasAudio && !transcript
+          ? ", no transcript"
+          : "";
     return `ready${durationMs ? `, ${sec(durationMs)}s long` : ""}${words}`;
   }
   return status === "failed" ? `failed. ${error ?? ""}` : "still being made";
