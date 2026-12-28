@@ -5,6 +5,7 @@ import { Tabs } from "../ui/tabs.tsx";
 import { FilePicker, Library, upload, useLibrary } from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
 import { usePlacing } from "./use-generated.ts";
+import { useSmartNews } from "./use-smart-jobs.ts";
 
 // These bring the graphic templates, their maps, and their icons: more than the rest of the editor.
 const load = {
@@ -26,6 +27,7 @@ export function Dock({ onShow }: { onShow(): void }) {
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);
   usePlacing(projectId);
+  useSmartNews(projectId);
   const picker = useRef<HTMLInputElement>(null);
   const pick = () => picker.current?.click();
   const uploadMedia = () => {

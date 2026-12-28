@@ -194,11 +194,12 @@ function WideLayout() {
     if (panel?.isCollapsed()) panel.resize(savedLayout()[name] ?? sizes()[name]);
     else panel?.collapse();
   };
-  const typing = useDock((s) => s.typing);
+  // Asked for from the timeline, so it has to be seen.
+  const asked = useDock((s) => s.typing ?? s.wanted);
   useEffect(() => {
     const panel = dock.current;
-    if (typing && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
-  }, [typing, dock]);
+    if (asked && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
+  }, [asked, dock]);
   const reset = () => {
     const now = sizes();
     chat.current?.resize(now.chat);
