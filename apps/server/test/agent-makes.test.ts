@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { AssetRef, Clip, Op, type OpInput } from "@picassio/core";
+import { AssetRef, Clip, Op, type OpInput, UNTITLED } from "@picassio/core";
 import { TEMPLATES } from "@picassio/graphics";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -376,6 +376,20 @@ test("a plan makes a picture of who and what several clips share", async () => {
     config.FAL_KEY = FAL_KEY;
     await ai.keys.remove(ownerId, "modal");
   }
+});
+
+test("a plan names the project, if it has no name yet", async () => {
+  const { session, run } = await filmProject();
+  const { projects } = server.services;
+  const { projectId } = session.options;
+  const lines = [{ label: "Story", text: "A toy car looks for its wheel." }];
+  const plan = { name: "The lost wheel", lines, make: [] };
+  const nameNow = async () => (await projects.get(projectId, ownerId)).name;
+  await run("show_plan", plan);
+  expect(await nameNow()).toBe("Rice");
+  await projects.rename(projectId, ownerId, UNTITLED);
+  await run("show_plan", plan);
+  expect(await nameNow()).toBe("The lost wheel");
 });
 
 test("a new picture is paid for once, waited for, and put on the timeline", async () => {

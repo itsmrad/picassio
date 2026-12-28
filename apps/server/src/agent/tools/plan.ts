@@ -1,3 +1,4 @@
+import { UNTITLED } from "@picassio/core";
 import { z } from "zod";
 import type { ChatOffer, OfferItem } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
@@ -32,6 +33,13 @@ export const showPlan = defineTool({
   outside:
     "Work out what a plan costs, from what can be made now. Show the user the plan and the price, and wait for their yes before you make anything.",
   input: z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(60)
+      .optional()
+      .describe("A short name for the video. The project gets it if it has none yet"),
     lines: z
       .array(z.object({ label: z.string().min(1).max(30), text: z.string().min(1).max(600) }))
       .min(1)
@@ -50,7 +58,7 @@ export const showPlan = defineTool({
       .describe("Each character and place that more than one clip shows, by name"),
   }),
   does: "read",
-  async run(session, { lines, make: wanted, shared }) {
+  async run(session, { name, lines, make: wanted, shared }) {
     const ready = await whatIsReady(session.services, session.options.ownerId);
     const hasPictures = !ready.image.problem;
     const make = [...wanted];
@@ -88,6 +96,13 @@ export const showPlan = defineTool({
       return { text: [...planLines(offer), `Price: ${price}. ${each}`].join("\n") };
     }
     session.waitsForYes = true;
+    if (name) {
+      const { projectId, ownerId } = session.options;
+      await session.services.projects.rename(projectId, ownerId, name, {
+        only: UNTITLED,
+        keepPages: true,
+      });
+    }
     return {
       text: `The user sees the plan, with its price: ${price}. ${notes.join(" ")}\nEnd your answer now, in one short sentence. Nothing can be made before they press the button.`,
       said: "Wrote the plan",
