@@ -1,5 +1,6 @@
 import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
 import { useEditor } from "../editor/store.ts";
+import { Loading } from "../ui/loading.tsx";
 import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { FilePicker, Library, upload, useLibrary } from "./library.tsx";
@@ -83,13 +84,5 @@ function showForm() {
 }
 
 const later = (panel: ReactNode) => (
-  <Suspense
-    fallback={
-      <p role="status" className="p-3 text-text-2">
-        Loading
-      </p>
-    }
-  >
-    {panel}
-  </Suspense>
+  <Suspense fallback={<Loading className="px-4 py-1.5" />}>{panel}</Suspense>
 );

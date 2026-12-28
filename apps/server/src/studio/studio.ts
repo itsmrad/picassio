@@ -33,7 +33,7 @@ import {
   replaceScenes,
   timingOf,
   type Voiced,
-  varyArt,
+  varyLooks,
   withHits,
 } from "./assemble.ts";
 import {
@@ -574,7 +574,7 @@ export class Studio {
       // One that could not be made leaves the one from before.
       pictures.set(id, { ...pictures.get(id), failed: undefined, ...output });
     }
-    const varied: Piece[] = varyArt(
+    const varied: Piece[] = varyLooks(
       plan.scenes.map((scene) => ({
         scene,
         graphic: drawn.get(scene.id)!.graphic,
