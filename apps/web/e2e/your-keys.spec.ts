@@ -99,7 +99,9 @@ test("captions and the chat lead to the missing key too", async ({ page, project
   const open = page.getByRole("button", { name: "Open Settings" });
   expect(await opened(open.click())).toBe("/settings/your-keys#elevenlabs");
 
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("menuitemradio", { name: /GPT-6 Luna/ }).click();
   await page.getByRole("textbox", { name: "Message" }).fill("Cut the pauses");
   await page.keyboard.press("Enter");
-  expect(await opened(open.click())).toBe("/settings/your-keys#anthropic");
+  expect(await opened(open.click())).toBe("/settings/your-keys#openai");
 });
