@@ -107,10 +107,13 @@ export const eventRoutes = ({ access, auth, database, events, projects }: Servic
             if (open && !queue.length) await stream.write(": ping\n\n");
           }
         } catch (error) {
-          // The key or the access ended. Closing the stream says so; the next connection gets a 401. Anything else,
-          // such as a database that is away, goes to our log: thrown, it would be printed with the
-          // person's session in it.
-          if (!(error instanceof AppError)) c.get("log").warn({ err: error }, "event stream ended");
+          // The key or the access ended. The page is told to look again, because all it sees of a
+          // refused connection is that there is none. Anything else, such as a database that is away,
+          // goes to our log: thrown, it would be printed with the person's session in it.
+          if (error instanceof AppError) {
+            const data = JSON.stringify({ id: projectId });
+            await stream.writeSSE({ event: "project.access", data });
+          } else c.get("log").warn({ err: error }, "event stream ended");
         } finally {
           unsubscribe();
         }

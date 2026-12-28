@@ -484,6 +484,7 @@ test("removing a person ends pages, live updates, keys, and work at once", async
   const before = Date.now();
   expect((await remove(id, ed)).status).toBe(200);
   await until(async () => page.isOver());
+  expect(page.text()).toContain("event: project.access");
   await until(async () => reasons.length === 2);
   // Sooner than the regular look at who may still be here, which is every 15 seconds.
   expect(Date.now() - before).toBeLessThan(12_000);
