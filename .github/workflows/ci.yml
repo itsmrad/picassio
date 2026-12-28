@@ -6,6 +6,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   # On main the running one finishes, and of those that wait only the newest runs.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Embedded Postgres is WebAssembly, and Node 24 can crash while it clears old code of that kind.
+  # shortcut: nothing is cleared, remove this when a Node 24 has the fix (nodejs/node#66366) or we use 26.
+  NODE_OPTIONS: "--import=data:text/javascript,import{setFlagsFromString}from'node:v8';setFlagsFromString('--no-wasm-code-gc')"
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -51,7 +55,7 @@ jobs:
   browser:
     strategy:
       fail-fast: false
-      matrix: { browser: [chromium, webkit, firefox] }
+      matrix: { browser: [chromium, webkit, firefox], half: [1, 2] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -79,14 +83,21 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=quick norewinds=1
           pactl set-default-sink quick
-      - run: npm run e2e
+      # Two steps, because --shard never splits a project that another depends on: the first half
+      # would run every test, and the second none.
+      - run: npx playwright test --no-deps --project=app --project=scripted --shard=${{ matrix.half }}/2 --output=test-results/app
+        working-directory: apps/web
+        env: { E2E_BROWSER: "${{ matrix.browser }}" }
+      - if: success() || failure()
+        run: npx playwright test --no-deps --project=realtime --shard=${{ matrix.half }}/2 --output=test-results/realtime
+        working-directory: apps/web
         env: { E2E_BROWSER: "${{ matrix.browser }}" }
       # Opens with `npx playwright show-trace`. Anyone can download it: this job must never have a secret.
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
           {
-            name: "failed-browser-tests-${{ matrix.browser }}",
+            name: "failed-browser-tests-${{ matrix.browser }}-${{ matrix.half }}",
             path: apps/web/test-results,
             retention-days: 5,
           }

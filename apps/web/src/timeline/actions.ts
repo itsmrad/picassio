@@ -150,6 +150,8 @@ export function timelineActions(editor: Editor) {
     paste: action("Paste", () => act.paste(editor), {
       keys: ["mod+v"],
       blocked: () => !act.hasCopied() && "Copy a clip first.",
+      // The library takes files and links that are pasted.
+      passes: () => !act.hasCopied(),
     }),
     duplicate: action("Duplicate", () => act.duplicate(editor), {
       keys: ["mod+d"],

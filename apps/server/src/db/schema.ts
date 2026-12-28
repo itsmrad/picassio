@@ -1,6 +1,7 @@
 import type { Effect, Op, ProjectDoc, TranscriptWord } from "@picassio/core";
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigserial,
   boolean,
   check,
@@ -120,6 +121,14 @@ export const projects = pgTable(
     durationMs: integer("duration_ms").notNull().default(0),
     /** Asset whose thumbnail stands for the project. */
     coverAssetId: text("cover_asset_id"),
+    /**
+     * Only for an episode, which is a project of its own inside a series. It has the owner of the
+     * project that the series is in, and that project's people. Never changes.
+     */
+    seriesId: text("series_id").references((): AnyPgColumn => series.id),
+    /** Its place in the story, not when it comes out. Both start at 1, and stay taken in the bin. */
+    season: integer("season"),
+    episodeNo: integer("episode_no"),
     deletedAt: time("deleted_at"),
     createdAt,
     updatedAt,
@@ -127,7 +136,32 @@ export const projects = pgTable(
   (t) => [
     index("projects_owner").on(t.ownerId, t.updatedAt),
     index("projects_removed").on(t.deletedAt).where(sql`${t.deletedAt} is not null`),
+    uniqueIndex("projects_episode").on(t.seriesId, t.season, t.episodeNo),
+    check(
+      "projects_episode_whole",
+      sql`num_nonnulls(${t.seriesId}, ${t.season}, ${t.episodeNo}) in (0, 3)
+        and ${t.season} > 0 and ${t.episodeNo} > 0`,
+    ),
   ],
+);
+
+/**
+ * Episodes that belong together, in one project. An episode is out of reach while the series or its
+ * project is in the bin, although only that row says so: see `goneAt` in access/project.ts.
+ */
+export const series = pgTable(
+  "series",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    deletedAt: time("deleted_at"),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [index("series_project").on(t.projectId, t.createdAt)],
 );
 
 export type RevisionAuthor = "user" | "agent" | "system";
@@ -297,7 +331,10 @@ export const assets = pgTable(
 
 // Working together ------------------------------------------------------------------------------
 
-/** People who work on somebody else's project. Its owner is `projects.ownerId`, and never here. */
+/**
+ * People who work on somebody else's project. Its owner is `projects.ownerId`, and never here. Nor are
+ * the people of an episode: they are those of the project its series is in.
+ */
 export const projectMembers = pgTable(
   "project_members",
   {

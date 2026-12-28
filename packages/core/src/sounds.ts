@@ -255,6 +255,12 @@ export const SOUNDS: readonly Sound[] = [
   },
 ];
 
+/** Not good enough to be chosen for someone. People can still add them, and projects with them keep them. */
+const SET_ASIDE = ["whoosh-soft", "whoosh-fast", "thud-soft", "traffic"];
+
+/** What the assistant and the studio may choose from. */
+export const CHOSEN_SOUNDS = SOUNDS.filter((s) => !SET_ASIDE.includes(s.id));
+
 export const findSound = (id: string) => SOUNDS.find((s) => s.id === id);
 
 /**

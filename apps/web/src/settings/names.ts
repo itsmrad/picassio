@@ -11,7 +11,7 @@ export const SETTINGS = [
   { id: "spending", label: "Spending", also: "cost money limit" },
   { id: "api-keys", label: "API keys", also: "" },
   { id: "webhooks", label: "Webhooks", also: "" },
-  { id: "connect", label: "Claude Code and Codex", also: "connect terminal" },
+  { id: "connect", label: "Claude Code and Codex", also: "connect terminal token subscription" },
 ] as const;
 export type SettingsId = (typeof SETTINGS)[number]["id"];
 

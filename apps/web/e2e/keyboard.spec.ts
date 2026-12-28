@@ -1,30 +1,12 @@
 import type { ProjectDoc } from "@picassio/core";
-import { expect, type Locator, type Page, test } from "@playwright/test";
-import { PASSWORD, tabKey } from "./helpers.ts";
+
+import { expect, type Page, test } from "@playwright/test";
+import { PASSWORD, tabKey, tabTo } from "./helpers.ts";
+
 import { makeImage, makeVideo } from "./media.ts";
 import { test as inProject, media, upload } from "./setup.ts";
 
 const mod = process.platform === "darwin" ? "Meta" : "Control";
-
-/** Presses Tab until the control has the focus. Every stop on the way must show where it is. */
-async function tabTo(page: Page, control: Locator, key = "Tab") {
-  for (let i = 0; i < 60; i++) {
-    if (await control.evaluate((e) => e === document.activeElement).catch(() => false)) return;
-    await page.keyboard.press(key.replace("Tab", tabKey(page)));
-    const hidden = await page.evaluate(() => {
-      const at = document.activeElement!;
-      const shown = (e: Element | null): boolean => {
-        const style = e && getComputedStyle(e);
-        return (
-          !!style && style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0
-        );
-      };
-      return at === document.body || shown(at) || shown(at.parentElement) ? null : at.outerHTML;
-    });
-    expect(hidden, "a stop without a visible focus").toBeNull();
-  }
-  throw new Error(`Tab does not reach ${control}`);
-}
 
 /** Goes to an item of the open menu by typing its first word, so the order of the menu is free to change. */
 async function typeTo(page: Page, name: string | RegExp, word: string, role = "menuitem") {
