@@ -42,7 +42,12 @@ const STORY = {
 async function newStory(limitUsd?: number, options: Partial<SessionOptions> = {}) {
   const { chats, database, projects, scenes, spending } = server.services;
   const { id: projectId } = await projects.create(ownerId, "Story");
-  const budget = { id: `bdg_${crypto.randomUUID()}`, limitUsd: limitUsd ?? 0, items: [], createdAt: new Date() };
+  const budget = {
+    id: `bdg_${crypto.randomUUID()}`,
+    limitUsd: limitUsd ?? 0,
+    items: [],
+    createdAt: new Date(),
+  };
   if (limitUsd !== undefined) {
     const { id: chatId } = await chats.create(ownerId, projectId);
     await database.db.insert(budgets).values({ ...budget, ownerId, chatId });
