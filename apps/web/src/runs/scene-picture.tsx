@@ -36,7 +36,8 @@ export function ScenePicture({ doc, timeMs }: { doc: ProjectDoc; timeMs: number 
       });
     };
     draw();
-    loadFonts(projectFonts(doc)).then(draw, () => {});
+    // One by one, so that a font that fails does not hold back the others.
+    for (const need of projectFonts(doc)) loadFonts([need]).then(draw, () => {});
     return () => {
       stale = true;
     };
