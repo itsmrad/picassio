@@ -366,7 +366,7 @@ export const filmScene = defineTool({
     const { film, name } = found;
     const answers = input.saw?.length ? await keepAnswers(session, found, input.saw) : undefined;
     const mute = silentLines(film).length;
-    const why = await whyMute(session, film);
+    const why = input.captions_only ? null : await whyMute(session, film);
     if (mute && !input.captions_only && !why) {
       const text = `${mute} lines have no voice yet. Make them with scene_voices. Only if no voice there speaks their language, use captions_only, and tell the user that a voice service added in Settings can speak them.`;
       throw new AppError(409, "no_voice", text);
