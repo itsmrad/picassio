@@ -26,7 +26,7 @@ export interface GraphicTemplate<C = unknown> {
   /** Works well over footage, with a transparent ground. */
   overlay?: boolean;
   /** Puts its own solid block behind its words over footage. Others get a veil over the frame. */
-  ownPlate?: boolean;
+  ownPlate?: boolean | string;
   /** Its words or its mouths follow the voice, so it needs to know when each word is said. */
   voiced?: boolean;
   /** The edition it came with. It never moved in an older way. */

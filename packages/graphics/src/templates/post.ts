@@ -40,6 +40,7 @@ export const post = template({
   minMs: 2400,
   idealMs: (c) => Math.max(4000, readingMs(c)),
   overlay: true,
+  ownPlate: "still",
   draw,
 });
 
@@ -50,7 +51,7 @@ function draw(s: Stage, c: Content) {
   const { colors } = s;
   const pad = 54 * u;
   const isStill = s.variant === "still";
-  if (!isStill) backdrop(s);
+  backdrop(s);
   const width = Math.min(safe.w, s.pick(c.image ? 1500 : 1240, 1000, 940) * u);
   const wide = s.shape === "wide";
   const beside = c.image !== undefined && wide;

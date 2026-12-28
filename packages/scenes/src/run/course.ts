@@ -30,7 +30,8 @@ const chance = (name: string, i: number, what: string) => seeded(`${name}/${i}/$
 export function obstacleAt(name: string, i: number): Obstacle {
   const place = ((i % 6) + 6) % 6;
   const one = chance(name, i, "kind");
-  if (place === 4) return "bounce";
+  // Head over heels every twelve seconds. More often, the face is upside down in every other shot.
+  if (place === 4) return i % 12 === 4 || i % 12 === -8 ? "bounce" : "beam";
   if (place === 2) return one < 0.5 ? "slide" : "hammer";
   if (place === 5) return one < 0.5 ? "beam" : "gap";
   return one < 0.4 ? "gap" : one < 0.7 ? "hurdle" : "beam";
