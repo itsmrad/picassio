@@ -40,6 +40,6 @@ is refused from then on.
 ## Your own program in the chat
 
 On your own computer only, the chat can also answer with Claude Code or Codex, using your own
-subscription. It is off unless you set `LOCAL_AGENTS=true` in `.env`; check first that your provider's
+subscription. It is off unless you set `LOCAL_AGENTS=true` in `.env.local` and then start again; check first that your provider's
 terms allow it. It does not work with `NODE_ENV=production` (so not with Docker), or when `APP_URL` is
 not on localhost.
