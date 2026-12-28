@@ -442,7 +442,7 @@ const LIKE: Partial<Record<Dressed["hair"], Dressed["hair"]>> = {
 
 function hairOf({ hair, hat }: Dressed, m: THREE.Material): THREE.Object3D[] {
   if (hair === "none") return [];
-  const covered = hat !== "none" && hat !== "crown";
+  const covered = !["none", "crown", "headband"].includes(hat);
   const back = box(1.42, 0.95, 0.34, [0, 0.72, -0.5], m, 0.12);
   const crown = covered ? [] : [box(1.42, 0.34, 1.2, [0, 1.16, -0.04], m, 0.14)];
   const fringe = (list: number[][]) =>
@@ -642,6 +642,37 @@ function hatOf({ hat, hatColour, trim }: Dressed): THREE.Object3D[] {
         box(1.52, 0.62, 1.36, [0, 1.16, -0.03], m, 0.24),
         box(1.56, 0.14, 1.4, [0, 0.94, -0.03], T, 0.05),
         box(0.16, 0.7, 1.42, [0, 1.2, -0.03], T, 0.06),
+      ];
+    case "chef":
+      return [
+        box(1.48, 0.34, 1.3, [0, 1.16, 0], m, 0.06),
+        ...[-0.42, 0, 0.42].flatMap((x) =>
+          [-0.32, 0.32].map((z) => mesh("sphere", [0.8, 0.7, 0.8], [x, 1.62, z], m)),
+        ),
+      ];
+    case "peaked":
+      return [
+        box(1.46, 0.24, 1.28, [0, 1.12, 0], m, 0.06),
+        box(1.72, 0.24, 1.52, [0, 1.36, 0], m, 0.12),
+        box(1.1, 0.08, 0.42, [0, 1.04, 0.78], paint("#15161c", "tiles"), 0.04),
+        box(0.26, 0.24, 0.06, [0, 1.32, 0.77], T, 0.05),
+      ];
+    case "hard-hat": {
+      const hard = paint(hatColour, "plastic");
+      return [
+        box(1.5, 0.5, 1.34, [0, 1.26, 0], hard, 0.24),
+        box(1.66, 0.08, 1.72, [0, 1.04, 0.1], hard, 0.04),
+        ...[-0.26, 0, 0.26].map((x) => box(0.1, 0.12, 1.2, [x, 1.52, 0], hard, 0.05)),
+      ];
+    }
+    case "headband":
+      return [
+        box(1.5, 0.2, 1.36, [0, 0.98, 0], m, 0.05),
+        ...[-1, 1].map((s) => {
+          const tail = box(0.16, 0.5, 0.05, [s * 0.13, 0.76, -0.74], m, 0.02);
+          tail.rotation.z = s * 0.25;
+          return tail;
+        }),
       ];
     default:
       return [];
