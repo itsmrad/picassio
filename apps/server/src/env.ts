@@ -77,7 +77,7 @@ const Env = z.object({
   LOCAL_AGENTS: z.stringbool().default(false),
   CLAUDE_PATH: z.string().default("claude"),
   CODEX_PATH: z.string().default("codex"),
-  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(3),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()
