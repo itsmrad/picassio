@@ -272,10 +272,10 @@ export async function startHighlights(
 ): Promise<Job> {
   const { ai, assets } = services;
   const asset = await assets.get(assetId, ownerId);
+  const projectId = await assets.placeToEdit(asset, ownerId);
   await checkTalk(services, asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
-  const projectId = await assets.placeToEdit(asset, ownerId);
   return startOnce(services, {
     ...{ type: FIND, ownerId, projectId },
     payload: { assetId },
