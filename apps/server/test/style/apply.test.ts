@@ -147,6 +147,62 @@ describe("applying a style", () => {
     expect(midWord).toHaveLength(0);
   });
 
+  test("cuts that are there already get the closer framing, also when no shot is long", () => {
+    // Somebody who pauses after every two seconds.
+    const talk = Array.from({ length: 70 }, (_, i) => {
+      const startMs = i * 300 + Math.floor(i / 7) * 700;
+      return { text: "word", startMs, endMs: startMs + 280 };
+    });
+    const about = { ...context, transcripts: new Map([["talk", talk]]) };
+    const doc = project();
+    track(doc, "trk_main").clips = [{ ...main(doc)[0]!, durationMs: 27_300 }];
+    const { doc: once, made, parts } = planStyle(doc, fast, about);
+    const scales = main(once).map(scaleOf);
+    expect(scales.length).toBeGreaterThan(8);
+    expect(scales).toEqual(scales.map((_, i) => (i % 2 ? 1.18 : 1)));
+    const shots = parts.find((p) => p.part === "shots");
+    const near = scales.filter((s) => s > 1).length;
+    expect(shots).toMatchObject({ result: "changed", done: `${near} closer framings added` });
+
+    // Again, it does not get closer still. A style without them takes them back.
+    expect(planStyle(once, fast, { ...about, made }).ops).toEqual([]);
+    const after = main(planStyle(once, calm, { ...about, made }).doc);
+    expect(after.map(scaleOf)).toEqual(after.map(() => 1));
+
+    // One that someone framed by hand stays.
+    const { id } = main(once)[2]!;
+    const edited = applyOps(once, [
+      { type: "clip.update", clipId: id, patch: { transform: { scale: 1.4 } } },
+    ]);
+    for (const { id: name, values } of PRESETS) {
+      const later = main(planStyle(edited, values, { ...about, made }).doc);
+      expect(scaleOf(later.find((c) => c.id === id)!), name).toBe(1.4);
+    }
+  });
+
+  test("cuts by hand do not bring more closer framings than the style has", () => {
+    const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
+    const cuts = Array.from({ length: 19 }, (_, i) => ({
+      ...{ type: "clip.split" as const, clipId: "a", atMs: TALK - (i + 1) * 2000 },
+      newClipId: `cut${i}`,
+    }));
+    const { doc } = planStyle(applyOps(project(), cuts), values, { ...context, parts: ["shots"] });
+    const near = main(doc).filter((c) => scaleOf(c) > 1);
+    const changes = main(doc).filter((c, i, all) => i && scaleOf(c) !== scaleOf(all[i - 1]!));
+    expect(near.length).toBeGreaterThan(0);
+    expect(changes.length).toBeLessThanOrEqual(3);
+  });
+
+  test("a part that is not measured is never said to be like the style", () => {
+    for (const { id, values } of PRESETS) {
+      const { doc, made } = planStyle(project(), values, context);
+      for (const p of planStyle(doc, values, { ...context, made }).parts) {
+        if (p.result === "same") expect(p.before, `${id} ${p.part}`).not.toBeNull();
+        else expect(p.why, `${id} ${p.part}`).toBeTruthy();
+      }
+    }
+  });
+
   test("a take is not split more often than the style itself jumps", () => {
     const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
     const { doc, notes } = planStyle(project(), values, { ...context, parts: ["shots"] });
