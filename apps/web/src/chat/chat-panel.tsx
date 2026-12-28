@@ -322,12 +322,12 @@ function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(
           ? "Ask for a cut, captions, music, or a new look. For example:"
           : "Add footage to the timeline, then ask for a change here. Or start from words:"}
       </p>
-      <ul className="-mx-2 flex flex-col">
+      <ul className="flex flex-col gap-1.5">
         {ideas.map((idea) => (
           <li key={idea}>
             <button
               type="button"
-              className="w-full rounded-control px-2 py-1.5 touch:min-h-11 text-left hover:bg-bg-3"
+              className="w-full rounded-control bg-bg-2 px-3 py-1.5 touch:min-h-11 text-left hover:bg-bg-3"
               onClick={() => onPick(idea)}
             >
               {idea}
@@ -338,7 +338,7 @@ function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(
           <li>
             <button
               type="button"
-              className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left hover:bg-bg-3"
+              className="flex w-full items-center gap-2 rounded-control bg-bg-2 px-3 py-1.5 text-left hover:bg-bg-3"
               onClick={onVideo}
             >
               <Clapperboard size={16} strokeWidth={1.5} aria-hidden /> Make a whole video from a
