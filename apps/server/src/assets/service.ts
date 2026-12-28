@@ -79,7 +79,7 @@ const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "pea
 /** All that an import can have stored. When it stops halfway, the row does not name them yet. */
 const importedKeys = (assetId: string) =>
   [...FILES, "proxy.mp4", "proxy.webm"].map((name) => `assets/${assetId}/${name}`);
-const ABANDONED_MS = 3 * 24 * 3600_000;
+export const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";
 /** Where the storage keeps a sound of the library. */

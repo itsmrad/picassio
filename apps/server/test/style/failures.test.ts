@@ -446,11 +446,19 @@ test("a recipe that could not be read is read later without the video, and can b
     return now.hasRecipe && now;
   }, 20_000);
   expect(after).toMatchObject({ canRetry: false, notes: before.notes.slice(0, -1) });
-  const { recipe, shotPictures } = after.analysis;
+  const { recipe } = after.analysis;
   expect(recipe).toMatchObject({ medium: "cartoon-2d", cast: [{ id: "ball" }] });
-  expect(shotPictures.map((p: { shot: string }) => p.shot)).toEqual(
-    recipe.shots.map((s: { id: string }) => s.id),
-  );
+  expect(after.analysis.shotPictures).toBeUndefined();
+  const see = (shot: string, cookie = ann.cookie, tag = "") =>
+    server.app.request(`${url}/shots/${shot}`, { headers: { cookie, "if-none-match": tag } });
+  for (const { id } of recipe.shots) {
+    const picture = await see(id);
+    expect(picture.headers.get("content-type")).toBe("image/jpeg");
+    expect(picture.headers.get("cache-control")).toBe("private, no-cache");
+    expect([...new Uint8Array(await picture.arrayBuffer()).slice(0, 2)]).toEqual([0xff, 0xd8]);
+    expect((await see(id, ann.cookie, picture.headers.get("etag")!)).status).toBe(304);
+  }
+  expect((await see("s99")).status).toBe(404);
   // The first try and this one share one limit, which is higher than for a style alone.
   const [, context, material] = vi.mocked(lookAtShots).mock.lastCall!;
   expect(context).toMatchObject({ runId: body.id, runLimitUsd: 0.8 });
@@ -465,5 +473,7 @@ test("a recipe that could not be read is read later without the video, and can b
   });
   const bob = await server.signUp("bob-recipe");
   expect((await bob("PATCH", `${url}/recipe`, { kind: "Mine" })).status).toBe(404);
+  expect((await see("s01", bob.cookie)).status).toBe(404);
   await ann("DELETE", `/api/styles/${style}`);
+  expect((await see("s01")).status).toBe(404);
 }, 60_000);

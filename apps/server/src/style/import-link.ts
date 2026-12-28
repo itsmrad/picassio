@@ -15,7 +15,7 @@ export interface VideoLink {
   url: string;
 }
 
-const MAX_MINUTES = 30;
+export const MAX_MINUTES = 30;
 const MAX_BYTES = 500 * 1024 ** 2;
 const TIMEOUT_MS = 10 * 60_000;
 /** Where these sites keep their pages and videos. */

@@ -1,14 +1,20 @@
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
+import { ABANDONED_MS } from "../assets/service.ts";
 import type { Services } from "../services.ts";
 import { shownExample, shownJob, shownStyle } from "../shown.ts";
+import { LONGEST_MS } from "../style/analyse.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
+import { MAX_MINUTES } from "../style/import-link.ts";
 import { PARTS, partsOf } from "../style/parts.ts";
 import { PRESETS } from "../style/presets.ts";
+import { LONGEST_RECIPE_MS } from "../style/read-recipe.ts";
 import { MEDIUMS, RecipeChange } from "../style/recipe.ts";
-import { MAX_RECIPE_USD } from "../style/service.ts";
+import { MAX_LOOK_USD, MAX_RECIPE_USD } from "../style/service.ts";
 import type { AppEnv } from "./context.ts";
+import { hasCopy } from "./send-file.ts";
 import { valid } from "./valid.ts";
 
 const Name = z.string().trim().min(1).max(120);
@@ -22,7 +28,12 @@ const FIELD_LIST = FIELD_KEYS.map((key) => {
 /** What an editor needs to show a recipe and to let a person correct it. */
 const RECIPE_ABOUT = (() => {
   const { $schema, ...accepts } = z.toJSONSchema(RecipeChange, { io: "input" });
-  return { mediums: MEDIUMS, accepts, mostUsd: MAX_RECIPE_USD };
+  return {
+    ...{ mediums: MEDIUMS, accepts, mostUsd: MAX_RECIPE_USD, mostUsdWithoutRecipe: MAX_LOOK_USD },
+    longestMs: { recipe: LONGEST_RECIPE_MS, link: MAX_MINUTES * 60_000, upload: LONGEST_MS },
+    /** An upload that was never added to a style. Any other goes once it is read. */
+    unusedUploadGoesAfterMs: ABANDONED_MS,
+  };
 })();
 
 /** `recipe` also reads what kind of video it is, so that one like it can be made. */
@@ -146,12 +157,27 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       const [example] = await styles.withCosts([
         await styles.example(id, exampleId, c.get("userId")),
       ]);
-      // The sheets for the model are large, and only the server needs them.
+      // The sheets for the model are large, and each shot's picture has its own address.
       const analysis = example!.analysis && {
         ...example!.analysis,
-        ...{ unseen: undefined, unread: undefined },
+        ...{ unseen: undefined, unread: undefined, shotPictures: undefined },
       };
       return c.json({ ...shownExample(example!), analysis });
+    })
+    .get("/:id/examples/:exampleId/shots/:shotId", requireScope("read"), async (c) => {
+      const { id, exampleId, shotId } = c.req.param();
+      const jpeg = await styles.shotPicture(id, exampleId, shotId, c.get("userId"));
+      const kept = {
+        etag: `"${createHash("sha256").update(jpeg).digest("base64url")}"`,
+        // Asked for before each use, so that it is gone everywhere once the video is forgotten.
+        "cache-control": "private, no-cache",
+      };
+      if (hasCopy(c, kept.etag)) return c.body(null, 304, kept);
+      return c.body(new Uint8Array(jpeg), 200, {
+        ...kept,
+        "content-type": "image/jpeg",
+        "x-content-type-options": "nosniff",
+      });
     })
     /** Each part that is sent replaces that whole part. */
     .patch(
