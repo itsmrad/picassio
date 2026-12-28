@@ -568,7 +568,9 @@ export const Film = z.strictObject({
   /** A file with music instead. */
   music: z.string().max(80).optional(),
   /** A post with the first words, which opens a story told over a run. */
-  card: z.strictObject({ name: z.string().min(1).max(26), text: z.string().min(1).max(200) }).optional(),
+  card: z
+    .strictObject({ name: z.string().min(1).max(26), text: z.string().min(1).max(200) })
+    .optional(),
   cast: z.record(Name, Figure).refine((c) => Object.keys(c).length <= 16, "at most 16 figures"),
   places: z.record(Name, Place).refine((p) => Object.keys(p).length <= 12, "at most 12 places"),
   shots: z.array(Shot).min(1).max(MAX_SHOTS),

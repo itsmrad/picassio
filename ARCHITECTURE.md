@@ -257,6 +257,10 @@ answers with everything that is wrong at once.
   leaves a close picture. Only near a face is the background soft. Both
   are sums without chance: the same moment gives the same picture in every browser. `checkFilm` uses them to
   find mistakes without drawing. A `fault`, such as a hidden face, stops `film_scene`; a `flaw` is only told.
+- Two ways need only words from the model (`tools/told.ts`), and code chooses their shots. `run/tell.ts` makes a
+  story told over an endless course: `run/course.ts` knows from a name and the time of the film where the runner
+  is, and the course comes towards them. The first sentence is a post over the picture (`scenes/card.ts`).
+  `two/tell.ts` makes two who explain something with a board between them (`two/board.ts`).
 - `film_scene` also wants every shot seen with `scene_look` since it last changed, and none nearly black.
   `light.ts` measures that on the drawn frames.
 - `scene_look` puts three frames of each shot (before, at, and after what happens) under the words that are

@@ -29,10 +29,7 @@ export function buildEffects(acting: Acting, shape: Film["shape"], aspect: numbe
   const root = new THREE.Group();
   const over = new THREE.Scene();
   const written = letteringOf(acting, shape);
-  const drawn = (acting.shot.effects ?? []).filter(
-    ({ show }) => show !== "sign" || !acting.shot.course,
-  );
-  const all = drawn.map((effect, i) => {
+  const all = (acting.shot.effects ?? []).map((effect, i) => {
     const before = [root.children.length, over.children.length] as const;
     const show = built(effect, i);
     const own = [...root.children.slice(before[0]), ...over.children.slice(before[1])];

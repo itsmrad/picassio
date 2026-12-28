@@ -108,7 +108,7 @@ export function filmCaptions(
   top: number = SAFE.top,
 ): ClipOf<"caption">[] {
   const cuts = plan.shots.map(({ from }) => from / FPS);
-  const groups = plan.sound.lines.flatMap(({ words }) => 
+  const groups = plan.sound.lines.flatMap(({ words }) =>
     groupWords(stressed(words), cuts, isRun(plan) ? OVER_RUN : undefined),
   );
   groups.sort((a, b) => a[0]!.from - b[0]!.from);

@@ -8,7 +8,10 @@ import type { Asset } from "../assets/service.ts";
 import { arrange } from "./place.ts";
 
 /** Draws what a viewer sees of a film that is not made yet: its picture with captions and all that is written on it. */
-export function finisher(plan: FilmPlan, { title, label, card }: Pick<Film, "title" | "label" | "card">) {
+export function finisher(
+  plan: FilmPlan,
+  { title, label, card }: Pick<Film, "title" | "label" | "card">,
+) {
   registerFonts();
   const { width, height } = SHAPES[plan.shape];
   const draft = new Draft(emptyProject({ width, height, fps: FPS }));

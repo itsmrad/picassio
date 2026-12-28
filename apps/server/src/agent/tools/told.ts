@@ -1,5 +1,5 @@
 import { type FilmInput, MOODS } from "@picassio/scenes";
-import { RunLine, RUNNER, runFilm } from "@picassio/scenes/run/tell";
+import { RUNNER, RunLine, runFilm } from "@picassio/scenes/run/tell";
 import { TALK_PLACES, TwoLine, twoFilm } from "@picassio/scenes/two/tell";
 import { z } from "zod";
 import { AppError } from "../../errors.ts";
@@ -14,7 +14,7 @@ import { defineTool } from "./tool.ts";
 const Someone = z
   .looseObject({})
   .describe(
-    'A person or an animal as in scene_kit, such as {"kind":"person","age":"old","hair":{"style":"bun"}} or {"kind":"animal","animal":"cat","color":"orange"}',
+    'As in scene_kit: {"kind":"person","hair":"bun","top":"#d9480f"}, {"kind":"person","head":"fox"} for a fox with hands, {"kind":"animal","animal":"cat","colour":"#e8862e"}',
   );
 const title = z.string().min(1).max(80);
 const mood = z.enum(MOODS).optional().describe("day if not given");

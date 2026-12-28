@@ -139,8 +139,6 @@ export function letteringOf(acting: Acting, shape: Film["shape"]) {
   const all: { effect: PlannedEffect; box: Lettering }[] = [];
   for (const [i, effect] of (acting.shot.effects ?? []).entries()) {
     if (effect.show !== "word" && effect.show !== "sign") continue;
-    // There it is a board over the way.
-    if (effect.show === "sign" && acting.shot.course) continue;
     const taken = all.filter((one) => isWith(one.effect, effect)).map(({ box }) => box);
     all.push({ effect, box: roomFor(effect, acting, shape, taken, i) });
   }

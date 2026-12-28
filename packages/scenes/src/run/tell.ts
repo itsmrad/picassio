@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Camera, FEELINGS, type FilmInput, MOODS } from "../schema.ts";
+import { type Camera, FEELINGS, type FilmInput, type MOODS } from "../schema.ts";
 import { phrasesOf, startsOn } from "../two/phrases.ts";
 
 /** Makes a film of a story that is told over an endless run. Code chooses the shots, not the model. */
@@ -25,12 +25,6 @@ export const RunLine = z.strictObject({
     .max(300)
     .describe("One or two sentences, as they are spoken. *This* is stressed"),
   shows: z.array(Beside).max(2).optional().describe("Whom the words speak of: they appear then"),
-  sign: z
-    .string()
-    .min(1)
-    .max(18)
-    .optional()
-    .describe("A board over the course that the runner comes under, such as DAY 1 or a name"),
   feeling: z.enum(FEELINGS).optional().describe("The runner's face, which is seen then"),
 });
 export type RunLine = z.infer<typeof RunLine>;
@@ -45,6 +39,8 @@ export interface RunStory {
   mood?: (typeof MOODS)[number] | undefined;
 }
 export const RUNNER = "me";
+/** The picture is not cut inside a sentence, unless that has more words than this. */
+const SENTENCE = 18;
 
 type View = Pick<Camera, "angle" | "size"> & { height?: number; move?: Camera["move"] };
 /** From behind we see where it goes, from the front the face, and from the side the jumps. */
@@ -88,12 +84,12 @@ export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }:
   const taken = { behind: 0, front: 0, side: 0 };
   const next = (of: View[], name: keyof typeof taken) => of[taken[name]++ % of.length]!;
   let turn = 0;
-  const shots = lines.flatMap(({ text, shows = [], sign, feeling }, i) =>
-    phrasesOf(text).map((phrase, n) => {
+  const shots = lines.flatMap(({ text, shows = [], feeling }, i) =>
+    phrasesOf(text, SENTENCE).map((phrase, n) => {
       const id = `s${i + 1}${n ? String.fromCharCode(97 + n) : ""}`;
       // Whoever is passed is passed once, and whoever runs along stays for the whole line.
       const there = shows.filter(({ how }) => how === "runs" || !n);
-      const isPassing = there.some(({ how }) => how === "stands") || (!!sign && !n);
+      const isPassing = there.some(({ how }) => how === "stands");
       const kind = isPassing
         ? BEHIND
         : !i && !n
@@ -118,7 +114,7 @@ export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }:
         people: { [RUNNER]: feeling ? { at: [0, 0], feeling } : { at: [0, 0] }, ...people },
         camera: { on: RUNNER, move: "still", ...view },
         does: there.flatMap(({ who, does }) => (does ? [{ who, do: does, at: 0, for: 2.2 }] : [])),
-        effects: sign && !n ? [{ show: "sign", text: sign }] : [],
+        effects: [],
       };
     }),
   );
@@ -127,7 +123,9 @@ export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }:
     ...{ title, way: "run", shape: "9:16" },
     card: { name: from ?? "Anonymous", text: first!.replaceAll("*", "").slice(0, 200) },
     cast: { ...cast, [RUNNER]: { kind: "person", ...runner } },
-    places: { course: { mood, ground: "paving", course: { name: title.slice(0, 40), runner: RUNNER } } },
+    places: {
+      course: { mood, ground: "paving", course: { name: title.slice(0, 40), runner: RUNNER } },
+    },
     narration: [{ who: RUNNER, text: lines.map(({ text }) => text.trim()).join(" "), pause: 0 }],
     score: { tempo: TEMPO, parts: [{ ...TUNE, shot: shots[0]!.id }] },
     shots,

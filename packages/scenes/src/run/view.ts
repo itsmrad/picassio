@@ -23,7 +23,9 @@ export function runView(acting: Acting, t: number, shape: Film["shape"]): View {
   const swing = c.move === "around" ? 40 : c.move === "left" ? -14 : c.move === "right" ? 14 : 5;
   const angle = radians(c.angle + swing * c.much * (k - 0.5));
   const behind = (1 - Math.cos(angle)) / 2;
-  const down = radians(typeof c.height === "number" ? c.height : mix(DOWN.front, DOWN.behind, behind));
+  const down = radians(
+    typeof c.height === "number" ? c.height : mix(DOWN.front, DOWN.behind, behind),
+  );
   const nearer = c.move === "push" ? mix(1.12, 0.92, k) : c.move === "pull" ? mix(0.9, 1.15, k) : 1;
   const far = FAR[c.size] * nearer;
   // They run away from the viewer, so what is before their face is further back.

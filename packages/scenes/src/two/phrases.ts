@@ -2,7 +2,7 @@
 
 const SENTENCE = /[^.!?…।]+[.!?…।]*["'”’)]*/gu;
 /** Up to this many words are one picture. */
-const LONG = 9;
+const LONG = 12;
 /** A part is never shorter than this. */
 const SHORT = 3;
 const countOf = (text: string) => text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;

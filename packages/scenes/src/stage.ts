@@ -60,9 +60,7 @@ export function openStage(
   function build(shot: PlannedShot) {
     const mood = MOOD[shot.mood];
     const scene = new THREE.Scene();
-    const set: StageSet = shot.course
-      ? buildCourse(shot)
-      : buildSet(shot.place, shot.placeId);
+    const set: StageSet = shot.course ? buildCourse(shot) : buildSet(shot.place, shot.placeId);
     scene.add(set.root);
     const fog = shot.weather === "fog" ? 0.55 : 1;
     const away = new THREE.Color(mood.sky[1]);

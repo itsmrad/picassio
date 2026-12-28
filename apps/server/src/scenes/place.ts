@@ -48,7 +48,8 @@ export interface ToPlace {
 
 /** Puts a filmed scene on the timeline: picture, voices, captions, effects, and music. */
 export function arrange(draft: Draft, given: ToPlace): string[] {
-  const { asset, plan, title, label, card, music, contacts, rooms, loudness, files, replaces } = given;
+  const { asset, plan, title, label, card, music, contacts, rooms, loudness, files, replaces } =
+    given;
   const placed: string[] = [];
   const own = (id = newId("clip")) => {
     placed.push(id);

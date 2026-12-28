@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { PlannedShot } from "../plan.ts";
-import { buildSet, joined, type StageSet, words } from "../set.ts";
+import { buildSet, joined, type StageSet } from "../set.ts";
 import { hashOf, seeded } from "../sums.ts";
 import { SHADOWS } from "../toy.ts";
 import { ball, box, foliage, moved, type Piece, tube, type Way } from "../worlds/blocks.ts";
@@ -49,7 +49,9 @@ function ground(name: string, i: number): Piece[] {
           edge,
         ),
       ),
-    ...[-1, 1].map((s) => box([0.16, 0.16, long], [x + s * (wide / 2 - 0.08), up + 0.03, z], WHITE)),
+    ...[-1, 1].map((s) =>
+      box([0.16, 0.16, long], [x + s * (wide / 2 - 0.08), up + 0.03, z], WHITE),
+    ),
     tube([wide * 0.5, 14, wide * 0.5], [x, up - 7.6, z], side),
   ];
 }
@@ -164,7 +166,13 @@ function island(
       n % 2
         ? [
             ball([2, 2, 2], [0, 1, 0], tone),
-            { shape: "ring", size: [2.1, 2.1, 0.3], at: [0, 1, 0], colour: WHITE, material: "plastic" },
+            {
+              shape: "ring",
+              size: [2.1, 2.1, 0.3],
+              at: [0, 1, 0],
+              colour: WHITE,
+              material: "plastic",
+            },
           ]
         : [
             box([1.7, 1.7, 1.7], [0, 0.85, 0], tone),
@@ -236,22 +244,6 @@ const swingAt = (i: number, time: number) => {
   return (i % 2 ? 1 : -1) * 0.95 * Math.cos((time - passes) * Math.PI * 1.1);
 };
 
-/** A board over the course with a few words, which the runner comes under. */
-const GATE = { ahead: 15, high: 6.6 };
-function gate(text: string, tone: string) {
-  const root = new THREE.Group();
-  const pieces = [
-    ...[-3.3, 3.3].map((s) => tube([0.4, 12, 0.4], [s, 1.4, 0], WHITE)),
-    box([7.4, 2.3, 0.4], [0, GATE.high, 0], tone),
-    box([7, 1.9, 0.44], [0, GATE.high, 0.02], "#fffdf5"),
-  ];
-  root.add(joined(new THREE.Group().add(...pieces.map((piece) => pieceMesh(piece)))));
-  const written = words(text.toUpperCase(), 6.4, "#1c1a2b", 1.6);
-  written.position.set(0, GATE.high, 0.27);
-  root.add(written);
-  return root;
-}
-
 /** The world of a shot on a course. It moves towards the runner, who stays where they are. */
 export function buildCourse(shot: PlannedShot): StageSet {
   const { name, start } = shot.course as Course;
@@ -269,15 +261,6 @@ export function buildCourse(shot: PlannedShot): StageSet {
   );
   cloud.position.y = DEEP;
   set.root.add(cloud);
-  const signs = (shot.effects ?? [])
-    .filter(({ show }) => show === "sign")
-    .map(({ text = "", at }) => {
-      const z = -((start + at) * SPEED + GATE.ahead);
-      const up = groundAt(name, Math.floor(-z / SPEED / BEAT)).up;
-      const root = gate(text, hsl(hueOf(name, Math.round(start)) + 180, 0.7, 0.55));
-      root.position.set(0, up, z);
-      return root;
-    });
   const blocks = Object.keys(shot.cast)
     .filter((id) => !isRunning(shot.people[id]))
     .map((id) => {
@@ -301,7 +284,7 @@ export function buildCourse(shot: PlannedShot): StageSet {
       if (hammer) hammer.rotation.z = swingAt(i, t);
       course.add(root);
     }
-    course.add(...signs, ...blocks);
+    course.add(...blocks);
   };
   return set;
 }

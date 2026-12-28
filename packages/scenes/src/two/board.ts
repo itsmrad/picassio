@@ -65,7 +65,15 @@ export function buildBoard(board: Board, acting: Acting) {
 
 const font = (size: number) => `900 ${size}px "Scene Sans", sans-serif`;
 /** One line, as large as there is room for it. */
-function line(pen: Pen, text: string, y: number, most: number, wide: number, colour: string, k = 1) {
+function line(
+  pen: Pen,
+  text: string,
+  y: number,
+  most: number,
+  wide: number,
+  colour: string,
+  k = 1,
+) {
   if (k <= 0) return;
   pen.font = font(100);
   const size = Math.min(most, (wide / pen.measureText(text).width) * 100);
@@ -80,7 +88,11 @@ function line(pen: Pen, text: string, y: number, most: number, wide: number, col
   pen.restore();
 }
 
-export function drawBoard(pen: Pen, { title, big, small, bars, unit = "", list }: Board, k: number) {
+export function drawBoard(
+  pen: Pen,
+  { title, big, small, bars, unit = "", list }: Board,
+  k: number,
+) {
   pen.fillStyle = "#fffaf0";
   pen.fillRect(0, 0, W, H);
   const top = title ? 150 : 40;

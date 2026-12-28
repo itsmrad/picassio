@@ -13,7 +13,9 @@ export const TwoLine = z.strictObject({
   text: z.string().min(1).max(200).describe("3 to 14 words. *This* is stressed"),
   board: Board.omit({ isNew: true })
     .optional()
-    .describe('What is drawn while this is said. Without it the last one stays. {} is an empty one'),
+    .describe(
+      "What is drawn while this is said. Without it the last one stays. {} is an empty one",
+    ),
   feeling: z.enum(FEELINGS).optional(),
   does: z.enum(GESTURES).optional(),
   reacts: z.enum(FEELINGS).optional().describe("The face of the other one at that"),
@@ -106,7 +108,7 @@ export function twoFilm({ title, cast, lines, place = "park", mood = "day" }: Tw
   return {
     ...{ title, way: "two", shape: "9:16", cast },
     places: { [place]: { from: place, mood, crowd: 5, props: [boardProp] } },
-    narration: lines.map(({ who, text }, i) => ({ who, text, pause: i ? 0.12 : 0.02 })),
+    narration: lines.map(({ who, text }, i) => ({ who, text, pause: i ? 0.2 : 0.02 })),
     score: { tempo: TEMPO, parts: [{ ...TUNE, shot: shots[0]!.id }] },
     shots,
   } as unknown as FilmInput;
