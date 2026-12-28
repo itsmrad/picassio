@@ -78,7 +78,7 @@ interface Word {
   from: number;
   to: number;
 }
-const endsSentence = (word: string) => /[.!?…।]["'”’)]*$/.test(word);
+const endsSentence = (word: string) => /[.!?…।。！？]["'”’)」』]*$/.test(word);
 
 /** The words of a line at their times in the film, shared out by their length where nobody timed them. */
 export function timed(line: FilmPlan["sound"]["lines"][number] & { words?: Word[] }): Word[] {
