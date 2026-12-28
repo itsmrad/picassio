@@ -175,20 +175,28 @@ export function facesAt(
       ? Math.atan2(Math.hypot(dx, dz), dy)
       : Math.abs(Math.atan2(Math.sin(way), Math.cos(way)));
     const half = faceOf(figure).face * figure.size;
-    const middle = new THREE.Vector3(...face).project(camera);
-    const edge = new THREE.Vector3(...face)
-      .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), half)
-      .project(camera);
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const onPicture = (at: Way, far: number) => {
+      const middle = new THREE.Vector3(...at).project(camera);
+      const edge = new THREE.Vector3(...at).addScaledVector(right, far).project(camera);
+      return { middle, wide: Math.abs(edge.x - middle.x) };
+    };
+    const { middle, wide } = onPicture(face, half);
     const format = shape === "9:16" ? "tall" : "wide";
     const isSaid = shot.says.some((l) => t >= l.at && t < l.at + l.seconds);
-    const wide = Math.abs(edge.x - middle.x);
     const high = wide * camera.aspect;
     const isOut = middle.z > 1 || Math.abs(middle.x) > 1 || Math.abs(middle.y) > 1;
     const isCut =
       Math.max(Math.abs(middle.x) + wide * 0.85, Math.abs(middle.y) + high * 0.7) > 1 &&
       shot.camera.size !== "eyes";
     // Both from the top of the picture, as the captions are.
-    const chin = 0.5 - middle.y / 2 + high / 2;
+    const real = acting.faceNow(id, t);
+    const now = onPicture(real.at, half * real.size);
+    const box = {
+      ...{ x: 0.5 + now.middle.x / 2, y: 0.5 - now.middle.y / 2 },
+      ...{ wide: now.wide, high: now.wide * camera.aspect },
+    };
+    const chin = box.y + box.high / 2;
     const hider = isOut ? undefined : hiddenBy(acting, id, t, view, half);
     const fault = (): Seen["fault"] => {
       if (isOut)
@@ -230,12 +238,12 @@ export function facesAt(
         high,
         covered: CAPTIONS[format].map((y) => {
           const [top, foot] = [y - CAPTION_HALF[format], y + CAPTION_HALF[format]];
-          const isUnder = isSaid && turned < 1.4 && Math.abs(middle.x) - wide < 0.6;
+          const isUnder = isSaid && turned < 1.4 && Math.abs(now.middle.x) - wide < 0.6;
           return isUnder
-            ? Math.max(0, Math.min(foot, chin) - Math.max(top, chin - high)) / high
+            ? Math.max(0, Math.min(foot, chin) - Math.max(top, chin - box.high)) / box.high
             : 0;
         }),
-        box: { x: 0.5 + middle.x / 2, y: chin - high / 2, wide, high },
+        box,
         isHalf: !isOut && isCut && wide > 0.12,
       },
     ];

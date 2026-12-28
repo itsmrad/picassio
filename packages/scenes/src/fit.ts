@@ -134,9 +134,11 @@ function goesThrough({ middle, half }: Box, a: Way, b: Way, until: number) {
   return true;
 }
 
+const LARGE = 1.6;
 /** Whether a thing stands between the lens and a point. Just before the point it does not count. */
 export function propBetween(prop: Prop, eye: Way, point: Way) {
-  if (prop.prop !== "built" && PROPS[prop.prop]?.soft) return false;
+  // What is small enough to look past. Made much larger, it is a wall.
+  if (prop.prop !== "built" && PROPS[prop.prop]?.soft && prop.size < LARGE) return false;
   const [a, b] = [ownPoint(prop, eye), ownPoint(prop, point)];
   const { size, middle } = propBounds(prop);
   if (!goesThrough({ middle, half: size.map((n) => n / 2) as Way }, a, b, 0.92)) return false;

@@ -1,4 +1,4 @@
-import { act, see, tell } from "./tell.ts";
+import { act, see, show, tell } from "./tell.ts";
 
 const nilo = { kind: "person", size: 1.3, hair: "short", hairColour: "#3a2416" } as const;
 const pia = {
@@ -50,7 +50,7 @@ export const height = tell(
     places: {
       shop: {
         ...{ from: "shop", mood: "day" },
-        props: [{ prop: "lantern", id: "lantern", at: [0.4, 3.5, 1.4] }],
+        props: [{ prop: "lantern", id: "lantern", at: [0.4, 4, 1.4] }],
         people: {
           nilo: { at: [0.4, 1.4], facing: 0 },
           pia: { at: [-1.7, 1.4], facing: 20 },
@@ -61,9 +61,9 @@ export const height = tell(
       square: {
         ...{ from: "square", mood: "day" },
         props: [
-          { prop: "car", id: "car", at: [-0.4, 0, -2.8] },
-          { prop: "cup", id: "cup", at: [1.5, 0, 1.2], size: 3.4 },
-          { prop: "tower", id: "castle", at: [6, 0, -12], colour: "#b9b0a0", size: 0.7 },
+          { prop: "cup", id: "cup", at: [-3.2, 0, 1.4], size: 3.4 },
+          { prop: "apple", id: "tomato", at: [3.6, 0, 1.2], size: 2.4 },
+          { prop: "tower", id: "castle", at: [2.9, 0, -2.4], colour: "#b9b0a0", size: 0.42 },
         ],
         people: {
           nilo: { at: [-1, 1], facing: 15 },
@@ -114,10 +114,17 @@ export const height = tell(
       "narrator",
       "In Little Wick, | you pay with height.",
       [
-        see("shop", "baker", "medium", { move: "push", angle: 0, does: [act("baker", "wave")] }),
-        see("shop", "baker nilo", "full", {
+        see("shop", "baker", "medium", {
+          ...{ move: "push", angle: 0, people: { baker: { holds: "bowl" } } },
+          does: [act("baker", "wave")],
+        }),
+        see("shop", "baker gran", "full", {
           angle: 0,
-          does: [act("baker", "reach", { to: "nilo" })],
+          people: {
+            baker: { at: [1, 1.4], facing: "gran", holds: "bowl" },
+            gran: { at: [-0.6, 1.4], facing: "baker" },
+          },
+          does: [act("baker", "give", { to: "gran", for: 1 })],
         }),
       ],
     ],
@@ -125,14 +132,15 @@ export const height = tell(
       "narrator",
       "One soup | costs one inch.",
       [
-        see("shop", "gran", "medium", {
-          angle: 10,
+        see("shop", "gran baker", "medium", {
+          ...{ on: "gran", angle: 10 },
           people: { gran: { holds: "bowl", feeling: "happy" } },
+          does: [act("gran", "drink", { thing: "bowl", for: 0.9 })],
         }),
-        see("shop", "gran", "full", {
-          angle: -10,
-          word: "-1",
+        see("shop", "gran baker", "full", {
+          ...{ on: "gran", angle: -10 },
           does: [act("gran", "grow", { times: 0.8 })],
+          effects: [show("word", "gran", { text: "-1" })],
         }),
       ],
     ],
@@ -141,26 +149,27 @@ export const height = tell(
       "The mayor | bought a castle. | Now he sleeps | in a teacup.",
       [
         see("square", "mayor", "close", {
-          height: "low",
-          angle: 0,
-          does: [act("mayor", "raise-arms")],
+          ...{ height: "low", angle: 0 },
+          does: [act("mayor", "feel", { feeling: "grinning" })],
         }),
-        see("square", "mayor baker gran", "wide", {
-          on: "mayor",
-          height: "low",
-          angle: 0,
+        see("square", "mayor gran", "wide", {
+          ...{ on: "mayor", height: "low", angle: 0 },
           does: [act("mayor", "point", { to: "castle" })],
+          effects: [show("word", "castle", { text: "-60" })],
         }),
         see("square", "mayor nilo", "full", {
-          angle: -10,
-          height: "high",
-          does: [act("nilo", "look", { to: "mayor" })],
+          ...{ on: "mayor", angle: 85 },
+          people: { mayor: { at: [-2, 1.9], facing: "cup", feeling: "sleepy" } },
+          does: [
+            act("mayor", "climb", { to: "cup", for: 1 }),
+            act("nilo", "look", { to: "mayor" }),
+          ],
         }),
         see("square", "mayor", "full", {
-          angle: 20,
-          word: "zzz",
-          people: { mayor: { feeling: "sleepy" } },
+          ...{ on: "cup", angle: 0, height: "high" },
+          people: { mayor: { at: [-3.2, 1.4], up: 0.72, facing: 0, feeling: "sleepy" } },
           does: [act("cup", "shake")],
+          effects: [show("zzz", "mayor")],
         }),
       ],
     ],
@@ -168,14 +177,14 @@ export const height = tell(
       "narrator",
       "Me? | I never buy anything.",
       [
-        see("shop", "nilo", "medium", {
-          height: "low",
-          angle: 0,
-          does: [act("nilo", "point", { to: "nilo" })],
+        see("shop", "nilo gran", "medium", {
+          ...{ on: "nilo", height: "low", angle: 0 },
+          does: [act("nilo", "shrug")],
         }),
         see("shop", "nilo baker", "full", {
           angle: -15,
-          does: [act("nilo", "shake-head"), act("baker", "feel", { feeling: "sad" })],
+          people: { baker: { holds: "cookie", facing: "nilo" } },
+          does: [act("baker", "reach", { to: "nilo" }), act("nilo", "shake-head")],
         }),
       ],
     ],
@@ -196,14 +205,23 @@ export const height = tell(
       "narrator",
       "But Pia, my best friend, | pays for everyone.",
       [
-        see("shop", "pia", "medium", {
-          angle: -10,
+        see("shop", "pia gran", "medium", {
+          ...{ on: "pia", angle: -10 },
           does: [act("pia", "wave")],
           people: { pia: { feeling: "happy" } },
         }),
-        see("shop", "pia gran baker", "full", {
+        see("shop", "pia gran baker", "medium", {
           angle: 0,
-          does: [act("pia", "reach", { to: "gran" })],
+          people: {
+            pia: { at: [0, 1.4], facing: "gran" },
+            gran: { at: [-1.5, 1.4], facing: "pia", feeling: "happy" },
+            baker: { at: [1.6, 1] },
+          },
+          does: [
+            act("pia", "give", { thing: "bowl", to: "gran", for: 1 }),
+            act("pia", "grow", { times: 0.9, at: 0.5 }),
+          ],
+          effects: [show("word", "pia", { text: "-1", at: 0.5 })],
         }),
       ],
     ],
@@ -213,23 +231,38 @@ export const height = tell(
       [
         see("room", "nilo pia", "full", {
           angle: 5,
-          people: { nilo: { feeling: "happy" } },
-          does: [act("pia", "wave")],
+          people: {
+            nilo: { feeling: "happy" },
+            pia: { holds: "gift", facing: "nilo", at: [2.6, 1.2] },
+          },
+          does: [act("pia", "walk", { to: [1.2, 1.2] })],
         }),
-        see("room", "pia", "medium", {
-          angle: 15,
-          people: { pia: { holds: "gift", feeling: "happy" } },
-          word: "for you!",
+        see("room", "pia nilo", "full", {
+          ...{ angle: 0 },
+          people: {
+            pia: { holds: "gift", feeling: "happy", at: [1.2, 1.2], facing: "nilo" },
+            nilo: { facing: "pia" },
+          },
+          does: [act("pia", "give", { to: "nilo", for: 1 })],
         }),
-        see("square", "pia-small", "full", {
+        see("square", "pia-small nilo", "full", {
           angle: 0,
-          people: { "pia-small": { holds: "gift", feeling: "happy" } },
-          does: [act("pia-small", "nod")],
+          people: {
+            "pia-small": { holds: "gift", feeling: "happy", at: [0.7, 1.2], facing: "nilo" },
+            nilo: { facing: "pia-small" },
+          },
+          does: [act("pia-small", "give", { to: "nilo", for: 1 })],
         }),
-        see("square", "nilo", "medium", {
-          angle: 25,
-          height: "low",
-          does: [act("nilo", "crouch"), act("nilo", "feel", { feeling: "surprised" })],
+        see("square", "nilo pia-small", "full", {
+          angle: 5,
+          people: {
+            "pia-small": { feeling: "happy", at: [0.7, 1.2], facing: "nilo" },
+            nilo: { facing: "pia-small" },
+          },
+          does: [
+            act("nilo", "crouch"),
+            act("nilo", "put-down", { thing: "gift", to: [-0.2, 0, 1.9] }),
+          ],
         }),
       ],
     ],
@@ -238,17 +271,27 @@ export const height = tell(
       "On Friday | a mouse told her | to move.",
       [
         see("square", "pia-tiny", "close", {
-          angle: -20,
-          height: "low",
+          ...{ angle: -20, height: "low" },
           people: { "pia-tiny": { feeling: "surprised" } },
+          does: [act("pia-tiny", "turn", { to: "mouse" })],
         }),
         see("square", "mouse pia-tiny", "full", {
           angle: 0,
-          on: "pia-tiny",
-          height: "eye",
-          does: [act("mouse", "jump")],
+          people: {
+            mouse: { at: [-0.9, 1.6], facing: "pia-tiny" },
+            "pia-tiny": { facing: "mouse" },
+          },
+          does: [act("mouse", "nod"), act("pia-tiny", "look", { to: "mouse" })],
         }),
-        see("square", "mouse", "close", { angle: 25, word: "MOVE", does: [act("mouse", "nod")] }),
+        see("square", "mouse pia-tiny", "full", {
+          ...{ on: "mouse", angle: 35 },
+          people: {
+            mouse: { at: [-0.9, 1.6], facing: "pia-tiny" },
+            "pia-tiny": { facing: "mouse" },
+          },
+          does: [act("mouse", "nod")],
+          effects: [show("word", "mouse", { text: "psst!" })],
+        }),
       ],
     ],
     [
@@ -257,12 +300,16 @@ export const height = tell(
       [
         see("square", "nilo pia-tiny", "full", {
           angle: 10,
-          does: [act("nilo", "crouch"), act("nilo", "reach", { to: "pia-tiny" })],
+          people: {
+            nilo: { facing: "pia-tiny" },
+            "pia-tiny": { facing: "nilo", feeling: "surprised" },
+          },
+          does: [act("nilo", "pull", { thing: "pia-tiny", for: 1.2 })],
         }),
-        see("square", "pia-tiny", "close", {
-          angle: -15,
-          word: "0",
+        see("square", "pia-tiny nilo", "close", {
+          ...{ on: "pia-tiny", angle: -15 },
           does: [act("pia-tiny", "shake-head")],
+          effects: [show("word", "pia-tiny", { text: "+0" })],
         }),
       ],
     ],
@@ -270,24 +317,24 @@ export const height = tell(
       "narrator",
       "I put her in the sun | like a tomato. | Nothing.",
       [
-        see("square", "pia-tiny baker gran nilo", "wide", {
-          on: "pia-tiny",
-          angle: 0,
-          height: "high",
-          mood: "golden",
+        see("square", "pia-tiny nilo", "full", {
+          ...{ angle: 0, mood: "golden" },
+          people: { nilo: { facing: "pia-tiny" }, "pia-tiny": { facing: 0 } },
+          does: [act("nilo", "point", { to: [3, 7, 0] })],
         }),
-        see("square", "nilo pia-tiny", "full", {
-          angle: 20,
-          mood: "golden",
-          does: [act("nilo", "look", { to: "pia-tiny" }), act("nilo", "shrug")],
+        see("square", "pia-tiny gran", "full", {
+          ...{ on: "pia-tiny", angle: 5, mood: "golden" },
+          people: {
+            "pia-tiny": { at: [2.7, 1.5], facing: "tomato", feeling: "suspicious" },
+            gran: { at: [1.4, 0.8], facing: "pia-tiny" },
+          },
+          does: [act("gran", "laugh"), act("tomato", "spin")],
         }),
         see("square", "pia-tiny baker gran nilo", "close", {
-          on: "pia-tiny",
-          angle: 15,
-          mood: "golden",
-          word: "0",
+          ...{ on: "pia-tiny", angle: 15, mood: "golden" },
           people: { "pia-tiny": { feeling: "angry" } },
           does: [act("pia-tiny", "shake-head")],
+          effects: [show("word", "pia-tiny", { text: "+0" })],
         }),
       ],
     ],
@@ -295,21 +342,27 @@ export const height = tell(
       "narrator",
       "I fed her ten soups. | They cost her | ten inches.",
       [
-        see("shop", "nilo", "medium", {
-          angle: -10,
-          people: { nilo: { holds: "bowl", feeling: "happy" } },
-          does: [act("nilo", "nod")],
-        }),
-        see("room", "pia", "full", {
+        see("shop", "nilo pia", "full", {
           angle: 0,
-          word: "-10",
-          sound: "thud-soft",
-          does: [act("pia", "grow", { times: 0.4 })],
+          people: {
+            nilo: { at: [-0.8, 1.4], facing: "pia", holds: "bowl" },
+            pia: { at: [0.9, 1.4], facing: "nilo", feeling: "surprised" },
+          },
+          does: [act("nilo", "give", { to: "pia", for: 1.1 })],
         }),
-        see("room", "pia-tiny", "wide", {
-          angle: 10,
-          height: "high",
-          does: [act("pia-tiny", "cover-face")],
+        see("shop", "pia nilo", "full", {
+          ...{ on: "pia", angle: 10, sound: "thud-soft" },
+          people: { nilo: { at: [-0.8, 1.4], facing: "pia" }, pia: { at: [0.9, 1.4] } },
+          does: [act("pia", "grow", { times: 0.4 })],
+          effects: [show("word", "pia", { text: "-10" })],
+        }),
+        see("shop", "pia-tiny nilo", "full", {
+          ...{ angle: 10, height: "high" },
+          people: {
+            nilo: { at: [-0.8, 1.4], facing: "pia-tiny", feeling: "shocked" },
+            "pia-tiny": { at: [0.9, 1.4], facing: "nilo", feeling: "angry" },
+          },
+          does: [act("pia-tiny", "stare"), act("nilo", "cover-face")],
         }),
       ],
     ],
@@ -332,16 +385,14 @@ export const height = tell(
       "Then I looked | at my presents.",
       [
         see("room", "nilo", "close", {
-          angle: 10,
-          move: "push",
+          ...{ angle: 10, move: "push" },
           people: { nilo: { feeling: "sad" } },
-          does: [act("nilo", "look", { to: "camera" })],
+          does: [act("nilo", "look", { to: [2, 3.4, 3] })],
         }),
-        see("room", "nilo", "wide", {
-          brightness: 1.8,
-          angle: -20,
-          height: "high",
-          does: [act("nilo", "walk", { to: [-0.5, 1.8] })],
+        see("room", "nilo", "full", {
+          ...{ brightness: 1.5, angle: -20 },
+          people: { nilo: { at: [-1.4, 0.8], facing: "three" } },
+          does: [act("nilo", "walk", { to: [-0.6, 0.2] })],
         }),
       ],
       0.5,
@@ -351,20 +402,19 @@ export const height = tell(
       "Every price tag | said the same word. | Pia.",
       [
         see("room", "", "close", {
-          on: "three",
-          angle: 0,
-          move: "push",
+          ...{ on: "three", angle: 0, move: "push" },
           does: [act("three", "shake")],
+          effects: [show("word", "three", { text: "1 inch" })],
         }),
-        see("room", "nilo", "close", {
+        see("room", "nilo", "medium", {
           angle: -10,
-          does: [act("nilo", "feel", { feeling: "surprised" })],
+          people: { nilo: { at: [-0.6, 0.6], facing: 20, holds: "gift" } },
+          does: [act("nilo", "feel", { feeling: "shocked" }), act("nilo", "shiver", { at: 0.2 })],
         }),
-        see("room", "pia-tiny", "medium", {
-          angle: 0,
-          word: "PIA",
-          people: { "pia-tiny": { feeling: "happy" } },
-          does: [act("pia-tiny", "wave")],
+        see("room", "", "close", {
+          ...{ on: "two", angle: 5, move: "crash" },
+          does: [act("two", "shake")],
+          effects: [show("sign", "two", { text: "PAID BY: PIA" })],
         }),
       ],
     ],
@@ -374,8 +424,11 @@ export const height = tell(
       [
         see("shop", "nilo baker", "full", {
           angle: 10,
-          people: { nilo: { holds: "gift", feeling: "angry" } },
-          does: [act("nilo", "reach", { to: "baker" })],
+          people: {
+            nilo: { at: [0.2, 1.4], holds: "gift", feeling: "angry", facing: "baker" },
+            baker: { at: [1.9, 1.3], facing: "nilo", feeling: "surprised" },
+          },
+          does: [act("nilo", "give", { to: "baker", for: 1 })],
         }),
       ],
     ],
@@ -385,14 +438,14 @@ export const height = tell(
       [
         see("square", "pia-tiny", "wide", {
           angle: 0,
-          word: "+3",
           does: [act("pia-tiny", "grow", { times: 1.7 })],
+          effects: [show("word", "pia-tiny", { text: "+3" })],
         }),
         see("square", "pia-small", "wide", {
           angle: -20,
           height: "low",
-          word: "+9",
           does: [act("pia-small", "grow", { times: 1.6 })],
+          effects: [show("word", "pia-small", { text: "+9" })],
         }),
         see("shop", "pia nilo", "medium", {
           angle: 0,

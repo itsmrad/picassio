@@ -88,7 +88,7 @@ test("a story becomes a film on the timeline, and a change films only the shot t
   }
 
   // Seen is not enough: it has to say what each shot shows. One that shows nothing goes back.
-  expect(seen.text).toContain('both: ivy: "This cake is [alive.]"');
+  expect(seen.text).toContain('claim: ivy: "This cake is alive."');
   const saw = (shot: string, tells: string, sees: string) => ({
     ...{ shot, sees, tells },
     ...(tells !== "yes" && { fix: "show the cake moving" }),

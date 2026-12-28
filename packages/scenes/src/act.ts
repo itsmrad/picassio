@@ -237,6 +237,26 @@ export class Acting {
     return [x + Math.sin(yaw) * ahead, y - (1 - Math.cos(lean)) * long, z + Math.cos(yaw) * ahead];
   }
 
+  /** Where the face really is, also while somebody jumps, crouches, bends, or grows. `size` is how many times as large. */
+  faceNow(id: string, t: number): { at: Way; size: number } {
+    if (this.isLying(id, t)) return { at: this.face(id, t), size: 1 };
+    const pose = this.pose(id, t);
+    const figure = this.shot.cast[id]!;
+    const { y, hips, sits } = faceOf(figure);
+    const { seat } = this.posture(this.shot.people[id] ?? {}, this.of(id), t);
+    const high = figure.size * pose.size * pose.squash;
+    const long = (y - hips) * high;
+    const ahead = Math.sin(pose.lean) * long;
+    return {
+      at: [
+        pose.at[0] + Math.sin(pose.yaw) * ahead,
+        pose.at[1] + (hips - seat * sits) * high + Math.cos(pose.lean) * long,
+        pose.at[2] + Math.cos(pose.yaw) * ahead,
+      ],
+      size: pose.size,
+    };
+  }
+
   isLying(id: string, t: number) {
     return this.posture(this.shot.people[id] ?? {}, this.of(id), t).flat > 0.5;
   }

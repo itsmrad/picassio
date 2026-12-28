@@ -41,6 +41,7 @@ export function see(place: string, who: string, size: Camera["size"], rest: Rest
     hit,
     sounds,
     does,
+    effects,
     people,
     props: _,
     ...camera
@@ -49,7 +50,7 @@ export function see(place: string, who: string, size: Camera["size"], rest: Rest
   };
   const { mood, weather, brightness, key, rim, ...lens } = camera;
   return {
-    ...{ place, only, does, people, mood, weather, brightness, key, rim },
+    ...{ place, only, does, effects, people, mood, weather, brightness, key, rim },
     camera: { ...(only.length === 1 && { on: only[0] }), size, ...lens },
     sounds: [
       ...(sounds ?? []),
@@ -62,6 +63,13 @@ export const act = (who: string, what: DeedInput["do"], rest: Partial<DeedInput>
   ...{ who, do: what },
   ...rest,
 });
+
+/** Letters or drawings beside somebody, at a word or a moment. */
+export const show = (
+  what: NonNullable<ShotInput["effects"]>[number]["show"],
+  to: string,
+  rest: object = {},
+) => ({ ...{ show: what, to }, ...rest });
 
 /**
  * A sentence and its pictures. The words stand in phrases, "One bun | costs one inch.", and each phrase

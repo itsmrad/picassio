@@ -1,7 +1,9 @@
+import * as THREE from "three";
 import { expect, test } from "vitest";
 import { Acting } from "../src/act.ts";
 import { viewAt } from "../src/camera.ts";
 import { checkFilm, clearOfFaces } from "../src/check.ts";
+import { buildFigure } from "../src/figure.ts";
 import { Figure, Film, type FilmInput, Place, planFilm, Score, Shot } from "../src/index.ts";
 import { kitText } from "../src/kit.ts";
 import { judgeLight } from "../src/light.ts";
@@ -240,4 +242,31 @@ test("an arm before a face is a fault, unless they cover it on purpose", () => {
     ).faults.join();
   expect(faultsOf("raise-arms")).toContain("the arm of tom hides the face of ivy");
   expect(faultsOf("cover-face")).not.toContain("arm");
+});
+
+test.each([
+  ["stands", [], {}],
+  ["jumps", [{ do: "jump", for: 1 }], {}],
+  ["crouches", [{ do: "crouch", for: 0.5 }], {}],
+  ["grows", [{ do: "grow", times: 1.7, for: 0.5 }], {}],
+  ["shrinks", [{ do: "grow", times: 0.4, for: 0.5 }], {}],
+  ["sits", [], { pose: "sit" }],
+  ["cowers", [], { feeling: "scared", pose: "crouch" }],
+] as const)("the face is known to be where it is drawn, when somebody %s", (_, does, own) => {
+  const { plan: film } = plan({
+    cast: { ivy: { kind: "person", size: 1.2 } },
+    places: { here: { ground: "grass", people: { ivy: { at: [1, 1], facing: 30, ...own } } } },
+    shots: [{ id: "a", place: "here", seconds: 2, does: does.map((d) => ({ who: "ivy", ...d })) }],
+  });
+  const [only] = film.shots;
+  const acting = new Acting(only!);
+  const { root, face, head, show } = buildFigure(only!.cast.ivy!);
+  for (const t of [0.1, 0.4, 0.8, 1.5]) {
+    show(acting.pose("ivy", t));
+    root.updateMatrixWorld(true);
+    // The middle of the head, a little under the eyes.
+    const drawn = head!.localToWorld(face.at.clone().setZ(0));
+    const known = acting.faceNow("ivy", t);
+    expect(drawn.distanceTo(new THREE.Vector3(...known.at)), `at ${t}`).toBeLessThan(0.3);
+  }
 });

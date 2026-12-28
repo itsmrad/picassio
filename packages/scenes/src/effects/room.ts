@@ -14,27 +14,38 @@ export interface Box {
   wide: number;
   high: number;
 }
-/** Where nothing of a phone app lies, and above the captions. */
+/** Where nothing of a phone app lies. A word goes under the captions only when a face is above them. */
 const FREE = {
-  tall: { left: 0.07, right: 0.88, top: 0.125, foot: 0.53 },
-  wide: { left: 0.05, right: 0.95, top: 0.07, foot: 0.72 },
+  tall: { left: 0.07, right: 0.88, top: 0.125, foot: 0.82 },
+  wide: { left: 0.05, right: 0.95, top: 0.07, foot: 0.98 },
+};
+/** Where captions usually stand. */
+const CAPTIONED = {
+  tall: { x: 0.5, y: 0.605, wide: 1, high: 0.13 },
+  wide: { x: 0.5, y: 0.805, wide: 1, high: 0.16 },
 };
 const aspectOf = (shape: Film["shape"]) => SHAPES[shape].width / SHAPES[shape].height;
 
+export interface Head extends Box {
+  id: string;
+  /** From the brows to the mouth. Nothing is ever written there. */
+  look: Box;
+}
 /** The heads that face the lens at a moment, with their hair. */
-export function headsAt(acting: Acting, t: number, shape: Film["shape"]): (Box & { id: string })[] {
+export function headsAt(acting: Acting, t: number, shape: Film["shape"]): Head[] {
   const view = viewAt(acting, t, shape);
   const aspect = aspectOf(shape);
   return Object.entries(acting.shot.cast).flatMap(([id, figure]) => {
     const { hidden, yaw, head } = posed(acting, id, t, view.eye);
-    const face = acting.face(id, t);
+    const { at: face, size: grown } = acting.faceNow(id, t);
     const turned = Math.atan2(view.eye[0] - face[0], view.eye[2] - face[2]) - yaw - head[0];
     if (hidden || view.gone.includes(id) || Math.cos(turned) < -0.2) return [];
     const { x, y, away, size } = project(view, aspect, face);
     if (away < 0.2) return [];
-    const half = faceOf(figure).face * figure.size * size;
+    const half = faceOf(figure).face * figure.size * grown * size;
     if (x + half / aspect < 0 || x - half / aspect > 1 || y + half < 0 || y - half > 1) return [];
-    return [{ id, x, y: y - half * 0.25, wide: (half * 2.3) / aspect, high: half * 2.7 }];
+    const look = { x, y, wide: (half * 1.7) / aspect, high: half * 1.5 };
+    return [{ id, x, y: y - half * 0.25, wide: (half * 2.3) / aspect, high: half * 2.7, look }];
   });
 }
 
@@ -68,7 +79,9 @@ export function roomFor(
   number = 0,
 ): Lettering {
   const aspect = aspectOf(shape);
-  const free = FREE[aspect < 1 ? "tall" : "wide"];
+  const format = aspect < 1 ? "tall" : "wide";
+  const free = FREE[format];
+  const words = [CAPTIONED[format], ...taken];
   const heads = MOMENTS.map((k) => headsAt(acting, effect.at + k * effect.for, shape));
   const isSign = effect.show === "sign";
   const own = !isSign && typeof effect.to === "string" ? spotOn(effect.to) : undefined;
@@ -100,12 +113,18 @@ export function roomFor(
         const x = left + (right - left) * k;
         const box = { x, y, wide, high };
         const hidden = Math.max(0, ...heads.flat().map((one) => covers(box, one)));
-        const mixed = Math.max(0, ...taken.map((one) => covers(one, box)));
+        const onLook = Math.max(0, ...heads.flat().map((one) => covers(one.look, box)));
+        const mixed = Math.max(0, ...words.map((one) => covers(one, box)));
         const far = own
           ? Math.hypot((x - own.x) * aspect, y - (own.y - own.high * 0.45)) + (y > own.y ? 0.12 : 0)
           : Math.abs(y - top) + Math.abs(x - 0.45) * 0.1;
         // The tip of the hair may go under it, and nothing of the face.
-        const cost = Math.max(0, hidden - 0.12) * 20 + mixed * 20 + far + (1 - smaller) * 1.2;
+        const cost =
+          Math.max(0, hidden - 0.12) * 20 +
+          (mixed + onLook) * 20 +
+          far +
+          (y > CAPTIONED[format].y ? 0.6 : 0) +
+          (1 - smaller) * 1.2;
         if (!best || cost < best.cost - 1e-6)
           best = { ...box, letters, tilt: isSign ? 0 : [-7, 5, -4][number % 3]!, cost };
       }
