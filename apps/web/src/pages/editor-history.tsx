@@ -99,7 +99,8 @@ function Changes() {
                   (row.byAgent ? ` and ${row.count - 1} more` : ` (${row.count} times)`)}
               </p>
               <p className="truncate text-sm text-text-2">
-                {row.byAgent && "Agent, "}
+                {row.person && (row.byAgent ? `Agent of ${row.person}, ` : `${row.person}, `)}
+                {row.byAgent && !row.person && "Agent, "}
                 {ago(row.createdAt)}
                 {row.undone && ", undone"}
               </p>

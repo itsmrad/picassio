@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -14,6 +15,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { InvitedRole } from "../access/project.ts";
 import type { Scope } from "../access/service.ts";
 import type { Analysis } from "../style/analyse.ts";
 import type { StyleReport } from "../style/apply.ts";
@@ -109,6 +111,12 @@ export const projects = pgTable(
     name: text("name").notNull(),
     doc: jsonb("doc").$type<ProjectDoc>().notNull(),
     revision: integer("revision").notNull().default(0),
+    /**
+     * The revision that `doc` is, when it lacks newer ones. Their effects complete it. Those may only
+     * be of clips, because queries read the media and the canvas in `doc`. Always null in this
+     * version: only once every server can read such a project may one write it.
+     */
+    docRevision: integer("doc_revision"),
     durationMs: integer("duration_ms").notNull().default(0),
     /** Asset whose thumbnail stands for the project. */
     coverAssetId: text("cover_asset_id"),
@@ -135,6 +143,11 @@ export const revisions = pgTable(
     kind: text("kind").$type<"edit" | "undo" | "redo">().notNull(),
     author: text("author").$type<RevisionAuthor>().notNull(),
     label: text("label").notNull(),
+    /**
+     * Whose edit it is, also when their agent made it. null counts as the owner's: it is from before
+     * others could join, or its person deleted their account.
+     */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     /** Edits that belong together, such as one agent turn, are undone together. */
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */
@@ -153,6 +166,7 @@ export const revisions = pgTable(
   (t) => [
     primaryKey({ columns: [t.projectId, t.revision] }),
     uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+    index("revisions_user").on(t.userId),
   ],
 );
 
@@ -225,6 +239,8 @@ export interface AssetFiles {
   original?: string;
   /** Small H.264 or AAC copy with frequent keyframes, for smooth scrubbing. */
   proxy?: string;
+  /** Only until there is a `proxy`: the parts of it that are finished, see `Assets.partsPath`. */
+  parts?: string;
   thumb?: string;
   /** Row of evenly spaced frames for the timeline, see `stripLayout`. */
   strip?: string;
@@ -276,6 +292,65 @@ export const assets = pgTable(
     index("assets_owner").on(t.ownerId, t.createdAt),
     index("assets_project").on(t.projectId, t.createdAt),
     index("assets_unfinished").on(t.createdAt).where(sql`${t.status} = 'uploading'`),
+  ],
+);
+
+// Working together ------------------------------------------------------------------------------
+
+/** People who work on somebody else's project. Its owner is `projects.ownerId`, and never here. */
+export const projectMembers = pgTable(
+  "project_members",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: text("role").$type<InvitedRole>().notNull(),
+    createdAt,
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.userId] }),
+    index("project_members_user").on(t.userId),
+  ],
+);
+
+export const projectInvites = pgTable(
+  "project_invites",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** In small letters. Only an account with this address can accept. */
+    email: text("email").notNull(),
+    role: text("role").$type<InvitedRole>().notNull(),
+    /** SHA-256 of the secret in the link. */
+    hash: text("hash").notNull().unique(),
+    expiresAt: time("expires_at").notNull(),
+    createdAt,
+  },
+  (t) => [uniqueIndex("project_invites_email").on(t.projectId, t.email)],
+);
+
+/**
+ * Files from elsewhere in a person's library that they put into a shared project. This, and not
+ * the document, lets the others read them: a document can name any id. See `shareFiles`.
+ */
+export const projectAssets = pgTable(
+  "project_assets",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.assetId] }),
+    index("project_assets_asset").on(t.assetId),
   ],
 );
 
@@ -359,22 +434,81 @@ export const styleUses = pgTable(
   ],
 );
 
-/** A public link to one finished video. Deleting the row ends access. */
+/** A public link to one finished video, or to one style. Deleting the row ends access. */
 export const shares = pgTable(
   "shares",
   {
-    /** Random, and the only thing needed to watch. */
+    /** Random, and the only thing needed to watch, or to copy the style. */
     id: text("id").primaryKey(),
     ownerId,
-    assetId: text("asset_id")
-      .notNull()
-      .references(() => assets.id, { onDelete: "cascade" }),
-    title: text("title").notNull(),
+    assetId: text("asset_id").references(() => assets.id, { onDelete: "cascade" }),
+    styleId: text("style_id").references(() => styles.id, { onDelete: "cascade" }),
+    /** Of the video. A style is shown under its own name. */
+    title: text("title"),
     /** Whether whoever watches may leave a comment. */
     comments: boolean("comments").notNull().default(false),
     createdAt,
   },
-  (t) => [uniqueIndex("shares_asset").on(t.assetId)],
+  (t) => [
+    uniqueIndex("shares_asset").on(t.assetId),
+    uniqueIndex("shares_style").on(t.styleId),
+    check("shares_one_thing", sql`num_nonnulls(${t.assetId}, ${t.styleId}) = 1`),
+  ],
+);
+
+/**
+ * What people who opened a public link said is wrong with it. While one waits for a decision, nobody
+ * can open the link, see `share/reports.ts`. It outlives the video and the link.
+ */
+export const reports = pgTable(
+  "reports",
+  {
+    id: text("id").primaryKey(),
+    /** Whose video it is. */
+    ownerId,
+    /** The video, so that a new link to it stays hidden too. */
+    assetId: text("asset_id").notNull(),
+    shareId: text("share_id").notNull(),
+    title: text("title").notNull(),
+    reason: text("reason").notNull(),
+    /** Null until the owner of the server has looked. */
+    decision: text("decision").$type<"kept" | "removed">(),
+    createdAt,
+  },
+  (t) => [index("reports_asset").on(t.assetId)],
+);
+
+/**
+ * Everything that was sent to be made, and everything that was refused before that. For the owner of
+ * the server, when somebody was imitated. It outlives the asset.
+ */
+export const generationRecords = pgTable(
+  "generation_records",
+  {
+    /** The same as in `usage`, or its own when it was refused and cost nothing. */
+    id: text("id").primaryKey(),
+    ownerId,
+    assetId: text("asset_id"),
+    kind: text("kind").notNull(),
+    model: text("model").notNull(),
+    prompt: text("prompt").notNull(),
+    lyrics: text("lyrics"),
+    voice: text("voice"),
+    /** SHA-256 of the originals it starts from. */
+    givenSha256: jsonb("given_sha256").$type<string[]>().notNull().default([]),
+    /** SHA-256 of the file that came back. */
+    madeSha256: text("made_sha256"),
+    /** What the provider calls this request. */
+    requestId: text("request_id"),
+    outcome: text("outcome").$type<"refused" | "sent" | "made" | "failed">().notNull(),
+    /** Why it was refused, or failed. */
+    reason: text("reason"),
+    createdAt,
+  },
+  (t) => [
+    index("generation_records_owner").on(t.ownerId, t.createdAt),
+    index("generation_records_made").on(t.madeSha256),
+  ],
 );
 
 /** What people say about a moment of a project. */
@@ -392,9 +526,15 @@ export const comments = pgTable(
     atMs: integer("at_ms").notNull(),
     text: text("text").notNull(),
     done: boolean("done").notNull().default(false),
+    /** Who wrote it. Null means the owner: from before others could, or their account is gone. */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt,
   },
-  (t) => [index("comments_project").on(t.projectId, t.atMs), index("comments_share").on(t.shareId)],
+  (t) => [
+    index("comments_project").on(t.projectId, t.atMs),
+    index("comments_share").on(t.shareId),
+    index("comments_user").on(t.userId),
+  ],
 );
 
 // Chat ----------------------------------------------------------------------------------------

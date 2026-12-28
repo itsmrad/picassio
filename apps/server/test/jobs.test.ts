@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { jobs as rows } from "../src/db/schema.ts";
+import { PlainError } from "../src/errors.ts";
 import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { testServer, until } from "./helpers.ts";
@@ -63,7 +64,8 @@ const BREAKS = {
   database: () => server.services.database.db.execute(sql`select * from no_such_table`),
   ffmpeg: () => Promise.reject(new FfmpegError("[error] /data/work/a.mp4: Invalid data")),
   "ffmpeg in another thread": () => Promise.reject(new Error("[error] /data/work/a.mp4: Invalid")),
-  "our own words": () => Promise.reject(new Error("The website is busy. Try again.")),
+  "an error nobody marked": () => Promise.reject(new Error("secret.mp4 is broken")),
+  "our own words": () => Promise.reject(new PlainError("The website is busy. Try again.")),
 };
 
 const enqueue = (type: string, extra = {}) =>

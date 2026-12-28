@@ -87,12 +87,15 @@ const editorState = (page: Page) =>
   });
 
 /** Adds a title to the open project. */
-export async function addTitle(page: Page, text: string) {
+export async function addTitle(page: Page, text: string, startMs = 0) {
   const state = await editorState(page);
-  await state.evaluate(({ commit }, words) => {
-    const clip = { id: `c_${words}`, type: "text", startMs: 0, durationMs: 1000, text: words };
-    commit("Add title", [{ type: "clip.add", trackId: "trk_overlay", clip }]);
-  }, text);
+  await state.evaluate(
+    ({ commit }, [words, startMs]) => {
+      const clip = { id: `c_${words}`, type: "text", startMs, durationMs: 1000, text: words };
+      commit("Add title", [{ type: "clip.add", trackId: "trk_overlay", clip }]);
+    },
+    [text, startMs] as const,
+  );
 }
 
 const titlesIn = (doc: { tracks: { clips: { text: string }[] }[] }) =>
@@ -108,3 +111,9 @@ export const savedTitles = async (page: Page): Promise<string[]> => {
   const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
   return titlesIn(doc);
 };
+
+/** Safari on a Mac stops only at fields with Tab, and at buttons too with Option held. */
+export const tabKey = (page: Page) =>
+  process.platform === "darwin" && page.context().browser()?.browserType().name() === "webkit"
+    ? "Alt+Tab"
+    : "Tab";

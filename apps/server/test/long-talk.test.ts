@@ -66,6 +66,42 @@ test("a free transcript shows how far it is, and can be stopped", async () => {
   }
 });
 
+test("sound that starts after the picture is written down at its own time", async () => {
+  const { assets, speech, storage } = server.services;
+  const { local } = speech;
+  let heardMs = 0;
+  speech.local = {
+    model: "stand-in",
+    usdPerMinute: 0,
+    listen: async (_key, sound) => {
+      heardMs = (sound.samples / sound.rate) * 1000;
+      return { language: "en", words: [] };
+    },
+  };
+  try {
+    const picture = ["-f", "lavfi", "-i", "color=s=64x64:d=3"];
+    const late = ["-itsoffset", "1", "-f", "lavfi", "-i", "sine=d=2"];
+    const video = await make("late.mp4", ...picture, ...late, "-c:v", "libx264");
+    await storage.putFile("test/late", video, "video/mp4");
+    const { id } = await assets.create({
+      ownerId: ana.userId,
+      kind: "video",
+      name: "Late",
+      status: "ready",
+      source: "upload",
+      mime: "video/mp4",
+      durationMs: 3000,
+      hasAudio: true,
+      files: { original: "test/late" },
+    });
+    const { body } = await ana("POST", `/api/generate/${id}/transcript`, { language: "en" });
+    await until(async () => (await job(body.id)).status === "succeeded");
+    expect(Math.abs(heardMs - 3000)).toBeLessThan(150);
+  } finally {
+    speech.local = local;
+  }
+});
+
 test("the download of the speech model tells how much is there", async () => {
   const told: number[] = [];
   const answer = vi

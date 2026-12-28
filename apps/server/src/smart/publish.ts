@@ -57,7 +57,8 @@ const USUAL_OUTPUT = 2500;
 const DECLINED = "The model declined to read this video. Pick another model.";
 
 /** What is said, and what the person called its parts, or why there is nothing to write from. */
-async function readVideo({ assets }: Services, { doc, name, ownerId }: Project) {
+/** `ownerId` is the person who asks. */
+async function readVideo({ assets }: Services, { doc, name }: Project, ownerId: string) {
   const talking = doc.tracks
     .filter((track) => !track.muted && track.role !== "music" && track.role !== "sfx")
     .flatMap((track) => track.clips.filter(isSourced))
@@ -94,9 +95,13 @@ async function readVideo({ assets }: Services, { doc, name, ownerId }: Project) 
 }
 
 /** About what `writePublishText` costs. `usd` is null when nobody knows the price of the model. */
-export async function publishEstimate(services: Services, project: Project, model: string) {
-  const { context, unheard } = await readVideo(services, project);
-  const info = await services.ai.describe(project.ownerId, model);
+export async function publishEstimate(
+  services: Services,
+  project: Project,
+  { ownerId, model }: { ownerId: string; model: string },
+) {
+  const { context, unheard } = await readVideo(services, project, ownerId);
+  const info = await services.ai.describe(ownerId, model);
   const cacheWrite = Math.ceil(Buffer.byteLength(RULES + context) / 2.5);
   const tokens = { input: 0, cacheRead: 0, cacheWrite, output: USUAL_OUTPUT };
   return { model, usd: info.priceUnknown ? null : tokenCost(info, tokens), unheard };
@@ -108,11 +113,13 @@ export async function writePublishText(
   project: Project,
   { job, signal }: { job: Job; signal: AbortSignal },
 ): Promise<PublishText> {
-  const { lines, lengthMs, context } = await readVideo(services, project).catch((error) => {
-    // The words were deleted meanwhile. Trying again cannot help.
-    throw error instanceof AppError ? new PermanentError(error.message) : error;
-  });
   const { ownerId, id: jobId, workerId } = job;
+  const { lines, lengthMs, context } = await readVideo(services, project, ownerId).catch(
+    (error) => {
+      // The words were deleted meanwhile. Trying again cannot help.
+      throw error instanceof AppError ? new PermanentError(error.message) : error;
+    },
+  );
   const { value } = await ask({
     ai: services.ai,
     spend: { ownerId, projectId: project.id, purpose: "publish", jobId, workerId },

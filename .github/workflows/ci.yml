@@ -27,6 +27,11 @@ jobs:
           path: ~/.cache/picassio/bin
           key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/models
+          key: models-${{ hashFiles('apps/server/src/smart/models.ts') }}
+      - run: cd apps/server && npx tsx scripts/fetch-models.ts
       - run: npm run check
       - run: npm run build
       - run: npm run size --workspace @picassio/web
@@ -35,7 +40,7 @@ jobs:
         working-directory: packages/render
       - run: npm test
       # The queue relies on real row locks, which embedded Postgres does not exercise.
-      - run: npx vitest run apps/server/test/jobs.test.ts apps/server/test/projects.test.ts apps/server/test/events.test.ts apps/server/test/assets.test.ts apps/server/test/ai.test.ts apps/server/test/access.test.ts apps/server/test/runs.test.ts apps/server/test/runs-limits.test.ts apps/server/test/webhooks.test.ts apps/server/test/limits.test.ts apps/server/test/account-email.test.ts apps/server/test/generate.test.ts apps/server/test/stock.test.ts apps/server/test/comments.test.ts --no-file-parallelism
+      - run: npx vitest run apps/server/test/jobs.test.ts apps/server/test/projects.test.ts apps/server/test/events.test.ts apps/server/test/assets.test.ts apps/server/test/ai.test.ts apps/server/test/access.test.ts apps/server/test/sharing.test.ts apps/server/test/runs.test.ts apps/server/test/runs-limits.test.ts apps/server/test/webhooks.test.ts apps/server/test/limits.test.ts apps/server/test/account-email.test.ts apps/server/test/generate.test.ts apps/server/test/stock.test.ts apps/server/test/comments.test.ts apps/server/test/delete-account.test.ts --no-file-parallelism
         env: { TEST_DATABASE_URL: "postgres://postgres:test@localhost:5432/postgres" }
   image:
     runs-on: ubuntu-24.04
@@ -44,6 +49,9 @@ jobs:
       - uses: actions/checkout@v5
       - run: scripts/test-image
   browser:
+    strategy:
+      fail-fast: false
+      matrix: { browser: [chromium, webkit, firefox] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -57,9 +65,28 @@ jobs:
           path: ~/.cache/picassio/bin
           key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
-      - run: cd apps/web && npx playwright install --with-deps chromium-headless-shell
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/models
+          key: models-${{ hashFiles('apps/server/src/smart/models.ts') }}
+      - run: cd apps/server && npx tsx scripts/fetch-models.ts
+      - run: cd apps/web && npx playwright install --with-deps --only-shell ${{ matrix.browser }}
+      # Firefox plays sound only when there is a sound device. This one goes nowhere. Without
+      # norewinds it takes two seconds to start, which no real device does.
+      - if: matrix.browser == 'firefox'
+        run: |
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=quick norewinds=1
+          pactl set-default-sink quick
       - run: npm run e2e
+        env: { E2E_BROWSER: "${{ matrix.browser }}" }
       # Opens with `npx playwright show-trace`. Anyone can download it: this job must never have a secret.
       - if: failure()
         uses: actions/upload-artifact@v7
-        with: { name: failed-browser-tests, path: apps/web/test-results, retention-days: 5 }
+        with:
+          {
+            name: "failed-browser-tests-${{ matrix.browser }}",
+            path: apps/web/test-results,
+            retention-days: 5,
+          }

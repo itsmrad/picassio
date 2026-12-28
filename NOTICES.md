@@ -8,4 +8,7 @@ Parts of Picassio made by others, where the licence asks us to say more than the
   https://github.com/lovell/sharp-libvips
 - **Whisper base** by OpenAI, Apache 2.0, in the ONNX format from `onnx-community/whisper-base_timestamped`
   on Hugging Face. It is not in this repository: a server downloads it when somebody first needs it.
+- **MODNet** by Zhanghan Ke and others, Apache 2.0, weights included, in the ONNX format from
+  `Xenova/modnet` on Hugging Face. It finds people when a background is removed. It is not in this
+  repository: a server downloads it when somebody first needs it. Source: https://github.com/ZHKKKe/MODNet
 - **Fonts**: their licences are in `packages/render/fonts/licenses/`.

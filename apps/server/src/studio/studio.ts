@@ -1,4 +1,5 @@
 import { setTimeout } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   type AssetRef,
   findSound,
@@ -13,10 +14,12 @@ import {
 import { TEMPLATES, THEMES } from "@picassio/graphics";
 import { PLACES } from "@picassio/graphics/scenery";
 import { THING_NAMES } from "@picassio/graphics/things";
+import type { Logger } from "pino";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
+import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { type Asset, Assets } from "../assets/service.ts";
-import { AppError } from "../errors.ts";
+import { AppError, reasonFor } from "../errors.ts";
 import { findCheckers } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
@@ -101,6 +104,7 @@ export class Studio {
     ai: Ai;
     assets: Assets;
     generate: Generate;
+    log: Logger;
     projects: Projects;
     runs: Runs;
     speech: Speech;
@@ -125,6 +129,8 @@ export class Studio {
   // What a person can do --------------------------------------------------------------------------
 
   async create(ownerId: string, request: StudioRequest, idempotencyKey?: string) {
+    // First, so that a viewer is not told to add a key.
+    await this.deps.projects.get(request.projectId, ownerId, "edit");
     const setup = await this.setup(ownerId, request);
     const least = leastBudget(request, await this.deps.ai.describe(ownerId, setup.lead));
     if (request.budgetUsd < least)
@@ -145,7 +151,12 @@ export class Studio {
         : [{ key: "plan", kind: "plan", title: "Script" }],
       idempotencyKey,
     });
-    return this.deps.runs.get(id, ownerId);
+    const run = await this.deps.runs.get(id, ownerId);
+    // As the database keeps it: without the fields that are undefined.
+    if (!isDeepStrictEqual(inputOf(run).request, JSON.parse(JSON.stringify(request)))) {
+      throw new AppError(409, "key_used", "This idempotency key belongs to another video.");
+    }
+    return run;
   }
 
   /** What `create` would probably cost, and how long it would take. Spends nothing. */
@@ -159,12 +170,28 @@ export class Studio {
     // Otherwise the script would be paid for before anybody hears of it.
     if (request.voice !== "none" || request.media !== "none")
       await findCheckers(this.deps.ai, ownerId);
+    await this.checkNarrator(ownerId, request);
     return chooseSetup(request, ownerId, this.deps.ai);
+  }
+
+  /** Before the script is paid for: without its key the video could never be finished. */
+  private async checkNarrator(ownerId: string, { voice }: StudioRequest) {
+    if (voice === "none") return;
+    const { ai, generate } = this.deps;
+    const { model } = await generate.estimate({ kind: "voice", prompt: "a", ...voice }, ownerId);
+    const provider = model.split("/")[0] as ProviderId;
+    if (await ai.hasKey(ownerId, provider)) return;
+    const { label } = PROVIDERS[provider];
+    throw new AppError(
+      422,
+      "no_key",
+      `The narrator needs a key for ${label}. Add it in Settings, or turn the narrator off.`,
+    );
   }
 
   /** Saves a script that a person edited, before the scenes are made. */
   async savePlan(runId: string, ownerId: string, plan: Plan) {
-    checkEdited(plan, inputOf(await this.deps.runs.get(runId, ownerId)).request, MENU);
+    checkEdited(plan, inputOf(await this.deps.runs.get(runId, ownerId, "edit")).request, MENU);
     return this.deps.runs.savePlan(runId, ownerId, (now) => {
       if (plan.version !== Plan.parse(now).version)
         throw new AppError(409, "changed_meanwhile", "The script changed. Load it again.");
@@ -179,7 +206,7 @@ export class Studio {
     options: { version?: number; budgetUsd?: number } = {},
   ) {
     const { runs } = this.deps;
-    const input = isAssembled(await runs.get(runId, ownerId)) ? SEEN : undefined;
+    const input = isAssembled(await runs.get(runId, ownerId, "edit")) ? SEEN : undefined;
     return runs.resume(runId, ownerId, { ...options, input });
   }
 
@@ -192,7 +219,7 @@ export class Studio {
     otherVoice: string[] = [],
   ) {
     const { projects, runs } = this.deps;
-    const run = await runs.get(runId, ownerId);
+    const run = await runs.get(runId, ownerId, "edit");
     if (!isAssembled(run))
       throw new AppError(409, "not_finished", "Wait until this video is finished.");
     const plan = Plan.parse(run.plan);
@@ -255,7 +282,7 @@ export class Studio {
     { tasks: keys, budgetUsd }: { tasks: string[]; budgetUsd?: number },
   ) {
     const { projects, runs } = this.deps;
-    const run = await runs.get(runId, ownerId);
+    const run = await runs.get(runId, ownerId, "edit");
     if (!isAssembled(run)) return runs.redo(runId, ownerId, { tasks: keys, budgetUsd });
     const chosen = keys.map((key) => {
       const task = run.tasks.find((t) => t.key === key);
@@ -367,7 +394,7 @@ export class Studio {
     if (request.voice !== "none") {
       const script = plan.scenes.map((scene) => spokenText(plan, scene)).join("\n\n");
       try {
-        await this.deps.generate.checkScript(spend("voice"), script);
+        await this.deps.generate.checkScript(spend("voice"), request.voice ?? {}, script);
       } catch (error) {
         if (!(error instanceof AppError && error.code === "real_person")) throw error;
         return { review: `${error.message} Change the script, then continue.`, unfinished: true };
@@ -567,7 +594,8 @@ export class Studio {
       // Money is for the person to decide about, and a step that was stopped has no result.
       if (error instanceof AppError && (error.status === 402 || error.code === "stopped"))
         throw error;
-      return { output: { failed: (error as Error).message } };
+      this.deps.log.warn({ err: error, run: ctx.run.id }, "a picture or sound was left out");
+      return { output: { failed: reasonFor(error) } };
     }
   }
 
@@ -611,7 +639,9 @@ export class Studio {
     const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
     const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
-    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, UNTITLED);
+    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, {
+      only: UNTITLED,
+    });
     const revision = await this.commitOnce(
       ctx,
       () => run.id,

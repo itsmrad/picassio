@@ -3,6 +3,7 @@ import {
   borrowCanvas,
   type Ctx,
   drawBlurred,
+  drawPart,
   hasFilters,
   newCanvas,
   onLayer,
@@ -57,9 +58,8 @@ export function drawPicture(
     if (blur > 0) {
       drawBlurred(target, box.source, width, height, blur);
     } else {
-      const { image, x, y, width: w, height: h } = box.source;
-      target.imageSmoothingQuality = smoothingFor((width * scaleOf(target)) / w);
-      target.drawImage(image, x, y, w, h, -width / 2, -height / 2, width, height);
+      target.imageSmoothingQuality = smoothingFor((width * scaleOf(target)) / box.source.width);
+      drawPart(target, box.source, -width / 2, -height / 2, width, height);
     }
     target.restore();
   };

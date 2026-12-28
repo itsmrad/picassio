@@ -1,4 +1,4 @@
-import { type Chapter, markerChapters, projectDurationMs } from "@picassio/core";
+import { type Chapter, markerChapters, markersLeftOut, projectDurationMs } from "@picassio/core";
 import { withCover } from "@picassio/render";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +12,7 @@ import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { useKept } from "../lib/kept.ts";
 import { readAgain } from "../lib/queries.ts";
-import { lastFrameMs, stillAt } from "../preview/player.ts";
+import { lastFrameMs, NotHereYet, stillAt } from "../preview/player.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { CopyText } from "../settings/parts.tsx";
 import { Button } from "../ui/button.tsx";
@@ -75,9 +75,10 @@ function Writer({ busy, again, failed }: { busy: boolean; again: boolean; failed
   // Programs on this computer only answer in the chat.
   const models = engines.models.filter((m) => m.tier !== "own");
   const model = models.some((m) => m.id === chosen) ? chosen : engines.default;
+  const needsKey = models.find((m) => m.id === model)?.unavailable;
   const cost = useQuery({
     queryKey: ["publish-cost", projectId, model, revision],
-    enabled: !!model && saved,
+    enabled: !!model && !needsKey && saved,
     retry: false,
     queryFn: () => read(api.smart.publish.estimate.$post({ json: { projectId, model: model! } })),
   });
@@ -108,14 +109,14 @@ function Writer({ busy, again, failed }: { busy: boolean; again: boolean; failed
           size="sm"
           className="flex-1"
           value={model ?? null}
-          options={models.map((m) => ({ value: m.id, label: m.label }))}
+          options={models.map((m) => ({ value: m.id, label: m.label, hint: m.unavailable }))}
           onChange={choose}
         />
         <Button
           size="sm"
           busy={asking || busy}
           // The price is always seen before money is spent.
-          disabled={!cost.data || !saved}
+          disabled={!cost.data || !!needsKey || !saved}
           onClick={write}
         >
           {again ? "Write again" : "Write the text"}
@@ -123,16 +124,23 @@ function Writer({ busy, again, failed }: { busy: boolean; again: boolean; failed
       </div>
       <p aria-live="polite" className="text-sm text-text-2">
         {ready && "The text is ready below. "}
-        {busy
-          ? "Writing. You can close this window."
-          : cost.error
-            ? cost.error.message
-            : cost.data
-              ? usd == null
-                ? "The price of this model is not known."
-                : `${ready ? "Writing it again costs" : "Costs"} about ${dollars(usd)}.`
-              : "Working out the cost"}
+        {busy ? (
+          "Writing. You can close this window."
+        ) : needsKey ? (
+          <KeyMessage>{needsKey}</KeyMessage>
+        ) : cost.error ? (
+          cost.error.message
+        ) : cost.data ? (
+          usd == null ? (
+            "The price of this model is not known."
+          ) : (
+            `${ready ? "Writing it again costs" : "Costs"} about ${dollars(usd)}.`
+          )
+        ) : (
+          "Working out the cost"
+        )}
         {!busy &&
+          !needsKey &&
           unheard > 0 &&
           ` ${unheard === 1 ? "1 file has" : `${unheard} files have`} no transcript, so what is said there is left out.`}
       </p>
@@ -181,6 +189,7 @@ function Chapters({ written }: { written?: Written }) {
   };
   const from = lists[wanted].length ? wanted : wanted === "words" ? "markers" : "words";
   const chapters = lists[from];
+  const leftOut = from === "markers" ? markersLeftOut(doc, lengthMs) : 0;
   const old = from === "words" && written && written.revision !== revision;
   return (
     <Part title="Chapters">
@@ -208,6 +217,12 @@ function Chapters({ written }: { written?: Written }) {
             : "Add a marker where each part begins, or have the text written. Chapters need at least three parts of 10 seconds or longer."}
         </p>
       )}
+      {leftOut > 0 && lengthMs >= 30_000 && (
+        <p className="text-sm text-text-2">
+          {leftOut === 1 ? "1 marker is" : `${leftOut} markers are`} left out. Each needs a name and
+          at least 10 seconds of its own.
+        </p>
+      )}
       {chapters.length > 0 && old && (
         <p className="text-sm text-text-2">
           The video has changed since. Check the times, or write the text again.
@@ -228,7 +243,7 @@ function Cover({ title: idea }: { title?: string }) {
   const playheadMs = usePlayback((s) => s.timeMs);
   const [chosenMs, setAtMs] = useState(Math.round(playheadMs));
   const [typed, setTyped] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [doing, setDoing] = useState<"copy" | "save" | null>(null);
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
   const atMs = Math.min(chosenMs, last);
   const title = typed ?? (idea ?? name).slice(0, 60);
@@ -237,8 +252,13 @@ function Cover({ title: idea }: { title?: string }) {
   const missing = useDrawn(canvas, cover, atMs);
   const { width, height } = doc.canvas;
 
-  const attempt = async (task: () => Promise<unknown>, done: string, failed?: string) => {
-    setBusy(true);
+  const attempt = async (
+    what: "copy" | "save",
+    task: () => Promise<unknown>,
+    done: string,
+    failed?: string,
+  ) => {
+    setDoing(what);
     setSaid(null);
     try {
       await task();
@@ -246,7 +266,7 @@ function Cover({ title: idea }: { title?: string }) {
     } catch (error) {
       setSaid({ text: failed ?? (error as Error).message, bad: true });
     }
-    setBusy(false);
+    setDoing(null);
   };
   const save = async () => {
     const json = { format: "png", startMs: atMs, cover: title } as const;
@@ -306,19 +326,19 @@ function Cover({ title: idea }: { title?: string }) {
         <Button
           size="sm"
           aria-label="Copy cover picture"
-          busy={busy}
-          disabled={!!missing}
+          busy={doing === "copy"}
+          disabled={!!missing || doing === "save"}
           onClick={() =>
-            attempt(copy, "Copied", "The picture could not be copied. Save it instead.")
+            attempt("copy", copy, "Copied", "The picture could not be copied. Save it instead.")
           }
         >
           Copy
         </Button>
         <Button
           size="sm"
-          busy={busy}
-          disabled={!saved}
-          onClick={() => attempt(save, "It is in the list of exports below.")}
+          busy={doing === "save"}
+          disabled={!saved || doing === "copy"}
+          onClick={() => attempt("save", save, "It is in the list of exports below.")}
         >
           Save picture
         </Button>
@@ -327,22 +347,24 @@ function Cover({ title: idea }: { title?: string }) {
   );
 }
 
+const MOST_TRIES = 5;
+
 /** Draws the newest cover, one at a time. Answers with what to say when it cannot be drawn. */
 function useDrawn(
   canvas: React.RefObject<HTMLCanvasElement | null>,
   cover: ReturnType<typeof withCover>,
   atMs: number,
 ) {
-  const [problem, setProblem] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ cover: typeof cover; tries: number } | null>(null);
   const next = useRef<{ cover: typeof cover; atMs: number } | null>(null);
   const drawing = useRef(false);
-  const [tries, setTries] = useState(0);
-  // A file may still be on its way from an upload.
+  const [again, setAgain] = useState(0);
+  const gaveUp = !!failed && failed.tries >= MOST_TRIES;
   useEffect(() => {
-    if (!problem) return;
-    const timer = setTimeout(() => setTries((n) => n + 1), 3000);
+    if (!failed || gaveUp) return;
+    const timer = setTimeout(() => setAgain((n) => n + 1), 3000);
     return () => clearTimeout(timer);
-  }, [problem, tries]);
+  }, [failed, gaveUp]);
   useEffect(() => {
     next.current = { cover, atMs };
     if (drawing.current) return;
@@ -354,13 +376,21 @@ function useDrawn(
         try {
           const still = await stillAt(now.cover, now.atMs);
           if (still) canvas.current?.getContext("2d")?.drawImage(still, 0, 0);
-          setProblem(null);
-        } catch {
-          setProblem("This picture is not ready yet. Wait a moment, or pick another one.");
+          setFailed(null);
+        } catch (error) {
+          // A file that is still on its way can take minutes, and asking for it is free.
+          const more = error instanceof NotHereYet ? 0 : 1;
+          setFailed((before) => ({
+            cover: now.cover,
+            tries: (before?.cover === now.cover ? before.tries : 0) + more,
+          }));
         }
       }
       drawing.current = false;
     })();
-  }, [canvas, cover, atMs, tries]);
-  return problem;
+  }, [canvas, cover, atMs, again]);
+  if (!failed) return null;
+  return gaveUp
+    ? "This picture does not load. Pick another moment, or close this window and try again."
+    : "This picture is not ready yet. Wait a moment, or pick another one.";
 }

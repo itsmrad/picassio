@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { jobs, assets as rows, styleExamples, styles } from "../src/db/schema.ts";
+import { jobs, reports, assets as rows, styleExamples, styles } from "../src/db/schema.ts";
 import { parseRange } from "../src/routes/send-file.ts";
+import { decide, oneLine, waitingReports } from "../src/share/reports.ts";
 import { DiskStorage, S3Storage } from "../src/storage.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -304,6 +305,19 @@ test("serves files whole and in ranges", async () => {
   expect((await ana("GET", `/api/assets/${id}/files/proxy`)).status).toBe(404);
   expect((await ana("GET", `/api/assets/${id}/files/constructor`)).status).toBe(404);
 
+  // A browser keeps its copy, and asks each time whether this person may still use it.
+  const etag = whole.headers.get("etag")!;
+  expect(whole.headers.get("cache-control")).toBe("private, no-cache");
+  const ask = (cookie: string, headers: Record<string, string>) =>
+    server.app.request(`/api/assets/${id}/files/original`, { headers: { cookie, ...headers } });
+  expect((await ask(ana.cookie, { "if-none-match": `"other", W/${etag}` })).status).toBe(304);
+  expect((await ask(ana.cookie, { "if-none-match": '"other"' })).status).toBe(200);
+  const bob = await server.signUp("bob");
+  expect((await ask(bob.cookie, { "if-none-match": etag })).status).toBe(404);
+  const rest = { range: "bytes=2-4", "if-range": etag };
+  expect((await ask(ana.cookie, rest)).status).toBe(206);
+  expect((await ask(ana.cookie, { ...rest, "if-range": '"other"' })).status).toBe(200);
+
   await ana("DELETE", `/api/assets/${id}`);
   expect((await ana("GET", `/api/assets/${id}`)).status).toBe(404);
   expect((await get()).status, "clips made with it still play").toBe(200);
@@ -381,6 +395,103 @@ test("a shared video is public until its owner stops sharing it", async () => {
   expect((await server.anonymous("GET", `${path}/video`)).status).toBe(404);
 });
 
+test("a reported link is hidden until the owner of the server has looked", async () => {
+  const { assets, storage, config, database } = server.services;
+  const { id } = (await start()).body.asset;
+  const file = join(config.DATA_DIR, "reported");
+  writeFileSync(file, "0123456789");
+  await storage.putFile("r/original", file, "video/mp4");
+  await assets.update(id, { status: "ready", files: { original: "r/original" } });
+  const share = async () =>
+    (await ana("POST", "/api/shares", { assetId: id, title: "A speech" })).body;
+  let link = await share();
+  const shown = async () => (await ana("GET", `/api/shares?assetId=${id}`)).body.hidden;
+  expect([link.hidden, await shown()]).toEqual([false, false]);
+  const path = () => `/s/${link.id}`;
+  const watch = async () => [
+    (await server.anonymous("GET", path())).status,
+    (await server.anonymous("GET", `${path()}/video`)).status,
+  ];
+  const report = (reason: string) =>
+    server.anonymous(
+      "POST",
+      `${path()}/report`,
+      Buffer.from(new URLSearchParams({ reason }).toString()),
+      {
+        "content-type": "application/x-www-form-urlencoded",
+      },
+    );
+
+  const page = await server.anonymous("GET", path());
+  expect(page.body).toMatch(new RegExp(`href="[^"]*${path()}/report"`));
+  const form = await server.anonymous("GET", `${path()}/report`);
+  expect(form.body).toContain('<form method="post">');
+  expect(form.headers.get("content-security-policy")).toContain("form-action 'self'");
+  expect((await report(" ")).status).toBe(422);
+  expect((await report("x".repeat(20_000))).status).toBe(413);
+  expect(await watch()).toEqual([200, 200]);
+
+  expect((await report("This is \0my voice")).body).toContain("Thank you");
+  expect(await watch()).toEqual([404, 404]);
+  // The first may be a joke, so the next is saved as well.
+  expect((await report("It is me, really")).body).toContain("Thank you");
+  // A new link to the same video is no way around it.
+  await ana("DELETE", `/api/shares/${link.id}`);
+  const old = link.id;
+  link = await share();
+  expect(link.id).not.toBe(old);
+  // Whoever shared it is told.
+  expect([link.hidden, await shown()]).toEqual([true, true]);
+  expect(await watch()).toEqual([404, 404]);
+  const waiting = async () => (await waitingReports(database.db)).map((w) => w.report);
+  expect(await waiting()).toMatchObject([
+    { shareId: old, ownerId: ana.userId, title: "A speech", reason: "This is my voice" },
+    { shareId: old, reason: "It is me, really" },
+  ]);
+
+  // Kept: later reports arrive, and do not hide it again.
+  expect(await decide(database.db, "no-such-report", "kept")).toBe(false);
+  const last = async () => (await waiting()).at(-1)!.id;
+  expect(await decide(database.db, await last(), "kept")).toBe(true);
+  expect(await waiting()).toEqual([]);
+  expect(await watch()).toEqual([200, 200]);
+  await report("Look again");
+  expect(await watch()).toEqual([200, 200]);
+  expect(await shown()).toBe(false);
+  expect(await waiting()).toMatchObject([{ shareId: link.id, reason: "Look again" }]);
+
+  // Silly ones cannot use up the places for ever, and nobody is told that a lost one arrived.
+  for (let i = 1; i < 20; i++) expect((await report("silly")).status).toBe(200);
+  const lost = await report("One too many");
+  expect([lost.status, lost.body]).toEqual([429, expect.stringContaining("was not saved")]);
+  expect(await waiting()).toHaveLength(20);
+  // One more arrives after the owner of the server has read the list.
+  const read = await last();
+  await database.db.delete(reports).where(eq(reports.id, (await waiting())[0]!.id));
+  expect((await report("This is really me")).body).toContain("Thank you");
+  await decide(database.db, read, "kept");
+  expect(await waiting()).toMatchObject([{ reason: "This is really me" }]);
+
+  const newest = await last();
+  await report("Not read yet");
+  await decide(database.db, newest, "removed");
+  expect(await watch()).toEqual([404, 404]);
+  expect((await report("Too late")).status).toBe(404);
+  expect(await waitingReports(database.db)).toMatchObject([
+    { report: { reason: "Not read yet" }, removed: true },
+  ]);
+  await decide(database.db, await last(), "removed");
+  // Nothing that strangers wrote is kept once it is decided.
+  const left = await database.db.select().from(reports);
+  expect(left.filter((r) => r.reason || r.decision !== "removed")).toEqual([]);
+});
+
+test("a stranger's words stay on their line in the terminal", () => {
+  expect(oneLine("mine\r\nlink    abc\u001b[2K\u202Eहाँ 👨‍👩‍👧")).toBe(
+    "mine link    abc [2K हाँ 👨‍👩‍👧",
+  );
+});
+
 test("a project lists the files it uses from elsewhere, and only its owner's", async () => {
   const make = async (person: typeof ana, name: string) =>
     (await person("POST", "/api/projects", { name })).body.id as string;
@@ -406,4 +517,21 @@ test("a project lists the files it uses from elsewhere, and only its owner's", a
 
   await ana("DELETE", `/api/assets/${used.id}`);
   expect(await listed(ana, second)).toEqual([own.id]);
+});
+
+test("the jobs of a file are listed for its owner, also without a project", async () => {
+  const { id } = (await start()).body.asset;
+  const { userId: ownerId } = ana;
+  const add = (type: string, assetId: string) =>
+    server.services.jobs.enqueue({ type, ownerId, payload: { assetId } });
+  const find = await add("highlights.find", id);
+  const listen = await add("asset.transcribe.local", id);
+  await add("highlights.find", "another");
+  const listed = async (query = "") =>
+    (await ana("GET", `/api/assets/${id}/jobs${query}`)).body.map((job: { id: string }) => job.id);
+  expect(await listed()).toEqual([listen.id, find.id]);
+  expect(await listed("?type=highlights.find")).toEqual([find.id]);
+  expect(await listed("?type=asset.transcribe")).toEqual([listen.id]);
+  const eve = await server.signUp("eve");
+  expect((await eve("GET", `/api/assets/${id}/jobs`)).status).toBe(404);
 });

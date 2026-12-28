@@ -2,16 +2,23 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type CSSProperties, lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
+import { useAssetNews } from "../dock/assets.ts";
 import { Dock } from "../dock/dock.tsx";
 import { forgetDraft } from "../dock/draft.ts";
-import { startDock, useDock } from "../dock/open.ts";
+import { startDock, startsWithBrief, useDock } from "../dock/open.ts";
 import { useRecordings } from "../dock/recorder.ts";
 import { playback } from "../editor/playback.ts";
-import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
+import {
+  createEditor,
+  type Editor,
+  EditorContext,
+  isStillHere,
+  useEditor,
+} from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { openKeys, saysSettings } from "../settings/key-link.tsx";
-import { useDroppedFiles } from "../timeline/drop.ts";
+import { useDroppedFiles, useNoFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
 import { NOT_PHONE } from "../timeline/view.ts";
 import { Boundary } from "../ui/boundary.tsx";
@@ -36,6 +43,10 @@ export default function EditorPage({ projectId }: { projectId: string }) {
   const [, go] = useLocation();
   const queries = useQueryClient();
   const [editor, setEditor] = useState<Editor | null>(null);
+  /** The person was taken out of the project, or it went to the bin, while it was open. */
+  const [ended, setEnded] = useState(false);
+  const me = auth.useSession().data?.user.id;
+  const [userId] = useState(me ?? "");
   const project = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => read(api.projects[":id"].$get({ param: { id: projectId } })),
@@ -45,19 +56,48 @@ export default function EditorPage({ projectId }: { projectId: string }) {
   });
 
   useEffect(() => {
-    if (!project.data) return;
-    const opened = createEditor(project.data);
+    if (!project.data || ended) return;
+    const { role } = project.data;
+    const opened = createEditor({ ...project.data, userId });
     startDock(!project.data.doc.tracks.some((track) => track.clips.length));
     playback.getState().pause();
     playback.getState().seek(0);
     const { catchUp, setName } = opened.getState();
+    /** Null when it answers that there is no such project for whoever is signed in. */
+    const readAgain = () =>
+      read(api.projects[":id"].$get({ param: { id: projectId } })).catch((error) => {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      });
+    const checkAccess = async () => {
+      let now = await readAgain();
+      if (!now) {
+        // Someone else signed in: the page asks this person to come back, and keeps their edits.
+        if (!(await isStillHere(userId))) return;
+        now = await readAgain();
+      }
+      if (!now) return setEnded(true);
+      if (now.role === role) return;
+      toast(
+        now.role === "viewer"
+          ? "The owner changed what you can do. You can only view this project now."
+          : "The owner changed what you can do. You can edit this project now.",
+      );
+      // Opens it again, with what they may do from now on.
+      queries.setQueryData(["project", projectId], now);
+    };
+    // Without an answer the stream of events tries again, and this with it.
+    const check = () => void checkAccess().catch(() => {});
     const stop = listen(
       projectId,
       {
         "project.revision": (event) => void catchUp(event.revision as number),
         "project.renamed": (event) => setName(event.name as string),
+        "project.access": (event) => event.id === projectId && check(),
       },
       () => void catchUp(),
+      // The computer may have slept while the person was removed.
+      check,
     );
     setEditor(opened);
     return () => {
@@ -68,7 +108,18 @@ export default function EditorPage({ projectId }: { projectId: string }) {
       void refresh();
       void opened.getState().close().then(refresh);
     };
-  }, [project.data, projectId, queries]);
+  }, [project.data, projectId, queries, ended, userId]);
+
+  if (ended) {
+    return (
+      <EmptyState
+        className="h-full bg-bg-1"
+        title="You can't open this project any more"
+        hint="You are not in it any more, or it is in the bin. Ask its owner if you need it."
+        action={<Button onClick={() => go("/")}>All projects</Button>}
+      />
+    );
+  }
 
   if (project.error) {
     const missing = project.error instanceof ApiError && project.error.status === 404;
@@ -76,7 +127,9 @@ export default function EditorPage({ projectId }: { projectId: string }) {
       <EmptyState
         className="h-full bg-bg-1"
         title={missing ? "This project does not exist" : "The project did not open"}
-        hint={missing ? "It may be in the bin." : project.error.message}
+        hint={
+          missing ? "It may be in the bin, or its owner took you out of it." : project.error.message
+        }
         action={
           <>
             {!missing && <Button onClick={() => project.refetch()}>Try again</Button>}
@@ -135,12 +188,14 @@ function Workspace() {
   useDroppedFiles();
   useRecordings();
   const told = useEditor((s) => s.told);
+  const isViewer = useEditor((s) => s.role === "viewer");
+  useAssetNews(useEditor((s) => s.projectId));
   return (
     <div className="flex h-full flex-col gap-px">
       <p aria-live="polite" data-told className="sr-only">
         <span key={told.count}>{told.text}</span>
       </p>
-      {wide ? <WideLayout /> : <NarrowLayout />}
+      {isViewer ? <ViewerLayout /> : wide ? <WideLayout /> : <NarrowLayout />}
     </div>
   );
 }
@@ -182,7 +237,9 @@ function WideLayout() {
     const { hidden, ...chosen } = savedLayout();
     const start = { ...sizes(), ...chosen };
     for (const panel of ["chat", "dock", "timeline"] as const) {
-      if (hidden?.[panel]) start[panel] = HIDDEN[panel];
+      // The brief is in the chat, so a chat that was hidden opens for it.
+      const asked = panel === "chat" && startsWithBrief();
+      if (hidden?.[panel] && !asked) start[panel] = HIDDEN[panel];
     }
     return start;
   });
@@ -325,6 +382,24 @@ function NarrowLayout() {
             timeline={phone ? <Timeline /> : undefined}
             onShow={focusDock}
           />
+        </Region>
+      </main>
+    </>
+  );
+}
+
+/** For people who may only look: the picture and the timeline, without what makes or changes things. */
+function ViewerLayout() {
+  useNoFiles();
+  return (
+    <>
+      <TopBar />
+      <main className="flex min-h-0 flex-1 flex-col gap-px">
+        <Region name="Preview" className="min-h-0 flex-1 bg-bg-0">
+          <Preview />
+        </Region>
+        <Region name="Timeline" className="h-2/5 shrink-0 bg-bg-1">
+          <Timeline />
         </Region>
       </main>
     </>

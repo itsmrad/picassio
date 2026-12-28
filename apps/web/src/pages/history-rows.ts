@@ -8,6 +8,8 @@ export interface HistoryRow {
   /** How many edits the row stands for. */
   count: number;
   byAgent: boolean;
+  /** Set when it was somebody else. */
+  person: string | null;
   undone: boolean;
   /** Set when the row can be undone by itself. */
   groupId: string | null;
@@ -22,11 +24,13 @@ export function historyRows(revisions: Revision[]): HistoryRow[] {
   for (const edit of revisions) {
     if (edit.kind !== "edit") continue;
     const last = rows.at(-1);
+    const person = edit.mine ? null : edit.person;
     const sameGroup = !!edit.groupId && edit.groupId === last?.groupId;
     const again =
       !edit.groupId &&
       !last?.groupId &&
       last?.label === edit.label &&
+      last.person === person &&
       last.undone === edit.undone &&
       Date.parse(last.createdAt) - Date.parse(edit.createdAt) < MINUTE;
     if (last && (sameGroup || again)) {
@@ -41,6 +45,7 @@ export function historyRows(revisions: Revision[]): HistoryRow[] {
       label: edit.label,
       count: 1,
       byAgent: edit.author === "agent",
+      person,
       undone: edit.undone,
       groupId: edit.groupId,
       createdAt: edit.createdAt,

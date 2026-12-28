@@ -45,12 +45,17 @@ const database = await openDatabase({
   url: process.env.DATABASE_URL!,
   directUrl: process.env.DATABASE_URL_UNPOOLED,
 });
-const account = await call("POST", "/api/auth/sign-up/email", {
-  name: "Neon check",
+const person = {
   email: `check-${crypto.randomUUID()}@example.com`,
   password: crypto.randomUUID(),
-});
+};
+const account = await call("POST", "/api/auth/sign-up/email", { name: "Neon check", ...person });
 try {
+  // A server that sends email lets nobody in before they confirm their address.
+  if (!account.token) {
+    await database.db.update(user).set({ emailVerified: true }).where(eq(user.email, person.email));
+    await call("POST", "/api/auth/sign-in/email", person);
+  }
   const project = await call("POST", "/api/projects", { name: "Neon check" });
   await call("POST", `/api/projects/${project.id}/commits`, {
     label: "Rename track",

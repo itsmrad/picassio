@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import type { ClipOf } from "@picassio/core";
 import { expect, media, test, upload } from "./setup.ts";
 
@@ -138,7 +138,8 @@ test("pauses are listed before they are cut, and one can be kept", async ({ page
   await lock(false);
   await project.edit({ type: "clip.move", moves: [{ clipId, trackId, startMs: 0 }] });
   await expect(page.getByText(/^\d\.\d s shorter$/)).toBeVisible();
-  await page.getByRole("button", { name: "Cut 2 parts" }).click();
+  // Safari on a Mac gives a clicked button no focus.
+  await page.getByRole("button", { name: "Cut 2 parts" }).press("Enter");
   const length = async () => (await clips()).reduce((sum, c) => sum + c.durationMs, 0);
   await expect.poll(length).toBeLessThan(6000);
   await expect(page.getByRole("button", { name: "Choose parts" })).toBeFocused();
@@ -146,6 +147,78 @@ test("pauses are listed before they are cut, and one can be kept", async ({ page
   expect((await clips())[0]).toMatchObject({ startMs: 0, inMs: 0 });
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(length).toBe(7000);
+});
+
+test("one button writes down, cuts, and captions, and one undo takes it back", async ({
+  page,
+  project,
+}) => {
+  // Listening to a file costs money, so the server's answers are made up here.
+  let said: typeof SAID | null = null;
+  const asked: unknown[] = [];
+  let assetId = "";
+  const job = () => ({
+    ...{ id: "job_listen", type: "asset.transcribe", assetId, createdAt: new Date().toISOString() },
+    ...{ status: said ? "succeeded" : "running", progress: 0.4, message: "Listening", error: null },
+  });
+  await page.route(/\/api\/assets\/ast_\w+$/, async (route) => {
+    const response = await route.fetch();
+    const transcript = said && { language: "en", words: said };
+    await route.fulfill({ json: { ...(await response.json()), transcript } });
+  });
+  await page.route("**/api/generate/*/transcript/estimate", (route) =>
+    route.fulfill({ json: { provider: "elevenlabs", model: "scribe", usd: 0.054, seconds: 12 } }),
+  );
+  await page.route("**/api/generate/*/transcript", (route) => {
+    asked.push(route.request().postDataJSON());
+    assetId = route.request().url().split("/").at(-2)!;
+    return route.fulfill({ status: 202, json: job() });
+  });
+  await page.route("**/api/jobs/job_listen", (route) => route.fulfill({ json: job() }));
+
+  const talk = media("talk.wav", "sine=220:d=7");
+  await upload(page, talk);
+  await page.getByRole("button", { name: `More for ${basename(talk)}` }).click();
+  await page.getByRole("menuitem", { name: "Add as voice" }).click();
+  const state = async () => {
+    const { tracks } = await project.doc();
+    const of = (role: string) => tracks.filter((t) => t.role === role).flatMap((t) => t.clips);
+    const captions = of("captions") as ClipOf<"caption">[];
+    return {
+      ms: of("voice").reduce((sum, c) => sum + c.durationMs, 0),
+      text: captions.flatMap((c) => c.words.map((w) => w.text)).join(" "),
+    };
+  };
+  await expect.poll(state).toEqual({ ms: 7000, text: "" });
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await page.locator("[data-clip]").first().click();
+
+  const tidy = page.getByRole("region", { name: "Clean up and caption" });
+  const start = tidy.getByRole("button", { name: /^Start/ });
+  await expect(start).toBeDisabled();
+  await tidy.getByRole("combobox", { name: "Spoken language" }).click();
+  await page.getByRole("option", { name: "English" }).click();
+  await expect(start).toHaveText("Start$0.05");
+  await start.click();
+  await expect(tidy.getByRole("progressbar")).toBeVisible();
+  expect(asked).toEqual([{ language: "en" }]);
+  // It also finishes when something else is on screen by then.
+  await page.getByRole("tab", { name: "Library" }).click();
+  said = SAID;
+  await expect
+    .poll(async () => (await state()).text)
+    .toBe("today we make coffee. Water goes in slowly.");
+  expect((await state()).ms).toBeLessThan(6000);
+  await expect(page.getByText(/ s shorter\. Captions added\.$/).first()).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(state).toEqual({ ms: 7000, text: "" });
+  // The words are known now, so it is free and asks nothing.
+  await page.locator("[data-clip]").first().click();
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await expect(start).toHaveText("Start");
+  await expect(tidy.getByRole("combobox")).toBeHidden();
+  expect(asked).toHaveLength(1);
 });
 
 const buzz = [1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 21]
@@ -197,4 +270,62 @@ test("a voice is cleaned, and the original comes back", async ({ page, project }
   await select(memo.id);
   await expect(row.getByRole("button", { name: "Clean", exact: true })).toBeEnabled();
   await expect(problem).toBeHidden();
+});
+
+test("the background of a person goes, and comes back", async ({ page, project }) => {
+  test.slow(); // It really looks for people in the picture.
+  const painting = join(import.meta.dirname, "../../server/test/fixtures/painting.jpg");
+  const files = [
+    media("person.mp4", `movie=${painting},loop=-1:1,fps=10,scale=240:358,trim=duration=2`),
+    media("empty.mp4", "testsrc2=s=320x180:r=10:d=2"),
+  ];
+  const clips = async () => (await project.doc()).tracks[0]!.clips as ClipOf<"video">[];
+  for (const [i, file] of files.entries()) {
+    await upload(page, file);
+    await page.getByRole("button", { name: `Add ${basename(file)} to the timeline` }).dblclick();
+    await expect.poll(async () => (await clips()).length).toBe(i + 1);
+  }
+  const [person, empty] = (await clips()) as [ClipOf<"video">, ClipOf<"video">];
+  await project.edit({ type: "project.update", canvas: { background: "#00ff00" } });
+  const playing = async () => (await clips())[0]!.assetId;
+  /** In the picture: a corner of the painting, and the face in the middle of it. */
+  const colours = () =>
+    page.locator("canvas[data-testid=picture]").evaluate((canvas: HTMLCanvasElement) => {
+      const { width, height } = canvas;
+      const top = (height - (width * 358) / 240) / 2;
+      const isGreen = (x: number, y: number) => {
+        const [r, g, b] = canvas.getContext("2d")!.getImageData(x, y, 1, 1).data;
+        return g! > 200 && r! < 60 && b! < 60;
+      };
+      return [isGreen(width * 0.05, top + width * 0.05), isGreen(width / 2, height / 2)];
+    });
+
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await page.locator(`[data-clip="${person.id}"]`).click();
+  await page.keyboard.press("Home");
+  await expect.poll(colours).toEqual([false, false]);
+  const row = page.getByRole("region", { name: "Remove background" });
+  const remove = row.getByRole("button", { name: "Remove", exact: true });
+  await remove.click();
+  await expect(row.getByRole("progressbar")).toBeVisible();
+  await row.getByRole("button", { name: "Cancel Remove background" }).click();
+  await expect(remove).toBeVisible();
+  expect(await playing()).toBe(person.assetId);
+
+  await remove.click();
+  const original = row.getByRole("button", { name: "Use original" });
+  await expect(original).toBeVisible({ timeout: 60_000 });
+  await expect.poll(colours, { timeout: 20_000 }).toEqual([true, false]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(playing).toBe(person.assetId);
+  await expect.poll(colours).toEqual([false, false]);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await original.click();
+  await expect.poll(playing, { timeout: 20_000 }).toBe(person.assetId);
+
+  await page.locator(`[data-clip="${empty.id}"]`).click();
+  await remove.click();
+  await expect(row.getByText("We found nobody in this clip, so it stays as it is.")).toBeVisible({
+    timeout: 60_000,
+  });
 });

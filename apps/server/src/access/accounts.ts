@@ -1,11 +1,14 @@
-import { and, eq, gt, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, not, or, sql } from "drizzle-orm";
 import {
   account,
   apiKeys,
   assets,
   jobs,
+  projectInvites,
+  projectMembers,
   projects,
   providerKeys,
+  reports,
   session,
   shares,
   styles,
@@ -33,7 +36,7 @@ const FRESH_MS = 10 * 60_000;
 export class Accounts {
   private readonly services: Pick<
     Services,
-    "config" | "database" | "storage" | "log" | "runs" | "jobs" | "assets"
+    "config" | "database" | "storage" | "log" | "runs" | "jobs" | "assets" | "people"
   >;
   private finishing?: Promise<void>;
 
@@ -52,23 +55,48 @@ export class Accounts {
     const media = and(
       ...[eq(assets.ownerId, ownerId), isNull(assets.deletedAt), ne(assets.source, "reference")],
     );
+    const theirs = db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.ownerId, ownerId));
+    // What they added to a project of somebody else stays there.
+    const inTheirs = or(isNull(assets.projectId), inArray(assets.projectId, theirs));
+    // So does a file of their own that is used there, see `giveAway`.
+    const lent = sql`exists (select 1 from project_assets g join projects p on p.id = g.project_id
+      where g.asset_id = ${assets.id} and p.owner_id <> ${ownerId})`;
+    const goes = and(inTheirs, not(lent));
     const made = eq(assets.source, "export");
     const kept = or(isNull(projects.deletedAt), gt(projects.deletedAt, keptSince()));
-    const [projectCount, files, exported, styleCount, links, keys, hooks, services, hasPassword] =
-      await Promise.all([
-        db.$count(projects, and(eq(projects.ownerId, ownerId), kept)),
-        db.$count(assets, and(media, ne(assets.source, "export"))),
-        db.$count(assets, and(media, made)),
-        db.$count(styles, eq(styles.ownerId, ownerId)),
-        db.$count(shares, eq(shares.ownerId, ownerId)),
-        db.$count(apiKeys, and(eq(apiKeys.ownerId, ownerId), isNull(apiKeys.revokedAt))),
-        db.$count(webhooks, eq(webhooks.ownerId, ownerId)),
-        db.$count(providerKeys, eq(providerKeys.ownerId, ownerId)),
-        this.hasPassword(ownerId),
-      ]);
+    const [
+      projectCount,
+      files,
+      exported,
+      styleCount,
+      links,
+      keys,
+      hooks,
+      services,
+      staying,
+      others,
+      hasPassword,
+    ] = await Promise.all([
+      db.$count(projects, and(eq(projects.ownerId, ownerId), kept)),
+      db.$count(assets, and(media, goes, ne(assets.source, "export"))),
+      db.$count(assets, and(media, goes, made)),
+      db.$count(styles, eq(styles.ownerId, ownerId)),
+      db.$count(shares, eq(shares.ownerId, ownerId)),
+      db.$count(apiKeys, and(eq(apiKeys.ownerId, ownerId), isNull(apiKeys.revokedAt))),
+      db.$count(webhooks, eq(webhooks.ownerId, ownerId)),
+      db.$count(providerKeys, eq(providerKeys.ownerId, ownerId)),
+      db.$count(assets, and(media, not(goes!))),
+      db.$count(projectMembers, inArray(projectMembers.projectId, theirs)),
+      this.hasPassword(ownerId),
+    ]);
     return {
       ...{ projects: projectCount, files, exports: exported, styles: styleCount },
       ...{ links, apiKeys: keys, webhooks: hooks, providerKeys: services },
+      /** Files that stay in projects of other people, and people who are in theirs. */
+      ...{ staying, others },
       proof: hasPassword ? "password" : (await this.isFresh(asker)) ? "email" : "sign-in",
     } as const;
   }
@@ -107,6 +135,11 @@ export class Accounts {
       throw new AppError(403, "wrong_email", "This is not your email address.");
     await this.db.transaction(async (tx) => {
       await lockAsker(tx, asker);
+      // Links first: a comment through one locks it, then the person.
+      await tx.delete(shares).where(eq(shares.ownerId, userId));
+      await this.services.people.closeAll(userId, tx);
+      const [me] = await tx.select().from(user).where(eq(user.id, userId));
+      await tx.delete(projectInvites).where(eq(projectInvites.email, me!.email.toLowerCase()));
       // Without the address, they can use it for a new account at once.
       const nobody = { name: "", email: `${userId}@deleted.invalid`, emailVerified: false };
       await tx
@@ -116,7 +149,7 @@ export class Accounts {
       await tx.delete(session).where(eq(session.userId, userId));
       await tx.delete(account).where(eq(account.userId, userId));
       await tx.delete(verification).where(eq(verification.value, userId));
-      for (const table of [apiKeys, shares, webhooks, providerKeys])
+      for (const table of [apiKeys, webhooks, providerKeys])
         await tx.delete(table).where(eq(table.ownerId, userId));
     });
     // Here too, because the round below may be busy with somebody else's files for a long time.
@@ -127,6 +160,9 @@ export class Accounts {
   }
 
   private async stopWork(userId: string) {
+    // First, so that what they are adding to a project of somebody else goes on for its owner.
+    await this.services.people.leaveAll(userId);
+    await this.services.people.stopOthers(userId);
     // Runs first, or they would start the next step when one is cancelled.
     await this.services.runs.cancelAll(userId);
     await this.services.jobs.cancelAll(userId);
@@ -157,18 +193,63 @@ export class Accounts {
     }
   }
 
+  /**
+   * What a person put into the projects of others stays there, for their owners: also a file from
+   * the person's own library, and the export behind a file that has another owner by now.
+   */
+  private async giveAway(userId: string) {
+    // A person may have been taken out of a project just before the server stopped.
+    await this.services.assets.rehome();
+    await this.db.execute(sql`
+      update ${assets} a set owner_id = place.owner_id, project_id = place.project_id,
+        generation = a.generation #- '{context,runId}'
+      from (
+        select distinct on (g.asset_id) g.asset_id, g.project_id, p.owner_id
+        from project_assets g join projects p on p.id = g.project_id
+        where p.owner_id <> ${userId}
+        order by g.asset_id, p.deleted_at desc nulls first, p.created_at
+      ) place
+      where a.id = place.asset_id and a.owner_id = ${userId}`);
+    await this.db.execute(sql`
+      update ${jobs} j set owner_id = a.owner_id, idempotency_key = null from ${assets} a
+      where j.owner_id = ${userId} and j.type = 'export' and j.status = 'succeeded'
+        and a.id = j.result->>'assetId' and a.owner_id <> ${userId}`);
+    // Without its reports, a hidden video would show again.
+    await this.db.execute(sql`
+      update ${reports} r set owner_id = a.owner_id from ${assets} a
+      where r.owner_id = ${userId} and a.id = r.asset_id and a.owner_id <> ${userId}`);
+  }
+
   private async finish(userId: string) {
     const media = this.services.assets;
     await this.stopWork(userId);
     const running = and(eq(jobs.status, "running"), gt(jobs.leaseUntil, sql`now()`));
     // Queued by a request that was under way. It would start while its files are being deleted.
     const starting = and(eq(jobs.status, "queued"), eq(jobs.cancelRequested, false));
-    const working = and(eq(jobs.ownerId, userId), or(running, starting));
+    const theirs = this.db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.ownerId, userId));
+    // An import by somebody else goes on. Its file goes to their own library.
+    await this.db
+      .update(jobs)
+      .set({ projectId: null })
+      .where(
+        and(
+          ...[inArray(jobs.projectId, theirs), ne(jobs.ownerId, userId)],
+          eq(jobs.type, "asset.ingest"),
+          // One that is running first ends, because its folder would go too.
+          or(ne(jobs.status, "running"), lte(jobs.leaseUntil, sql`now()`)),
+        ),
+      );
+    const here = or(eq(jobs.ownerId, userId), inArray(jobs.projectId, theirs));
+    const working = and(here, or(running, starting));
     // It may still store files. The next round comes when it has stopped, or lost its worker.
     if (await this.db.$count(jobs, working)) return;
+    await this.giveAway(userId);
     const files = eq(assets.ownerId, userId);
     for (const asset of await this.db.select().from(assets).where(files)) await media.erase(asset);
-    const exported = and(eq(jobs.ownerId, userId), eq(jobs.type, "export"));
+    const exported = and(here, eq(jobs.type, "export"));
     for (const job of await this.db.select().from(jobs).where(exported))
       await eraseExport(this.services, job);
     await removeWork(this.services.config.DATA_DIR, userId);

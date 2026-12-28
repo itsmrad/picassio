@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AudioLines, Ellipsis, Image, Plus, TriangleAlert, Video, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
-import { api, read } from "../lib/api.ts";
+import { api, auth, read } from "../lib/api.ts";
 import { ASSET_DRAG_TYPE } from "../timeline/drop.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -11,12 +11,22 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { type Asset, applyAsset, fileUrl } from "./assets.ts";
+import { type Asset, applyAsset, fileUrl, rightsTo } from "./assets.ts";
 import { clock } from "./clock.ts";
 import { FilePicker, useAddOnTop, useAddToTimeline } from "./library.tsx";
 import { Listen } from "./listen.tsx";
+import { useDock } from "./open.ts";
+import { isLongTalk, SMART } from "./smart.ts";
 import { cancelUpload, continueWith, retryUpload, type Upload, useUploads } from "./uploads.ts";
 import { Waveform } from "./waveform.tsx";
+
+/** Whose file it is, and what this person may do with it here. */
+export function useRights(asset: Asset) {
+  const me = auth.useSession().data?.user.id;
+  const projectId = useEditor((s) => s.projectId);
+  const role = useEditor((s) => s.role);
+  return rightsTo(asset, { me, role, projectId });
+}
 
 /** Saves a change to an asset and shows it in every list. */
 function useAssetActions(asset: Asset) {
@@ -64,6 +74,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const add = useAddToTimeline();
   const addOnTop = useAddOnTop();
   const { remove } = useAssetActions(asset);
+  const rights = useRights(asset);
   const editor = useEditorStore();
   const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
   const audio = asset.kind === "audio";
@@ -144,9 +155,13 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
                   { label: "Add to timeline", onSelect: () => add(asset) },
                   { label: "Add on top", onSelect: () => void addOnTop(asset) },
                 ]),
+            isLongTalk(asset) && {
+              label: SMART.moments.title,
+              onSelect: () => useDock.setState({ moments: { id: asset.id, name: asset.name } }),
+            },
             "separator",
-            { label: "Rename", onSelect: () => setDialog("rename") },
-            { label: "Tags", onSelect: () => setDialog("tags") },
+            rights.mayChange && { label: "Rename", onSelect: () => setDialog("rename") },
+            rights.mayChange && { label: "Tags", onSelect: () => setDialog("tags") },
             {
               label: "Download",
               onSelect: () => window.location.assign(`/api/assets/${asset.id}/download`),
@@ -155,8 +170,12 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
               label: "Copy credit",
               onSelect: () => void copyCredit(asset.attribution!),
             },
-            "separator",
-            { label: "Delete", danger: true, onSelect: () => setDialog("delete") },
+            rights.mayDelete && "separator",
+            rights.mayDelete && {
+              label: "Delete",
+              danger: true,
+              onSelect: () => setDialog("delete"),
+            },
           ]}
         >
           <button
@@ -229,7 +248,9 @@ export function Picture({ asset }: { asset: Asset }) {
   const tile = strip && at !== null ? Math.min(strip.tiles - 1, Math.floor(at * strip.tiles)) : 0;
   return (
     <div
-      className="grid h-full place-items-center"
+      // What is drawn changes under the pointer. In Safari's engine a double click whose first
+      // click hit something that is gone by the second one is lost.
+      className="grid h-full place-items-center *:pointer-events-none"
       onPointerMove={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         setAt(Math.min(0.999, Math.max(0, (event.clientX - box.left) / box.width)));
@@ -295,6 +316,7 @@ export const SoundPicture = ({ asset }: { asset: Asset }) => (
 /** Being uploaded or prepared. */
 function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const { remove } = useAssetActions(asset);
+  const { isMine } = useRights(asset);
   const Icon = KIND_ICON[asset.kind];
   const projectId = useEditor((s) => s.projectId);
   const share = upload ? upload.sentBytes / upload.totalBytes : 0;
@@ -307,9 +329,11 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
           ? `Offline, at ${Math.floor(share * 100)}%`
           : upload
             ? `Uploading, ${Math.floor(share * 100)}%`
-            : asset.projectId === projectId
-              ? "Uploading in another window"
-              : "Uploading in another project";
+            : !isMine
+              ? "Someone else is uploading this"
+              : asset.projectId === projectId
+                ? "Uploading in another window"
+                : "Uploading in another project";
   return (
     <li className="min-w-0">
       <Frame>
@@ -321,7 +345,7 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
         )}
       </Frame>
       <Caption name={asset.name} detail={<span title={status}>{status}</span>}>
-        {asset.status === "uploading" && (
+        {asset.status === "uploading" && isMine && (
           <IconButton size="sm" label={`Cancel upload of ${asset.name}`} onClick={remove}>
             <X />
           </IconButton>
@@ -334,6 +358,7 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
 /** Says what went wrong and what to do. Takes a full row, so the text has room. */
 function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const { remove } = useAssetActions(asset);
+  const { mayDelete } = useRights(asset);
   const editor = useEditorStore();
   const picker = useRef<HTMLInputElement>(null);
   const [checking, setChecking] = useState(false);
@@ -377,9 +402,11 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
             Try again
           </Button>
         )}
-        <Button size="sm" look="quiet" className="first:-ml-2" onClick={remove}>
-          Remove
-        </Button>
+        {mayDelete && (
+          <Button size="sm" look="quiet" className="first:-ml-2" onClick={remove}>
+            Remove
+          </Button>
+        )}
       </div>
     </li>
   );

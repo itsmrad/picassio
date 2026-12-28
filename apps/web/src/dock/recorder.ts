@@ -422,6 +422,8 @@ export function closeRecorder() {
 export function useRecordings() {
   const opened = useEditorStore();
   useEffect(() => {
+    // Whoever only looks has nowhere to put one that was not saved.
+    if (opened.getState().role === "viewer") return;
     editor = opened;
     void offerUnsaved();
     // Out of sight, nothing would say that the microphone is on.

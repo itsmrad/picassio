@@ -7,7 +7,7 @@ import { ACCEPTED_TYPES, type Asset, type Assets } from "../assets/service.ts";
 import { type Database, lockOwner } from "../db/client.ts";
 import { saveTo } from "../download.ts";
 import type { Config } from "../env.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError } from "../errors.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import { followPublic, publicFetch } from "../public-fetch.ts";
 import {
@@ -87,7 +87,7 @@ export class Stock {
     ownerId: string,
     input: { source: StockSource; kind: AssetKind; id: string; projectId?: string | null },
   ): Promise<Asset> {
-    const { assets, jobs } = this.deps;
+    const { assets, database, jobs } = this.deps;
     const { source, key, shared } = await this.choose(ownerId, input.kind, input.source);
     // The address, author, and licence come from the source, and never from the browser.
     let item = this.seen(source, input.kind, input.id);
@@ -97,7 +97,8 @@ export class Stock {
     }
     if (!item) throw notFound("Stock file");
     const { title, author, license, licenseUrl, sourceUrl } = item;
-    const asset = await assets.create({
+    const url = item.fileUrl;
+    const values = {
       ownerId,
       projectId: input.projectId,
       kind: item.kind,
@@ -106,15 +107,15 @@ export class Stock {
       source: "stock",
       mime: item.mime,
       attribution: { source, id: item.id, title, author, license, licenseUrl, sourceUrl },
+    } as const;
+    // Together, because an asset that is "processing" without a job would stay so for ever.
+    return database.db.transaction(async (tx) => {
+      const asset = await assets.create(values, tx);
+      const { id: assetId, projectId } = asset;
+      const payload = { assetId, url };
+      await jobs.enqueue({ type: "asset.stock", ownerId, projectId, payload, priority: 5 }, tx);
+      return asset;
     });
-    await jobs.enqueue({
-      type: "asset.stock",
-      ownerId,
-      projectId: asset.projectId,
-      payload: { assetId: asset.id, url: item.fileUrl },
-      priority: 5,
-    });
-    return asset;
   }
 
   private seen(source: StockSource, kind: AssetKind, id: string): StockFile | undefined {
@@ -166,9 +167,13 @@ export class Stock {
 
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, url } = job.payload as { assetId: string; url: string };
-    const { assets, database } = this.deps;
-    const asset = await assets.get(assetId, job.ownerId);
-    // Already on its way: this job was stopped just before it could say so.
+    const { assets, database, jobs } = this.deps;
+    // Already on its way: this job was stopped just before it could say so. An import that goes on
+    // reads the file, so it must stay as it is. Asked first, because that import may end meanwhile.
+    const { ownerId } = job;
+    if (await jobs.unfinished({ type: "asset.ingest", ownerId, payload: { assetId } }))
+      return { assetId };
+    const asset = await assets.get(assetId, ownerId);
     if (asset.status === "ready") return { assetId };
     if (asset.status === "failed")
       await assets.update(assetId, { status: "processing", error: null });
@@ -212,13 +217,13 @@ export class Stock {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(600_000)]);
     const response = await followPublic(url, this.fetch, { signal }).catch((cause) => {
       if (cause instanceof AppError) throw cause;
-      throw new Error("The file could not be downloaded. Try again.", { cause });
+      throw new PlainError("The file could not be downloaded. Try again.", { cause });
     });
     if (!response.ok) {
       await response.body?.cancel();
       const { status } = response;
       if (status === 429 || status >= 500) {
-        throw new Error("The website with this file is busy. Try again.");
+        throw new PlainError("The website with this file is busy. Try again.");
       }
       throw new AppError(502, "gone", "This file is no longer there. Choose another one.");
     }
@@ -228,7 +233,7 @@ export class Stock {
 
   private async jobStopped(job: Job) {
     const { assetId } = job.payload as { assetId: string };
-    const [asset] = await this.deps.assets.getMany([assetId], job.ownerId);
+    const asset = await this.deps.assets.forCleanUp(assetId);
     if (asset?.status !== "processing") return;
     const error = job.status === "cancelled" ? "Cancelled." : job.error;
     await this.deps.assets.update(assetId, { status: "failed", error });

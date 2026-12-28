@@ -1,5 +1,10 @@
 import type { Readable } from "node:stream";
-import { findSound, type ProjectDoc, ProjectDoc as ProjectDocSchema } from "@picassio/core";
+import {
+  CAPTION_LANGUAGES,
+  findSound,
+  type ProjectDoc,
+  ProjectDoc as ProjectDocSchema,
+} from "@picassio/core";
 import { downloadZip } from "client-zip";
 import { z } from "zod";
 import { type Asset, soundAssetId } from "../assets/service.ts";
@@ -40,10 +45,15 @@ export type ProjectFile = z.infer<typeof ProjectFile>;
 export const TextFile = z.enum(["project.json", "timeline.otio", "timeline.fcpxml"]);
 
 /** What is written about a project, and the media that goes with it. */
-export async function projectFiles({ assets, storage }: Services, { name, doc, ownerId }: Project) {
+export async function projectFiles(
+  { assets, storage }: Services,
+  { name, doc }: Project,
+  /** Who asks. The document may name files that this person cannot see. */
+  userId: string,
+) {
   const taken = new Set<string>();
   const media: { asset: Asset; key: string; file: string; size: number }[] = [];
-  const held = await assets.getMany(Object.keys(doc.assets), ownerId);
+  const held = await assets.getMany(Object.keys(doc.assets), userId);
   const sizes = await Promise.all(
     held.map(({ files }) => (files.original ? storage.size(files.original) : null)),
   );
@@ -66,11 +76,15 @@ export async function projectFiles({ assets, storage }: Services, { name, doc, o
     ]),
   );
   const captions = captionFile(doc, "srt");
+  const translated = CAPTION_LANGUAGES.map(
+    (language) => [`captions.${language}.srt`, captionFile(doc, "srt", { language })] as const,
+  ).filter(([, text]) => text);
   const texts = {
     "project.json": JSON.stringify({ name, doc, media: listed } satisfies ProjectFile),
     "timeline.otio": otioFile(name, doc, beside),
     "timeline.fcpxml": fcpxmlFile(name, doc, beside),
     ...(captions && { "captions.srt": captions }),
+    ...Object.fromEntries(translated),
     "notes.txt": notes(leftOut(doc, beside)),
   };
   return { texts, media };
@@ -80,8 +94,9 @@ export async function projectFiles({ assets, storage }: Services, { name, doc, o
 export async function projectPackage(
   services: Services,
   project: Project,
+  userId: string,
 ): Promise<{ body: ReadableStream<Uint8Array<ArrayBuffer>>; size: string }> {
-  const { texts, media } = await projectFiles(services, project);
+  const { texts, media } = await projectFiles(services, project, userId);
   const written = Object.entries(texts).map(([name, input]) => ({
     name,
     input,

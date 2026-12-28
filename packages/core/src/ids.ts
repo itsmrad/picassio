@@ -16,10 +16,12 @@ export const newId = (
     | "tsk"
     | "key"
     | "whk"
+    | "inv"
     | "sty"
     | "exm"
     | "cht"
-    | "msg",
+    | "msg"
+    | "rec",
 ) => `${prefix}_${make()}`;
 
 /** The name of a project until a person or a finished video gives it one. */

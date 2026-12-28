@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
-import { api, read } from "../lib/api.ts";
+import { api, needsNewKey, read } from "../lib/api.ts";
 import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
@@ -21,6 +21,7 @@ import {
   loops,
   type MediaModel,
   modelOf,
+  offered,
   requestOf,
   takesFiles,
   useDraft,
@@ -101,20 +102,18 @@ function Form({ models, projectId }: { models: MediaModel[]; projectId: string }
             className="w-full"
             value={model.id}
             onChange={(id) => change({ models: { ...draft.models, [draft.kind]: id } })}
-            options={models
-              .filter((m) => m.kind === draft.kind)
-              .map((m) => ({
-                value: m.id,
-                label: m.label,
-                hint: (
-                  <>
-                    {m.note}
-                    <span className="block text-text-3">
-                      {m.available ? m.price : `Needs a key for ${providerName(m.provider)}`}
-                    </span>
-                  </>
-                ),
-              }))}
+            options={offered(models, draft).map((m) => ({
+              value: m.id,
+              label: m.label,
+              hint: (
+                <>
+                  {m.note}
+                  <span className="block text-text-3">
+                    {m.available ? m.price : `Needs a key for ${providerName(m.provider)}`}
+                  </span>
+                </>
+              ),
+            }))}
           />
         </Row>
         <Settings draft={draft} model={model} />
@@ -234,6 +233,7 @@ function Settings({ draft, model }: { draft: Draft; model: MediaModel }) {
           aria-label="Words to sing"
           className="mt-1 max-h-40"
           placeholder="Words to sing. Leave empty for music without singing."
+          maxLength={3500}
           value={draft.lyrics}
           onChange={(event) => change({ lyrics: event.target.value })}
         />
@@ -314,6 +314,12 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
+/**
+ * The versions that were asked for last, kept until all are ordered. Pressing again after a lost
+ * answer then goes on with the same ones and pays once, also when the panel was closed meanwhile.
+ */
+let order = { of: "", key: "", done: 0 };
+
 /** The price, and the button that spends it. */
 function Start({
   draft,
@@ -357,13 +363,19 @@ function Start({
   const start = async () => {
     setBusy(true);
     const atMs = playback.getState().timeMs;
+    const of = `${draft.versions} ${asked}`;
+    if (order.of !== of) order = { of, key: crypto.randomUUID(), done: 0 };
+    const mine = order;
     try {
-      for (let version = 0; version < draft.versions; version++) {
-        const asset = await read(api.generate.$post({ json: request }));
-        if (draft.place && version === 0) placeWhenReady(projectId, asset.id, { atMs });
+      for (; mine.done < draft.versions; mine.done++) {
+        const headers = { "idempotency-key": `${mine.key}-${mine.done}` };
+        const asset = await read(api.generate.$post({ json: request }, { headers }));
+        if (draft.place && mine.done === 0) placeWhenReady(projectId, asset.id, { atMs });
         applyStarted(queries, asset as unknown as Asset);
       }
+      if (order === mine) order = { of: "", key: "", done: 0 };
     } catch (error) {
+      if (needsNewKey(error)) mine.key = crypto.randomUUID();
       setProblem((error as Error).message);
     }
     setBusy(false);

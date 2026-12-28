@@ -1,10 +1,12 @@
 import { SOUNDS } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { z } from "zod";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
 import { type Scope, Scope as ScopeList } from "../src/access/service.ts";
 import { apiKeys, jobs as jobTable, runs, usage } from "../src/db/schema.ts";
+import { checkedBy } from "../src/routes/valid.ts";
 import { testServer, until } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -137,17 +139,26 @@ test("another website cannot write with a person's cookie, whatever it says it s
   expect(await send("GET", { cookie: ana.cookie, origin: "https://elsewhere.example" })).toBe(200);
 });
 
+/** The fields of JSON that a handler takes. A body with others would be refused for them alone. */
+const fieldsOf = (handler: object) => {
+  const check = checkedBy(handler);
+  if (check?.target !== "json") return undefined;
+  const shape = z.toJSONSchema(check.schema, { io: "input", unrepresentable: "any" });
+  const first = (shape.anyOf?.[0] ?? shape) as typeof shape;
+  return Object.keys(first.properties ?? {});
+};
+
 /** Every route behind sign-in, with ids filled in. */
 const routes = (ids: { project: string; asset: string; job: string; run: string }) => {
   const seen = new Map<
     string,
-    { method: string; path: string; scope: ReturnType<typeof scopeNeeded> }
+    { method: string; path: string; scope: ReturnType<typeof scopeNeeded>; takes: string[] }
   >();
   for (const { method, path, handler } of server.app.routes) {
     if (
       method === "ALL" ||
       !path.startsWith("/api/") ||
-      /^\/api\/(auth|health|ready|setup|openapi\.json)(\/|$)/.test(path)
+      /^\/api\/(auth|health|ready|setup|shared-styles|openapi\.json)(\/|$)/.test(path)
     )
       continue;
     const name = `${method} ${path}`;
@@ -170,23 +181,25 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
       .replace(":file", "original")
       .replace(/:\w+/g, ids.project);
     const scope = scopeNeeded(handler) ?? seen.get(name)?.scope;
-    seen.set(name, { method, path: `${filled}?${query}`, scope });
+    const takes = fieldsOf(handler) ?? seen.get(name)?.takes ?? [];
+    seen.set(name, { method, path: `${filled}?${query}`, scope, takes });
   }
   return [...seen];
 };
-const bodyFor = (method: string, ids: { project: string; asset: string }) =>
-  method === "GET"
-    ? undefined
-    : {
-        projectId: ids.project,
-        assetId: ids.asset,
-        name: "x",
-        title: "x",
-        mime: "video/mp4",
-        sizeBytes: 9,
-        label: "x",
-        ops: [{ type: "asset.remove", assetId: ids.asset }],
-      };
+const bodyFor = (method: string, takes: string[], ids: { project: string; asset: string }) => {
+  if (method === "GET") return undefined;
+  const all = {
+    projectId: ids.project,
+    assetId: ids.asset,
+    name: "x",
+    title: "x",
+    mime: "video/mp4",
+    sizeBytes: 9,
+    label: "x",
+    ops: [{ type: "asset.remove", assetId: ids.asset }],
+  };
+  return Object.fromEntries(Object.entries(all).filter(([field]) => takes.includes(field)));
+};
 
 test("each route takes only the scope it was given, and none without one", async () => {
   const project = await makeProject("scopes");
@@ -199,8 +212,8 @@ test("each route takes only the scope it was given, and none without one", async
   const all = routes(ids);
   expect(all.length).toBeGreaterThan(35);
   const full = await makeKey({ scopes: everything });
-  for (const [name, { method, path, scope }] of all) {
-    const send = (key: typeof full) => key(method, path, bodyFor(method, ids));
+  for (const [name, { method, path, scope, takes }] of all) {
+    const send = (key: typeof full) => key(method, path, bodyFor(method, takes, ids));
     if (!scope) {
       expect([name, (await send(full)).body.error.code]).toEqual([name, "not_for_keys"]);
       continue;
@@ -210,8 +223,9 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  // An API key must not read, change, or use up the keys a person has saved, or end the account.
-  const people = /\/(api-keys|providers|webhooks)/;
+  // An API key must not read, change, or use up the keys a person has saved, let people in, or end
+  // the account.
+  const people = /\/(api-keys|providers|webhooks|people|invites)/;
   expect(closed.filter((name) => !people.test(name))).toEqual([
     "POST /api/live/jobs",
     "GET /api/account",
@@ -246,9 +260,9 @@ test("another account reaches nothing of ours through any route, signed in or wi
   // Lists without an id show only what is theirs. These need no id of ours to answer.
   const own =
     /\/(sounds|providers|usage|api-keys|connections|webhooks|styles|smart|imports|models|estimate|removed)|^(GET|POST) \/api\/projects$|^GET \/api\/(account|assets|runs|shares)$|\/import$|\/jobs$/;
-  for (const [name, { method, path }] of routes(ids)) {
+  for (const [name, { method, path, takes }] of routes(ids)) {
     for (const send of [bob, withKey(key)]) {
-      const { status, body } = await send(method, path, bodyFor(method, ids));
+      const { status, body } = await send(method, path, bodyFor(method, takes, ids));
       expect([name, JSON.stringify(body)]).toEqual([name, expect.not.stringContaining("private")]);
       if (!own.test(name)) expect([name, [400, 403, 404].includes(status)]).toEqual([name, true]);
     }
@@ -270,8 +284,8 @@ test("a key for one project cannot reach another through any route", async () =>
     run: await makeRun(project),
   };
   const key = await makeKey({ scopes: everything, projectId: mine });
-  for (const [name, { method, path }] of routes(ids)) {
-    const answer = await key(method, path, bodyFor(method, ids));
+  for (const [name, { method, path, takes }] of routes(ids)) {
+    const answer = await key(method, path, bodyFor(method, takes, ids));
     if (name === "GET /api/projects") {
       expect(answer.body.map((p: { id: string }) => p.id)).toEqual([mine]);
     } else if (["GET /api/generate/models", "GET /api/chats/models"].includes(name)) {
@@ -286,6 +300,22 @@ test("a key for one project cannot reach another through any route", async () =>
     } else expect([name, [403, 404].includes(answer.status)]).toEqual([name, true]);
   }
   expect((await ana("GET", `/api/projects/${project}`)).body.revision).toBe(0);
+});
+
+test("a key for one project cannot share a style or end its link, whatever else it names", async () => {
+  const projectId = await makeProject("mine");
+  const assetId = await makeAsset(projectId);
+  const styleId = (await ana("POST", "/api/styles", { name: "private" })).body.id;
+  const key = await makeKey({ scopes: ["read", "export"], projectId });
+  expect((await key("POST", "/api/shares", { styleId })).status).toBe(403);
+  for (const more of [{}, { title: "x" }]) {
+    expect((await key("POST", "/api/shares", { assetId, styleId, ...more })).status).toBe(404);
+  }
+  expect((await ana("GET", `/api/shares?styleId=${styleId}`)).body).toBeNull();
+  // Nor end the link that its owner made.
+  const { id } = (await ana("POST", "/api/shares", { styleId })).body;
+  expect((await key("DELETE", `/api/shares/${id}`)).status).toBe(404);
+  expect((await ana("GET", `/api/shares?styleId=${styleId}`)).body.id).toBe(id);
 });
 
 test("a key for one project follows and stops the runs of that project", async () => {
@@ -339,7 +369,7 @@ test("a key for one project works in that project, and cannot pull in outside me
   ];
   const key = await makeKey({ scopes: ["read", "edit"], projectId: mine });
   const ref = (id: string) => ({
-    ...{ id, kind: "video", name: "a", durationMs: 1000, width: 10, height: 10, hasAudio: false },
+    ...{ id, kind: "video", name: "a", durationMs: null, width: 10, height: 10, hasAudio: false },
   });
   const add = (send: typeof key, id: string, type?: string) =>
     send(
@@ -363,6 +393,14 @@ test("a key for one project works in that project, and cannot pull in outside me
     ops: [{ type: "asset.add", asset: ref(library) }],
   });
   expect((await key("GET", `/api/assets/${library}`)).status).toBe(200);
+  // The same for work on it: only what was asked for here.
+  const work = { type: "highlights.find", ownerId: ana.userId, payload: { assetId: library } };
+  await server.services.jobs.enqueue({ ...work, projectId: await makeProject("third") });
+  const here = await server.services.jobs.enqueue({ ...work, projectId: mine });
+  const jobsOf = async (send: typeof key | typeof ana) =>
+    (await send("GET", `/api/assets/${library}/jobs`)).body.map((job: { id: string }) => job.id);
+  expect(await jobsOf(key)).toEqual([here.id]);
+  expect(await jobsOf(ana)).toHaveLength(2);
   expect((await key("DELETE", `/api/assets/${library}`)).status).toBe(404);
   const history = (await ana("GET", `/api/projects/${mine}/history`)).body;
   expect(history.map((r: { author: string }) => r.author)).toEqual(["user", "agent"]);

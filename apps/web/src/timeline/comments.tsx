@@ -73,6 +73,7 @@ export function Comments() {
   const fps = useEditor((s) => s.doc.canvas.fps);
   const pxPerMs = useView((s) => s.pxPerMs);
   const open = useView((s) => s.comment);
+  const isViewer = useEditor((s) => s.role === "viewer");
   // Not in the next project that is opened.
   useEffect(() => close, []);
   const writing = typeof open === "number";
@@ -159,26 +160,30 @@ export function Comments() {
                     </p>
                   )}
                   <p className="wrap-anywhere mt-1 whitespace-pre-wrap">{comment.text}</p>
-                  <div className="mt-2 flex items-center gap-1">
-                    <Button size="sm" onClick={() => comments.setDone(comment, !comment.done)}>
-                      {comment.done ? "Not done" : "Mark as done"}
-                    </Button>
-                    <Delete
-                      onDelete={() => {
-                        // The popover stays open for the others under this pin.
-                        const other = pin.find((c) => c.id !== comment.id);
-                        if (other && open === comment.id) view.setState({ comment: other.id });
-                        void comments.remove(comment);
-                      }}
-                    />
-                  </div>
+                  {!isViewer && (
+                    <div className="mt-2 flex items-center gap-1">
+                      <Button size="sm" onClick={() => comments.setDone(comment, !comment.done)}>
+                        {comment.done ? "Not done" : "Mark as done"}
+                      </Button>
+                      {comment.mayDelete && (
+                        <Delete
+                          onDelete={() => {
+                            // The popover stays open for the others under this pin.
+                            const other = pin.find((c) => c.id !== comment.id);
+                            if (other && open === comment.id) view.setState({ comment: other.id });
+                            void comments.remove(comment);
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
           </Popover>
         );
       })}
-      {typeof open === "number" && (
+      {typeof open === "number" && !isViewer && (
         <Popover
           open
           label={`New comment at ${timecode(open, fps)}`}

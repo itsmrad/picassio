@@ -5,6 +5,7 @@ import { join } from "node:path";
 // First, because it turns off what the runtime below would send to its maker.
 import "../env.ts";
 import { InferenceSession } from "onnxruntime-node";
+import { PlainError } from "../errors.ts";
 
 /** Models and programs that run on this machine. All may be used commercially. */
 const FILES = {
@@ -20,10 +21,20 @@ const FILES = {
     url: "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx",
     sha256: "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7",
   },
+  /**
+   * Finds which pixels belong to people. Apache-2.0, weights included. By the authors of MODNet, who
+   * publish no file in this format, so this is a conversion of theirs by someone else.
+   */
+  people: {
+    file: "modnet.onnx",
+    url: "https://huggingface.co/Xenova/modnet/resolve/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model.onnx",
+    sha256: "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
+  },
   /** Program that takes noise out of speech, with its model inside. MIT or Apache-2.0. */
   denoiser: denoiser(),
 };
 export type ModelName = keyof typeof FILES;
+export const MODEL_NAMES = Object.keys(FILES) as ModelName[];
 
 function denoiser() {
   const builds: Record<string, [string, string]> = {
@@ -82,7 +93,7 @@ export class Models {
 
   private async fetch(name: ModelName): Promise<string> {
     const { file, url, sha256 } = FILES[name];
-    if (!sha256) throw new Error("Clean voice does not work on this kind of computer.");
+    if (!sha256) throw new PlainError("Clean voice does not work on this kind of computer.");
     const path = join(this.dir, file);
     if ((await stat(path).catch(() => null)) && (await hash(path)) === sha256) return path;
     const partial = `${path}.${randomUUID()}.partial`;
@@ -107,7 +118,7 @@ export class Models {
       return path;
     } catch (cause) {
       await rm(partial, { force: true });
-      throw new Error(
+      throw new PlainError(
         "A model this needs could not be downloaded. Check the connection and try again.",
         { cause },
       );

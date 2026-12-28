@@ -1,5 +1,7 @@
 import { Worker } from "node:worker_threads";
 import type { Config } from "../env.ts";
+import { PlainError } from "../errors.ts";
+import { type FailureReason, FfmpegError } from "../media/ffmpeg.ts";
 import type { Tasks } from "./worker.ts";
 
 export type ThreadConfig = Pick<Config, "FFMPEG_PATH" | "FFPROBE_PATH" | "MODELS_DIR">;
@@ -9,7 +11,18 @@ export interface Request {
   task?: keyof Tasks;
   input?: unknown;
 }
-type Answer = { id: number; result?: unknown; error?: Error };
+/**
+ * `progress` comes before the answer. Errors lose their class between threads: `plain` tells that it
+ * was a `PlainError`, and `reason` is that of an `FfmpegError`.
+ */
+type Answer = {
+  id: number;
+  progress?: number;
+  result?: unknown;
+  error?: Error;
+  plain?: boolean;
+  reason?: FailureReason;
+};
 
 /** One worker thread, started when it is first needed, which keeps its models loaded. */
 export class SmartThread {
@@ -26,6 +39,7 @@ export class SmartThread {
     task: T,
     input: Parameters<Tasks[T]>[0],
     signal?: AbortSignal,
+    onProgress?: (fraction: number) => void,
   ): Promise<Awaited<ReturnType<Tasks[T]>>> {
     signal?.throwIfAborted();
     const id = ++this.lastId;
@@ -33,13 +47,17 @@ export class SmartThread {
     const stop = () => worker.postMessage({ id } satisfies Request);
     signal?.addEventListener("abort", stop);
     try {
-      const { result, error } = await new Promise<Omit<Answer, "id">>((resolve) => {
-        this.waiting.set(id, resolve);
+      const answer = await new Promise<Omit<Answer, "id">>((resolve) => {
+        this.waiting.set(id, (answer) =>
+          answer.progress === undefined ? resolve(answer) : onProgress?.(answer.progress),
+        );
         worker.ref();
         worker.postMessage({ id, task, input } satisfies Request);
       });
       signal?.throwIfAborted();
-      if (error) throw error;
+      const { result, error, plain, reason } = answer;
+      if (error && reason) throw new FfmpegError(error.message, reason);
+      if (error) throw plain ? new PlainError(error.message, { cause: error }) : error;
       return result as Awaited<ReturnType<Tasks[T]>>;
     } finally {
       signal?.removeEventListener("abort", stop);
@@ -57,10 +75,13 @@ export class SmartThread {
     const ended = (error: Error) => {
       if (this.worker !== worker) return;
       this.worker = undefined;
-      for (const answer of this.waiting.values()) answer({ error });
+      const plain = error instanceof PlainError;
+      for (const answer of this.waiting.values()) answer({ error, plain });
     };
     worker.on("error", ended);
-    worker.on("exit", () => ended(new Error("The thread for smart edits stopped. Try again.")));
+    worker.on("exit", () =>
+      ended(new PlainError("The thread for smart edits stopped. Try again.")),
+    );
     return worker;
   }
 }

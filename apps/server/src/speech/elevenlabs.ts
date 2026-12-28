@@ -36,6 +36,7 @@ export const elevenlabsVoice: Voicer = {
     return {
       bytes: Buffer.from(audio_base64, "base64"),
       mime: "audio/mpeg",
+      requestId: response.headers.get("request-id") ?? undefined,
       language: language ?? guessLanguage(text),
       words: alignment
         ? wordsFromCharacters(
@@ -104,7 +105,8 @@ export const elevenlabsListener: Listener = {
       words: { text: string; start: number; end: number; type: string }[];
     };
     return {
-      language: shortCode(result.language_code),
+      // As it was asked for, so that asking for it again finds it.
+      language: language ?? shortCode(result.language_code),
       words: result.words
         .filter((word) => word.type === "word")
         .map((word) => ({

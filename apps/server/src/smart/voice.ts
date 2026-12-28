@@ -2,18 +2,14 @@ import { spawn } from "node:child_process";
 import { mkdir, rm, stat } from "node:fs/promises";
 import { setPriority } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import type { AssetRef, Clip, Op, ProjectDoc, SourcedClip, Track } from "@picassio/core";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import type { Asset } from "../assets/service.ts";
-import { type Db, lockOwner, type Tx } from "../db/client.ts";
-import { assets as assetTable } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
-import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
-import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
-import { DISK_FULL, ingest } from "../media/ingest.ts";
+import type { Clip, ProjectDoc, SourcedClip, Track } from "@picassio/core";
+import { PlainError } from "../errors.ts";
+import { PermanentError } from "../jobs/queue.ts";
+import { type Ffmpeg, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
+import { DISK_FULL } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
-import { newWork } from "../work.ts";
+import type { Options, Recipe } from "./copies.ts";
+import { COPIES } from "./stored.ts";
 
 /** Raise this when the sound of a cleaned voice changes, so that stored ones are made again. */
 const VERSION = 3;
@@ -39,170 +35,32 @@ const LEVEL = [
 const LIMIT =
   "aresample=192000,alimiter=limit=0.841:level=0:attack=5:release=50:latency=1,aresample=48000";
 
-interface Options {
-  signal: AbortSignal;
-  progress?: (fraction: number) => void;
-}
-
-/** The work on one file. Edits that need the same file at the same time wait for the same job. */
-export const CLEAN_FILE = "smart.cleanFile";
-export const HOW = `clean-voice-${VERSION}`;
-const FILE_GONE = "The file was deleted.";
 const FAILED = "We could not clean this voice. Please try again.";
-
-/**
- * The same recording with noise and hum removed and speech at an even loudness, as a new asset of
- * the same length. A video keeps its picture exactly as it was. Made once per recording, in a job
- * of its own, so call this only from work that may wait.
- */
-export async function cleanVoice(
-  services: Services,
-  asset: Asset,
-  { signal, progress }: Options,
-): Promise<Asset> {
-  const { jobs } = services;
-  while (true) {
-    signal.throwIfAborted();
-    const job = await jobFor(services, asset);
-    if (!job) {
-      const made = await findCopy(services, asset.ownerId, { from: asset.id, how: HOW });
-      if (made) return withWords(services, made, asset);
-      continue;
-    }
-    let now = job;
-    while (!now.finishedAt) {
-      try {
-        await sleep(500, undefined, { signal });
-      } catch (error) {
-        // Another edit that waits for the same file starts it again.
-        if (signal.reason !== "shutdown" && signal.reason !== "lost") {
-          await jobs.cancel(job.id, asset.ownerId).catch(() => {});
-        }
-        throw error;
-      }
-      now = await jobs.get(job.id, asset.ownerId);
-      progress?.(now.progress);
-    }
-    if (now.status === "failed") throw new PermanentError(now.error ?? "Cleaning failed.");
-  }
-}
-
-/** The job that is making this copy, or a new one. Nothing if the copy is there already. */
-function jobFor({ database, jobs }: Services, { id, ownerId, projectId }: Asset) {
-  return database.db.transaction(async (tx) => {
-    await lockOwner(tx, ownerId);
-    const work = { type: CLEAN_FILE, ownerId, payload: { assetId: id } };
-    const running = await jobs.unfinished(work, tx);
-    if (running) return running;
-    if (await findCopy({ database: { db: tx } }, ownerId, { from: id, how: HOW })) return;
-    return jobs.enqueue({ ...work, projectId }, tx);
-  });
-}
-
-/** `job` is there only until the copy is finished. */
-type Generation = { from: string; how: string; job?: string };
-
-async function findCopy(
-  { database }: { database: { db: Db | Tx } },
-  ownerId: string,
-  generation: Generation,
-): Promise<Asset | undefined> {
-  const [copy] = await database.db
-    .select()
-    .from(assetTable)
-    .where(
-      and(
-        eq(assetTable.ownerId, ownerId),
-        isNull(assetTable.deletedAt),
-        sql`${assetTable.generation} = ${JSON.stringify(generation)}::jsonb`,
-      ),
-    )
-    .limit(1);
-  return copy;
-}
-
-/** The words are the same, so nobody has to pay for them twice. */
-async function withWords({ assets }: Services, clean: Asset, { id, ownerId }: Asset) {
-  // Read again, because they may have been written down while the voice was cleaned.
-  const { transcript } = (await assets.getMany([id], ownerId))[0] ?? {};
-  return transcript && !clean.transcript ? assets.update(clean.id, { transcript }) : clean;
-}
-
-/** Makes the cleaned copy of one file. */
-export async function cleanFileJob(services: Services, { job, signal, progress }: JobContext) {
-  const { assets, storage, ffmpeg, config } = services;
-  const [asset] = await assets.getMany([job.payload.assetId as string], job.ownerId);
-  if (!asset || asset.deletedAt) throw new PermanentError(FILE_GONE);
-  const generation = { from: asset.id, how: HOW };
-  const unfinished = { ...generation, job: job.id };
-  const work = await newWork(config.DATA_DIR, "voice", job.ownerId);
-  try {
-    const { ownerId, projectId, kind, durationMs, attribution } = asset;
-    let path = join(work, "copy");
-    // An earlier run of this job may have stopped after storing the copy.
-    let copy = await findCopy(services, ownerId, unfinished);
-    if (!copy?.files.original) {
-      // The copy is about as large. Better to know now than after all the work.
-      if (!copy) await assets.checkRoom(ownerId, asset.sizeBytes);
-      const source = join(work, "source");
-      await storage.getFile(assets.fileKey(asset, "original"), source, signal);
-      const sound = join(work, "clean.flac");
-      await cleanFile(services, source, durationMs ?? 0, sound, {
-        signal,
-        progress: (part) => progress(part * CLEANING),
-      });
-      let mime = "audio/flac";
-      if (kind === "video") {
-        mime = await withSound(ffmpeg, source, sound, path, signal, limitFor(durationMs));
-      } else path = sound;
-      const sizeBytes = (await stat(path)).size;
-      copy = copy
-        ? await assets.update(copy.id, { mime, sizeBytes })
-        : await assets.createIfItFits({
-            ...{ ownerId, projectId, kind, mime, sizeBytes, attribution, generation: unfinished },
-            name: `${asset.name} (clean voice)`.slice(-300),
-            status: "processing",
-            source: "edited",
-          });
-    }
-    // Not queued: this job already holds a worker, and waiting for another could take forever.
-    await ingest(services, {
-      job: { ownerId, payload: { assetId: copy.id, path } },
-      signal,
-      progress: (part) => progress(CLEANING + part * (1 - CLEANING)),
-    });
-    // Files round their length differently. A clip that ends with the original must fit the copy.
-    await assets.update(copy.id, { durationMs, generation });
-    return { assetId: copy.id };
-  } catch (error) {
-    throw inPlainWords(error);
-  } finally {
-    await rm(work, { recursive: true, force: true });
-  }
-}
-
-/** People read what a job says when it fails, so no paths and no output of programs. */
-function inPlainWords(error: unknown): unknown {
-  // Such as no space left for this person. Trying again by itself would not help.
-  if (error instanceof AppError) return new PermanentError(error.message);
-  const { code } = error as NodeJS.ErrnoException;
-  const failed = error instanceof FfmpegError ? error.reason : code;
-  if (failed === "disk-full" || failed === "ENOSPC") return new Error(DISK_FULL);
-  return failed ? new Error(FAILED, { cause: error }) : error;
-}
-
-/** Deletes a copy that will not be finished. */
-export async function cleanFileStopped(services: Services, job: Job) {
-  const from = job.payload.assetId as string;
-  const copy = await findCopy(services, job.ownerId, { from, how: HOW, job: job.id });
-  if (copy) await services.assets.erase(copy);
-}
 
 /** Whole recordings can take long on a busy machine. */
 const limitFor = (durationMs: number | null) => 10 * 60_000 + (durationMs ?? 0);
 
-/** Part of the work that is cleaning. The rest is making previews of the copy. */
-const CLEANING = 0.6;
+/**
+ * The same recording with noise and hum removed and speech at an even loudness, of the same length.
+ * A video keeps its picture exactly as it was.
+ */
+export const CLEAN_VOICE: Recipe = {
+  type: "smart.cleanFile",
+  how: `${COPIES.cleanVoice}${VERSION}`,
+  label: "clean voice",
+  failed: FAILED,
+  making: 0.6,
+  async make(services, { asset: { kind, durationMs }, source, work }, options) {
+    const sound = join(work, "clean.flac");
+    await cleanFile(services, source, durationMs ?? 0, sound, options);
+    if (kind !== "video") return { path: sound, mime: "audio/flac" };
+    const path = join(work, "copy");
+    const { signal } = options;
+    const limit = limitFor(durationMs);
+    const mime = await withSound(services.ffmpeg, source, sound, path, signal, limit);
+    return { path, mime };
+  },
+};
 
 /** Every kind of video we accept, with a sound format that each of them can hold. */
 const COPY_AS: Record<string, [format: string, ...sound: string[]]> = {
@@ -402,7 +260,7 @@ function runDenoiser(program: string, args: string[], signal: AbortSignal): Prom
       if (code === 0) return resolve();
       const full = log.includes("No space left on device");
       const cause = new Error(`The voice cleaner failed (${code}). ${log}`);
-      reject(new Error(full ? DISK_FULL : FAILED, { cause }));
+      reject(new PlainError(full ? DISK_FULL : FAILED, { cause }));
     });
   });
 }
@@ -421,29 +279,4 @@ export function clipsToClean(doc: ProjectDoc, clipIds?: string[]): SourcedClip[]
       .filter((clip): clip is SourcedClip => hasOwnSound(doc, clip, track))
       .filter((clip) => !clipIds?.length || clipIds.includes(clip.id)),
   );
-}
-
-/**
- * Points clips at another copy of the same recording: the cleaned one, or the original again.
- * Cuts, moves, and speed stay as they are. `copies` holds what to use instead of each asset.
- */
-export function useCopies(
-  doc: ProjectDoc,
-  clips: SourcedClip[],
-  copies: Map<string, AssetRef>,
-): Op[] {
-  const using = clips.filter((clip) => copies.has(clip.assetId));
-  const added = new Set(using.map((clip) => copies.get(clip.assetId)!));
-  return [
-    ...[...added]
-      .filter((asset) => !doc.assets[asset.id])
-      .map((asset): Op => ({ type: "asset.add", asset })),
-    ...using.map(
-      (clip): Op => ({
-        type: "clip.update",
-        clipId: clip.id,
-        patch: { assetId: copies.get(clip.assetId)!.id },
-      }),
-    ),
-  ];
 }

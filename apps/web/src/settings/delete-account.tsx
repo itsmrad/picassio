@@ -22,7 +22,7 @@ const whatGoes = (account: Account) =>
     count(account.apiKeys, "API key"),
     count(account.providerKeys, "saved provider key"),
     count(account.webhooks, "webhook"),
-    "Your chats, comments, history, name, and email address",
+    "Your chats, history, name, and email address, and the comments in your projects",
   ].filter((line) => line !== false);
 
 /** What they wrote and did not send is kept in the browser, which somebody else may use next. */
@@ -98,6 +98,15 @@ function Form({ onClose }: { onClose(): void }) {
                 <li key={line}>{line}</li>
               ))}
             </ul>
+            {data.others > 0 && (
+              <p>
+                {data.others === 1 ? "Another person works" : "Other people work"} in your projects.
+                They lose these projects too.
+              </p>
+            )}
+            {data.staying > 0 && (
+              <p>What you added to other people's projects stays with them, without your name.</p>
+            )}
             <p className="text-text-2">
               Work in progress stops first. We keep only what your AI calls cost this server,
               without your name or anything you made, because its spending limit counts them.

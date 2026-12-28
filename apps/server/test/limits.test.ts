@@ -201,11 +201,11 @@ test("each person has room for so much media, and removing it frees room later",
   await assets.update(id, { status: "ready", durationMs: 70_000, files });
   const project = (await ana("POST", "/api/projects", { name: "p" })).body.id;
   const asset = {
-    ...{ id, kind: "video", name: "a", durationMs: 1000, width: 10, height: 10, hasAudio: false },
+    ...{ id, kind: "video", name: "a", durationMs: 70_000, width: 10, height: 10, hasAudio: false },
   };
   const commit = (op: object) =>
     ana("POST", `/api/projects/${project}/commits`, { label: "x", ops: [op] });
-  await commit({ type: "asset.add", asset });
+  expect((await commit({ type: "asset.add", asset })).status).toBe(200);
   const version = (await ana("POST", `/api/projects/${project}/versions`, { name: "v" })).body;
   await ana("DELETE", `/api/assets/${id}`);
   const age = (days: number) =>
@@ -238,7 +238,8 @@ test("media stays as long as a project that people can open or restore uses it",
   const stored = (id: string) => existsSync(join(config.DATA_DIR, "files", id, "original"));
   const makeProject = async (used: string[]) => {
     const { id } = (await eve("POST", "/api/projects", { name: "p" })).body;
-    const about = { kind: "video", name: "a", durationMs: 1, width: 1, height: 1, hasAudio: false };
+    const size = { durationMs: null, width: 1, height: 1 };
+    const about = { kind: "video", name: "a", hasAudio: false, ...size };
     const ops = used.map((asset) => ({ type: "asset.add", asset: { id: asset, ...about } }));
     const saved = await eve("POST", `/api/projects/${id}/commits`, { label: "x", ops });
     expect(saved.status).toBe(200);
@@ -600,8 +601,10 @@ test("the log does not say which public link was opened", async () => {
   const child = vi.spyOn(server.services.log, "child").mockReturnValue({ info } as never);
   await server.anonymous("GET", "/s/LINKID123");
   await ana("DELETE", "/api/shares/LINKID123");
+  await server.anonymous("GET", "/shared-style/LINKID123");
+  await server.anonymous("GET", "/api/shared-styles/LINKID123");
   child.mockRestore();
-  expect(info).toHaveBeenCalledTimes(2);
+  expect(info).toHaveBeenCalledTimes(4);
   expect(JSON.stringify(info.mock.calls)).not.toContain("LINKID123");
   expect(JSON.stringify(info.mock.calls)).toContain("/s/[link]");
 });

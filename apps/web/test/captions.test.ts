@@ -15,7 +15,8 @@ import {
   spokenWords,
 } from "@picassio/core";
 import { expect, test } from "vitest";
-import { readSubtitles, writeSrt } from "../src/dock/subtitles.ts";
+import { readSubtitles, srtToVtt, subtitleText, writeSrt } from "../src/dock/subtitles.ts";
+import { tidyOps } from "../src/dock/tidy.ts";
 import {
   captionTrack,
   cutName,
@@ -138,6 +139,40 @@ test("a part keeps its name when its clip moves, and a locked clip stops the cut
   expect(staysBehind(lock(track.id), clip.startMs + clip.durationMs)).toBeUndefined();
 });
 
+test("cleaning up and captioning cuts, then captions what is left, in the look used last", () => {
+  const { doc: captioned, trackId } = talk();
+  const [clip] = captioned.tracks.find((t) => t.id === "trk_voice")!.clips;
+  const bare = run(captioned, [{ type: "captions.set", trackId, clips: [] }]);
+
+  const { ops, parts, savedMs, captioned: added } = tidyOps(bare, [clip!], transcripts, "karaoke");
+  const after = run(bare, ops);
+  const track = after.tracks.find((t) => t.id === trackId)!;
+  expect(textOf(captionWords(after, trackId))).toBe("Water goes in slowly. Then we wait.");
+  expect(track.captionStyle!.highlight).toBe("karaoke");
+  expect([added, parts]).toEqual([true, 2]);
+  const length = (doc: ProjectDoc) =>
+    doc.tracks.find((t) => t.id === "trk_voice")!.clips.reduce((sum, c) => sum + c.durationMs, 0);
+  expect(length(bare) - length(after)).toBe(savedMs);
+  // Every caption is where its words are said.
+  const said = spokenWords(after, transcripts).map((w) => w.startMs);
+  expect(captionWords(after, trackId).map((w) => w.startMs)).toEqual(said);
+  // Once more changes nothing.
+  const pieces = after.tracks.find((t) => t.id === "trk_voice")!.clips;
+  expect(tidyOps(after, pieces, transcripts, "bold").ops).toEqual([]);
+});
+
+test("captions that are there keep their corrections and their look", () => {
+  const { doc, trackId } = talk();
+  const [clip] = doc.tracks.find((t) => t.id === "trk_voice")!.clips;
+  const corrected = run(doc, rewordOps(doc, shown(doc, trackId)[0]!, "Coffee"));
+  const { ops, captioned } = tidyOps(corrected, [clip!], transcripts, "bold");
+  const after = run(corrected, ops);
+  expect(captioned).toBe(false);
+  expect(textOf(captionWords(after, trackId))).toBe("Coffee goes in slowly. Then we wait.");
+  const look = (now: ProjectDoc) => now.tracks.find((t) => t.id === trackId)!.captionStyle;
+  expect(look(after)).toEqual(look(corrected));
+});
+
 test("a part is named after the clip its words are in, also with other sound above it", () => {
   const { doc } = talk();
   const above = AudioClip.parse({
@@ -203,6 +238,37 @@ test("subtitle files are read and written with the same times", () => {
   const signs = "WEBVTT\n\n00:01.000 --> 00:03.000\nR&amp;B &lt;3&nbsp;you &amp;lt;\n";
   expect(textOf((readSubtitles(signs)[0] as ClipOf<"caption">).words)).toBe("R&B <3 you &lt;");
   expect(() => readSubtitles("hello")).toThrow("no subtitles");
+  expect(srtToVtt("1\n00:00:01,000 --> 00:00:02,500\nR&D, <now>\n")).toBe(
+    "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nR&amp;D, &lt;now&gt;\n",
+  );
+  const [cue] = cues;
+  const words = ["今天", "我们", "学", "，", "iPhone"].map((text) => ({ ...cue!.words[0]!, text }));
+  expect(writeSrt([{ ...cue!, words }])).toContain("\n今天我们学，iPhone\n");
+});
+
+test("subtitles of two people at once are shown together", () => {
+  const at = (from: number, to: number, text: string) =>
+    `00:00:0${from},000 --> 00:00:0${to},000\n${text}\n\n`;
+  const file =
+    at(1, 3, "- Where are you?") + at(1, 3, "- At home.") + at(4, 9, "Long") + at(5, 6, "Inside");
+  const cues = readSubtitles(file) as ClipOf<"caption">[];
+  expect(cues.map((c) => [c.startMs, c.durationMs, textOf(c.words)])).toEqual([
+    [1000, 2000, "- Where are you? - At home."],
+    [4000, 5000, "Long Inside"],
+  ]);
+  const late = "1\n25:00:00,000 --> 25:00:01,000\nlate\n";
+  expect(() => readSubtitles(late)).toThrow("times after 24 hours");
+});
+
+test("subtitle files are read in the letters they were saved in, or refused", () => {
+  const text = "Über die Straße";
+  const bytes = (data: number[] | Uint8Array) => new Uint8Array(data).buffer;
+  const utf16 = Array.from(`\uFEFF${text}`, (c) => c.charCodeAt(0));
+  expect(subtitleText(bytes(new TextEncoder().encode(`\uFEFF${text}`)))).toBe(text);
+  expect(subtitleText(bytes(utf16.flatMap((c) => [c & 255, c >> 8])))).toBe(text);
+  expect(subtitleText(bytes(utf16.flatMap((c) => [c >> 8, c & 255])))).toBe(text);
+  // As older programs save it, with one byte for each letter.
+  expect(() => subtitleText(bytes(utf16.slice(1)))).toThrow("Save it as UTF-8");
 });
 
 test("words keep their names when the video is cut before them or a word is corrected", () => {

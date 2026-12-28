@@ -1,12 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Plus } from "lucide-react";
 import { useEditorStore } from "../editor/store.ts";
-import { api, read } from "../lib/api.ts";
+import { api, needsNewKey, read } from "../lib/api.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { KIND_ICON, Picture, SoundPicture } from "./asset-card.tsx";
+import { KIND_ICON, Picture, SoundPicture, useRights } from "./asset-card.tsx";
 import { type Asset, applyAsset, applyStarted, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
 import {
@@ -15,11 +15,30 @@ import {
   draftFrom,
   type GenerateRequest,
   generationOf,
+  leftOut,
   type MediaModel,
   type Reference,
 } from "./draft.ts";
 import { useAddToTimeline } from "./library.tsx";
 import { type Job, soundRole, useMaking } from "./use-generated.ts";
+
+/** Keys of presses that have no answer yet. Pressing again sends the same one, and pays once. */
+const unanswered = new Map<string, string>();
+async function payOnce<T>(
+  press: string,
+  send: (options: { headers: Record<string, string> }) => Promise<T>,
+): Promise<T> {
+  const key = unanswered.get(press) ?? crypto.randomUUID();
+  unanswered.set(press, key);
+  try {
+    const answer = await send({ headers: { "idempotency-key": key } });
+    unanswered.delete(press);
+    return answer;
+  } catch (error) {
+    if (needsNewKey(error)) unanswered.delete(press);
+    throw error;
+  }
+}
 
 /** Everything made in this project, newest first, with the settings and the price. */
 export function GenerateHistory({
@@ -51,6 +70,8 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
   const add = useAddToTimeline();
   const { data: everything = [] } = useAssets(null);
   const { request, costUsd } = generationOf(asset)!;
+  // Not known for what somebody else in the project made.
+  const price = costUsd === null ? null : dollars(costUsd);
   const { params = {}, durationMs, voice } = request;
   const model = models.find((m) => m.id === request.model);
   const ready = asset.status === "ready";
@@ -65,14 +86,27 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     }
   };
   const show = (started: unknown) => applyStarted(queries, started as Asset);
+  // Trying again uses the money of whoever made it.
+  const { isMine, mayDelete } = useRights(asset);
   const again = () =>
     attempt(async () =>
-      show(await read(api.generate[":assetId"].retry.$post({ param: { assetId: asset.id } }))),
+      show(
+        await payOnce(`retry ${asset.id}`, (options) =>
+          read(api.generate[":assetId"].retry.$post({ param: { assetId: asset.id } }, options)),
+        ),
+      ),
     );
   const another = () =>
     attempt(async () =>
       show(
-        await read(api.generate[":assetId"].vary.$post({ param: { assetId: asset.id }, json: {} })),
+        await payOnce(`another ${asset.id}`, (options) =>
+          read(
+            api.generate[":assetId"].vary.$post(
+              { param: { assetId: asset.id }, json: {} },
+              options,
+            ),
+          ),
+        ),
       ),
     );
   const remove = () =>
@@ -83,6 +117,13 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
   const fill = (part: Parameters<typeof change>[0]) => {
     change(part);
     document.querySelector("form[aria-label=Generate]")?.scrollIntoView({ block: "start" });
+  };
+  const useSettings = () => {
+    fill(draftFrom(request, everything));
+    const missing = leftOut(request);
+    if (!missing) return;
+    const instead = ready ? ' "Make another" keeps everything.' : "";
+    editor.getState().say(`This form cannot use these yet: ${missing}.${instead}`);
   };
   const self: Reference = { id: asset.id, kind: asset.kind, name: asset.name };
   const startFrom = (kind: GenerateRequest["kind"]) =>
@@ -96,7 +137,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     request.resolution,
     voice && model?.voices?.find((v) => v.id === voice)?.name,
     params.sound === false && "no sound",
-    dollars(costUsd),
+    price,
   ].filter(Boolean);
 
   return (
@@ -118,8 +159,10 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
           <Menu
             align="end"
             items={[
-              { label: "Use these settings", onSelect: () => fill(draftFrom(request, everything)) },
-              ...(ready ? [{ label: `Make another, ${dollars(costUsd)}`, onSelect: another }] : []),
+              { label: "Use these settings", onSelect: useSettings },
+              ...(ready
+                ? [{ label: ["Make another", price].filter(Boolean).join(", "), onSelect: another }]
+                : []),
               ...(ready && asset.kind === "image"
                 ? [
                     { label: "Make a video from it", onSelect: () => startFrom("video") },
@@ -129,7 +172,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
               ...(ready && asset.kind === "video"
                 ? [{ label: "Change it with words", onSelect: () => startFrom("video") }]
                 : []),
-              "separator",
+              (ready || mayDelete) && "separator",
               ...(ready
                 ? [
                     {
@@ -138,7 +181,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
                     },
                   ]
                 : []),
-              {
+              mayDelete && {
                 label: "Remove",
                 danger: true,
                 disabled: !ready && !failed,
@@ -173,7 +216,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
               <Plus /> Add to timeline
             </Button>
           )}
-          {failed && (
+          {failed && isMine && (
             <Button size="sm" onClick={again}>
               Try again
             </Button>

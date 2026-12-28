@@ -5,6 +5,7 @@ import {
   applyEffects,
   applyOps,
   type ClipOf,
+  diffDocs,
   emptyProject,
   findClip,
   Op,
@@ -390,6 +391,138 @@ test("two servers edit one project, and neither works on what it remembers", asy
   }
 });
 
+test("a project that lacks its newest edits reads and edits like one that is saved whole", async () => {
+  const { projects: service, database } = server.services;
+  const { db } = database;
+  const [whole, behind] = [await newProject(), await newProject()];
+  const rowOf = async (id: string) =>
+    (await db.select().from(projects).where(eq(projects.id, id)))[0]!;
+  /** What was in the database after each revision. */
+  const saved = [(await rowOf(behind)).doc];
+  /** Saves it the way a later version will: an older document, and which revision that is. */
+  const leaveBehind = async () => {
+    const docRevision = Math.max(saved.length - 5, 0);
+    const doc = saved[docRevision]!;
+    const updatedAt = new Date(Date.now() + saved.length);
+    await db.update(projects).set({ doc, docRevision, updatedAt }).where(eq(projects.id, behind));
+  };
+  const add = (id: string, clip: string, at: number, groupId?: string) =>
+    service.commit({
+      ...{ projectId: id, ownerId: ana.userId, author: "agent", label: `Add ${clip}`, groupId },
+      ops: [Op.parse(text(clip, at))],
+    });
+  const post = (path: string, body: unknown = {}) => {
+    return async (id: string) => {
+      const answer = await ana("POST", `/api/projects/${id}/${path}`, body);
+      expect(answer.status).toBe(200);
+      return answer.body;
+    };
+  };
+  const edit = (...ops: unknown[]) => post("commits", { ops, label: "Edit" });
+  const update = (clipId: string, patch: object) => edit({ type: "clip.update", clipId, patch });
+  const restore = async (id: string) => {
+    const [version] = (await ana("GET", `/api/projects/${id}/versions`)).body;
+    return post(`versions/${version.id}/restore`)(id);
+  };
+  const steps: ((id: string) => Promise<unknown>)[] = [
+    edit(text("clp_a", 0), text("clp_b", 2000)),
+    update("clp_a", { text: "New" }),
+    edit({ type: "clip.remove", clipIds: ["clp_b"] }),
+    post("undo"),
+    post("redo"),
+    (id) => ana("POST", `/api/projects/${id}/versions`, { name: "Cut" }).then((r) => r.status),
+    (id) => add(id, "clp_c", 4000, "turn"),
+    (id) => add(id, "clp_d", 6000, "turn"),
+    update("clp_c", { startMs: 4500 }),
+    post("undo"),
+    (id) => service.undo(id, ana.userId, { groupId: "turn" }),
+    post("redo"),
+    (id) => service.takeBack(id, ana.userId, "turn"),
+    edit({ type: "project.update", canvas: { width: 1080, height: 1080 } }),
+    restore,
+    post("undo"),
+  ];
+  const read = async (id: string) => {
+    const { doc, revision, durationMs } = await open(id);
+    const history = (await ana("GET", `/api/projects/${id}/history`)).body;
+    const copy = await ana("POST", `/api/projects/${id}/duplicate`);
+    expect(copy.status).toBe(201);
+    const versions = await db.query.versions.findMany({ where: (v) => eq(v.projectId, id) });
+    return {
+      ...{ doc, revision, durationMs, copy: copy.body.doc },
+      history: history.map((h: { createdAt: string }) => ({ ...h, createdAt: "" })),
+      versions: versions.map((v) => v.doc),
+    };
+  };
+  for (const step of steps) {
+    await leaveBehind();
+    expect(await step(behind)).toEqual(await step(whole));
+    const { revision, doc, docRevision } = await rowOf(behind);
+    if (revision === saved.length) {
+      // Whoever saves it now saves it whole, so that nothing is applied twice.
+      expect(docRevision).toBeNull();
+      expect(doc).toEqual((await rowOf(whole)).doc);
+      saved.push(doc);
+    }
+    await leaveBehind();
+    expect(await read(behind)).toEqual(await read(whole));
+  }
+  const file = (id: string) => ana("GET", `/api/projects/${id}/package/timeline.otio`);
+  const [taken, expected] = [await file(behind), await file(whole)];
+  expect(taken.status).toBe(200);
+  expect(taken.body).toEqual(expected.body);
+});
+
+test("an older server that saves over a project lacking its newest edits loses none", async () => {
+  const id = await newProject();
+  const { db } = server.services.database;
+  const mine = eq(projects.id, id);
+  await commit(id, [text("clp_0", 0)]);
+  const [old] = await db.select().from(projects).where(mine);
+  for (const n of [1, 2, 3]) await commit(id, [text(`clp_${n}`, n * 2000)]);
+  await commit(id, [{ type: "clip.update", clipId: "clp_0", patch: { text: "Newer" } }]);
+  let { doc } = old!;
+  // It knows nothing of `doc_revision`: it takes `doc` for the newest, and leaves the column alone.
+  for (const revision of [6, 7]) {
+    const ops = [Op.parse(text(`clp_${revision}`, revision * 2000))];
+    const next = applyOps(doc, ops);
+    const effects = diffDocs(doc, next);
+    doc = next;
+    await db.insert(revisions).values({
+      projectId: id,
+      revision,
+      ops,
+      effects,
+      kind: "edit",
+      author: "user",
+      label: "Old",
+    });
+    const updatedAt = new Date(Date.now() + revision);
+    await db.update(projects).set({ doc, docRevision: 1, revision, updatedAt }).where(mine);
+  }
+  const all = [0, 1, 2, 3, 6, 7].map((n) => `clp_${n}`);
+  const opened = await open(id);
+  expect(clipIds(opened)).toEqual(all);
+  expect(findClip(opened.doc, "clp_0")!.clip).toMatchObject({ text: "Newer" });
+  expect((await commit(id, [text("clp_8", 16_000)])).status).toBe(200);
+  const [row] = await db.select().from(projects).where(mine);
+  expect(row!.docRevision).toBeNull();
+  expect(clipIds(row!)).toEqual([...all, "clp_8"]);
+});
+
+test("a project whose newest edits are gone is refused, not opened without them", async () => {
+  const id = await newProject();
+  await commit(id, [text("clp_a", 0)]);
+  const { db } = server.services.database;
+  await db
+    .update(projects)
+    .set({ docRevision: 0, updatedAt: new Date(Date.now() + 1000) })
+    .where(eq(projects.id, id));
+  await db.delete(revisions).where(eq(revisions.projectId, id));
+  expect((await ana("GET", `/api/projects/${id}`)).status).toBe(500);
+  expect((await commit(id, [text("clp_b", 2000)])).status).toBe(500);
+});
+
 test("a database that went back to a backup is believed", async () => {
   const id = await newProject();
   const { db } = server.services.database;
@@ -451,6 +584,12 @@ test("the list shows the first picture of each project", async () => {
       clip: { id: `clp_${name}`, type: "image", assetId: name, startMs, durationMs: 1000 },
     },
   ];
+  for (const name of ["ast_late", "ast_early"]) {
+    await server.services.assets.create({
+      ...{ id: name, ownerId: ana.userId, kind: "image", name, status: "ready" },
+      ...{ source: "upload", mime: "image/png" },
+    });
+  }
   await commit(id, [text("clp_title", 0)]);
   expect(await cover()).toBeNull();
   await commit(id, picture("ast_late", 5000));
@@ -461,7 +600,10 @@ test("the list shows the first picture of each project", async () => {
 });
 
 test("says what the server offers before signing in", async () => {
-  expect((await server.anonymous("GET", "/api/setup")).body).toEqual({ google: false });
+  expect((await server.anonymous("GET", "/api/setup")).body).toEqual({
+    google: false,
+    confirmFirst: false,
+  });
 });
 
 test("a project saved before a setting existed opens with its default, and can change it", async () => {

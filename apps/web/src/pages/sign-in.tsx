@@ -45,6 +45,7 @@ function SignInForm({ again }: { again?: string }) {
   const [email, setEmail] = useState(again ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mustConfirm, setMustConfirm] = useState(false);
   const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(() => {
     // Signing in with Google comes back here when it was refused.
     const code = new URLSearchParams(window.location.search).get("error");
@@ -73,10 +74,11 @@ function SignInForm({ again }: { again?: string }) {
     setBusy(true);
     setError(null);
     try {
-      const { error: refused } = isNew
+      const { data, error: refused } = isNew
         ? await auth.signUp.email({ email, password, name: email.split("@")[0]! })
         : await auth.signIn.email({ email, password });
-      if (refused) setError(explain(refused));
+      if (refused) setError(explain({ ...refused, confirmFirst: setup.data?.confirmFirst }));
+      else if (!data.token) setMustConfirm(true);
     } catch {
       setError(explain({ status: 0 }));
     }
@@ -93,12 +95,42 @@ function SignInForm({ again }: { again?: string }) {
     if (again && data?.url) window.open(data.url);
   };
 
+  if (mustConfirm) {
+    return (
+      <div className="grid w-full max-w-80 gap-4">
+        <h1 className="font-semibold text-xl">Check your email</h1>
+        <p role="status" className="break-words text-text-2">
+          We sent an email to {email}. Open its link to continue, then sign in. Nothing after a few
+          minutes? Look in your spam folder, or{" "}
+          <a href="/confirm-email" className="underline underline-offset-3">
+            get a new link
+          </a>
+          .
+        </p>
+        <Button
+          size="lg"
+          onClick={() => {
+            setMustConfirm(false);
+            setNew(false);
+          }}
+        >
+          Back to sign in
+        </Button>
+      </div>
+    );
+  }
   return (
     <form ref={form} onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
       {!again && (
         <h1 className="mb-2 font-semibold text-xl">
           {isNew ? "Create your account" : "Sign in to Picassio"}
         </h1>
+      )}
+      {!again && window.location.pathname === "/join" && (
+        <p className="text-text-2">
+          You have an invitation to a project. {isNew ? "Create the account" : "Sign in"} with the
+          address it was sent to.
+        </p>
       )}
       <Field label="Email" error={error?.field === "email" ? error.text : null}>
         <Input
@@ -136,6 +168,12 @@ function SignInForm({ again }: { again?: string }) {
         >
           Forgot password?
         </a>
+      )}
+      {isNew && setup.data?.confirmFirst === false && (
+        <p className="text-text-2">
+          This server cannot send email. Keep your password safe: if you forget it, only the person
+          who runs the server can help.
+        </p>
       )}
       <Button type="submit" look="primary" size="lg" busy={busy}>
         {isNew ? "Create account" : "Sign in"}

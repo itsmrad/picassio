@@ -125,10 +125,10 @@ export async function findHighlights(
   { job, signal }: { job: Job; signal: AbortSignal },
 ): Promise<Highlight[]> {
   const durationMs = asset.durationMs!;
-  const { ownerId, id: jobId, workerId } = job;
+  // Not the project of the file, which may be one that this person cannot see.
+  const { ownerId, projectId, id: jobId, workerId } = job;
   const peaks = await loudness(services, asset, signal);
   const lines = sentences(asset.transcript!.words);
-  const { projectId } = asset;
   const spend = { ownerId, projectId, purpose: "highlights", jobId, workerId };
   const picks: Pick[] = [];
   for (const part of parts(lines)) {

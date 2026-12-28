@@ -37,18 +37,25 @@ if (config.ROLE !== "worker") {
   // Often, because people were told that everything goes.
   void accounts.finishAll();
   setInterval(() => accounts.finishAll(), 15_000).unref();
-  setInterval(() => {
+  const tidy = () => {
     for (const clean of [
       events.prune(),
       assets.removeAbandoned(),
       assets.removeUnusedCopies(),
-      assets.purge(),
-      projects.purge(),
+      // In this order, or files of a project that is gone would go to its owner. Projects go last:
+      // the other two still write to them.
+      assets
+        .rehome()
+        .then(() => assets.purge())
+        .finally(() => projects.purge()),
       webhooks.removeOld(),
     ]) {
       clean.catch((err) => log.warn({ err }, "cleaning up failed"));
     }
-  }, 3600_000).unref();
+  };
+  // At once too, because a server that restarts often never gets to the hour.
+  tidy();
+  setInterval(tidy, 3600_000).unref();
 }
 
 /** Docker waits 10 seconds before it kills a container. */

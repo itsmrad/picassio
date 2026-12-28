@@ -31,12 +31,18 @@ API key, undo without a choice takes back only what programs or the chat did, ne
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
-after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+after a lost answer is saved once. What an edit from outside says about files and revisions is checked
+first (`projects/check-edit.ts`), and `valid` refuses JSON with fields it does not know. The server is the judge: if it refuses, the browser goes back to
 the server's document.
 
 Each server process remembers the projects it used last (`projects/recent.ts`), because reading and
 checking a project costs far more than an edit. The locked row still decides: if its revision or time
 differs, the content is read again. So nothing may write to `projects.doc` without a new `updatedAt`.
+
+`projects.doc` may lack the newest edits of clips: `doc_revision` then says which revision it is, and
+`Projects` completes it from the effects of the later ones. So read a project through `Projects`. A query of its own may
+read only the media and canvas in `doc`. This version reads that form but always saves the whole
+document. A later one may save less, once no server runs that cannot read it.
 
 ## Drawing
 
@@ -160,7 +166,9 @@ behind these choices.
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
-limit, and no secrets in its environment. `scripts/install-ffmpeg` installs the version we test with.
+limit, and no secrets in its environment. When it reads an upload on Linux, each program gets at most
+half of the memory. `scripts/install-ffmpeg` installs the version we test with. `hostile-files.test.ts`
+uploads files made to do harm: add one there when you accept a new kind of file.
 
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
 is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
@@ -170,7 +178,14 @@ and in the export.
 
 Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
-`apps/web/src/preview/original.ts`. For other files it says how far the copy is.
+`apps/web/src/preview/original.ts`. Of other videos it plays the parts of the copy that are finished:
+the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
+An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
+preview says how far the copy is.
+
+Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
+its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
+for a cut-out, which stretch. Clips then point at the copy. One that nothing uses any more is removed.
 
 A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
 then is an ordinary upload.
@@ -213,9 +228,18 @@ style is undone, and a part the videos do not show clearly is left alone, each w
 `use.ts` does this in a job and commits one edit, so one undo takes it back.
 `made.ts` remembers what styles have set, so that everything else counts as set by hand, and stays.
 
+A style can be shared with a link (`shares`, as for videos). `withoutSources` in `style/service.ts` is
+all that leaves the account: numbers, choices, and colours, never evidence, notes, or free text. The
+public page and the copy both use it. A copy belongs to whoever took it and has no tie to the link.
+
 After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
 could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
 how close edited footage comes to its reference.
+
+`media/hardware.ts` looks at start for a video encoder in the graphics chip, by encoding one frame. MP4
+exports above 1080p, or of high quality, use it, because there the software encoder is slower than the
+drawing. If it fails, software makes the video from the start. `HARDWARE_ENCODING=off` turns it off.
+Only encoders that have made exports on a real chip are tried. `HARDWARE_ENCODING=all` tries the others too.
 
 ## Events
 
@@ -223,6 +247,38 @@ how close edited footage comes to its reference.
 holds the event itself when it fits, so that no process has to read it. Browsers read
 `/api/events` (server-sent events) and catch up after a disconnect. On Neon, the job list is also a
 live query through Neon Realtime.
+
+Others in a shared project hear only of the types in `FOR_ALL`. Add a new type there if it is for
+everyone in the project. `project.access` makes open pages check again who may be there.
+
+## Working together
+
+A project has one owner. Others join it by an invitation, as an editor or a viewer
+(`services.people`). `access/project.ts` is the only place that decides what a person may do:
+`may(userId, "read" | "edit" | "own", projectId)` in a query, `requireRight` before a write.
+
+- In a service, `ownerId` as an argument is the person who asks. In `projects` it is the owner of the
+  project; in `jobs`, `runs`, `chats`, and `usage`, whoever started it; in `assets`, whoever added it.
+- Chats, runs, jobs, and money stay with whoever started them. Nobody can spend another person's money:
+  only the person who made a file can try it again.
+- Undo and redo go through one's own edits (`revisions.user_id`). Another person's can be taken back
+  only by choosing it in the history.
+- A file can be read by those who can see the project it was added in. A file from elsewhere is shared
+  through `project_assets`, only by its owner. The id of a file in a project's document opens nothing,
+  and a member can only add files of their own or ones that are in the project already.
+- A viewer only reads, comments too. An editor deletes their own comments and files, and the owner any.
+- Only the owner of a project makes, changes, or ends a public link to a file in it.
+- The clean-up (`Assets.usedBy`) keeps a removed file while a project of anyone who can use it does.
+- Without a role, a project answers 404. A viewer who edits gets 403 `view_only`, and anyone but the
+  owner gets 403 `owner_only` for the owner's things. A project in the bin is there only for its owner.
+- Removing a person cancels their jobs and runs in the project and closes their pages. What they added
+  goes to the owner, and their own projects keep the files of theirs that they use. If the server stops
+  halfway, `assets.rehome` finishes it within the hour.
+- A write to a project holds the member's row, so a request held open cannot outlast the removal.
+  Changing a file's name or tags, making a public link, and sending a part of an upload look only
+  before they start.
+- The page hides what a viewer cannot do (`useEditor((s) => s.role)`), and the editor's store refuses
+  their edits before they are sent. The server decides all the same.
 
 ## AI and money
 
@@ -252,9 +308,11 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
   marked part it sees only short ids. All of it is cut to a length, because a project can come from
   anybody. Tools take no project, owner, address, or command, so a hostile video can at worst spoil the
-  open project, and spend what one message may.
+  open project, and spend what one message may. A new name from the chat leaves public titles alone,
+  and a link in an answer shows its site.
 - `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
-  job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
+  job and returns, and `progress` waits. When suggestions are asked for, nothing is made, translated,
+  or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
@@ -330,18 +388,34 @@ Addresses that people type go through `public-fetch.ts`, which reaches only the 
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
 keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
 written down before anything else happens, so a second worker asks for the result instead of paying
-again. Money goes back only when the provider cannot have charged.
+again. Money goes back only when the provider cannot have charged. A model that was replaced stays in
+the catalogue as `old`: it is not offered or chosen, and what was made with it can be made again.
+
+`references` gives each picture a role and a name. `fullPrompt` tells the model which numbered picture is
+who, and the stored request keeps the person's own words. The sound of a clip can only be a voice made
+here, because its words were checked and an uploaded one could be anybody's.
 
 A voice must be on our list, or, with a person's own key, be a professional clone that ElevenLabs says
 is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
 
-Before each paid try, a cheap model reads the words of the request (`generate/people.ts`) and refuses
-those that ask to show, or speak as, a real person. Only Anthropic, OpenAI, or Google may answer, each
-when the one before it cannot, never a service of the person's own or one of their fallback models.
-Without a clear answer nothing is made. `estimate` includes the most that one answer can cost. Without a
-key for the check it refuses, and so does a run with a voice or media, before its script is paid for.
+Before each paid try, a cheap model reads the words of the request, and the names and words of the files
+it starts from (`generate/people.ts`). It refuses those that ask to show, or speak as, a real person.
+Only Anthropic, OpenAI, or Google may answer, each when the one before it cannot, never a service of the
+person's own or one of their fallback models. Without a clear answer nothing is made. `estimate`
+includes the most that one answer can cost. Without a key for the check it refuses, and so does a run
+with a voice or media, before its script is paid for.
 Faces in the pictures a request starts from are not looked at yet; that check belongs in
 `refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
+
+`generate/records.ts` writes a row in `generation_records` before anything is sent, and for each refusal
+that protects a person: who asked, when, the model, the words, the voice, and SHA-256 of the files it
+started from. The answer adds the provider's request id and SHA-256 of the new file. The row outlives the
+asset, and goes with the account. No screen or route shows it.
+
+Anyone who opens a public page can report it (`share/reports.ts`). That hides the video at once, under
+every link to it, until the owner of the server decides with `scripts/reports.ts`. After a video was
+kept, more reports are written down but do not hide it. A new public page that shows a picture or
+plays a sound needs this link too. The page of a shared style shows only its name and values.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
@@ -349,6 +423,13 @@ base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, ab
 file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
+
+`smart/translate.ts` translates captions. It asks for whole sentences, because words change places
+between languages, and then shares the translation out over the captions the sentence was in, so the
+times stay. Code checks that no line or number is lost and that there is time to read each line. If the
+project changes meanwhile, only new sentences are asked for. With both languages, the translation is on
+a track of its own, called "Hindi captions", which the next translation replaces. A subtitle file has one
+language.
 
 `speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
 before anything is paid for.
@@ -369,16 +450,21 @@ passwords, API keys, saved provider keys, webhooks, and public links, and takes 
 the `user` row. That row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web
 server goes on with such rows, so a crash or a storage that is away only delays it:
 
-1. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
+1. The person leaves the projects of others. What they added there, or lent from their own library,
+   gets the owner of that project. Their own projects close at once for everyone else in them, whose
+   files go back to their own libraries.
+2. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
    `spending` refuses every call for them. Nothing is deleted while a job runs or is about to,
    because it may store a file.
-2. Files go before the rows that name them.
-3. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
+3. Files go before the rows that name them.
+4. Edits and comments that the person made in projects of others stay. They have no name any more and
+   count as the owner's, so the owner's undo can take them back.
+5. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
    Postgres then deletes every row that belongs to it.
 
 | What | How it goes |
 |---|---|
-| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
@@ -419,14 +505,21 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 ## Security
 
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
-- Every query for a user's data filters by owner. Another person's object answers 404.
+- Every query for a user's data filters by owner, or by role with `may`. An object that a person may not
+  see answers 404.
+- An invitation works once, for seven days, and only for the address it was sent to, which must be
+  confirmed. A server without `SMTP_URL` cannot confirm addresses, so there whoever has the link can sign
+  up with that address and use it. Only the hash of the link is stored. API keys cannot see or invite people.
 - Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
-  session and API key, pauses webhooks, removes an AI service at an address of their own, and cancels work
+  session, API key, and open invitation, pauses webhooks, removes an AI service at an address of their own, and cancels work
   that may spend money. Public links to videos stay. Whatever outlives a request, such as a new key or a
   paid job, is saved under `lockAsker`, because a request can be held open until after the reset. Opening a confirm link changes nothing until its button is
   pressed, because programs that check email open links. Google never joins an account that has a password,
   because whoever made it may not own the address. Asking for a link gets the same answer with and without
   an account.
+- With a mail server, signing up answers the same for a known address, and its owner gets an email. New
+  accounts confirm their address before they can sign in. Until then the right password gets the answer of a
+  wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

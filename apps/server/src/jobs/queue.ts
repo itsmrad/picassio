@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, notLike, or, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, notLike, or, type SQL, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { lockAsker } from "../access/asker.ts";
 import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
+import { may, requireRight } from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError, reasonFor } from "../errors.ts";
 import type { Events } from "../events.ts";
 
 export type Job = typeof jobs.$inferSelect;
@@ -57,21 +58,8 @@ export interface EnqueueInput {
 const assetOf = ({ payload: { assetId } }: Job) => (typeof assetId === "string" ? { assetId } : {});
 
 /** Throw this from a handler when trying again cannot help. */
-export class PermanentError extends Error {
+export class PermanentError extends PlainError {
   override name = "PermanentError";
-}
-
-const OUR_FAULT = "Something went wrong on our side. Please try again.";
-/** An error that crossed from another thread is a plain one, and only its text tells where it began. */
-const FROM_SYSTEM = /^E[A-Z]+: |\[(error|fatal|panic)\]/;
-/**
- * What a person reads about a failed job. The errors we write are plain ones, or of our own classes.
- * All others name paths, addresses, and queries of this server, and stay in the log.
- */
-function reasonOf(error: unknown): string {
-  if (error instanceof AppError || error instanceof PermanentError) return error.message;
-  const plain = error instanceof Error && error.constructor === Error && !("code" in error);
-  return plain && !FROM_SYSTEM.test(error.message) ? error.message : OUR_FAULT;
 }
 
 const LEASE_MS = 30_000;
@@ -92,6 +80,10 @@ const FREE = [
   "smart.",
   "webhook.",
 ];
+const UNFINISHED = inArray(jobs.status, ["queued", "running"]);
+/** All but the import of files, which stay in the project when the person who added them leaves. */
+const workIn = (projectId: string) =>
+  and(eq(jobs.projectId, projectId), ne(jobs.type, "asset.ingest"));
 /** By the database's clock, which also decides when a lease has ended or a job is due. */
 const fromNow = (ms: number) => sql`now() + ${ms} * interval '1 millisecond'`;
 const lease = fromNow(LEASE_MS);
@@ -140,6 +132,7 @@ export class Jobs {
   async enqueue(input: EnqueueInput, tx?: Tx): Promise<Job> {
     if (!tx) return this.db.transaction((tx) => this.enqueue(input, tx));
     await this.checkAsker(input.type, tx);
+    if (input.projectId) await requireRight(tx, input.ownerId, input.projectId, "edit");
     const [created] = await tx
       .insert(jobs)
       .values({ id: newId("tsk"), keyId: currentKeyId(), ...input })
@@ -186,7 +179,13 @@ export class Jobs {
     const [job] = await this.db
       .select()
       .from(jobs)
-      .where(and(eq(jobs.id, jobId), eq(jobs.ownerId, ownerId)));
+      .where(
+        and(
+          eq(jobs.id, jobId),
+          eq(jobs.ownerId, ownerId),
+          or(isNull(jobs.projectId), may(ownerId, "read", jobs.projectId)),
+        ),
+      );
     if (!job) throw notFound("Job");
     return job;
   }
@@ -199,8 +198,30 @@ export class Jobs {
         and(
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
+          may(ownerId, "read", projectId),
           type ? ofKind(type) : undefined,
-          await olderThan(this.db, jobs, ownerId, before),
+          await olderThan(this.db, jobs, eq(jobs.ownerId, ownerId), before),
+        ),
+      )
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(PAGE.jobs);
+  }
+
+  /** The newest work on one file, in one project or whichever it was asked for in. */
+  async ofAsset(
+    ownerId: string,
+    assetId: string,
+    { type, projectId }: { type?: string; projectId?: string | null },
+  ) {
+    return this.db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.ownerId, ownerId),
+          sql`${jobs.payload} ->> 'assetId' = ${assetId}`,
+          projectId ? eq(jobs.projectId, projectId) : undefined,
+          type ? ofKind(type) : undefined,
         ),
       )
       .orderBy(desc(jobs.createdAt), desc(jobs.id))
@@ -208,7 +229,16 @@ export class Jobs {
   }
 
   async cancel(jobId: string, ownerId: string): Promise<Job> {
-    const { type } = await this.get(jobId, ownerId);
+    return this.end(await this.get(jobId, ownerId));
+  }
+
+  /** For work that whoever started it may not see any more. */
+  async cancelById(jobId: string) {
+    const [job] = await this.db.select().from(jobs).where(eq(jobs.id, jobId));
+    if (job) await this.end(job);
+  }
+
+  private async end({ id: jobId, type }: Pick<Job, "id" | "type">): Promise<Job> {
     // A job nobody has started ends right here, if this process can clean up after it. Taken first,
     // so that no worker starts it meanwhile.
     if (this.handlers.has(type)) {
@@ -224,7 +254,8 @@ export class Jobs {
         .returning();
       if (waiting) {
         await this.finish(waiting, { status: "cancelled" });
-        return this.get(jobId, ownerId);
+        const [ended] = await this.db.select().from(jobs).where(eq(jobs.id, jobId));
+        return ended!;
       }
     }
     // The worker that has it, or the next one that is free, ends it.
@@ -240,23 +271,37 @@ export class Jobs {
   }
 
   /** Cancels all of a person's work that may spend money. */
-  cancelPaid(ownerId: string) {
-    return this.cancelAll(ownerId, ...FREE.map((free) => notLike(jobs.type, `${free}%`)));
+  async cancelPaid(ownerId: string) {
+    await this.cancelAll(ownerId, ...FREE.map((free) => notLike(jobs.type, `${free}%`)));
+  }
+
+  /** Cancels a person's work in a project that they may not edit any more. */
+  async cancelIn(projectId: string, ownerId: string) {
+    await this.cancelAll(ownerId, workIn(projectId));
+  }
+
+  /** The same, for the transaction that removes them: no worker goes on, whatever happens next. */
+  async markCancelled(projectId: string, ownerId: string, tx: Tx) {
+    await tx
+      .update(jobs)
+      .set({ cancelRequested: true })
+      .where(and(eq(jobs.ownerId, ownerId), UNFINISHED, workIn(projectId)));
   }
 
   /** Cancels all of a person's work, or what of it is `which`. */
-  async cancelAll(ownerId: string, ...which: SQL[]) {
+  async cancelAll(ownerId: string, ...which: (SQL | undefined)[]) {
     const rows = await this.db
-      .select({ id: jobs.id })
+      .select({ id: jobs.id, type: jobs.type })
       .from(jobs)
-      .where(and(eq(jobs.ownerId, ownerId), inArray(jobs.status, ["queued", "running"]), ...which));
-    await allUnlessFinished(rows.map(({ id }) => this.cancel(id, ownerId)));
+      .where(and(eq(jobs.ownerId, ownerId), UNFINISHED, ...which));
+    await allUnlessFinished(rows.map((job) => this.end(job)));
   }
 
   async retry(jobId: string, ownerId: string): Promise<Job> {
-    const { type } = await this.get(jobId, ownerId);
+    const { type, projectId } = await this.get(jobId, ownerId);
     const [job] = await this.db.transaction(async (tx) => {
       await this.checkAsker(type, tx);
+      if (projectId) await requireRight(tx, ownerId, projectId, "edit");
       return tx
         .update(jobs)
         .set({
@@ -550,7 +595,7 @@ export class Jobs {
       if (reason === "lost") return;
       if (reason === "cancelled") return await this.finish(job, { status: "cancelled" });
       if (reason === "shutdown") return await this.handBack(job);
-      const message = reasonOf(error);
+      const message = reasonFor(error);
       const again = !(error instanceof PermanentError) && job.attempts < job.maxAttempts;
       log.warn({ err: error, again }, "job failed");
       if (again) {

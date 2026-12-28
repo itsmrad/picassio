@@ -120,6 +120,41 @@
       "when": 1798434795529,
       "tag": "0016_delete_account",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798435734722,
+      "tag": "0017_share_styles",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798436450367,
+      "tag": "0018_records_and_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798436501228,
+      "tag": "0019_doc_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798437164546,
+      "tag": "0020_project_people",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798442447888,
+      "tag": "0021_empty_the_bin",
+      "breakpoints": true
     }
   ]
 }

@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { requireRight } from "../access/project.ts";
 import { requireScope } from "../access/scope.ts";
 import { AppError } from "../errors.ts";
-import type { AppEvent } from "../events.ts";
+import { type AppEvent, Events } from "../events.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
@@ -14,8 +15,14 @@ const MAX_QUEUE = 1000;
 /** Streams one person can hold open. Nobody has more pages, and each one costs the server a little. */
 export const MAX_STREAMS = 100;
 
+/** What a file cost is only for the person who has it. */
+const seenBy = (userId: string, { type, ownerId, data }: AppEvent) =>
+  type === "asset" && ownerId !== userId && data.generation
+    ? { ...data, generation: { ...data.generation, costUsd: null } }
+    : data;
+
 /** One stream per open page. Without a project it carries only account-wide events. */
-export const eventRoutes = ({ access, auth, events, projects }: Services) => {
+export const eventRoutes = ({ access, auth, database, events, projects }: Services) => {
   const streams = new Map<string, number>();
   return new Hono<AppEnv>().get(
     "/",
@@ -45,6 +52,8 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) => {
         const queue: AppEvent[] = [];
         let wake = () => {};
         let open = true;
+        // From the start, because they may have been removed since the look above.
+        let isAccessKnown = !projectId;
         // A key limited to one project does not hear about the rest of the account.
         const hidden = (event: AppEvent) => !!grant?.projectId && event.projectId !== projectId;
         const end = () => {
@@ -52,10 +61,10 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) => {
           wake();
         };
         const unsubscribe = events.subscribe((event) => {
-          if (event.ownerId !== userId) return;
+          if (!Events.isFor(event, userId, projectId)) return;
           if (grant && event.type === "key.revoked" && event.data.id === grant.keyId) return end();
-          if (hidden(event)) return;
-          if (event.projectId && event.projectId !== projectId) return;
+          if (event.type === "project.access" && event.data.id === projectId) isAccessKnown = false;
+          if (hidden(event)) return wake();
           if (queue.length >= MAX_QUEUE) {
             open = false;
             queue.length = 0;
@@ -67,21 +76,28 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) => {
         const send = (event: AppEvent) =>
           stream.writeSSE({
             event: event.type,
-            data: JSON.stringify({ ...event.data, projectId: event.projectId }),
+            data: JSON.stringify({ ...seenBy(userId, event), projectId: event.projectId }),
             ...(event.id && { id: String(event.id) }),
           });
 
         let checked = Date.now();
+        /** Throws when the project is not theirs to see any more, which ends the stream. */
+        const checkAccess = async () => {
+          if (isAccessKnown || !projectId) return;
+          isAccessKnown = true;
+          await requireRight(database.db, userId, projectId, "read");
+        };
         try {
           if (since === undefined) {
             await stream.writeSSE({
               event: "hello",
               data: "{}",
-              id: String(await events.latestId(userId)),
+              id: String(await events.latestId(projectId ? undefined : userId)),
             });
           } else {
             for await (const e of events.replay(userId, projectId ?? null, since)) {
               if (!open) break;
+              await checkAccess();
               if (!hidden(e)) await send(e);
             }
           }
@@ -91,8 +107,10 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) => {
             if (Date.now() - checked >= HEARTBEAT_MS) {
               if (grant) await access.verify(bearer);
               else if (!(await auth.api.getSession({ headers: c.req.raw.headers }))) break;
+              isAccessKnown = false;
               checked = Date.now();
             }
+            await checkAccess();
             const event = queue.shift();
             if (event) {
               await send(event);
@@ -107,10 +125,13 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) => {
             if (open && !queue.length) await stream.write(": ping\n\n");
           }
         } catch (error) {
-          // The key ended. Closing the stream says so; the next connection gets a 401. Anything else,
-          // such as a database that is away, goes to our log: thrown, it would be printed with the
-          // person's session in it.
-          if (!(error instanceof AppError)) c.get("log").warn({ err: error }, "event stream ended");
+          // The key or the access ended. The page is told to look again, because all it sees of a
+          // refused connection is that there is none. Anything else, such as a database that is away,
+          // goes to our log: thrown, it would be printed with the person's session in it.
+          if (error instanceof AppError) {
+            const data = JSON.stringify({ id: projectId });
+            await stream.writeSSE({ event: "project.access", data });
+          } else c.get("log").warn({ err: error }, "event stream ended");
         } finally {
           unsubscribe();
           const left = streams.get(userId)! - 1;

@@ -2,8 +2,8 @@ import { expect, type Page, test } from "@playwright/test";
 
 /** The studio is real. Only its model follows a script: see `script-studio.ts`. */
 let projectId: string;
-test.beforeEach(async ({ page, baseURL }) => {
-  const headers = { origin: baseURL! };
+async function signUp(page: Page, baseURL: string) {
+  const headers = { origin: baseURL };
   await page.request.post("/api/auth/sign-up/email", {
     headers,
     data: {
@@ -12,6 +12,10 @@ test.beforeEach(async ({ page, baseURL }) => {
       password: "correct horse battery",
     },
   });
+  return headers;
+}
+test.beforeEach(async ({ page, baseURL }) => {
+  const headers = await signUp(page, baseURL!);
   const made = await page.request.post("/api/projects", { headers, data: { name: "Rivers" } });
   projectId = (await made.json()).id;
   await page.goto(`/project/${projectId}`);
@@ -22,6 +26,8 @@ test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
 const scene = (page: Page, n: number) => page.getByRole("listitem", { name: `Scene ${n}` });
 const limit = (page: Page) => page.getByLabel("Spending limit in dollars");
+/** On at first, and it needs a key for a voice. A new brief keeps the choice. */
+const narrator = (page: Page) => page.getByRole("switch", { name: "A narrator speaks" });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 /** What the pictures on the main track say, in order. */
@@ -36,7 +42,7 @@ async function fillBrief(page: Page, text: string) {
   await page.getByLabel("What is the video about?").fill(text);
   await page.getByRole("combobox", { name: "Length" }).click();
   await page.getByRole("option", { name: "30 seconds" }).click();
-  await page.getByRole("switch", { name: "A narrator speaks" }).click();
+  await narrator(page).uncheck();
   await expect(page.getByText(/^Usually \$/)).toBeVisible();
 }
 /** Tries to reload, and answers "stay" when the browser asks. */
@@ -109,6 +115,46 @@ test("a brief becomes a script, the script is changed, and its scenes land on th
   await expect(page.getByRole("alert").filter({ hasText: "did not work" })).toBeVisible();
   const now = page.getByRole("region", { name: "Video in progress" });
   await expect(now.getByRole("status")).toHaveText("Your video is ready");
+});
+
+test("a new person starts from words, and hears about a missing voice key before paying", async ({
+  page,
+  baseURL,
+}) => {
+  await signUp(page, baseURL!);
+  await page.goto("/");
+  await button(page, "Start from words").click();
+  const about = page.getByLabel("What is the video about?");
+  await about.fill("Why rivers bend");
+  await expect(page.getByText(/The narrator needs a key for ElevenLabs/)).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Settings/ })).toHaveAttribute(
+    "href",
+    "/settings/your-keys#elevenlabs",
+  );
+  await expect(button(page, "Write the script")).toBeDisabled();
+  await page.getByRole("switch", { name: "A narrator speaks" }).click();
+  await writeScript(page);
+
+  // A chat that was hidden in another project opens for the brief.
+  await page.keyboard.press("ControlOrMeta+j");
+  await expect(page.getByLabel("Title")).not.toBeInViewport();
+  await page.goto("/");
+  await button(page, "New project").click();
+  await page.getByRole("menuitem", { name: "From words" }).click();
+  await expect(about).toBeInViewport();
+
+  // Once the person goes back to the chat, a reload stays there.
+  await button(page, "Back to chat").click();
+  await page.reload();
+  await expect(button(page, "Make a whole video")).toBeVisible();
+  await expect(about).toHaveCount(0);
+
+  // On a phone, where one tab shows at a time, it is the one that opens.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await button(page, "New project").click();
+  await page.getByRole("menuitem", { name: "From words" }).click();
+  await expect(about).toBeInViewport();
 });
 
 test("an empty account at the model's company pauses the work, and asks for no higher limit", async ({
@@ -225,6 +271,7 @@ test("a limit that is too low, or too many videos at once, is said before anythi
       : route.continue(),
   );
   await page.getByLabel("What is the video about?").fill("Why rivers bend");
+  await narrator(page).uncheck();
   await expect(page.getByText(/^Ready in about \d+ min/)).toBeVisible();
   await expect(page.getByText("The price of a chosen model is not known")).toBeVisible();
   known = { lowUsd: 0.1, highUsd: 0.5, leastUsd: 0.42 };
