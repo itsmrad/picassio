@@ -15,6 +15,21 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     pauseMs: 250,
     steps: [["One moment. ".repeat(40)]],
   },
+  {
+    when: /quieter/,
+    pauseMs: 5,
+    steps: [
+      [{ tool: "read_project", input: {} }],
+      [
+        { tool: "cut", input: { ranges: [{ from: 0, to: 0.5 }] } },
+        { tool: "markers", input: { markers: [{ at: 5.5, name: "The answer" }] } },
+        { tool: "change_clips", input: { clips: ["track:music"], volume_change_db: -6 } },
+      ],
+      [
+        "The video starts half a second sooner, and the music is 6 dB quieter.\n\n- **The answer** is marked at 0:05\n- Your captions moved along with the cut",
+      ],
+    ],
+  },
   { when: /briefly/, pauseMs: 100, steps: [["A short answer. ".repeat(15)]] },
   {
     when: /first two seconds/,
