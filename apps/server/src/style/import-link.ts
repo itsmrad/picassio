@@ -116,7 +116,7 @@ export async function importLink(link: VideoLink, wanted: Options) {
 /** What the program ends with when a video is one that `--break-match-filters` leaves out. */
 const STILL_LIVE = 101;
 /** Before each line that says how far it is, to tell them from the title. */
-const DONE = "done:";
+const DONE = "picassio-progress:";
 
 function download(link: VideoLink, gatePort: number, options: Options & typeof EXAMPLE) {
   const { program, ffmpeg, cookies, dir, signal, maxBytes, maxMinutes, height } = options;
@@ -232,7 +232,7 @@ const REASONS: [RegExp, (site: string) => string][] = [
       `${site} shows this video only to people who sign in. Download it yourself and upload the file instead.`,
   ],
   [
-    /not a bot|sign in|cookies|not granting|HTTP Error 403/i,
+    /not a bot|sign in|cookies|not granting|HTTP Error 403|in your country|from your location/i,
     (site) =>
       `${site} does not let our server fetch this video. Download it yourself and upload the file instead.`,
   ],
@@ -241,11 +241,12 @@ const REASONS: [RegExp, (site: string) => string][] = [
     () => "There is no video behind this link. Paste the link of a video.",
   ],
   [
-    /live event|premieres in/i,
+    /live event will|premieres in/i,
     () => "This video has not started yet. Add its link again when it has ended.",
   ],
   [
-    /unavailable|not available|removed|does not exist|terminated|HTTP Error 404/i,
+    // A format that is not available says nothing about the video, which is still there.
+    /unavailable|(?<!format is )not available|removed|does not exist|terminated|HTTP Error 404/i,
     () => "This video is no longer there. Check the link, or upload the file instead.",
   ],
 ];

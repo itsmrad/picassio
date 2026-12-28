@@ -32,7 +32,7 @@ export const videoFromLink = defineTool({
       };
     }
     const { asset } = await addFromLink({ assets, database, jobs }, ownerId, { url, projectId });
-    if (!session.library.some((a) => a.id === asset.id)) session.library.unshift(asset);
+    session.library = [asset, ...session.library.filter((a) => a.id !== asset.id)];
     return {
       text: `The video is on its way from ${site}, as file ${session.assets.of(asset.id)}. It is not on the timeline yet. Call progress with this file to wait. If it is still not ready after three calls, stop waiting: it goes on by itself, so tell the user to ask again when it is in the Library.`,
       said: `Getting a video from ${site}`,

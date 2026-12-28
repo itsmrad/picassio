@@ -96,5 +96,30 @@ it("lets an editor of a project add a video, and not somebody who may only look"
     const answer = await guest("POST", "/api/assets/from-link", { url, projectId });
     expect([role, answer.status]).toEqual([role, status]);
   }
-  expect((await ana("GET", `/api/assets?projectId=${projectId}`)).body).toHaveLength(1);
+  const { body } = await ana("GET", `/api/assets?projectId=${projectId}`);
+  expect(body).toHaveLength(1);
+  await settled(body[0].id);
 });
+
+it("stops the download of a video that is deleted", async () => {
+  const { config, jobs } = server.services;
+  const pids = join(config.DATA_DIR, "pids");
+  await program(`echo $$ >> ${pids}; exec sleep 60`);
+  // Both of the places a person has, so that a third link waits.
+  const links = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"].map((id) => `https://youtu.be/${id}`);
+  const [one, two] = [(await add({ url: links[0] })).body, (await add({ url: links[1] })).body];
+  const started = await until(async () => {
+    const found = (await readFile(pids, "utf8").catch(() => "")).trim().split("\n");
+    return found.length === 2 && found.map(Number);
+  });
+  const three = (await add({ url: links[2] })).body;
+  // Only the file is deleted: whoever does that need not know of the job.
+  for (const { asset } of [one, three, two]) {
+    expect((await ana("DELETE", `/api/assets/${asset.id}`)).status).toBe(200);
+  }
+  for (const { job } of [one, two, three]) {
+    await until(async () => (await jobs.get(job.id, ana.userId)).status === "cancelled");
+  }
+  for (const pid of started) expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+  expect((await readFile(pids, "utf8")).trim().split("\n")).toHaveLength(2);
+}, 40_000);

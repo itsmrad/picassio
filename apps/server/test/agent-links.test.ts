@@ -67,12 +67,18 @@ test("a video from a link is waited for and put on the timeline, and fetched onl
 }, 40_000);
 
 test("the reason and what to do next reach the chat", async () => {
-  const { use } = await chat(await newProject());
+  const projectId = await newProject();
+  const { use } = await chat(projectId);
   await program("echo 'ERROR: [youtube] a: Private video. Please sign in' >&2; exit 1");
   const file = fileIn(await use("video_from_link", { link }));
   expect(await use("progress", { files: [file] })).toContain(
     "failed. This video is private. Ask its owner for the file, and upload that instead.",
   );
+  // Asked again, the same file gets another try. No second failed one stays in the Library.
+  await program(`cp ${film} video.mp4; echo Found`);
+  expect(fileIn(await use("video_from_link", { link }))).toBe(file);
+  expect(await use("progress", { files: [file] })).toContain('"Found": ready');
+  expect(await server.services.assets.list(ownerId, { projectId })).toHaveLength(1);
   for (const other of [
     "https://example.com/a",
     "http://127.0.0.1:8787/",

@@ -330,12 +330,8 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const Icon = KIND_ICON[asset.kind];
   const projectId = useEditor((s) => s.projectId);
   const fetching = isBeingFetched(asset);
-  const job = useFetching(asset, fetching);
+  const job = useFetching(asset, fetching && isMine);
   const share = upload ? upload.sentBytes / upload.totalBytes : (job?.progress ?? 0);
-  const cancel = async () => {
-    // Without the file nothing is left to show that the work was stopped.
-    if ((await remove()) && job) await api.jobs[":id"].cancel.$post({ param: { id: job.id } });
-  };
   const status = fetching
     ? `Getting the video${job ? `, ${Math.floor(share * 100)}%` : ""}`
     : asset.status === "processing"
@@ -366,7 +362,7 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
           <IconButton
             size="sm"
             label={fetching ? `Stop getting ${asset.name}` : `Cancel upload of ${asset.name}`}
-            onClick={cancel}
+            onClick={remove}
           >
             <X />
           </IconButton>

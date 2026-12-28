@@ -142,6 +142,16 @@ describe("the download program", () => {
     ["You have exceeded the rate-limit for accessing posts anonymously", "Try again in an hour"],
     ["[Instagram] a: There is no video in this post", "There is no video behind this link."],
     ["[youtube] a: Premieres in 3 hours", "has not started yet"],
+    ["[youtube] a: This live event will begin in 2 hours", "has not started yet"],
+    ["[youtube] a: This live event has ended", "We could not fetch this video from YouTube."],
+    [
+      "[youtube] a: Requested format is not available. Use --list-formats for a list",
+      "We could not fetch this video from YouTube.",
+    ],
+    [
+      "[youtube] a: Video unavailable. The uploader has not made this video available in your country",
+      "does not let our server fetch",
+    ],
     ["Something new", "We could not fetch this video from YouTube. Upload the file instead."],
   ])("%s", async (says, expected) => {
     const options = await pretend(`cat >&2 <<'EOF'\nERROR: ${says}. ${advice}\nEOF\nexit 1`);
@@ -156,13 +166,14 @@ describe("the download program", () => {
   });
 
   test("tells how far it is, and never goes back", async () => {
-    const lines = ["Title", "done:NA", "done:40.5", "done:100.0", "done:3.0"];
+    const title = "done: my first film";
+    const lines = [title, ...["NA", "40.5", "100.0", "3.0"].map((p) => `picassio-progress:${p}`)];
     const options = await pretend(
       `echo film > video.mp4; ${lines.map((l) => `echo ${l}`).join(";")}`,
     );
     const told: number[] = [];
-    const { title } = await importLink(link, { ...options, progress: (done) => told.push(done) });
-    expect(title).toBe("Title");
+    const video = await importLink(link, { ...options, progress: (done) => told.push(done) });
+    expect(video.title).toBe(title);
     expect(told).toEqual([0, 0.405, 1, 1]);
   });
 

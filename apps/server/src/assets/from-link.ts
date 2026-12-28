@@ -1,8 +1,8 @@
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { lockOwner } from "../db/client.ts";
-import { assets as assetTable } from "../db/schema.ts";
+import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
@@ -34,13 +34,30 @@ export async function addFromLink(
       const [asset] = await tx.select().from(assetTable).where(eq(assetTable.id, assetId));
       if (asset && !asset.deletedAt) return { asset, job: running };
     }
-    const asset = await assets.create(
-      {
-        ...{ ownerId, projectId, name: `${link.site} video`, kind: "video", mime: "video/mp4" },
-        ...{ status: "processing", source: "upload", sizeBytes: 0 },
-      },
-      tx,
-    );
+    // One that could not be fetched before gets another try, instead of a second card beside it.
+    const [failed] = await tx
+      .select({ id: assetTable.id })
+      .from(assetTable)
+      .innerJoin(jobTable, sql`${jobTable.payload} ->> 'assetId' = ${assetTable.id}`)
+      .where(
+        and(
+          ...[eq(assetTable.ownerId, ownerId), eq(assetTable.status, "failed")],
+          ...[eq(assetTable.sizeBytes, 0), isNull(assetTable.deletedAt)],
+          projectId ? eq(assetTable.projectId, projectId) : isNull(assetTable.projectId),
+          ...[eq(jobTable.ownerId, ownerId), eq(jobTable.type, LINK_JOB)],
+          sql`${jobTable.payload} @> ${JSON.stringify(same)}::jsonb`,
+        ),
+      )
+      .limit(1);
+    const asset = failed
+      ? await assets.update(failed.id, { status: "processing", error: null }, tx)
+      : await assets.create(
+          {
+            ...{ ownerId, projectId, name: `${link.site} video`, kind: "video", mime: "video/mp4" },
+            ...{ status: "processing", source: "upload", sizeBytes: 0 },
+          },
+          tx,
+        );
     const payload = { assetId: asset.id, ...same };
     const job = await jobs.enqueue({ type: LINK_JOB, ownerId, projectId, payload }, tx);
     return { asset, job };

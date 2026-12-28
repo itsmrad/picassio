@@ -45,11 +45,18 @@ test("a link pasted into the editor is fetched, and one being fetched can be sto
   await search.press("ControlOrMeta+a");
   await search.press("ControlOrMeta+x");
   await page.getByRole("tab", { name: "Library" }).focus();
+  // Stopping works also before the page has heard of the job.
+  await page.route("**/api/assets/*/jobs?*", () => {});
+  const answer = page.waitForResponse("**/api/assets/from-link");
   await page.keyboard.press("ControlOrMeta+v");
+  const { job } = await (await answer).json();
   await expect(
     page.getByText("Getting the video. It arrives in the Library.").first(),
   ).toBeVisible();
   await page.getByRole("button", { name: "Stop getting YouTube video" }).click();
   await expect(page.getByText(/^Getting the video, /)).toBeHidden();
   await expect(page.getByText("Nothing here yet")).toBeVisible();
+  await expect
+    .poll(async () => (await (await page.request.get(`/api/jobs/${job.id}`)).json()).status)
+    .toBe("cancelled");
 });

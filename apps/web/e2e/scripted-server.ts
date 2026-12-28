@@ -35,7 +35,7 @@ writeFileSync(
   fetchLinks,
   `#!/bin/sh
 case "$*" in *private*) echo "ERROR: Private video" >&2; exit 1;; esac
-echo done:20; sleep 2
+echo picassio-progress:20; sleep 2
 "${FFMPEG}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"
 `,
   { mode: 0o755 },
