@@ -1,5 +1,5 @@
 import { newId } from "@picassio/core";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, not } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { type Limits, network, tooMany } from "../access/limits.ts";
@@ -9,6 +9,7 @@ import type { AppEnv } from "../routes/context.ts";
 import { valid } from "../routes/valid.ts";
 import type { Services } from "../services.ts";
 import { takesComments } from "./comment-form.ts";
+import { hidden } from "./reports.ts";
 
 /** Anyone with a link can write, so these are tight. A link keeps no more than `EVER`. */
 const TEN_MINUTES = 600_000;
@@ -50,7 +51,9 @@ export const linkComments = (
         .from(shares)
         .innerJoin(assets, eq(assets.id, shares.assetId))
         .innerJoin(projects, eq(projects.id, assets.projectId))
-        .where(and(eq(shares.id, id), isNull(assets.deletedAt), isNull(projects.deletedAt)))
+        .where(
+          and(eq(shares.id, id), isNull(assets.deletedAt), isNull(projects.deletedAt), not(hidden)),
+        )
         .for("update", { of: shares });
       if (!found) throw notFound("This video");
       if (!found.allowed || !takesComments(found.asset)) {

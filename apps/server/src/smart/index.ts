@@ -1,12 +1,28 @@
-import { type AssetRef, findClip, isSourced, type Op, type ProjectDoc } from "@picassio/core";
+import { findClip, type Op, type ProjectDoc } from "@picassio/core";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ProviderId } from "../ai/providers.ts";
-import { Assets } from "../assets/service.ts";
+import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type EnqueueInput, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { author, type Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
+import {
+  copyFile,
+  copyFileJob,
+  copyFileStopped,
+  copyMadeBy,
+  type FileClip,
+  hasFile,
+  type Options,
+  type Recipe,
+  type Swap,
+  thousandths,
+  useCopies,
+  useOriginals,
+  withSources,
+} from "./copies.ts";
+import { CUT_OUT, clipsToCutOut, LONGEST_MS, stretchesOf } from "./cutout.ts";
 import {
   Cut,
   checkTalk,
@@ -19,15 +35,9 @@ import {
 import { lookAt } from "./look.ts";
 import { publishEstimate, writePublishText } from "./publish.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
+import { type CopyEdit, type Stretch, stretchOf } from "./stored.ts";
 import { registerTranslationJobs } from "./translate.ts";
-import {
-  CLEAN_FILE,
-  cleanFileJob,
-  cleanFileStopped,
-  cleanVoice,
-  clipsToClean,
-  useCopies,
-} from "./voice.ts";
+import { CLEAN_VOICE, clipsToClean } from "./voice.ts";
 
 /** What an edit is given to work with. */
 export interface SmartContext {
@@ -136,57 +146,155 @@ const cleanVoiceEdit = edit({
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
   }),
   async plan(services, { ownerId, project: { doc }, signal, progress }, { on, clipIds }) {
-    const { assets } = services;
     if (!on) {
-      const used = await assets.getMany(Object.keys(doc.assets), ownerId);
-      const cleaned = used.filter((asset) => asset.source === "edited" && asset.generation?.from);
-      const from = cleaned.map((asset) => asset.generation!.from as string);
-      const originals = new Map((await assets.getMany(from, ownerId)).map((a) => [a.id, a]));
-      const copies = new Map<string, AssetRef>();
-      for (const asset of cleaned) {
-        const original = originals.get(asset.generation!.from as string);
-        if (original && !original.deletedAt) copies.set(asset.id, Assets.ref(original));
-      }
-      const clips = doc.tracks
-        .filter((track) => !track.locked)
-        .flatMap((track) => track.clips.filter(isSourced))
-        .filter((clip) => cleaned.some((asset) => asset.id === clip.assetId))
-        .filter((clip) => !clipIds?.length || clipIds.includes(clip.id));
-      const ops = useCopies(doc, clips, copies);
-      if (clips.length && !ops.length) {
-        throw new PermanentError("The original file was deleted, so its sound cannot come back.");
-      }
-      return { ops, summary: ops.length ? "Brought back the original sound." : "Nothing to undo." };
+      return takeBack(services, ownerId, doc, clipIds, {
+        edit: "cleanVoice",
+        done: "Brought back the original sound.",
+        gone: "The original file was deleted, so its sound cannot come back.",
+        others: "The background is back too. Cut out the people again if you want it gone.",
+      });
     }
-
     const clips = clipsToClean(doc, clipIds);
-    const sources = await assets.getMany([...new Set(clips.map((c) => c.assetId))], ownerId);
-    const todo = sources.filter((asset) => asset.source !== "edited");
-    if (!todo.length) return { ops: [], summary: "There is no voice left to clean." };
-    const cleaned = new Map<string, AssetRef>();
-    let problem: PermanentError | undefined;
-    for (const [i, asset] of todo.entries()) {
-      const report = (part: number) => progress((i + part) / todo.length, "Cleaning the voice");
-      try {
-        const clean = await cleanVoice(services, asset, { signal, progress: report });
-        cleaned.set(asset.id, Assets.ref(clean));
-      } catch (error) {
-        // A clip without a voice should not stop the others.
-        if (!(error instanceof PermanentError)) throw error;
-        problem = error;
-      }
+    const known = await withSources(
+      services,
+      ownerId,
+      clips.map((clip) => clip.assetId),
+    );
+    const { todo, skipped } = stillToDo(clips, known, "cleanVoice");
+    if (!todo.length) {
+      return { ops: [], summary: "There is no voice left to clean.", note: skipped };
     }
-    if (!cleaned.size && problem) throw problem;
-    const count = clips.filter((clip) => cleaned.has(clip.assetId)).length;
+    const files = [...Map.groupBy(todo, (clip) => clip.assetId)].map(([assetId, clips]) => ({
+      asset: known.get(assetId)!,
+      stretch: null,
+      clips,
+    }));
+    const { swaps } = await copyAll(services, CLEAN_VOICE, files, {
+      signal,
+      progress: (part) => progress(part, "Cleaning the voice"),
+    });
     return {
-      ops: useCopies(doc, clips, cleaned),
-      summary: `Cleaned the voice in ${count === 1 ? "1 clip" : `${count} clips`}.`,
+      ops: useCopies(doc, swaps),
+      summary: `Cleaned the voice in ${clipCount(swaps.length)}.`,
+      note: skipped,
     };
   },
 });
 
+const cutOut = edit({
+  title: "Remove background",
+  description:
+    "Takes away what is behind the people in a video or picture, so that lower tracks or the project's background show there. Each clip plays a copy of the part it shows. on: false brings the background back.",
+  note: `Takes a few minutes, for up to ${LONGEST_MS / 1000} seconds of a clip.`,
+  waits: true,
+  input: z.strictObject({
+    on: z.boolean().default(true).describe("false brings the background back"),
+    clipIds: z.array(z.string()).min(1).max(100).describe("Videos or pictures with people in them"),
+  }),
+  async plan(services, { ownerId, project: { doc }, signal, progress }, { on, clipIds }) {
+    if (!on) {
+      return takeBack(services, ownerId, doc, clipIds, {
+        edit: "cutOut",
+        done: "Brought back the background.",
+        gone: "The original file was deleted, so its background cannot come back.",
+        others: "The original sound is back too. Clean the voice again if you want it clean.",
+      });
+    }
+    const clips = clipsToCutOut(doc, clipIds);
+    const known = await withSources(
+      services,
+      ownerId,
+      clips.map((clip) => clip.assetId),
+    );
+    const { todo, skipped } = stillToDo(clips, known, "cutOut");
+    if (!todo.length) {
+      return { ops: [], summary: "There is no background left to remove.", note: skipped };
+    }
+    const files = [...Map.groupBy(todo, (clip) => clip.assetId)].flatMap(([assetId, clips]) => {
+      const asset = known.get(assetId)!;
+      return stretchesOf(clips, asset.fps).map((one) => ({ asset, ...one }));
+    });
+    progress(0, "Getting ready");
+    const { swaps, problem } = await copyAll(services, CUT_OUT, files, {
+      signal,
+      progress: (part) => progress(part, "Cutting out the people"),
+    });
+    const left = todo.length - swaps.length;
+    const same = left ? `${clipCount(left)} stayed the same. ${problem}` : undefined;
+    return {
+      ops: useCopies(doc, swaps),
+      summary: `Removed the background in ${clipCount(swaps.length)}.`,
+      note: [same, skipped].filter(Boolean).join(" ") || undefined,
+    };
+  },
+});
+
+/** The clips that this edit has not changed yet. One whose file is gone does not stop the others. */
+function stillToDo(clips: FileClip[], known: Map<string, Asset>, edit: CopyEdit) {
+  const there = clips.filter((clip) => known.has(clip.assetId));
+  const gone = clips.length - there.length;
+  return {
+    todo: there.filter((clip) => !copyMadeBy(known, clip.assetId, edit)),
+    skipped: gone ? `Skipped ${clipCount(gone)}, because the file is gone.` : undefined,
+  };
+}
+
+const clipCount = (count: number) => (count === 1 ? "1 clip" : `${count} clips`);
+
+/** Makes each copy, one after another, and says which clips play it. */
+async function copyAll(
+  services: Services,
+  recipe: Recipe,
+  files: { asset: Asset; stretch: Stretch | null; clips: FileClip[] }[],
+  { signal, progress }: Required<Options>,
+) {
+  const swaps: Swap[] = [];
+  let problem: PermanentError | undefined;
+  for (const [i, { asset, stretch, clips }] of files.entries()) {
+    const report = (part: number) => progress((i + part) / files.length);
+    try {
+      const made = await copyFile(services, recipe, asset, stretch, { signal, progress: report });
+      const copy = Assets.ref(made);
+      const has = stretchOf(made);
+      for (const clip of clips) {
+        const moved = has && clip.type !== "image";
+        const inMs = moved && Math.max(0, thousandths(clip.inMs - has.startMs));
+        swaps.push({ clip, asset: copy, ...(typeof inMs === "number" && { inMs }) });
+      }
+    } catch (error) {
+      // One file without a voice or a person should not stop the others.
+      if (!(error instanceof PermanentError)) throw error;
+      problem = error;
+    }
+  }
+  if (!swaps.length && problem) throw problem;
+  return { swaps, problem: problem?.message };
+}
+
+/** Clips play the file from before an edit again. */
+async function takeBack(
+  services: Services,
+  ownerId: string,
+  doc: ProjectDoc,
+  clipIds: string[] | undefined,
+  say: { edit: CopyEdit; done: string; gone: string; others: string },
+): Promise<SmartResult> {
+  const clips = doc.tracks
+    .filter((track) => !track.locked)
+    .flatMap((track) => track.clips.filter(hasFile))
+    .filter((clip) => !clipIds?.length || clipIds.includes(clip.id));
+  const { edit } = say;
+  const { ops, found, others } = await useOriginals(services, ownerId, { doc, clips, edit });
+  if (found && !ops.length) throw new PermanentError(say.gone);
+  return {
+    ops,
+    summary: ops.length ? say.done : "Nothing to undo.",
+    ...(others && { note: say.others }),
+  };
+}
+
 /** Every one-click edit. The inspector, the chat agent, and the creative engine all use this list. */
-export const SMART_EDITS = { reframe, cleanVoice: cleanVoiceEdit } satisfies Record<
+export const SMART_EDITS = { reframe, cleanVoice: cleanVoiceEdit, cutOut } satisfies Record<
   string,
   SmartEdit
 >;
@@ -331,10 +439,13 @@ export function registerSmartJobs(services: Services) {
       perPerson: 1,
     });
   }
-  jobs.handle(CLEAN_FILE, (context) => cleanFileJob(services, context), {
-    perPerson: 1,
-    stopped: (job) => cleanFileStopped(services, job),
-  });
+  for (const recipe of [CLEAN_VOICE, CUT_OUT]) {
+    jobs.handle(recipe.type, (context) => copyFileJob(services, recipe, context), {
+      perPerson: 1,
+      long: recipe === CUT_OUT,
+      stopped: (job) => copyFileStopped(services, recipe, job),
+    });
+  }
 
   const findClips = async ({ job, signal, progress }: JobContext) => {
     // The worker that had this job before may have died in the middle of a call.

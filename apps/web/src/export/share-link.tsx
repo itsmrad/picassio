@@ -37,10 +37,11 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
     error,
     refetch,
   } = useQuery({ queryKey, queryFn: () => read(api.shares.$get({ query })) });
-  const copy = async (url: string, warning = "") => {
+  const copy = async ({ url, hidden }: { url: string; hidden: boolean }, warning = "") => {
     try {
       await navigator.clipboard.writeText(url);
-      setTold(`Link copied. ${warning || `Anyone who has it can ${allows}.`}`);
+      const all = hidden ? "" : `Anyone who has it can ${allows}.`;
+      setTold(`Link copied. ${warning || all}`.trim());
     } catch {
       setTold(`The link could not be copied. Select it and copy it yourself. ${warning}`.trim());
     }
@@ -73,7 +74,7 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
           onClick={() =>
             attempt(async () => {
               const made = await read(api.shares.$post({ json: shares }));
-              await copy(made.url);
+              await copy(made);
               queries.setQueryData(queryKey, made);
             })
           }
@@ -95,7 +96,7 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
           value={share.url}
           onFocus={(event) => event.target.select()}
         />
-        <Button aria-label={`Copy the link to ${which}`} onClick={() => copy(share.url)}>
+        <Button aria-label={`Copy the link to ${which}`} onClick={() => copy(share)}>
           Copy
         </Button>
         <Button
@@ -113,6 +114,12 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
           Stop sharing
         </Button>
       </div>
+      {share.hidden && (
+        <p className="text-danger text-sm">
+          Somebody reported this video. Nobody can watch it unless the owner of this server allows
+          it.
+        </p>
+      )}
       {takesComments && "assetId" in shares && (
         <>
           <Switch
@@ -128,7 +135,7 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
                 const made = await read(api.shares.$post({ json }));
                 queries.setQueryData(queryKey, made);
                 if (comments && made.url !== share.url) {
-                  await copy(made.url, "Send this one: the old link only plays the video.");
+                  await copy(made, "Send this one: the old link only plays the video.");
                 }
               })
             }

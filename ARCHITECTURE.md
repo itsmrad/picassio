@@ -39,6 +39,11 @@ Each server process remembers the projects it used last (`projects/recent.ts`), 
 checking a project costs far more than an edit. The locked row still decides: if its revision or time
 differs, the content is read again. So nothing may write to `projects.doc` without a new `updatedAt`.
 
+`projects.doc` may lack the newest edits of clips: `doc_revision` then says which revision it is, and
+`Projects` completes it from the effects of the later ones. So read a project through `Projects`. A query of its own may
+read only the media and canvas in `doc`. This version reads that form but always saves the whole
+document. A later one may save less, once no server runs that cannot read it.
+
 ## Drawing
 
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
@@ -177,6 +182,10 @@ its copy will, and has whole pictures often enough to step through it: `playsAsI
 the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
 An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
 preview says how far the copy is.
+
+Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
+its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
+for a cut-out, which stretch. Clips then point at the copy. One that nothing uses any more is removed.
 
 A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
 then is an ordinary upload.
@@ -366,6 +375,16 @@ with a voice or media, before its script is paid for.
 Faces in the pictures a request starts from are not looked at yet; that check belongs in
 `refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
 
+`generate/records.ts` writes a row in `generation_records` before anything is sent, and for each refusal
+that protects a person: who asked, when, the model, the words, the voice, and SHA-256 of the files it
+started from. The answer adds the provider's request id and SHA-256 of the new file. The row outlives the
+asset, and goes with the account. No screen or route shows it.
+
+Anyone who opens a public page can report it (`share/reports.ts`). That hides the video at once, under
+every link to it, until the owner of the server decides with `scripts/reports.ts`. After a video was
+kept, more reports are written down but do not hide it. A new public page that shows a picture or
+plays a sound needs this link too. The page of a shared style shows only its name and values.
+
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
 base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
@@ -408,7 +427,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `generation_records`, `reports` | With the `user` row |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
@@ -457,6 +476,9 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   pressed, because programs that check email open links. Google never joins an account that has a password,
   because whoever made it may not own the address. Asking for a link gets the same answer with and without
   an account.
+- With a mail server, signing up answers the same for a known address, and its owner gets an email. New
+  accounts confirm their address before they can sign in. Until then the right password gets the answer of a
+  wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

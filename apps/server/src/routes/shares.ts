@@ -9,6 +9,7 @@ import { shares } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { takesComments } from "../share/comment-form.ts";
+import { isHidden } from "../share/reports.ts";
 import { shownStyle } from "../shown.ts";
 import { effective } from "../style/service.ts";
 import type { AppEnv } from "./context.ts";
@@ -16,12 +17,16 @@ import { FIELD_LIST } from "./styles.ts";
 import { valid } from "./valid.ts";
 
 export const shareRoutes = ({ assets, styles, config, database: { db } }: Services) => {
-  const link = ({ id, assetId, styleId, comments }: typeof shares.$inferSelect, title: string) => ({
+  const link = async (
+    { id, assetId, styleId, comments }: typeof shares.$inferSelect,
+    title: string,
+  ) => ({
     ...{ id, assetId, styleId, title, comments },
     url: styleId
       ? `${config.APP_URL}/shared-style/${id}`
       : // The pages at SHARE_URL can only be watched.
         `${(!comments && config.SHARE_URL) || `${config.APP_URL}/s`}/${id}`,
+    hidden: !!assetId && (await isHidden(db, assetId)),
   });
   const make = (
     asker: Asker,
@@ -66,7 +71,7 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
             );
           if (!share) return c.json(null);
           const title = share.title ?? (await styles.get(share.styleId!, ownerId)).name;
-          return c.json(link(share, title));
+          return c.json(await link(share, title));
         },
       )
       .post(
@@ -88,7 +93,7 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
           const what = c.req.valid("json");
           if ("styleId" in what) {
             const { name } = await styles.get(what.styleId, c.get("userId"));
-            return c.json(link(await make(c.get("asker"), what), name), 201);
+            return c.json(await link(await make(c.get("asker"), what), name), 201);
           }
           const asset = await assets.get(what.assetId, c.get("userId"));
           if (asset.status !== "ready" || asset.kind !== "video") {
@@ -101,7 +106,7 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
               "Only a video exported from a project can have comments, and not a GIF.",
             );
           }
-          return c.json(link(await make(c.get("asker"), what), what.title), 201);
+          return c.json(await link(await make(c.get("asker"), what), what.title), 201);
         },
       )
       /** Takes a copy of the style that somebody shared. */

@@ -45,7 +45,8 @@ export const openaiMaker: Maker = {
         input && text * input.text_tokens + image * input.image_tokens + made * usage.output_tokens;
       const picture = data?.[0]?.b64_json;
       if (!picture) throw noPicture("OpenAI", costUsd);
-      return { mime: "image/png", source: Buffer.from(picture, "base64"), costUsd };
+      const requestId = response.headers.get("x-request-id") ?? undefined;
+      return { mime: "image/png", source: Buffer.from(picture, "base64"), costUsd, requestId };
     });
   },
 };
@@ -89,7 +90,7 @@ export const googleMaker: Maker = {
       const costUsd = googleCost(answer, !!picture);
       if (picture) {
         const source = Buffer.from(picture.data!, "base64");
-        return { mime: picture.mime_type ?? "image/png", source, costUsd };
+        return { mime: picture.mime_type ?? "image/png", source, costUsd, requestId: answer.id };
       }
       if (!status || status === "completed") throw noPicture("Google Gemini", costUsd);
       // It says that it failed, and why, in an answer that looks like any other.
@@ -107,6 +108,7 @@ interface OpenaiAnswer {
   };
 }
 interface GoogleAnswer {
+  id?: string;
   status?: string;
   errors?: { code?: string; message?: string }[];
   steps?: { type: string; content?: { type: string; data?: string; mime_type?: string }[] }[];

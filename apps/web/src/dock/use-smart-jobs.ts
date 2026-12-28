@@ -7,7 +7,7 @@ import { SMART } from "./smart.ts";
 import type { Job } from "./use-generated.ts";
 
 /** The smart edits that run on the server. */
-const EDITS = ["reframe", "cleanVoice"] as const;
+const EDITS = ["reframe", "cleanVoice", "cutOut"] as const;
 export type ServerEdit = (typeof EDITS)[number];
 
 /** `note` says what the person should know about how it went. */

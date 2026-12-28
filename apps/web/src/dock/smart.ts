@@ -4,12 +4,15 @@ import type { Editor } from "../editor/store.ts";
 import { whyLocked } from "../timeline/commands.ts";
 import { type MenuEntry, menuItem } from "../ui/menu.tsx";
 import type { Action } from "../ui/shortcuts.ts";
+import type { Asset } from "./assets.ts";
 import { openTab, useDock } from "./open.ts";
 import { type Found, speaks } from "./transcript.ts";
 
 /** Whether the voice in a clip can be cleaned. Sounds count only on a voice track. */
 export const hasVoice = (doc: ProjectDoc, found: Found) =>
   speaks(doc, found) && (found.clip.type === "video" || found.track.role === "voice");
+
+export const hasPicture = ({ clip }: Found) => clip.type === "video" || clip.type === "image";
 
 /** Whether a video is long enough to look for its best moments. The server has the same limit. */
 export const isLongTalk = ({
@@ -39,17 +42,17 @@ export const SMART = {
     title: "Reframe",
     needs: "Select a video or picture on the main track.",
     fits: (_: ProjectDoc, found: Found[]) =>
-      found.some(
-        ({ track, clip }) =>
-          track.role === "main" &&
-          !track.hidden &&
-          (clip.type === "video" || clip.type === "image"),
-      ),
+      found.some((f) => f.track.role === "main" && !f.track.hidden && hasPicture(f)),
   },
   cleanVoice: {
     title: "Clean voice",
     needs: "Select a clip with a voice.",
     fits: (doc: ProjectDoc, found: Found[]) => found.some((f) => hasVoice(doc, f)),
+  },
+  cutOut: {
+    title: "Remove background",
+    needs: "Select a video or picture of a person.",
+    fits: (_: ProjectDoc, found: Found[]) => found.some(hasPicture),
   },
   cut: {
     title: "Cut pauses and filler words",
@@ -62,6 +65,13 @@ export const SMART = {
     fits: (doc: ProjectDoc, found: Found[]) => !!longTalk(doc, found),
   },
 };
+
+/** Whether a file is a copy that this edit made, or was made from one. */
+export function madeBy(files: Asset[], assetId: string, edit: "cleanVoice" | "cutOut"): boolean {
+  const copy = files.find((file) => file.id === assetId)?.copyOf;
+  return !!copy && (copy.edit === edit || madeBy(files, copy.assetId, edit));
+}
+
 export type SmartName = keyof typeof SMART;
 const NAMES = Object.keys(SMART) as SmartName[];
 

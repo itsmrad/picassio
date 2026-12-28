@@ -1,10 +1,20 @@
-/** What to tell someone whose sign-in was refused. Status 0: no answer came. */
-export function explain({ code, status }: { code?: string; status: number }) {
+interface Refusal {
+  code?: string;
+  /** 0: no answer came. */
+  status: number;
+  /** The address may only need confirming. The server does not say, to keep accounts secret. */
+  confirmFirst?: boolean;
+}
+/** What to tell someone whose sign-in was refused. */
+export function explain({ code, status, confirmFirst }: Refusal) {
   if (code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" || code === "USER_ALREADY_EXISTS") {
     return { field: "email", text: "This email already has an account. Sign in instead." } as const;
   }
   if (code === "INVALID_EMAIL_OR_PASSWORD") {
-    return { field: "password", text: "Email or password is wrong." } as const;
+    const text = confirmFirst
+      ? "Email or password is wrong. New here? First open the link we emailed you."
+      : "Email or password is wrong.";
+    return { field: "password", text } as const;
   }
   if (code === "TOO_MANY_GUESSES") {
     const text =
