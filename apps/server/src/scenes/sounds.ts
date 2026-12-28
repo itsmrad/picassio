@@ -7,10 +7,14 @@ import { playRooms, soundsOf } from "@picassio/scenes/foley/rooms";
 import { heardIn, playFoley } from "@picassio/scenes/foley/track";
 import { playScore, type Sound, waveFile } from "@picassio/scenes/score";
 import type { Asset } from "../assets/service.ts";
+import { line } from "../line.ts";
 import { ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
 import { bedsIn, recordedTakes } from "./recordings.ts";
+
+/** The sound of a long film takes 200 MB while it is made. */
+const inTurn = line();
 
 interface Place {
   ownerId: string;
@@ -97,19 +101,26 @@ async function keep(
     .slice(0, 24);
   const same = library.find((a) => a.generation?.made === made && a.status === "ready");
   if (same) return same;
-  const sound = await make();
-  if (!sound) return;
   const { assets, ffmpeg } = services;
   const work = await newWork(services, "sound", { ownerId, projectId });
   try {
     const [wave, path] = [join(work, "sound.wav"), join(work, "sound.m4a")];
-    await writeFile(wave, waveFile(sound));
+    const length = await inTurn(
+      signal,
+      () => {},
+      async () => {
+        const sound = await make();
+        if (sound) await writeFile(wave, waveFile(sound));
+        return sound?.[0].length;
+      },
+    );
+    if (!length) return;
     await ffmpeg.run(["-i", wave, "-c:a", "aac", "-b:a", "192k", path], { signal });
     const asset = await assets.createIfItFits({
       ...{ ownerId, projectId, name, kind: "audio", status: "processing", source: "generated" },
       ...{ mime: "audio/mp4", hasAudio: true, generation: { made } },
-      sizeBytes: sound[0].length,
-      durationMs: Math.round(sound[0].length / 48),
+      sizeBytes: length,
+      durationMs: Math.round(length / 48),
     });
     const job = { ownerId, projectId, payload: { assetId: asset.id, path } };
     await ingest(services, { job, signal, progress: () => {} });

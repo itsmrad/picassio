@@ -93,5 +93,5 @@ export function* playFoley(
     if (i % 8 === 7) yield;
   }
   yield;
-  return desk.finish((at) => Math.min(1, (plan.seconds - at) / 0.05));
+  return yield* desk.finish((at) => Math.min(1, (plan.seconds - at) / 0.05));
 }

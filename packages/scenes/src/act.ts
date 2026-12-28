@@ -968,3 +968,11 @@ function glance(t: number, name: string): [number, number] {
   }
   return [x, y];
 }
+
+/** Kept for each shot, because who asks about one moment of it asks about many. Only for shots that `planFilm` has finished. */
+const actings = new WeakMap<PlannedShot, Acting>();
+export function actingOf(shot: PlannedShot) {
+  const acting = actings.get(shot) ?? new Acting(shot);
+  actings.set(shot, acting);
+  return acting;
+}

@@ -1,4 +1,4 @@
-/** Mixes the sound of a scene as the export does, and measures it: tsx scripts/mix-scene.ts film.json out-folder [folder with voices] */
+/** Mixes the sound of a scene as the export does, and measures it: tsx scripts/mix-scene.ts film.json out-folder [folder with voices]. Beside v1.wav, v1.json can hold the times of its words: [[0.1, 0.4], ...] */
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -37,13 +37,15 @@ export async function mixScene(ffmpeg: Ffmpeg, input: FilmInput, out: string, sp
   };
 
   const voices: Voices = {};
-  for (const { voice } of film.shots.flatMap((s) => s.says)) {
+  for (const { voice } of [...(film.narration ?? []), ...film.shots.flatMap((s) => s.says)]) {
     const path = join(spoken, `${voice}.wav`);
     if (!voice || !existsSync(path)) continue;
+    const times = join(spoken, `${voice}.json`);
+    const words = existsSync(times) ? JSON.parse(await readFile(times, "utf8")) : undefined;
     await take(voice, path);
     const args = ["-i", path, "-ac", "1", "-ar", "12000", "-f", "s16le", "pipe:1"];
     const loud = levels((await ffmpeg.run(args)).stdout);
-    voices[voice] = { seconds: loud.length / 24, loud };
+    voices[voice] = { seconds: loud.length / 24, loud, ...(words && { words }) };
   }
   const { plan, problems } = planFilm(film, voices);
   if (problems.length) throw new Error(problems.join("\n"));
@@ -78,7 +80,8 @@ export async function mixScene(ffmpeg: Ffmpeg, input: FilmInput, out: string, sp
   const range = { startMs: 0, durationMs, signal };
   const [raw, whole] = [join(out, "raw.wav"), join(out, "mix.wav")];
   const before = await mixSound(ffmpeg, doc, sources, { ...range, to: raw });
-  await ffmpeg.run(["-i", raw, "-af", finishSound(before, 0, true), "-c:a", "pcm_s16le", whole]);
+  const loud = await finishSound(ffmpeg, raw, before, { masterDb: 0, normalise: true });
+  await ffmpeg.run(["-i", raw, "-af", loud, "-c:a", "pcm_s16le", whole]);
   const measured: Record<string, Loudness> = { before, mix: await ffmpeg.loudness(whole) };
   for (const name of PARTS) {
     const only = structuredClone(doc);

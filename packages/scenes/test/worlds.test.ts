@@ -98,8 +98,8 @@ describe.each(all)("%s", (name, world) => {
       if (things.some(({ parts, at }) => parts && isSeatOf(spot, at))) continue;
       for (let t = 0; t < (spot.to ? 60 : 1); t += 0.5) {
         const [x, up, z] = doingAt(spot, name, t).at;
+        // Who works behind a counter stands close to it.
         for (const it of things)
-          // Who works behind a counter stands close to it.
           for (const y of [0.6, 1.2, 2])
             if (isInProp(it, [x, up + y, z], spot.to ? 0.3 : 0.12))
               hit.add(

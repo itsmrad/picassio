@@ -55,6 +55,8 @@ A graphic that this version cannot read is drawn as nothing. `lostGraphics(doc)`
 editor and the export window warn about them.
 For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
 same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
+The export brings every video to -14 LUFS with its peaks under -1 dB: `finishSound` measures what the limiter
+leaves of the loudness, and makes it louder until it is right.
 
 `Player` in `apps/web/src/preview` draws the preview. While it plays, the clock of the sound card
 decides the time and the picture follows; while it stands still, it draws exactly the frame asked for.
@@ -254,10 +256,11 @@ answers with everything that is wrong at once.
 - The voice is the clock. A film has one `narration`, spoken in whole sentences, and a shot, a deed, or a
   sound begins `on` a word of it. `clock.ts` puts every word on the time of the film. The times come from the
   voice service. Without them `guessTimes` works them out from the pauses, and the line is marked `guessed`.
-  `pace` lets a slow voice play up to a quarter faster. A film without a narration is as long as its lines.
+  `pace` lets a slow voice play up to a quarter faster, and each speaker has one speed for all their lines.
+  A cut is never inside a word. A film without a narration is as long as its lines.
   A way of telling (`ways/`) has a usual speed. `film_scene` refuses a film that is told more slowly than that
   because of its words or shots, and lets a slow voice pass.
-- `scenes/captions.ts` shows one to three words while they are said, never over a cut, and for each shot at a
+- `scenes/captions.ts` shows groups of one to three words, each word when it is said, never over a cut, and for each shot at a
   height where they hide no face (`y` of a caption). `scenes/finished.ts` lays captions, label, and title over a
   drawn picture, so that `scene_look` shows what the viewer sees. `Acting.faceNow` knows where a face is, also
   in a jump, and `effects/room.ts` keeps every written word off it. `scripts/film-told.ts` films a story file with them, free.
