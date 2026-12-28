@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useEditor } from "../editor/store.ts";
+import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { Progress } from "../ui/progress.tsx";
 import { useActions } from "../ui/shortcuts.ts";
-import { ExportDialog } from "./export-dialog.tsx";
 import { isActive, useExportNews, useExports } from "./use-exports.ts";
+
+const loadDialog = () => import("./export-dialog.tsx");
+const ExportDialog = lazy(async () => ({ default: (await loadDialog()).ExportDialog }));
 
 /** In the top bar: the button, the dialog it opens, and how far running exports are. */
 export function ExportButton() {
@@ -14,6 +17,7 @@ export function ExportButton() {
   const { data: exports = [] } = useExports(projectId);
   useExportNews(projectId);
   useActions([{ label: "Export the video", group: "Editor", run: () => setOpen(true) }]);
+  useEffect(() => void loadDialog().catch(() => {}), []);
   const running = exports.filter(isActive);
   const share = running.reduce((sum, e) => sum + e.progress, 0) / running.length;
   return (
@@ -36,7 +40,13 @@ export function ExportButton() {
       >
         Export
       </Button>
-      {open && <ExportDialog onClose={() => setOpen(false)} />}
+      {open && (
+        <Boundary>
+          <Suspense>
+            <ExportDialog onClose={() => setOpen(false)} />
+          </Suspense>
+        </Boundary>
+      )}
     </>
   );
 }

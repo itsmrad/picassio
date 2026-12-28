@@ -467,6 +467,13 @@ test("sound with a hole of hours is left out of a video, and refused by itself",
   expect(alone.error).toMatch(/stops for more than 20 minutes/);
 }, 60_000);
 
+test("sound that stops for half an hour stays, with its waveform", async () => {
+  const pause = ["-f", "lavfi", "-i", "sine=d=2:r=48000,asetpts='PTS+gte(T,1)*1800/TB'"];
+  const asset = await ingest(await make("half.mkv", "V", ...pause), "video/x-matroska");
+  expect(asset).toMatchObject({ status: "ready", hasAudio: true, error: null });
+  expect(asset.files.peaks).toBeDefined();
+}, 60_000);
+
 test("a full disk does not blame the file", async () => {
   const picture = ["-f", "lavfi", "-i", "testsrc2=d=1", "-f", "mjpeg", "/dev/full"];
   const full = server.services.ffmpeg.run(picture);

@@ -34,6 +34,10 @@ function openers() {
   ];
 }
 
+/** A popover that fades out is on the page for a moment more, but cannot keep the focus. */
+const isStillThere = (element: Element | null | undefined) =>
+  element?.isConnected && !element.closest("[role=dialog][data-state=closed]");
+
 export function Dialog({
   open,
   onClose,
@@ -64,7 +68,7 @@ export function Dialog({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            const back = openedBy.current.find((element) => element?.isConnected);
+            const back = openedBy.current.find(isStillThere);
             if (back) back.focus();
             else focusHeading();
             onClosed?.();

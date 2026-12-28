@@ -4,10 +4,10 @@ import { useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
+import { labelOf } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
 import { applyAsset, refOf } from "./assets.ts";
 import { clock } from "./clock.ts";
-import { labelOf } from "./graphic-content.ts";
 import { Listen } from "./listen.tsx";
 import { placeSound } from "./place-sound.ts";
 
