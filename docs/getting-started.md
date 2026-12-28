@@ -18,9 +18,9 @@ bun install
 ```
 
 On Linux, `scripts/install-ffmpeg` installs the FFmpeg version we test with, and Picassio finds it by
-itself. The one from `apt` is often too old. On a Mac, run `brew install ffmpeg-full`. On Windows,
-install a full build. If it is not on your `PATH`, set `FFMPEG_PATH` and `FFPROBE_PATH` in a file named
-`.env.local`. On a Mac, `brew --prefix ffmpeg-full` shows its folder: the programs are in `bin`.
+itself. The one from `apt` is often too old. On a Mac, run `brew install ffmpeg-full` (you need
+[Homebrew](https://brew.sh)). On Windows, install a full build. If it is not on your `PATH`, set
+`FFMPEG_PATH` and `FFPROBE_PATH` in a file named `.env.local`.
 
 ## 2. Start
 

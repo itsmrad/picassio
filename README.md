@@ -20,8 +20,8 @@ scripts/install-ffmpeg
 npm run dev
 ```
 
-`scripts/install-ffmpeg` is for Linux. On a Mac or Windows,
-[install FFmpeg yourself](docs/getting-started.md#1-install) instead.
+`scripts/install-ffmpeg` is for Linux. On a Mac, run `brew install ffmpeg-full` instead (you need
+[Homebrew](https://brew.sh)). On Windows, [install FFmpeg yourself](docs/getting-started.md#1-install).
 
 After a few seconds the terminal shows `Local: http://localhost:5173/`. Open that address, create an
 account, and choose **Open the sample**. Next: [your first video](docs/first-video.md).
