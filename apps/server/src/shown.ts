@@ -1,6 +1,7 @@
 import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
+import { copyOf } from "./smart/stored.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
 import { partsOf } from "./style/parts.ts";
 import { type Example, effective, type Style, usable } from "./style/service.ts";
@@ -35,6 +36,7 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
           costUsd: generation.costUsd as number,
         }
       : null,
+    copyOf: copyOf(asset),
     /** Who made it, for stock media. */
     attribution: asset.attribution,
   };
@@ -99,6 +101,7 @@ export function shownExample({ analysis, ...example }: Example & { costUsd: numb
     durationMs: analysis?.durationMs ?? null,
     costUsd: example.costUsd,
     notes: analysis?.notes ?? [],
-    canRetry: status === "failed" || !!analysis?.unseen,
+    canRetry: status === "failed" || !!analysis?.unseen || !!analysis?.unread,
+    hasRecipe: !!analysis?.recipe,
   };
 }

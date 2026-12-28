@@ -59,8 +59,8 @@ export function NewPasswordPage() {
           .
         </p>
         <p className="text-text-2">
-          Links you shared still work. To end one, open its project, choose Export, then Stop
-          sharing.
+          Links you shared still work. To end one, open its project and choose Export, or open the
+          style and choose Share. Then choose Stop sharing.
         </p>
         <ToApp>Sign in</ToApp>
       </Page>
@@ -135,7 +135,7 @@ export function ConfirmEmailPage() {
   if (state === "done" || (state === "ask" && user?.emailVerified)) {
     return (
       <Page title="Your email is confirmed">
-        <ToApp>Continue to Picassio</ToApp>
+        <ToApp>{user ? "Continue to Picassio" : "Sign in"}</ToApp>
       </Page>
     );
   }

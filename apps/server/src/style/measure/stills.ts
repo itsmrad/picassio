@@ -20,8 +20,9 @@ export async function takeStills(
   info: VideoShape,
   times: number[],
   signal?: AbortSignal,
+  longest = LONGEST,
 ): Promise<Still[]> {
-  const scale = Math.min(1, LONGEST / Math.max(info.width, info.height));
+  const scale = Math.min(1, longest / Math.max(info.width, info.height));
   const even = (x: number) => Math.max(2, Math.round((x * scale) / 2) * 2);
   const size = { width: even(info.width), height: even(info.height) };
   const wanted = [...new Set(times)].sort((a, b) => a - b);
@@ -55,6 +56,14 @@ export async function contactSheet(ffmpeg: Ffmpeg, stills: Still[], signal?: Abo
     `scale=${cell}:-2,tile=${columns}x${Math.ceil(stills.length / columns)}:padding=6`,
     signal,
   );
+}
+
+/** One JPEG with a few pictures at their own size, left to right, then down. */
+export function grid(ffmpeg: Ffmpeg, stills: Still[], signal?: AbortSignal) {
+  const { width, height } = stills[0]!.size;
+  const columns = Math.min(stills.length, width >= height ? 3 : 6);
+  const rows = Math.ceil(stills.length / columns);
+  return jpegs(ffmpeg, stills, `tile=${columns}x${rows}:padding=6`, signal);
 }
 
 /** A small JPEG of each picture. */

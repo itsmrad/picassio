@@ -156,6 +156,9 @@ export type FieldKey = keyof typeof FIELDS;
 export const FIELD_KEYS = Object.keys(FIELDS) as FieldKey[];
 export type FieldValue<K extends FieldKey> = z.infer<(typeof FIELDS)[K]["schema"]>;
 export type StyleValues = { [K in FieldKey]?: FieldValue<K> };
+/** Any text fits, so it may name somebody or quote a video. Every other value is a measurement. */
+export const isFreeText = (key: FieldKey) =>
+  ["any words", ["any words"]].some((text) => FIELDS[key].schema.safeParse(text).success);
 export const describe = (key: FieldKey): Field => FIELDS[key];
 
 /** A moment in an example that shows why a value was chosen. */

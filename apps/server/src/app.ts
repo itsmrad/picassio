@@ -37,7 +37,7 @@ import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { setupRoutes } from "./routes/setup.ts";
-import { shareRoutes } from "./routes/shares.ts";
+import { sharedStyleRoutes, shareRoutes } from "./routes/shares.ts";
 import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
 import { stockRoutes } from "./routes/stock.ts";
@@ -62,8 +62,9 @@ const bodyUpTo = (maxSize: number) =>
 const partBody = bodyUpTo(MAX_PART_BYTES);
 /** Everything but uploads is JSON. A project of two hours is about 2 MB. */
 const jsonBody = bodyUpTo(10 * 1024 ** 2);
-/** Whoever has the id of a public link can watch, so logs do not hold it. */
-const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/, "$1/[link]");
+/** Whoever has the id of a public link can open it, so logs do not hold it. */
+const loggedPath = (path: string) =>
+  path.replace(/^(\/s|\/shared-style|\/api\/shares|\/api\/shared-styles)\/[^/]+/, "$1/[link]");
 
 /** Postgres refused a row for a person who deleted their account while the request was under way. */
 function isOwnerGone(error: unknown) {
@@ -89,7 +90,12 @@ export function createApp(services: Services) {
     !config.TRUSTED_PROXY
   ) {
     log.warn(
-      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the sign-in limit for all. Set it to the address of the HTTPS proxy in front of this server.",
+      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the limits for signing in and signing up for all. Set it to the address of the HTTPS proxy in front of this server.",
+    );
+  }
+  if (config.NODE_ENV === "production" && !config.SMTP_URL) {
+    log.warn(
+      "SMTP_URL is not set, so this server cannot send email. People can sign up, but nobody confirms their address or can reset a forgotten password. Set SMTP_URL and MAIL_FROM to those of any mail server.",
     );
   }
   for (const name of ["ALLOW_LOCAL_MODELS", "WEBHOOK_ALLOW_PRIVATE"] as const) {
@@ -116,6 +122,8 @@ export function createApp(services: Services) {
     if (page && !c.res.headers.has("content-security-policy")) {
       c.header("content-security-policy", policy);
     }
+    // Found only by those who were given the link.
+    if (c.req.path.startsWith("/shared-style/")) c.header("x-robots-tag", "noindex");
   });
   // Only JSON: media is compressed already, and an event must not wait for the next one.
   app.use(compress({ contentTypeFilter: (type) => type.startsWith("application/json") }));
@@ -269,7 +277,10 @@ export function createApp(services: Services) {
       c.json(shownJob(await jobs.retry(c.req.param("id"), c.get("userId")))),
     );
 
-  return app.route("/api/setup", setupRoutes(services)).route("/api", api);
+  return app
+    .route("/api/setup", setupRoutes(services))
+    .route("/api/shared-styles", sharedStyleRoutes(services))
+    .route("/api", api);
 }
 
 /** Gives the web app a typed client: `hc<AppType>("/")`. */

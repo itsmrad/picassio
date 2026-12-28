@@ -59,9 +59,13 @@ export const forgetDraft = () => useDraft.setState(EMPTY, true);
 /** Only pictures and clips can start from files of the library. */
 export const takesFiles = (kind: Kind) => kind === "image" || kind === "video";
 
+/** The models for this kind. One that was replaced is only there while it is chosen. */
+export const offered = (models: MediaModel[], { kind, models: chosen }: Draft) =>
+  models.filter((m) => m.kind === kind && (!m.old || m.id === chosen[kind]));
+
 /** The chosen model, or else the first that has a key and can start from the chosen files. */
 export function modelOf(models: MediaModel[], draft: Draft): MediaModel | undefined {
-  const ofKind = models.filter((m) => m.kind === draft.kind);
+  const ofKind = offered(models, draft);
   const chosen = ofKind.find((m) => m.id === draft.models[draft.kind]);
   if (chosen) return chosen;
   const files = takesFiles(draft.kind) ? draft.references : [];
@@ -77,7 +81,7 @@ export function modelOf(models: MediaModel[], draft: Draft): MediaModel | undefi
 /** The request for one version, with only the settings this model has. */
 export function requestOf(draft: Draft, model: MediaModel, projectId: string): GenerateRequest {
   const { durationMs, references, endFrame } = draft;
-  const offered = (list: string[] | undefined, value: string | undefined) =>
+  const has = (list: string[] | undefined, value: string | undefined) =>
     value !== undefined && list?.includes(value) ? value : undefined;
   const length = model.durationMs;
   return {
@@ -85,8 +89,8 @@ export function requestOf(draft: Draft, model: MediaModel, projectId: string): G
     model: model.id,
     prompt: draft.prompt.trim(),
     projectId,
-    aspect: offered(model.aspects, draft.aspect),
-    resolution: offered(model.resolutions, draft.resolution),
+    aspect: has(model.aspects, draft.aspect),
+    resolution: has(model.resolutions, draft.resolution),
     durationMs: length && durationMs && Math.min(length.max, Math.max(length.min, durationMs)),
     voice: model.voices?.find((v) => v.id === draft.voice)?.id,
     referenceAssetIds: takesFiles(draft.kind) ? references.map((r) => r.id) : [],
@@ -105,18 +109,37 @@ export function requestOf(draft: Draft, model: MediaModel, projectId: string): G
 // the model when a second one does.
 export const loops = (model: MediaModel) => model.kind === "sfx" && model.provider === "elevenlabs";
 
+type Given = NonNullable<GenerateRequest["references"]>[number];
+const startsIt = ({ role }: Given) => role === "firstFrame" || role === "base";
+
+/**
+ * What the form has no field for, in words. Empty when it can show everything.
+ * shortcut: characters, places, styles, and voices are left out. Until the form can show them.
+ */
+export function leftOut({ references = [], params }: GenerateRequest): string {
+  const names = references.flatMap((given) => {
+    if (startsIt(given)) return [];
+    // The form takes a picture to end on only next to one to start from.
+    if (given.role === "lastFrame") return references.some(startsIt) ? [] : ["the last picture"];
+    return [given.name ?? `a ${given.role}`];
+  });
+  return [...names, ...(params?.soundAssetId ? ["the voice"] : [])].join(", ");
+}
+
 /** The form, filled in with the settings something was made with. */
 export function draftFrom(request: GenerateRequest, assets: Reference[]): Partial<Draft> {
   const { kind, prompt, model, aspect, resolution, durationMs, voice } = request;
-  const { params = {}, referenceAssetIds = [] } = request;
+  const { params = {}, referenceAssetIds = [], references = [] } = request;
+  const first = references.filter(startsIt).map((r) => r.assetId);
+  const last = params.endFrameAssetId ?? references.find((r) => r.role === "lastFrame")?.assetId;
   const find = (id: string): Reference =>
     assets.find((a) => a.id === id) ?? { id, kind: "image", name: "Removed file" };
   return {
     kind,
     prompt,
     models: { ...useDraft.getState().models, [kind]: model },
-    references: referenceAssetIds.map(find),
-    endFrame: params.endFrameAssetId ? find(params.endFrameAssetId) : null,
+    references: [...referenceAssetIds, ...first].map(find),
+    endFrame: last ? find(last) : null,
     aspect,
     resolution,
     durationMs,

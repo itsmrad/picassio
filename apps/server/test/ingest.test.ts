@@ -489,6 +489,8 @@ test("cancelled, deleted, or crashed before it starts: nothing is left waiting",
     return now.status === "failed" && now;
   });
   expect(failed.error).toMatch(/stopped too many times/);
+  // The job ends a moment after its file does.
+  await until(async () => (await jobs.get(crashed!.job.id, userId)).status === "failed");
   // The file was not at fault, so it is still there for another try.
   await jobs.retry(crashed!.job.id, userId);
   await until(async () => (await assets.get(crashed!.id, userId)).status === "ready");

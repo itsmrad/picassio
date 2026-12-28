@@ -488,8 +488,10 @@ test("the log does not say which public link was opened", async () => {
   const child = vi.spyOn(server.services.log, "child").mockReturnValue({ info } as never);
   await server.anonymous("GET", "/s/LINKID123");
   await ana("DELETE", "/api/shares/LINKID123");
+  await server.anonymous("GET", "/shared-style/LINKID123");
+  await server.anonymous("GET", "/api/shared-styles/LINKID123");
   child.mockRestore();
-  expect(info).toHaveBeenCalledTimes(2);
+  expect(info).toHaveBeenCalledTimes(4);
   expect(JSON.stringify(info.mock.calls)).not.toContain("LINKID123");
   expect(JSON.stringify(info.mock.calls)).toContain("/s/[link]");
 });

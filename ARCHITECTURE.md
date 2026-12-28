@@ -39,6 +39,11 @@ Each server process remembers the projects it used last (`projects/recent.ts`), 
 checking a project costs far more than an edit. The locked row still decides: if its revision or time
 differs, the content is read again. So nothing may write to `projects.doc` without a new `updatedAt`.
 
+`projects.doc` may lack the newest edits of clips: `doc_revision` then says which revision it is, and
+`Projects` completes it from the effects of the later ones. So read a project through `Projects`. A query of its own may
+read only the media and canvas in `doc`. This version reads that form but always saves the whole
+document. A later one may save less, once no server runs that cannot read it.
+
 ## Drawing
 
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
@@ -158,6 +163,23 @@ their own clips stay where they are. Clip ids are `<run>_<scene>_picture`, `_voi
 which is how a scene is found again after a person has moved it. `docs/benchmarks` has the measurements
 behind these choices.
 
+### A video like a reference
+
+With `recreate`, a run makes a video of the same kind as a reference. It reads a recipe
+(`style/recipe.ts`), never the reference itself. The scenes of the plan are its shots.
+
+    plan -> (the person reads it) -> cast -> a picture of each character and place
+         -> the first picture of each shot -> (the person looks) -> voices -> clips -> assemble
+
+- `shots.ts`: the recipe fixes the shots, their lengths, and the parts of the story. A model fills them
+  with a new story, and code checks it.
+- `medium.ts` writes the prompts, with words of its own for each medium. Everybody in a shot is made from
+  the same one picture of them, which is why they stay the same.
+- `film.ts` has the steps. `first` says what the person sees before the rest is paid for: all pictures, one
+  whole shot, or nothing. A sentence that runs over a cut is one recording, cut at the next shot.
+- `look` is a gate: once the person has gone on, a picture that is made again does not stop them again.
+- `test/live-film.test.ts` makes two videos of ten seconds with real models, with a limit in dollars.
+
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
@@ -177,6 +199,10 @@ its copy will, and has whole pictures often enough to step through it: `playsAsI
 the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
 An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
 preview says how far the copy is.
+
+Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
+its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
+for a cut-out, which stretch. Clips then point at the copy. One that nothing uses any more is removed.
 
 A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
 then is an ordinary upload.
@@ -211,6 +237,12 @@ separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to 
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
 
+An example can also be read into a **recipe** (`recipe.ts`): what kind of video it is, who and what is in
+it, the story's formula, and what each shot does, so that a new one of the same kind can be made. Times,
+cuts, words, and music in it are measured. `read-recipe.ts` shows a model several pictures of every shot
+for the rest, and fits its answer around them, so a poor answer never changes what was measured. It lives
+in the example's `analysis`, together with what the person corrected.
+
 A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
 and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,
 and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
@@ -218,6 +250,10 @@ measures. `parts.ts` reads each part back from the project: a part that did not 
 style is undone, and a part the videos do not show clearly is left alone, each with the reason.
 `use.ts` does this in a job and commits one edit, so one undo takes it back.
 `made.ts` remembers what styles have set, so that everything else counts as set by hand, and stays.
+
+A style can be shared with a link (`shares`, as for videos). `withoutSources` in `style/service.ts` is
+all that leaves the account: numbers, choices, and colours, never evidence, notes, or free text. The
+public page and the copy both use it. A copy belongs to whoever took it and has no tie to the link.
 
 After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
 could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
@@ -343,18 +379,34 @@ Addresses that people type go through `public-fetch.ts`, which reaches only the 
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
 keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
 written down before anything else happens, so a second worker asks for the result instead of paying
-again. Money goes back only when the provider cannot have charged.
+again. Money goes back only when the provider cannot have charged. A model that was replaced stays in
+the catalogue as `old`: it is not offered or chosen, and what was made with it can be made again.
+
+`references` gives each picture a role and a name. `fullPrompt` tells the model which numbered picture is
+who, and the stored request keeps the person's own words. The sound of a clip can only be a voice made
+here, because its words were checked and an uploaded one could be anybody's.
 
 A voice must be on our list, or, with a person's own key, be a professional clone that ElevenLabs says
 is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
 
-Before each paid try, a cheap model reads the words of the request (`generate/people.ts`) and refuses
-those that ask to show, or speak as, a real person. Only Anthropic, OpenAI, or Google may answer, each
-when the one before it cannot, never a service of the person's own or one of their fallback models.
-Without a clear answer nothing is made. `estimate` includes the most that one answer can cost. Without a
-key for the check it refuses, and so does a run with a voice or media, before its script is paid for.
+Before each paid try, a cheap model reads the words of the request, and the names and words of the files
+it starts from (`generate/people.ts`). It refuses those that ask to show, or speak as, a real person.
+Only Anthropic, OpenAI, or Google may answer, each when the one before it cannot, never a service of the
+person's own or one of their fallback models. Without a clear answer nothing is made. `estimate`
+includes the most that one answer can cost. Without a key for the check it refuses, and so does a run
+with a voice or media, before its script is paid for.
 Faces in the pictures a request starts from are not looked at yet; that check belongs in
 `refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
+
+`generate/records.ts` writes a row in `generation_records` before anything is sent, and for each refusal
+that protects a person: who asked, when, the model, the words, the voice, and SHA-256 of the files it
+started from. The answer adds the provider's request id and SHA-256 of the new file. The row outlives the
+asset, and goes with the account. No screen or route shows it.
+
+Anyone who opens a public page can report it (`share/reports.ts`). That hides the video at once, under
+every link to it, until the owner of the server decides with `scripts/reports.ts`. After a video was
+kept, more reports are written down but do not hide it. A new public page that shows a picture or
+plays a sound needs this link too. The page of a shared style shows only its name and values.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
@@ -398,7 +450,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `generation_records`, `reports` | With the `user` row |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
@@ -447,6 +499,9 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   pressed, because programs that check email open links. Google never joins an account that has a password,
   because whoever made it may not own the address. Asking for a link gets the same answer with and without
   an account.
+- With a mail server, signing up answers the same for a known address, and its owner gets an email. New
+  accounts confirm their address before they can sign in. Until then the right password gets the answer of a
+  wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

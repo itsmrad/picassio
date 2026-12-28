@@ -28,6 +28,10 @@ export const elevenlabsMaker: Maker = {
       if (kind !== "music" || error.reason !== "plan") throw error;
       throw new ProviderError("plan", "ElevenLabs music needs a paid plan.");
     });
-    return { mime: "audio/mpeg", source: new Uint8Array(await response.arrayBuffer()) };
+    return {
+      mime: "audio/mpeg",
+      source: new Uint8Array(await response.arrayBuffer()),
+      requestId: response.headers.get("request-id") ?? undefined,
+    };
   },
 };
