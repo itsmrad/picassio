@@ -6,11 +6,13 @@ import {
   findSound,
   Op,
   projectDurationMs,
+  SOUNDS,
 } from "@picassio/core";
 import { resolveTheme } from "@picassio/graphics";
 import { expect, test } from "vitest";
 import {
   assemble,
+  blockedScene,
   captionLines,
   captionStyleFor,
   type Piece,
@@ -155,6 +157,31 @@ const three = () => {
   const pieces = [piece("s01", 4000), piece("s02", 6000), piece("s03", 3000)];
   return applyOps(doc, assemble(doc, "run_1", pieces, look));
 };
+
+test("a locked effects track stops a scene with a sound of its own, and no other", () => {
+  const found = SOUNDS.find((s) => s.kind !== "music")!;
+  const hit = { asset: sound("ast_hit", found.durationMs), sound: found };
+  const lands = (id: string) =>
+    piece(id, 6000, {
+      graphic: {
+        ...{ template: "number", theme: "newsprint" },
+        ...{ content: { value: 40, label: "bends" }, beats: [2000] },
+      },
+      hit,
+    });
+  const doc = emptyProject();
+  const pieces = [lands("s01"), piece("s02", 6000)];
+  let now = applyOps(doc, assemble(doc, "run_1", pieces, look));
+  const effects = now.tracks.find((t) => t.role === "sfx")!;
+  expect(effects.clips.map((c) => c.id)).toEqual(["run_1_s01_hit"]);
+  const lock: Op = { type: "track.update", trackId: effects.id, patch: { locked: true } };
+  now = applyOps(now, [lock]);
+  expect(blockedScene(now, "run_1", "s01", false)).toBe("is on a locked track");
+  expect(blockedScene(now, "run_1", "s02", false)).toBeNull();
+  // A sound that is new gets a track that is not locked.
+  const after = applyOps(now, replaceScenes(now, "run_1", [lands("s02")], look).ops);
+  expect(clipsOn(after, "sfx").map((c) => c.id)).toEqual(["run_1_s01_hit", "run_1_s02_hit"]);
+});
 
 test("the picture stays longer when a person's clip leaves no room for a shorter scene", () => {
   const captions = three().tracks.find((t) => t.role === "captions")!;

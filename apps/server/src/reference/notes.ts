@@ -270,6 +270,9 @@ const VideoEstimate = z.strictObject({
   minutes: z.number(),
   budgetUsd: z.number().describe("The limit the run gets when you name none."),
   leastUsd: z.number().describe("A lower limit is refused: the script could not be written."),
+  priceUnknown: z
+    .boolean()
+    .describe("One of the models is your own and has no price, so its cost is not counted here."),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({

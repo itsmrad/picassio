@@ -221,7 +221,8 @@ test("tells the likely price before anything is spent", async () => {
 test("a budget that is too low for the script is refused, and the estimate says the least", async () => {
   const projectId = (await ana("POST", "/api/projects", { name: "Least" })).body.id;
   const request = { projectId, brief: "Why rivers bend", durationMs: 22_000, voice: "none" };
-  const { leastUsd } = (await ana("POST", "/api/runs/estimate", request)).body;
+  const { leastUsd, highUsd } = (await ana("POST", "/api/runs/estimate", request)).body;
+  expect(highUsd).toBeGreaterThanOrEqual(leastUsd);
   const refused = await ana("POST", "/api/runs", { ...request, budgetUsd: leastUsd - 0.01 });
   expect(refused.status).toBe(422);
   expect(refused.body.error.message).toContain(`$${leastUsd.toFixed(2)}`);
@@ -240,9 +241,9 @@ test("one model from elsewhere can make the whole video, without a key for ours"
   try {
     const own = { key: "local", baseUrl: OWN, models: [{ name: "local" }] };
     expect((await ana("PUT", "/api/providers/custom/key", own)).status).toBe(200);
-    for (const [lead, name] of [
-      ["openrouter/maker/model", "maker/model"],
-      ["custom/local", "local"],
+    for (const [lead, name, priceUnknown] of [
+      ["openrouter/maker/model", "maker/model", false],
+      ["custom/local", "local", true],
     ]) {
       asked.length = 0;
       const request = { mode: "team", models: { lead } };
@@ -252,7 +253,8 @@ test("one model from elsewhere can make the whole video, without a key for ours"
       expect(new Set(asked.map((a) => a.model))).toEqual(new Set([name]));
       expect([count("lead"), count("artist"), count("reviewer")]).toEqual([1, 2, 0]);
       const price = { projectId, brief: "Rivers", voice: "none", ...request };
-      expect((await ana("POST", "/api/runs/estimate", price)).status).toBe(200);
+      const estimate = await ana("POST", "/api/runs/estimate", price);
+      expect([estimate.status, estimate.body.priceUnknown]).toEqual([200, priceUnknown]);
     }
   } finally {
     Object.assign(config, { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ALLOW_LOCAL_MODELS });

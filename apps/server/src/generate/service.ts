@@ -146,7 +146,8 @@ export class Generate {
         return null;
       }
       // A little longer than the longest wait for a provider that cannot be asked.
-      const latest = Date.parse(sent.at!) + (request.kind === "voice" ? 330_000 : 630_000);
+      const sentAt = sent.at ? Date.parse(sent.at) : 0;
+      const latest = sentAt + (request.kind === "voice" ? 330_000 : 630_000);
       if (sent.status || Date.now() > latest) {
         await this.fail(asset, tryId, "The server stopped while making this. Try again.");
         const [failed] = await this.deps.assets.getMany([id], ownerId);
@@ -424,12 +425,14 @@ export class Generate {
       const mime = await this.saveFile(made.source, path, signal);
       // Refuses when another try has taken over, or both would hand in the file.
       await save(generation.sent);
-      await assets.update(asset.id, {
-        mime: mime ?? made.mime,
-        sizeBytes: (await stat(path)).size,
-        ...(made.transcript && { transcript: made.transcript }),
+      const { size: sizeBytes } = await stat(path);
+      const { transcript } = made;
+      // Together, or a file could be there that nobody ever reads.
+      return await database.db.transaction(async (tx) => {
+        const file = { mime: mime ?? made.mime, sizeBytes, ...(transcript && { transcript }) };
+        await assets.update(asset.id, file, tx);
+        return assets.ingest(asset, path, tx);
       });
-      return await assets.ingest(asset, path);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

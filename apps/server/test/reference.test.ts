@@ -8,6 +8,7 @@ import {
   projects,
   revisions,
   runs,
+  runTasks,
   styleExamples,
   styles,
 } from "../src/db/schema.ts";
@@ -146,6 +147,15 @@ test("real answers match what the reference says", async () => {
   await row.db.update(runs).set({ status: "review", plan }).where(row.mine);
   await matches("PUT /runs/:id/plan", `/runs/${video.id}/plan`, plan);
   await row.db.update(runs).set({ status: "succeeded" }).where(row.mine);
+  const done = { runId: video.id, title: "Done", needs: [], status: "succeeded" as const };
+  await row.db.insert(runTasks).values([
+    { ...done, key: "voice:s01", kind: "voice", position: 8, input: { scene: "s01" }, output: {} },
+    { ...done, key: "assemble", kind: "assemble", position: 9, input: {} },
+  ]);
+  const picture = { type: "text", id: `${video.id}_s01_picture`, text: "Bends" };
+  const place = { trackId: "trk_overlay", clip: { ...picture, startMs: 2000, durationMs: 1000 } };
+  const placed = { label: "Scene", ops: [{ type: "clip.add", ...place }] };
+  expect((await ana("POST", `/api/projects/${id}/commits`, placed)).status).toBe(200);
   await matches("POST /runs/:id/scenes", `/runs/${video.id}/scenes`, {
     scenes: [{ id: "s01", note: "Show the water" }],
   });

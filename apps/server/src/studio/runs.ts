@@ -64,8 +64,6 @@ export interface TaskContext {
   run: Run;
   task: RunTask;
   signal: AbortSignal;
-  /** Above 1 when the step goes on by itself after an error or a lost worker. */
-  attempt: number;
   progress: JobContext["progress"];
   /**
    * Saves something before the step is done, such as what it is about to order. Whoever does this
@@ -78,6 +76,12 @@ export interface TaskContext {
   outputs<T>(prefix: string): Promise<Array<{ key: string; output: T }>>;
 }
 export type TaskHandler = (ctx: TaskContext) => Promise<TaskResult | undefined>;
+interface Kind {
+  handler: TaskHandler;
+  heavy?: boolean;
+  /** Tasks of this kind need each other only so that few run at once. They use no results. */
+  takesTurns?: boolean;
+}
 
 /** Most tasks wait for a provider. Heavy ones use this machine, so fewer run at once. */
 const WAITING = "run.task";
@@ -97,7 +101,7 @@ const LATER = "later";
 
 export class Runs {
   private readonly finishListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
-  private readonly handlers = new Map<string, { handler: TaskHandler; heavy: boolean }>();
+  private readonly handlers = new Map<string, Kind>();
   private readonly deps: {
     database: Database;
     events: Events;
@@ -124,8 +128,8 @@ export class Runs {
     this.finishListeners.push(listener);
   }
 
-  handle(kind: string, handler: TaskHandler, { heavy = false } = {}) {
-    this.handlers.set(kind, { handler, heavy });
+  handle(kind: string, handler: TaskHandler, options: Omit<Kind, "handler"> = {}) {
+    this.handlers.set(kind, { handler, ...options });
   }
 
   /** Regularly looks for jobs that ended while the process that should notice was dying. */
@@ -342,11 +346,16 @@ export class Runs {
   /**
    * Does chosen tasks again, and whatever used their results. Everything else keeps its result.
    * Tasks that a chosen task added are removed: it will add them again. While the person is reading
-   * a result, the run keeps waiting for them unless that result is made again.
+   * a result, the run keeps waiting for them unless that result is made again. `input` is added to
+   * what the chosen tasks are given.
    */
-  async redo(runId: string, ownerId: string, options: { tasks: string[]; budgetUsd?: number }) {
+  async redo(
+    runId: string,
+    ownerId: string,
+    options: { tasks: string[]; budgetUsd?: number; input?: Data },
+  ) {
     await this.owned(runId, ownerId);
-    const { budgetUsd } = options;
+    const { budgetUsd, input } = options;
     await this.change(runId, async (tx, run, tasks) => {
       // A run that waits for its person can still have steps in progress.
       if (run.status === "active" || tasks.some((t) => t.status === "started"))
@@ -354,7 +363,12 @@ export class Runs {
       await this.checkBudget(tx, run, budgetUsd);
       for (const key of options.tasks)
         if (!tasks.some((t) => t.key === key)) throw notFound(`Task ${key}`);
-      const { again, gone } = affected(tasks, options.tasks);
+      const uses = tasks.map((task) => {
+        if (!this.handlers.get(task.kind)?.takesTurns) return task;
+        const turns = tasks.filter((t) => t.kind === task.kind).map((t) => t.key);
+        return { ...task, needs: task.needs.filter((key) => !turns.includes(key)) };
+      });
+      const { again, gone } = affected(uses, options.tasks);
       const unfinished = tasks.filter((t) => t.status === "failed" || t.status === "refused");
       const reset = [...again, ...unfinished.map((t) => t.key)];
       const among = (keys: string[]) => and(eq(runTasks.runId, runId), inArray(runTasks.key, keys));
@@ -364,6 +378,11 @@ export class Runs {
         .where(among(reset));
       // Otherwise they would find what they made before, and use it again.
       await tx.update(runTasks).set({ output: null }).where(among(again));
+      if (input)
+        await tx
+          .update(runTasks)
+          .set({ input: sql`${runTasks.input} || ${JSON.stringify(input)}::jsonb` })
+          .where(among(options.tasks));
       if (gone.length) await tx.delete(runTasks).where(among(gone));
       // The person has still not read it, so the steps wait until they continue the run.
       const reviewSteps = run.reviewSteps.filter((key) => ![...reset, ...gone].includes(key));
@@ -621,7 +640,6 @@ export class Runs {
         run: run!,
         task,
         signal,
-        attempt: job.attempts,
         progress,
         keep: (output) => this.keep(job, output),
         spend: (purpose) => ({

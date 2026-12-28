@@ -32,6 +32,8 @@ export async function estimateRun(
   const scenes = estimateScenes(request.durationMs);
   const drawn = scenes * (setup.mode === "single" ? SINGLE : 1);
   const lead = await ai.describe(ownerId, setup.lead);
+  const artist = await ai.describe(ownerId, setup.scenes);
+  const reviewer = setup.reviewer ? await ai.describe(ownerId, setup.reviewer) : null;
   const none = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   let usd =
     tokenCost(lead, {
@@ -40,14 +42,14 @@ export async function estimateRun(
       cacheWrite: RULES_TOKENS + (needsOutline(request) ? words * 2 : 0),
       output: words * SCRIPT_TOKENS_PER_WORD[lead.tier],
     }) +
-    tokenCost(await ai.describe(ownerId, setup.scenes), {
+    tokenCost(artist, {
       ...none,
       cacheRead: drawn * SCENE.cacheRead,
       cacheWrite: drawn * SCENE.input,
       output: drawn * SCENE.output,
     });
-  if (setup.reviewer)
-    usd += tokenCost(await ai.describe(ownerId, setup.reviewer), {
+  if (reviewer)
+    usd += tokenCost(reviewer, {
       ...none,
       input: RULES_TOKENS + scenes * REVIEW.input,
       output: 300 + scenes * REVIEW.output,
@@ -67,14 +69,16 @@ export async function estimateRun(
     const each = await generate.estimate({ ...input, prompt: "a" }, ownerId);
     media += Math.ceil(scenes * PICTURES) * each.usd;
   }
+  const leastUsd = leastBudget(request, lead);
   return {
     mode: setup.mode,
     reason: setup.reason,
     lowUsd: cents(usd * CHEAPER + media),
-    highUsd: cents(usd * DEARER + media),
+    highUsd: Math.max(leastUsd, cents(usd * DEARER + media)),
     minutes: Math.max(1, Math.ceil((15 + words * 0.17 + scenes) / 60)),
     budgetUsd: request.budgetUsd,
-    leastUsd: leastBudget(request, lead),
+    leastUsd,
+    priceUnknown: [lead, artist, reviewer].some((model) => model?.priceUnknown),
   };
 }
 
