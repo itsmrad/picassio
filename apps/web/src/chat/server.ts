@@ -109,7 +109,7 @@ const toTurn = (question: Message, answer: Message): Turn => ({
   attachments: fromContext(question.context),
   mode: answer.mode === "propose" ? "propose" : "edit",
   status: answer.status,
-  parts: answer.parts.map(toPart),
+  parts: toParts(answer.parts),
   error: answer.error,
   errorCode: answer.errorCode,
   groupId: answer.groupId ?? "",
@@ -121,10 +121,23 @@ const toTurn = (question: Message, answer: Message): Turn => ({
   durationMs: answer.durationMs,
 });
 
-function toPart(part: Message["parts"][number]): Part {
-  if (part.type === "text") return part;
-  const { id, status, title, said } = part;
-  return { type: "step", id, status, text: said ?? title };
+/**
+ * shortcut: a later success with the same tool counts as the correction, also when it was for
+ * something else, until the server says which step a step repeats.
+ */
+function toParts(parts: Message["parts"]): Part[] {
+  const worked = new Set<string>();
+  // From the end, so that what worked later is known.
+  return parts
+    .toReversed()
+    .map((part): Part => {
+      if (part.type === "text") return part;
+      const { id, name, status, title, said } = part;
+      if (status === "done") worked.add(name);
+      const corrected = status === "failed" && worked.has(name);
+      return { type: "step", id, status: corrected ? "corrected" : status, text: said ?? title };
+    })
+    .toReversed();
 }
 
 export type Engine = InferResponseType<typeof api.chats.models.$get, 200>["models"][number];

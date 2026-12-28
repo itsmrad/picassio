@@ -2,13 +2,16 @@ import { copyFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Op } from "@picassio/core";
-import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Assets } from "../src/assets/service.ts";
-import { jobs } from "../src/db/schema.ts";
+import { assets as assetTable, jobs } from "../src/db/schema.ts";
+import type { Job } from "../src/jobs/queue.ts";
+import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { planSmartEdit, registerSmartJobs } from "../src/smart/index.ts";
-import { testServer, until } from "./helpers.ts";
+import { cleanFileJob } from "../src/smart/voice.ts";
+import { testServer, until, VOICE } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -97,6 +100,211 @@ it("reframes an imported video in the background, and undoes it in one step", as
   const undone = await ana("GET", `/api/projects/${project.id}`);
   expect(undone.body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
 }, 90_000);
+
+it("cleans a voice once for every clip that plays it, and turns it off again", async () => {
+  const asset = await imported(
+    "video",
+    "video/mp4",
+    "memo.mp4",
+    ...["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4"],
+    ...["-f", "lavfi", "-i", `aevalsrc='${VOICE}':s=48000:d=4`],
+  );
+  const { assets } = server.services;
+  const transcript = { language: "en", words: [{ text: "Hm", startMs: 0, endMs: 200 }] };
+  const attribution = { author: "Ana", license: "CC BY 4.0", sourceUrl: "https://example.com" };
+  await assets.update(asset.id, { transcript, attribution });
+  const project = (await ana("POST", "/api/projects", { name: "Memo" })).body;
+  const path = `/api/projects/${project.id}`;
+  const clip = { type: "video", assetId: asset.id, durationMs: 2000 };
+  await ana("POST", `${path}/commits`, {
+    label: "Add memo",
+    ops: [
+      { type: "asset.add", asset: Assets.ref(asset) },
+      { type: "clip.add", trackId: "trk_main", clip: { ...clip, id: "a", startMs: 0, inMs: 500 } },
+      // Ends exactly where the file does.
+      {
+        type: "clip.add",
+        trackId: "trk_main",
+        clip: { ...clip, id: "b", startMs: 2000, inMs: asset.durationMs! - 2000 },
+      },
+    ],
+  });
+  const clips = async () => (await ana("GET", path)).body.doc.tracks[0].clips;
+  const before = await clips();
+  const job = await run("cleanVoice", project.id);
+  expect(job).toMatchObject({ status: "succeeded", result: { changed: true } });
+  const [first, second] = await clips();
+  expect(first).toEqual({ ...before[0], assetId: first.assetId });
+  expect(second).toEqual({ ...before[1], assetId: first.assetId });
+  const made = await assets.get(first.assetId, ana.userId);
+  expect(made).toMatchObject({
+    ...{ kind: "video", status: "ready", source: "edited", generation: { from: asset.id } },
+    ...{ durationMs: asset.durationMs, width: 320, height: 180, fps: asset.fps },
+    ...{ transcript, attribution },
+  });
+  expect(Object.keys(made.files).sort()).toEqual(["original", "peaks", "proxy", "strip", "thumb"]);
+
+  expect((await run("cleanVoice", project.id)).result.changed).toBe(false);
+  await run("cleanVoice", project.id, { on: false });
+  expect(await clips()).toEqual(before);
+  await run("cleanVoice", project.id);
+  expect((await clips())[0].assetId).toBe(made.id);
+
+  // The copy does not need the original, but there is nothing to go back to without it.
+  await assets.remove(asset.id, ana.userId);
+  expect((await ana("GET", `/api/assets/${made.id}/files/original`)).status).toBe(200);
+  expect(await run("cleanVoice", project.id, { on: false })).toMatchObject({
+    status: "failed",
+    error: "The original file was deleted, so its sound cannot come back.",
+  });
+  expect((await clips())[0].assetId).toBe(made.id);
+
+  const { body: edits } = await ana("GET", "/api/smart");
+  expect(edits).toContainEqual(
+    expect.objectContaining({ note: expect.stringContaining("Removes music too.") }),
+  );
+}, 90_000);
+
+describe("the cleaned copy of a file", () => {
+  /** A short recording in as many projects as asked for. */
+  async function recorded(projects: number) {
+    const voice = `aevalsrc='${VOICE}':s=48000:d=3`;
+    const file = `${crypto.randomUUID()}.mp4`;
+    const picture = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3"];
+    const asset = await imported(
+      "video",
+      "video/mp4",
+      file,
+      ...picture,
+      "-f",
+      "lavfi",
+      "-i",
+      voice,
+    );
+    const clip = { type: "video", id: "c", assetId: asset.id, startMs: 0, durationMs: 2000 };
+    const ids: string[] = [];
+    for (let i = 0; i < projects; i++) {
+      const { id } = (await ana("POST", "/api/projects", { name: "Voice" })).body;
+      await ana("POST", `/api/projects/${id}/commits`, {
+        label: "Add clip",
+        ops: [
+          { type: "asset.add", asset: Assets.ref(asset) },
+          { type: "clip.add", trackId: "trk_main", clip },
+        ],
+      });
+      ids.push(id);
+    }
+    const copies = () =>
+      server.services.database.db
+        .select()
+        .from(assetTable)
+        .where(sql`${assetTable.generation}->>'from' = ${asset.id}`);
+    return { ids, copies, asset };
+  }
+  const playing = async (id: string) =>
+    (await ana("GET", `/api/projects/${id}`)).body.doc.tracks[0].clips[0].assetId;
+
+  it("is made once for two projects that ask at the same time", async () => {
+    const { ids, copies } = await recorded(2);
+    const done = await Promise.all(ids.map((id) => run("cleanVoice", id)));
+    expect(done.map((job) => job.status)).toEqual(["succeeded", "succeeded"]);
+    const [copy, ...more] = await copies();
+    expect(more).toEqual([]);
+    expect(await Promise.all(ids.map(playing))).toEqual([copy!.id, copy!.id]);
+  }, 90_000);
+
+  it("says in plain words why it was not made", async () => {
+    const { services } = server;
+    const { ids, copies, asset } = await recorded(1);
+    const { signal } = new AbortController();
+    const job = { id: "tsk_x", ownerId: ana.userId, payload: { assetId: asset.id } } as unknown;
+    const make = () => cleanFileJob(services, { job: job as Job, signal, progress: () => {} });
+    const read = vi.spyOn(services.storage, "getFile");
+    const full = "ENOSPC: no space left on device, write '/tmp/work/source'";
+    read.mockRejectedValueOnce(Object.assign(new Error(full), { code: "ENOSPC" }));
+    await expect(make()).rejects.toThrow("The server has run out of disk space.");
+    read.mockRejectedValueOnce(new FfmpegError("/tmp/work/0.wav: Input/output error"));
+    await expect(make()).rejects.toThrow(/^We could not clean this voice. Please try again.$/);
+    read.mockRestore();
+
+    const { config } = services;
+    const limit = config.STORAGE_LIMIT_GB;
+    config.STORAGE_LIMIT_GB = 1 / 1024 ** 3;
+    const refused = await run("cleanVoice", ids[0]!).finally(() => {
+      config.STORAGE_LIMIT_GB = limit;
+    });
+    expect(refused).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("does not fit"),
+    });
+    expect(await copies()).toEqual([]);
+  }, 60_000);
+
+  it("is continued when the work stopped just before the end", async () => {
+    const { ids, copies } = await recorded(1);
+    const { assets } = server.services;
+    const update = assets.update.bind(assets);
+    const failing = vi.spyOn(assets, "update").mockImplementation(async (id, change, db) => {
+      if (change.generation) {
+        failing.mockRestore();
+        throw new Error("The machine stopped.");
+      }
+      return update(id, change, db);
+    });
+    const create = vi.spyOn(assets, "create");
+    expect(await run("cleanVoice", ids[0]!)).toMatchObject({ status: "succeeded" });
+    expect(create).toHaveBeenCalledTimes(1);
+    create.mockRestore();
+    const [copy, ...more] = await copies();
+    expect(more).toEqual([]);
+    expect(copy).toMatchObject({ status: "ready", generation: { from: expect.any(String) } });
+    expect(copy!.generation).not.toHaveProperty("job");
+  }, 90_000);
+
+  it("leaves no files and takes no room after a cancel", async () => {
+    const { ids, copies } = await recorded(1);
+    const { assets, storage, database } = server.services;
+    const before = await assets.usedBytes(ana.userId);
+    const create = assets.createIfItFits.bind(assets);
+    let copyId = "";
+    const { body: edit } = await ana("POST", "/api/smart/cleanVoice", { projectId: ids[0] });
+    vi.spyOn(assets, "createIfItFits").mockImplementationOnce(async (values) => {
+      const copy = await create(values);
+      copyId = copy.id;
+      await ana("POST", `/api/jobs/${edit.id}/cancel`);
+      const { job } = copy.generation as { job: string };
+      await until(async () => {
+        const [row] = await database.db.select().from(jobs).where(eq(jobs.id, job));
+        return row!.cancelRequested;
+      });
+      return copy;
+    });
+    expect(await finished(edit.id)).toMatchObject({ status: "cancelled" });
+    await until(async () => (await copies()).length === 0);
+    expect(copyId).not.toBe("");
+    expect(await storage.size(`assets/${copyId}/original`)).toBe(null);
+    expect(await assets.usedBytes(ana.userId)).toBe(before);
+  }, 90_000);
+
+  it("goes when no project, version, or undo step needs it", async () => {
+    const { ids, copies } = await recorded(1);
+    await run("cleanVoice", ids[0]!);
+    const { assets, database } = server.services;
+    const [used] = await copies();
+    const { id: _, ...row } = used!;
+    const unused = await assets.create({ ...row, files: {} });
+    await assets.removeUnusedCopies();
+    expect((await copies()).map((copy) => copy.deletedAt)).toEqual([null, null]); // Too new.
+    const createdAt = new Date(Date.now() - 4 * 24 * 3600_000);
+    await database.db.update(assetTable).set({ createdAt });
+    // Undone, so only the history knows about the copy.
+    await ana("POST", `/api/projects/${ids[0]}/undo`, {});
+    expect(await playing(ids[0]!)).not.toBe(used!.id);
+    await assets.removeUnusedCopies();
+    const hidden = (await copies()).filter((copy) => copy.deletedAt);
+    expect(hidden.map((copy) => copy.id)).toEqual([unused.id]);
+  }, 90_000);
+});
 
 /** A project with one clip: a black card for two seconds, then a busy picture. */
 async function moving() {

@@ -27,7 +27,8 @@ export interface Reservation {
   id: string;
   /** Call it right before sending the request. Only the first call succeeds, so only one is sent. */
   sent(): Promise<void>;
-  settle(costUsd: number, units: Record<string, number>): Promise<void>;
+  /** Without a cost that makes sense, the amount set aside is counted. */
+  settle(costUsd: number | undefined, units: Record<string, number>): Promise<void>;
   /** The provider did not charge: the call was refused or never sent. */
   release(): Promise<void>;
   /** The call was cut off after sending, so nobody knows. Counts the most it could cost. */
@@ -68,7 +69,7 @@ export class Spending {
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
       if (call.paidBy === "platform") {
         const spent = await total(tx, onServerKey(call.provider));
-        if (spent + call.maxUsd > this.platformLimit) {
+        if (!fits(spent, call.maxUsd, this.platformLimit)) {
           throw new AppError(
             402,
             "platform_limit",
@@ -80,7 +81,7 @@ export class Spending {
       const limit = run?.budgetUsd ?? context.runLimitUsd;
       if (context.runId && limit !== undefined) {
         const ofRun = eq(usage.runId, context.runId);
-        if ((await total(tx, ofRun)) + call.maxUsd > limit) {
+        if (!fits(await total(tx, ofRun), call.maxUsd, limit)) {
           const unknown = await total(tx, and(ofRun, eq(usage.status, "unknown")));
           const why = unknown
             ? ` This counts $${unknown.toFixed(2)} for calls that were cut off and may have been charged.`
@@ -132,7 +133,8 @@ export class Spending {
           .update(usage)
           .set({
             status: "spent",
-            costUsd,
+            // A broken answer can give any number, and one that is not a number would end every limit.
+            costUsd: Number.isFinite(costUsd) && costUsd! >= 0 ? costUsd : undefined,
             units,
             durationMs: sql`extract(epoch from now() - ${usage.createdAt}) * 1000`,
           })
@@ -177,7 +179,7 @@ export class Spending {
   async allowance(provider: string) {
     const spent = await total(this.database.db, onServerKey(provider));
     const limitUsd = this.platformLimit;
-    const used = limitUsd ? Math.min(1, spent / limitUsd) : 1;
+    const used = spent < limitUsd ? spent / limitUsd : 1;
     return { limitUsd, usedShare: Math.round(used * 10) / 10 };
   }
 
@@ -185,6 +187,9 @@ export class Spending {
     return total(db, eq(usage.runId, runId));
   }
 }
+
+/** Written so that a sum that is not a number never fits. */
+const fits = (spent: number, maxUsd: number, limitUsd: number) => spent + maxUsd <= limitUsd;
 
 const onServerKey = (provider: string) =>
   and(eq(usage.provider, provider), eq(usage.paidBy, "platform"));
@@ -211,7 +216,7 @@ async function checkKey(tx: Tx, keyId: string, maxUsd: number) {
   }
   if (key.monthlyLimitUsd === null) return;
   const spent = await total(tx, and(eq(usage.keyId, keyId), gte(usage.createdAt, startOfMonth())));
-  if (spent + maxUsd > key.monthlyLimitUsd) {
+  if (!fits(spent, maxUsd, key.monthlyLimitUsd)) {
     throw new AppError(
       402,
       "key_limit",

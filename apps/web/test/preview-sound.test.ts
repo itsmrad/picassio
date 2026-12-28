@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { Joined, RATE, type Samples, type Stereo, Stretched } from "../src/preview/samples.ts";
+import {
+  earlierMs,
+  Joined,
+  RATE,
+  type Samples,
+  type Stereo,
+  Stretched,
+} from "../src/preview/samples.ts";
 
 /** Stands in for decoded sound, which only a browser has. */
 async function* pieces(sound: Float32Array, size: number, from = 0) {
@@ -44,6 +51,17 @@ test("a hole in the file becomes silence, and what follows stays in place", asyn
   expect(joined[9700]).toBeCloseTo(tone(440, 1)[9700]!, 6);
 });
 
+test("a slowed sound lets nothing in from before the cut", async () => {
+  // Loud until the cut at one second, quiet after it.
+  const sound = tone(440, 2).map((v, i) => (i < RATE ? v : v * 0.1));
+  const speed = 0.25;
+  const from = 1000 - earlierMs(speed);
+  const joined = new Joined(pieces(sound, 1024), from, 1000);
+  const played = await readAll(new Stretched(joined, speed));
+  expect(Math.max(...played.subarray(0, RATE).map(Math.abs))).toBeLessThan(0.12);
+  expect(Math.max(...played.subarray(RATE / 2, RATE).map(Math.abs))).toBeGreaterThan(0.09);
+});
+
 test.each([0.5, 1.5, 2, 4])(
   "at %s times the speed the pitch and the length are right",
   async (speed) => {
@@ -62,5 +80,38 @@ test.each([0.5, 1.5, 2, 4])(
     }
     expect(fast.length).toBeGreaterThanOrEqual(length);
     expect(fast.length).toBeLessThan(length + RATE / 2);
+  },
+);
+
+test.each([0.25, 0.5, 0.75, 1.25, 1.5, 2])(
+  "at %s times the speed a sound comes when its picture does",
+  async (speed) => {
+    // Bursts of noise of 10 ms, at uneven distances.
+    const bursts = Array.from(
+      { length: 24 },
+      (_, i) => 0.3 + i * 0.37 * Math.max(1, speed) + (i % 5) * 0.013,
+    );
+    const sound = new Float32Array(RATE * 20);
+    let seed = 1;
+    for (const at of bursts) {
+      for (let i = 0; i < RATE / 100; i++) {
+        seed = (seed * 16_807) % 2_147_483_647;
+        sound[Math.round(at * RATE) + i] = seed / 1_073_741_824 - 1;
+      }
+    }
+    const from = -earlierMs(speed);
+    const played = await readAll(new Stretched(new Joined(pieces(sound, 1024), from), speed));
+    const off = bursts.map((at) => {
+      const middle = ((at + 0.005) / speed) * RATE;
+      let [weight, sum] = [0, 0];
+      for (let i = Math.round(middle - RATE * 0.12); i < middle + RATE * 0.12; i++) {
+        const power = (played[i] ?? 0) ** 2;
+        weight += power;
+        sum += power * (i - middle);
+      }
+      return (sum / weight / RATE) * 1000;
+    });
+    const average = off.reduce((a, b) => a + b, 0) / off.length;
+    expect(Math.abs(average)).toBeLessThan(20);
   },
 );

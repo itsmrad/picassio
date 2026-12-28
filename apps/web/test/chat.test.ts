@@ -205,6 +205,24 @@ test("an answer that ended while offline is shown after the reconnect", async ()
   expect(chat.getState().messages.at(-1)).toMatchObject({ status: "done", parts: [text("Done.")] });
 });
 
+test("a chat started before the list of chats arrives stays in the list", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const { chats } = server.remote;
+  let asked = 0;
+  let arrive = () => {};
+  server.remote.chats = async () => {
+    const now = [...(await chats())];
+    if (!asked++) await new Promise<void>((done) => (arrive = done));
+    return now;
+  };
+  const chat = createChat(server.remote, "prj_1");
+  await chat.getState().send(ask("one"));
+  arrive();
+  await settled();
+  expect(chat.getState().chats).toMatchObject([{ id: "cht_1" }]);
+});
+
 test("a refused message is not lost, and says why", async () => {
   memoryStorage();
   const server = fakeServer();
@@ -411,6 +429,29 @@ test("an answer tried again is known by its own time", () => {
   expect(toTurns([question, answer])[0]!.retried).toBe(false);
   const again = { ...answer, createdAt: "2026-12-27T20:01:00.000Z" };
   expect(toTurns([question, again])[0]!.retried).toBe(true);
+});
+
+test("a failed step is quiet when a later one of its kind worked", () => {
+  const step = (id: string, name: string, status: "done" | "failed") => ({
+    ...{ type: "tool" as const, id, name, title: name, status },
+  });
+  const [turn] = toTurns([
+    message({ id: "q", role: "user" }),
+    message({
+      id: "a",
+      status: "done",
+      parts: [
+        step("1", "add_text", "done"),
+        step("2", "add_text", "failed"),
+        text("Once more."),
+        step("3", "add_text", "done"),
+        step("4", "add_text", "failed"),
+        step("5", "cut", "failed"),
+      ],
+    }),
+  ]);
+  const shown = turn!.parts.map((p) => (p.type === "step" ? p.status : p.text));
+  expect(shown).toEqual(["done", "corrected", "Once more.", "done", "failed", "failed"]);
 });
 
 test("a turn that did not change stays the same object, so it is not drawn again", () => {

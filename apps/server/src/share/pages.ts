@@ -3,6 +3,7 @@ import { type Context, Hono } from "hono";
 import { html } from "hono/html";
 import type { Db } from "../db/client.ts";
 import { assets, shares } from "../db/schema.ts";
+import { pagePolicy } from "../page-policy.ts";
 import { sendFile } from "../routes/send-file.ts";
 import type { Storage } from "../storage.ts";
 
@@ -39,20 +40,24 @@ export function sharePages(db: Db, storage: Storage) {
       const row = await find(c.req.param("id"));
       if (!row) return missing(c);
       const { width, height, files, mime } = row.asset;
-      const shape = `aspect-ratio:${width ?? 16}/${height ?? 9}`;
+      const shape = `--shape:${width ?? 16}/${height ?? 9}`;
       const here = new URL(c.req.url).href.replace(/[?#].*$|\/$/g, "");
+      const stored = files.original && (await storage.signedUrl(files.original));
+      // Behind a proxy `here` can say http where the page is https, which 'self' would not allow.
+      const media = [here, stored].flatMap((url) => (url ? [new URL(url).origin] : []));
+      c.header("content-security-policy", pagePolicy({ media }));
       c.header("cache-control", "no-store");
       c.header("x-robots-tag", "noindex");
       return c.html(
         page(
           row.title,
-          html`<main>
+          html`<main style="${shape}">
             ${
               // A GIF is a picture to a browser, and does not play as a video.
               mime === "image/gif"
-                ? html`<img src="${here}/video" alt="" style="${shape}" />`
+                ? html`<img src="${here}/video" alt="" />`
                 : html`<video controls playsinline preload="metadata" src="${here}/video"
-                    ${files.thumb ? html`poster="${here}/poster"` : ""} style="${shape}"></video>`
+                    ${files.thumb ? html`poster="${here}/poster"` : ""}></video>`
             }
             <h1>${row.title}</h1>
             <p>Made with Picassio</p>
@@ -65,7 +70,7 @@ export function sharePages(db: Db, storage: Storage) {
     });
 }
 
-const gone = html`<main>
+const gone = html`<main class="gone">
   <h1>This video is not available</h1>
   <p>The link may be wrong, or its owner stopped sharing it.</p>
 </main>`;
@@ -81,8 +86,10 @@ const page = (title: string, body: unknown, meta: unknown = "") => html`<!doctyp
       <style>
         body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f0f0f;
           color: #ededed; font: 15px/1.5 system-ui, sans-serif; }
-        main { width: min(92vw, 1100px); padding: 24px 0; }
-        video, img { display: block; max-width: 100%; max-height: 78vh; margin: auto; background: #000; }
+        /* As large as the window allows, and the words start where the picture does. */
+        main { width: max(260px, min(92vw, 1600px, 78vh * (var(--shape)))); padding: 24px 0; }
+        .gone { width: auto; padding: 24px; text-align: center; }
+        video, img { display: block; width: 100%; aspect-ratio: var(--shape); background: #000; }
         h1 { margin: 20px 0 2px; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
         p { margin: 0; color: #9a9a9a; font-size: 13px; }
       </style>

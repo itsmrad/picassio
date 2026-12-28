@@ -68,7 +68,8 @@ export function randomProject(seed: number, assets: AssetRef[]): ProjectDoc {
       return Clip.parse({ type: "image", ...place, ...looks(), assetId: asset.id });
     }
     const speed = one([1, 1, 0.5, 2, 1.37]);
-    const inMs = below(asset.durationMs! / 2);
+    // Cutting a fast or slow clip can start the rest between two whole milliseconds.
+    const inMs = below(asset.durationMs! / 2) + one([0, 0.5, 0.275]);
     const longest = Math.floor((asset.durationMs! - inMs) / speed);
     const source = {
       ...{ ...place, durationMs: Math.min(place.durationMs, longest) },
