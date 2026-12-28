@@ -62,28 +62,34 @@ export function pixels(canvas: Canvas, short: number): { width: number; height: 
   return { width: even(canvas.width), height: even(canvas.height) };
 }
 
-// shortcut: a little more than the bits for each pixel measured on filmed video. Drawings come out
-// much smaller and strong grain larger. Use the sizes of earlier exports when people ask for a
-// closer number.
-const PIXEL_BITS: Partial<Record<Format, Record<Quality, number>>> = {
-  mp4: { small: 0.015, standard: 0.05, high: 0.09 },
-  webm: { small: 0.01, standard: 0.015, high: 0.025 },
-  gif: { small: 1.8, standard: 1.8, high: 1.8 },
+/**
+ * Bits for each pixel at 720p: the mean of twelve films, and a little more than the busiest needed.
+ * The server counts with the same means.
+ */
+const PIXEL_BITS: Partial<Record<Format, Record<Quality, [mean: number, busy: number]>>> = {
+  mp4: { small: [0.03, 0.11], standard: [0.08, 0.3], high: [0.125, 0.4] },
+  webm: { small: [0.037, 0.17], standard: [0.06, 0.27], high: [0.11, 0.42] },
+  gif: { small: [2.85, 7], standard: [2.85, 7], high: [2.85, 7] },
 };
 const SOUND_BITS: Record<Quality, number> = { small: 128e3, standard: 192e3, high: 320e3 };
 
-/** The size a file usually stays under, in bytes. Close for sound. null when there is no telling. */
+/** Bytes of a usual film, and of a very busy one. Close for sound. null when there is no telling. */
 export function likelyBytes(
   { format, quality = "standard" }: Pick<ExportSettings, "format" | "quality">,
   size: { width: number; height: number },
   fps: number,
   seconds: number,
-): number | null {
+): { usual: number; busy: number } | null {
   if (format === "png") return null;
-  if (format === "wav") return (48_000 * 2 * 16 * seconds) / 8;
   const rate = format === "gif" ? 15 : fps;
-  const picture = (PIXEL_BITS[format]?.[quality] ?? 0) * size.width * size.height * rate;
-  return ((picture + (format === "gif" ? 0 : SOUND_BITS[quality])) * seconds) / 8;
+  const sound = format === "wav" ? 48_000 * 2 * 16 : format === "gif" ? 0 : SOUND_BITS[quality];
+  const pixels = size.width * size.height;
+  // Larger frames need fewer bits for each pixel.
+  const scale = format === "gif" ? 1 : ((1280 * 720) / pixels) ** 0.3;
+  const [usual, busy] = (PIXEL_BITS[format]?.[quality] ?? [0, 0]).map(
+    (bits) => ((bits * scale * pixels * rate + sound) * seconds) / 8,
+  );
+  return { usual: usual!, busy: busy! };
 }
 
 export function fileSize(bytes: number): string {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./base.ts";
 import { newProject, signUp } from "./helpers.ts";
 
 test("a project loads side by side, and its panels open without a connection", async ({ page }) => {

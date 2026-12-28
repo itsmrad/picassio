@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
 import { openMailbox } from "../../server/test/mailbox.ts";
+import { expect, type Page, test } from "./base.ts";
 import { PASSWORD, signUp } from "./helpers.ts";
 import { E2E_SECRET } from "./server.ts";
 

@@ -22,6 +22,7 @@ import {
   isVisual,
   maxDurationMs,
   mergeRanges,
+  type SourcedClip,
 } from "./timeline.ts";
 
 /**
@@ -411,11 +412,15 @@ function keepLength(clip: Clip) {
   if (clip.type === "graphic") clip.lengthMs = graphicLengthMs(clip);
 }
 
+/** Where in its file a clip is after `ms`, to a thousandth, so that numbers stay short. */
+export const sourceAfter = ({ inMs, speed }: Pick<SourcedClip, "inMs" | "speed">, ms: number) =>
+  Math.max(0, Math.round((inMs + ms * speed) * 1000) / 1000);
+
 /** Drops `cutMs` off the front of a clip without moving it; the caller sets its new start. */
 function advance(clip: Clip, cutMs: number) {
   if (cutMs > 0) keepLength(clip);
   clip.durationMs -= cutMs;
-  if (isSourced(clip)) clip.inMs = Math.max(0, Math.round(clip.inMs + cutMs * clip.speed));
+  if (isSourced(clip)) clip.inMs = sourceAfter(clip, cutMs);
   if (clip.type === "caption") {
     clip.words = cutWords(clip.words, cutMs, cutMs + clip.durationMs);
   } else if (isVisual(clip)) {
@@ -791,7 +796,7 @@ function apply(doc: ProjectDoc, op: Op): void {
         if (op.ripple === "track" && change < 0) closeGap(track, op.toMs, end);
       } else {
         const cut = op.toMs - start;
-        if (isSourced(clip) && clip.inMs + cut * clip.speed < 0) {
+        if (isSourced(clip) && clip.inMs + cut * clip.speed < -0.5) {
           throw new OpError(
             "out_of_source",
             `Clip "${clip.id}" can start at most ${Math.floor(clip.inMs / clip.speed)} ms earlier.`,
@@ -802,7 +807,7 @@ function apply(doc: ProjectDoc, op: Op): void {
           const transitionIn = "transitionIn" in clip ? clip.transitionIn : null;
           const fadeInMs = isSourced(clip) ? clip.fadeInMs : 0;
           // Elsewhere music only gets shorter, but here its beginning is what has to go.
-          if (track.role === "music" && isSourced(clip)) clip.inMs += Math.round(cut * clip.speed);
+          if (track.role === "music" && isSourced(clip)) clip.inMs = sourceAfter(clip, cut);
           deleteRange(doc, start, op.toMs);
           const trimmed = findClip(doc, op.clipId)?.clip;
           if (trimmed && "transitionIn" in trimmed) trimmed.transitionIn = transitionIn;

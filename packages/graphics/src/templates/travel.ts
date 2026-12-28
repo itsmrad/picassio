@@ -509,7 +509,7 @@ function wording(s: Stage, c: Content, land: Land, now: { way: number; counted: 
   let write = String as (value: number) => string;
   if (now.counted) {
     const values = c.stops.map((each) => each.value!);
-    write = writer(c, values, true);
+    write = writer(c, values, undefined, true);
     const passed = values.flatMap((to, k) =>
       Array.from({ length: 9 }, (_, step) => write(lerp(values[k - 1] ?? 0, to, step / 8))),
     );

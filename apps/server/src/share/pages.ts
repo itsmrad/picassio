@@ -3,6 +3,7 @@ import { type Context, Hono } from "hono";
 import { html } from "hono/html";
 import type { Db } from "../db/client.ts";
 import { assets, shares } from "../db/schema.ts";
+import { pagePolicy } from "../page-policy.ts";
 import { sendFile } from "../routes/send-file.ts";
 import type { Storage } from "../storage.ts";
 
@@ -41,6 +42,10 @@ export function sharePages(db: Db, storage: Storage) {
       const { width, height, files, mime } = row.asset;
       const shape = `--shape:${width ?? 16}/${height ?? 9}`;
       const here = new URL(c.req.url).href.replace(/[?#].*$|\/$/g, "");
+      const stored = files.original && (await storage.signedUrl(files.original));
+      // Behind a proxy `here` can say http where the page is https, which 'self' would not allow.
+      const media = [here, stored].flatMap((url) => (url ? [new URL(url).origin] : []));
+      c.header("content-security-policy", pagePolicy({ media }));
       c.header("cache-control", "no-store");
       c.header("x-robots-tag", "noindex");
       return c.html(
