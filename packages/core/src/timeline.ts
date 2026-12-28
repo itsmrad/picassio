@@ -72,10 +72,12 @@ export function isFree(track: Track, startMs: number, durationMs: number, ignore
 /** A span of time that is about to be removed from every track. */
 type Span = { startMs: number; endMs: number };
 
-/** Locked tracks with clips that would have moved along. */
+/** Locked tracks with clips that would have moved along or lost their middle. Music plays on. */
 export const leftBehind = (doc: ProjectDoc, { startMs, endMs }: Span) =>
   doc.tracks.filter(
-    (t) => t.locked && t.clips.some((c) => c.startMs >= startMs && clipEnd(c) > endMs),
+    (t) =>
+      t.locked &&
+      t.clips.some((c) => clipEnd(c) > endMs && (c.startMs >= startMs || t.role !== "music")),
   );
 
 /** Videos and sounds that go on after the span, without the part that lay in it. */

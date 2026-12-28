@@ -157,12 +157,21 @@ test("closing a gap tells what went, what was cut out, and what stayed behind", 
   );
   const said = await use("cut", { ranges: [{ from: 8, to: 10 }] });
   expect(said).toContain(
-    'Tell the user: 1 clip over the gap went too. The middle of ooo was over the gap and is cut out. "Captions" stayed behind',
+    'Tell the user: 1 clip over the gap went too. The middle of "talk.mp4" was over the gap and is cut out. "Captions" stayed behind',
   );
   // Over a picture, only the locked track is news.
   const plain = await use("cut", { ranges: [{ from: 1, to: 2 }] });
   expect(plain).toContain('Tell the user: "Captions" stayed behind');
   expect(await use("arrange", { action: "delete", clips: ["aaa"] })).toContain('"Captions" stayed');
+});
+
+test("a title deleted together with its time is not counted as one that went too", async () => {
+  const { session, use } = await talkingProject();
+  const apart = { clipId: "clip_bbb222", trackId: "trk_main", startMs: 10_000 };
+  await session.edit("Set up", [Op.parse({ type: "clip.move", moves: [apart] })]);
+  const said = await use("arrange", { action: "delete", clips: ["ttt"], close_gap: true });
+  expect(said).toContain("Deleted ttt.");
+  expect(said).not.toContain("Tell the user");
 });
 
 test("words are cut by quoting them, and an unclear quote asks which one", async () => {

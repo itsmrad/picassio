@@ -342,6 +342,22 @@ test("closing a gap never leaves captions behind, whatever stands over it", () =
   expect(close(caption("in", 5600, 800), ...later).after).toEqual(["in 4000-4400", ...moved]);
 });
 
+test("a locked clip that plays across a gap counts as left behind, music does not", () => {
+  const lock = (trackId: string): OpInput => ({
+    type: "track.update",
+    trackId,
+    patch: { locked: true },
+  });
+  const doc = run(project(), [
+    { type: "clip.remove", clipIds: ["b", "over-b", "over-c"], ripple: "none" },
+    text("long", 3000, 4000),
+    lock("trk_overlay"),
+    lock("trk_music"),
+  ]);
+  const { behind } = closeGapAt(doc, "trk_main", 5000);
+  expect(behind.map((t) => t.id)).toEqual(["trk_overlay"]);
+});
+
 test("captions in a gap keep their order, and the one that would come after a later one goes", () => {
   const caption = (id: string, startMs: number, durationMs: number) => ({
     type: "caption" as const,

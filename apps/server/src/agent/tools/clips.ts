@@ -362,7 +362,7 @@ export const arrange = defineTool({
             .map((p) => p.clip);
           if (!chosen.length) continue;
           const spans = chosen.map((c): Range => [c.startMs, clipEnd(c)]);
-          if (close) also = sideEffects(session, spans);
+          if (close) also = sideEffects(session, spans, chosen);
           const clipIds = chosen.map((c) => c.id);
           draft.do({ type: "clip.remove", clipIds, ripple: close ? "all" : "none" });
         }

@@ -9,6 +9,7 @@ import {
   leftBehind,
   mergeRanges,
   overlaps,
+  type ProjectDoc,
   phrases,
   type Range,
   rangeOfWords,
@@ -25,8 +26,11 @@ import { defineTool } from "./tool.ts";
 
 const TimeRange = z.object({ from: Time, to: Time });
 
+const nameOf = (doc: ProjectDoc, clip: Clip) =>
+  clip.name || ("assetId" in clip && doc.assets[clip.assetId]?.name) || "a clip";
+
 /** What else happens when this time goes, for the model to pass on. Ask before the edit. */
-export function sideEffects({ doc, clips }: EditSession, ranges: Range[]): string {
+export function sideEffects({ doc }: EditSession, ranges: Range[], chosen: Clip[] = []): string {
   const spans = mergeRanges(ranges).map(([startMs, endMs]) => ({ startMs, endMs }));
   const behind = new Set(spans.flatMap((s) => leftBehind(doc, s)));
   const main = doc.tracks.find((t) => t.role === "main")?.clips ?? [];
@@ -39,12 +43,12 @@ export function sideEffects({ doc, clips }: EditSession, ranges: Range[]): strin
   const gone = doc.tracks
     .filter((t) => !t.locked && t.role !== "music")
     .flatMap((t) => t.clips)
+    .filter((c) => !chosen.includes(c))
     .filter((c) => gaps.some((g) => c.startMs >= g.startMs && clipEnd(c) <= g.endMs)).length;
-  const cut = new Set(gaps.flatMap((g) => cutThrough(doc, g)));
+  const cut = new Set(gaps.flatMap((g) => cutThrough(doc, g)).map((c) => quoted(nameOf(doc, c))));
   const facts = [
     gone && `${gone} clip${gone > 1 ? "s" : ""} over the gap went too.`,
-    cut.size &&
-      `The middle of ${[...cut].map((c) => clips.of(c.id)).join(", ")} was over the gap and is cut out.`,
+    cut.size && `The middle of ${[...cut].join(" and ")} was over the gap and is cut out.`,
     behind.size &&
       `${[...behind].map((t) => quoted(t.name)).join(" and ")} stayed behind, because locked tracks do not move, and may no longer fit the picture.`,
   ].filter(Boolean);
