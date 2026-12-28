@@ -274,6 +274,18 @@ test("a key for one project cannot reach another, whatever it sends", async () =
   expect(await mine.seconds()).toBe(7);
 });
 
+test("clips become projects, so a key must be allowed to make them, in all projects", async () => {
+  const { id } = await talk(ana, "jam");
+  const may = async (scopes: string[], projectId?: string) =>
+    (await (await connect((await newKey(ana, scopes, projectId)).key)).names()).includes(
+      "make_clips",
+    );
+  expect(await may(["read", "edit", "generate"])).toBe(true);
+  expect(await may(["read", "generate"])).toBe(false);
+  expect(await may(["read", "edit"])).toBe(false);
+  expect(await may(["read", "edit", "generate"], id)).toBe(false);
+});
+
 test("another person's key finds nothing", async () => {
   const project = await talk(ana, "salad");
   const { use } = await connect((await newKey(eve, ["read", "edit", "generate", "export"])).key);
