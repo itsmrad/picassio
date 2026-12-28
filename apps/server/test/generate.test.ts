@@ -423,7 +423,9 @@ test("trying again is a new wish, so the budget of the message before does not r
   const { generate: service } = server.services;
   // It may have been charged, so it goes on counting for the message.
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 504);
-  const message = { runId: "run_message-media", runLimitUsd: 0.006 };
+  // Just enough for one picture and its check.
+  const { usd: runLimitUsd } = await service.estimate({ kind: "image", prompt: "x" }, ana.userId);
+  const message = { runId: "run_message-media", runLimitUsd };
   const context = { ownerId: ana.userId, purpose: "image", ...message };
   const { id } = await service.start(context, { kind: "image", prompt: "x" });
   expect(await booked(await settled(id))).toMatchObject({ status: "unknown", costUsd: 0.006 });
@@ -975,8 +977,8 @@ describe("pictures straight from OpenAI and Google", () => {
   test("thinking has its own room in the books, and the shown price stays the usual one", async () => {
     const held = Promise.withResolvers<Response>();
     answers = { [GOOGLE]: () => held.promise as unknown as Response };
-    // Without a person, so that the check is priced by the cheapest model.
-    const price = await server.services.generate.estimate(banana);
+    // Without the check for real people, which has a price of its own.
+    const price = await server.services.generate.price(banana);
     expect(price.usd).toBeCloseTo(0.041, 3);
     const { body } = await generate(banana);
     await until(async () => calls.length === 1);
