@@ -408,6 +408,7 @@ test("the usual model is one that works now, Claude Code first, and nobody is se
     (await ana("GET", "/api/chats/models", undefined, headers)).body.default;
   const elsewhere = { "x-forwarded-for": "203.0.113.7" };
   const key = config.ANTHROPIC_API_KEY;
+  config.ANTHROPIC_API_KEY = "test";
   try {
     expect(await usual()).toBe(PROGRAMS[0]);
     expect(await usual(elsewhere)).toBe(haiku);
