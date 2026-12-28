@@ -1,4 +1,4 @@
-import type { TextStyle } from "@picassio/core";
+import { TALL_SCRIPT, type TextStyle } from "@picassio/core";
 import type { Region } from "./east.ts";
 import { cssFont, designFont, drawableText } from "./fonts.ts";
 import type { Ctx } from "./layers.ts";
@@ -143,7 +143,7 @@ function place(
     for (const tokens of wrapWords(words, maxWidth, measure, space)) lines.push({ tokens, rtl });
   }
   const tall = TALL.test(joined);
-  const lineHeight = size * style.lineHeight * (tall ? 1.25 : 1);
+  const lineHeight = size * style.lineHeight * (tall ? TALL_SCRIPT : 1);
   const layout: Layout = {
     words: [],
     width: Math.max(0, ...lines.map((l) => lineWidth(l.tokens, space))),
