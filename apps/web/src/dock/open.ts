@@ -37,10 +37,14 @@ export const useDock = create<DockState>()(() => ({
 /** The start page opened this project to write what its video is about. */
 export const startsWithBrief = () => history.state?.brief === true;
 
+/** A page that starts a video opens the project at this address, to show the work. */
+export const VIDEO_WORK = "#video";
+export const showsVideoWork = () => location.hash === VIDEO_WORK;
+
 /** For a project that opens. One without clips starts where they come from. */
 export const startDock = (empty: boolean) =>
   useDock.setState({
-    tab: !empty ? lastTab() : startsWithBrief() ? "chat" : "library",
+    tab: showsVideoWork() ? "chat" : !empty ? lastTab() : startsWithBrief() ? "chat" : "library",
     moments: null,
   });
 

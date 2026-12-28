@@ -1,4 +1,4 @@
-import { Ellipsis, Film } from "lucide-react";
+import { Clapperboard, Ellipsis, Film } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
@@ -155,6 +155,26 @@ export function ProjectsPage() {
         </Link>
         {newProject}
       </div>
+
+      <ul
+        aria-label="Other ways to start"
+        className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+      >
+        <li>
+          <Link
+            href="/recreate"
+            className="flex h-full items-center gap-3 rounded-control bg-bg-2 px-4 py-3 hover:bg-bg-3"
+          >
+            <Clapperboard aria-hidden className="size-4 shrink-0 text-text-2" />
+            <span className="min-w-0">
+              <span className="block font-medium">Make a video like this one</span>
+              <span className="block text-sm text-text-2">
+                Paste a link or drop a video you like, and make your own.
+              </span>
+            </span>
+          </Link>
+        </li>
+      </ul>
 
       {projects.error && !projects.data && (
         <EmptyState

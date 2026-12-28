@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useAssets } from "../dock/assets.ts";
-import { startsWithBrief } from "../dock/open.ts";
+import { startsWithBrief, showsVideoWork } from "../dock/open.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useKept } from "../lib/kept.ts";
 import { RunLine, useRunNews } from "../runs/run-line.tsx";
@@ -34,7 +34,7 @@ const NO_EDITS: Edit[] = [];
 export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
-  const [video, setVideo] = useState(startsWithBrief);
+  const [video, setVideo] = useState(() => startsWithBrief() || showsVideoWork());
   const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
   const { run } = newest;
