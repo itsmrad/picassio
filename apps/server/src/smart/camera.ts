@@ -79,6 +79,15 @@ export function planCamera(
   return moves;
 }
 
+/** True when there was nobody and nothing else to follow, so that the camera stays in the middle. */
+export function findsNothing(look: Look, range: { startMs: number; endMs: number }): boolean {
+  const all = shots(look, range);
+  return (
+    all.some((shot) => !isPlain(shot)) &&
+    all.every((shot) => !peopleIn(shot).length && !otherIn(shot).length)
+  );
+}
+
 const distance = (a: View, b: View) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.zoom - b.zoom));
 

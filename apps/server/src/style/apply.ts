@@ -1,12 +1,16 @@
 import { setImmediate } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   applyOps,
+  type CaptionStyle,
   type Clip,
   captionCues,
   captionWords,
   clipEnd,
+  Ducking,
   findCleanUp,
   frameMs,
+  isChosenStyle,
   type Keyframe,
   newId,
   type Op,
@@ -15,6 +19,7 @@ import {
   type SpokenWord,
   snapToFrame,
   spokenWords,
+  TextStyle,
   type Track,
   type Transcripts,
   TransitionType,
@@ -24,8 +29,12 @@ import { gradeFor, type PictureLook } from "./grade.ts";
 import {
   byHand,
   isShot,
+  type Look,
   type Made,
+  madeAny,
+  madeLook,
   remember,
+  rememberLook,
   type Setting,
   sizeBefore,
   untouched,
@@ -135,7 +144,7 @@ function* planParts(
     else parts.push({ ...about, result: "left", why });
     yield;
   }
-  const unclear = parts.filter((p) => p.result === "left" && p.after === null);
+  const unclear = states.filter((p) => !p.ready);
   if (unclear.length) {
     const names = unclear.map((p) => p.name.toLowerCase()).join(", ");
     edit.notes.push(`Not changed, because the style does not say it clearly: ${names}.`);
@@ -160,20 +169,25 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   };
   const [doc, done, made, before] = [edit.doc, edit.ops.length, { ...edit.made }, far()];
   edit.did = [];
+  edit.locked = null;
+  const kept = edit.kept.size;
   step();
   const after = far();
   const distances = { before: upTo1(before), after: upTo1(after) };
   const closer = before === null || after === null || after < before - 0.005;
-  if (closer && edit.ops.length > done) {
+  if (closer && !isDeepStrictEqual(edit.doc, doc)) {
     edit.notes.push(...edit.did);
     if (!ABOUT[part].unproven && before !== null && after !== null)
       return { result: "closer" as const, why: null, ...distances };
     const did = whatChanged(doc, edit.doc) || many(edit.ops.length - done, "change");
     return { result: "changed" as const, why: null, done: did, before: null, after: null };
   }
+  const unchanged = isDeepStrictEqual(edit.doc, doc);
   Object.assign(edit, { doc, made });
   edit.ops.length = done;
   if (ABOUT[part].unproven) Object.assign(distances, { before: null, after: null });
+  const held = edit.locked ?? (edit.kept.size > kept ? "You set this by hand, so it stays." : null);
+  if (unchanged && held) return { result: "left" as const, why: held, ...distances };
   if (before === null || after === null || after <= before + 0.01) {
     return { result: "same" as const, why: null, ...distances, after: distances.before };
   }
@@ -214,13 +228,15 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
     .join(", ");
 }
 
-type Kept = Exclude<Setting, "framing"> | "piece";
+type Kept = Exclude<Setting, "framing"> | "piece" | Look;
 const KEPT: Record<Kept, string> = {
   ...{ color: "colour", transition: "transition", zoom: "zoom" },
   piece: "piece of a take",
+  ...{ captions: "caption look", hidden: "hidden caption track", title: "title", theme: "graphic" },
+  ...{ muted: "muted music track", level: "music level", ducking: "level of music under speech" },
 };
 const many = (n: number, what: string) =>
-  `${n} ${n === 1 ? what : what.startsWith("piece") ? what.replace("piece", "pieces") : `${what}s`}`;
+  `${n} ${n === 1 ? what : /^(piece|level) /.test(what) ? what.replace(" ", "s ") : `${what}s`}`;
 const update = (clip: Clip, patch: Record<string, unknown>): Op => ({
   ...{ type: "clip.update", clipId: clip.id, patch },
 });
@@ -234,6 +250,8 @@ class Edit {
   readonly notes: string[] = [];
   /** Notes on what the current part did. They go when it is taken back. */
   did: string[] = [];
+  /** Why the current part could not be changed at all, when its track is locked. */
+  locked: string | null = null;
   made: Made;
   private heard: { doc: ProjectDoc; words: SpokenWord[] } | null = null;
   /** What was left because it was set by hand: the setting and the clip. */
@@ -266,6 +284,12 @@ class Edit {
   keeps(clip: Clip, setting: Exclude<Setting, "framing">): boolean {
     if (!isShot(clip) || !byHand(this.made, clip, setting)) return false;
     this.kept.add(`${setting} ${clip.id}`);
+    return true;
+  }
+  /** The same for a look: it is by hand when it is neither as it was at the start nor a style's. */
+  keepsLook(look: Look, value: unknown, atStart: unknown, id = ""): boolean {
+    if (isDeepStrictEqual(value, atStart) || madeLook(this.made, look, value)) return false;
+    this.kept.add(`${look} ${id}`);
     return true;
   }
   tracks(...roles: Track["role"][]) {
@@ -419,6 +443,9 @@ function setShots(edit: Edit) {
   });
   const onBeat = (style["pace.onBeat"] ?? 0) > 0.4;
   const beats = onBeat ? beatsOf(edit).map((atMs) => ({ atMs, bonus: 0 })) : [];
+  // Beats are only known for the first minutes of a song. After them, words show where to split.
+  const lastBeatMs = beats.reduce((last, { atMs }) => Math.max(last, atMs), 0);
+  const all = [...beats, ...gaps.filter(({ atMs }) => atMs > lastBeatMs)];
   const taken = new Set(edit.doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
   const splits: Op[] = [];
   const bases = new Map<string, number>();
@@ -431,7 +458,7 @@ function setShots(edit: Edit) {
       if (clip.durationMs > usual * 3 && (!reframes || apart > usual)) tooLong++;
       if (!reframes) continue;
       const inside = (t: number) => t > clip.startMs + 300 && t < clipEnd(clip) - 300;
-      const places = (beats.length ? beats : gaps).filter((p) => inside(p.atMs));
+      const places = all.filter((p) => inside(p.atMs));
       const times: number[] = [];
       let from = clip.startMs;
       for (let n = 0; n < 1000; n++) {
@@ -583,20 +610,22 @@ function setColors(edit: Edit) {
 }
 
 function setCaptions(edit: Edit) {
-  const { style } = edit;
+  const { style, doc } = edit;
   const on = style["captions.on"];
   if (on === undefined) return;
   let track = edit.tracks("captions")[0];
+  if (!track && doc.tracks.some((t) => t.role === "captions" && (on || !t.hidden))) {
+    edit.locked = "Their track is locked.";
+    return;
+  }
+  const yours = (look: CaptionStyle | null) =>
+    !!look && isChosenStyle(look) && edit.keepsLook("captions", look, null);
   if (!on) {
-    if (!track) return;
-    if (!track.hidden) hide(edit, track, true);
+    if (!track || track.hidden || (track.clips.length && yours(track.captionStyle))) return;
+    hide(edit, track, true);
     return;
   }
   if (!track) {
-    if (edit.doc.tracks.some((t) => t.role === "captions")) {
-      edit.notes.push("Captions were not changed, because their track is locked.");
-      return;
-    }
     const added = { id: newId("trk"), kind: "visual" as const, role: "captions" as const };
     edit.do({
       type: "track.add",
@@ -607,9 +636,19 @@ function setCaptions(edit: Edit) {
     });
     track = edit.tracks("captions")[0]!;
   }
-  if (track.hidden) hide(edit, track, false);
-  const captionStyle = captionStyleFor(style, edit.doc.canvas, track.captionStyle ?? undefined);
-  edit.do({ type: "track.update", trackId: track.id, patch: { captionStyle } });
+  if (track.hidden) {
+    if (edit.keepsLook("hidden", true, false)) return;
+    hide(edit, track, false);
+  }
+  const keep = yours(track.captionStyle);
+  if (keep && track.clips.length) return;
+  const captionStyle = keep
+    ? track.captionStyle!
+    : captionStyleFor(style, edit.doc.canvas, track.captionStyle ?? undefined);
+  if (!keep) {
+    edit.do({ type: "track.update", trackId: track.id, patch: { captionStyle } });
+    rememberLook(edit.made, "captions", edit.tracks("captions")[0]!.captionStyle);
+  }
   // Captions that are there may have been corrected by hand, so their words are kept.
   const written = captionWords(edit.doc, track.id);
   const words = written.length ? written : edit.words;
@@ -631,8 +670,10 @@ function setCaptions(edit: Edit) {
 /** As many as one operation takes. */
 const MOST_CAPTIONS = 5000;
 
-const hide = (edit: Edit, track: Track, hidden: boolean) =>
+function hide(edit: Edit, track: Track, hidden: boolean) {
   edit.do({ type: "track.update", trackId: track.id, patch: { hidden } });
+  if (hidden) rememberLook(edit.made, "hidden", true);
+}
 
 /** Titles take the style's lettering, and graphics its whole theme. */
 function setTitles(edit: Edit) {
@@ -641,13 +682,27 @@ function setTitles(edit: Edit) {
   const theme = themeFor(style);
   const { family, weight } = lettering(style).title;
   const clips = edit.tracks("main", "overlay").flatMap((t) => t.clips);
-  edit.do(
-    ...clips.flatMap((clip) => {
-      if (clip.type === "graphic") return [update(clip, { graphic: { ...clip.graphic, theme } })];
-      const letters = clip.type === "text" && style["text.face"];
-      return letters ? [update(clip, { style: { font: family, weight } })] : [];
-    }),
-  );
+  const plain = TextStyle.parse({});
+  // New graphics take the theme of the others. So after a style, another built-in theme is by hand.
+  const themed = madeAny(edit.made, "theme");
+  const before: unknown[] = [];
+  const ops = clips.flatMap((clip) => {
+    if (clip.type === "graphic") {
+      const now = clip.graphic.theme;
+      const atStart = typeof now === "string" && !themed ? now : null;
+      if (edit.keepsLook("theme", now, atStart, clip.id)) return [];
+      before.push(now);
+      return [update(clip, { graphic: { ...clip.graphic, theme } })];
+    }
+    if (clip.type !== "text" || !style["text.face"]) return [];
+    const now = [clip.style.font, clip.style.weight];
+    if (edit.keepsLook("title", now, [plain.font, plain.weight], clip.id)) return [];
+    return [update(clip, { style: { font: family, weight } })];
+  });
+  edit.do(...ops);
+  rememberLook(edit.made, "title", [family, weight]);
+  // The themes from before come back when the person undoes this style, and are not by hand then.
+  if (before.length) for (const one of [...before, theme]) rememberLook(edit.made, "theme", one);
 }
 
 // Sound ---------------------------------------------------------------------------------------
@@ -658,19 +713,26 @@ function setMusic(edit: Edit) {
   if (on === undefined) return;
   const tracks = edit.tracks("music").filter((t) => t.clips.length);
   if (!tracks.length) {
-    if (on) edit.notes.push(`This style has music${tempo(style)}. Add a track to get its sound.`);
+    if (edit.doc.tracks.some((t) => t.role === "music" && t.clips.length))
+      edit.locked = "Its track is locked.";
+    else if (on)
+      edit.notes.push(`This style has music${tempo(style)}. Add a track to get its sound.`);
     return;
   }
-  for (const track of tracks) {
-    if (track.muted === on) {
-      edit.do({ type: "track.update", trackId: track.id, patch: { muted: !on } });
-    }
+  for (const { id, muted } of tracks) {
+    if (muted !== on || edit.keepsLook("muted", muted && id, false, id)) continue;
+    edit.do({ type: "track.update", trackId: id, patch: { muted: !on } });
+    if (!on) rememberLook(edit.made, "muted", id);
   }
-  if (!on) return;
+  const heard = edit.tracks("music").filter((t) => t.clips.length && !t.muted);
+  if (!on || !heard.length) return;
   const dip = style["music.duckDb"];
-  if (dip !== undefined) {
+  const ducks = ({ enabled, amountDb }: Ducking) => [enabled, amountDb];
+  const now = ducks(edit.doc.audio.ducking);
+  if (dip !== undefined && !edit.keepsLook("ducking", now, ducks(Ducking.parse({})))) {
     const amountDb = -round(clamp(dip, 0, 40), 1);
     edit.do({ type: "project.update", ducking: { enabled: dip >= 1, amountDb } });
+    rememberLook(edit.made, "ducking", [dip >= 1, amountDb]);
     // Captions tell the renderer when to lower the music, also when nobody sees them.
     const [captions] = edit.tracks("captions");
     if (dip >= 1 && captions && !captions.clips.length && edit.words.length) {
@@ -682,7 +744,8 @@ function setMusic(edit: Edit) {
   const below = style["music.underVoiceDb"];
   if (below === undefined) return;
   const voice = usualLevel(edit.doc, edit.words, ["voice", "main"], context.levels);
-  for (const track of tracks) {
+  for (const track of heard) {
+    if (edit.keepsLook("level", track.gainDb, 0, track.id)) continue;
     const music = usualLevel(edit.doc, edit.words, ["music"], context.levels, track);
     if (voice === null || music === null) {
       edit.notes.push("The music's level was not changed, because the sound was not measured.");
@@ -692,6 +755,7 @@ function setMusic(edit: Edit) {
     const lowered = enabled ? amountDb : 0;
     const gainDb = round(clamp(voice - below - music - lowered, -50, 12), 1);
     edit.do({ type: "track.update", trackId: track.id, patch: { gainDb } });
+    rememberLook(edit.made, "level", gainDb);
   }
 }
 

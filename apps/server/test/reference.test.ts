@@ -214,6 +214,19 @@ test("real answers match what the reference says", async () => {
     `/generate/${asset.id}/transcript/estimate`,
     {},
   );
+  const words = [{ text: "Hi.", startMs: 0, endMs: 500 }];
+  await server.services.assets.update(asset.id, {
+    ...{ durationMs: 90_000, transcript: { language: "en", words } },
+  });
+  Object.assign(server.services.config, { ANTHROPIC_API_KEY: "x" });
+  await matches("POST /smart/highlights/estimate", "/smart/highlights/estimate", {
+    assetId: asset.id,
+  });
+  await matches("POST /smart/highlights", "/smart/highlights", { assetId: asset.id });
+  await matches("POST /smart/highlights/projects", "/smart/highlights/projects", {
+    assetId: asset.id,
+    clips: [{ startMs: 0, endMs: 5000, title: "One" }],
+  });
   await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);

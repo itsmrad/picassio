@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { type Clip, ColorAdjust } from "@picassio/core";
 import { round } from "./measure/numbers.ts";
@@ -43,6 +44,26 @@ export function byHand(made: Made, clip: Shot, setting: Setting): boolean {
   const name = nameOf(clip, setting);
   return name !== null && !Object.hasOwn(made, name);
 }
+
+/** Settings outside the shots: how captions, titles, and graphics look, and how music sounds. */
+export type Look = "captions" | "hidden" | "title" | "theme" | "muted" | "level" | "ducking";
+
+/** The database may give the fields of an object back in another order. */
+const inOrder = (_: string, value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : value;
+const nameOfLook = (look: Look, value: unknown) =>
+  `${look} ${createHash("sha256").update(JSON.stringify(value, inOrder)).digest("base64url").slice(0, 16)}`;
+
+export function rememberLook(made: Made, look: Look, value: unknown) {
+  made[nameOfLook(look, value)] = 0;
+}
+export const madeLook = (made: Made, look: Look, value: unknown) =>
+  Object.hasOwn(made, nameOfLook(look, value));
+/** Whether a style has set this anywhere in the project. */
+export const madeAny = (made: Made, look: Look) =>
+  Object.keys(made).some((name) => name.startsWith(`${look} `));
 
 /** The size of a clip before a style moved closer. */
 export function sizeBefore(made: Made, clip: Shot): number {
