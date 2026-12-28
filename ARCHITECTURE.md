@@ -209,10 +209,12 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
 - Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
-  session and API key, and pauses webhooks. Public links to videos stay. Whatever outlives a request, such
-  as a new key, is saved under `lockAsker`, because a request can be held open until after the reset. Opening a confirm link changes nothing until its button is
-  pressed, because programs that check email open links. Google never joins an account that has a
-  password, because whoever made it may not own the address. Asking for a link gets the same answer with and without an account.
+  session and API key, pauses webhooks, and removes an AI service at an address of their own. Public links
+  to videos stay. Whatever outlives a request, such as a new key, is saved under `lockAsker`, because a
+  request can be held open until after the reset. Opening a confirm link changes nothing until its button is
+  pressed, because programs that check email open links. Google never joins an account that has a password,
+  because whoever made it may not own the address. Asking for a link gets the same answer with and without
+  an account.
 - With a mail server, signing up answers the same for a known address, and its owner gets an email. New
   accounts confirm their address before they can sign in. Until then the right password gets the answer of a
   wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
