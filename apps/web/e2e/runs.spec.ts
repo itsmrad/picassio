@@ -26,6 +26,8 @@ test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
 const scene = (page: Page, n: number) => page.getByRole("listitem", { name: `Scene ${n}` });
 const limit = (page: Page) => page.getByLabel("Spending limit in dollars");
+/** On at first, and it needs a key for a voice. A new brief keeps the choice. */
+const narrator = (page: Page) => page.getByRole("switch", { name: "A narrator speaks" });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 /** What the pictures on the main track say, in order. */
@@ -40,7 +42,7 @@ async function fillBrief(page: Page, text: string) {
   await page.getByLabel("What is the video about?").fill(text);
   await page.getByRole("combobox", { name: "Length" }).click();
   await page.getByRole("option", { name: "30 seconds" }).click();
-  await page.getByRole("switch", { name: "A narrator speaks" }).click();
+  await narrator(page).uncheck();
   await expect(page.getByText(/^Usually \$/)).toBeVisible();
 }
 /** Tries to reload, and answers "stay" when the browser asks. */
@@ -255,6 +257,7 @@ test("a limit that is too low, or too many videos at once, is said before anythi
       : route.continue(),
   );
   await page.getByLabel("What is the video about?").fill("Why rivers bend");
+  await narrator(page).uncheck();
   await expect(page.getByText(/^Ready in about \d+ min/)).toBeVisible();
   await expect(page.getByText("The price of a chosen model is not known")).toBeVisible();
   known = { lowUsd: 0.1, highUsd: 0.5, leastUsd: 0.42 };
