@@ -217,6 +217,10 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
     needs: "edit",
     body: { name: "a.mp4", mime: "video/mp4", sizeBytes: 10, projectId: "PROJECT" },
   },
+  "POST /assets/from-link": {
+    needs: "edit",
+    body: { url: "https://youtu.be/aqz-KE-bpKQ", projectId: "PROJECT" },
+  },
   "POST /sounds/:id": { needs: "edit", body: { projectId: "PROJECT" } },
   "POST /stock": {
     needs: "edit",
@@ -236,6 +240,8 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "POST /smart/:name": { needs: "edit", body: { projectId: "PROJECT" } },
   "POST /smart/highlights": { needs: "edit", body: { assetId: "ASSET" } },
   "POST /smart/highlights/estimate": { needs: "read", body: { assetId: "ASSET" } },
+  "POST /smart/clips": { needs: "edit", body: { assetId: "ASSET" } },
+  "POST /smart/clips/estimate": { needs: "read", body: { assetId: "ASSET" } },
   "POST /smart/publish": {
     needs: "edit",
     body: { projectId: "PROJECT", model: "anthropic/claude-haiku-5-5" },

@@ -85,9 +85,11 @@ export async function startClips(
   request: ClipsRequest,
   run?: PaidBy,
 ): Promise<Job> {
-  const { asset } = await check(services, ownerId, request);
-  const projectId = await services.assets.placeToEdit(asset, ownerId);
-  await services.ai.keyFor(ownerId, "anthropic");
+  const { ai, assets } = services;
+  // First, so that a viewer is not told what else is missing.
+  const projectId = await assets.placeToEdit(await assets.get(request.assetId, ownerId), ownerId);
+  await check(services, ownerId, request);
+  await ai.keyFor(ownerId, "anthropic");
   return startOnce(
     services,
     {
