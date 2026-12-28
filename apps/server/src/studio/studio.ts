@@ -122,7 +122,7 @@ export class Studio {
 
   async create(ownerId: string, request: StudioRequest, idempotencyKey?: string) {
     const setup = await this.setup(ownerId, request);
-    const least = leastBudget(request, setup, this.deps.ai);
+    const least = leastBudget(request, await this.deps.ai.describe(ownerId, setup.lead));
     if (request.budgetUsd < least)
       throw new AppError(
         422,
@@ -152,7 +152,7 @@ export class Studio {
   private async setup(ownerId: string, request: StudioRequest): Promise<Setup> {
     await this.deps.projects.get(request.projectId, ownerId);
     checkRequest(request, MENU);
-    return chooseSetup(request, this.deps.ai);
+    return chooseSetup(request, ownerId, this.deps.ai);
   }
 
   /** Saves a script that a person edited, before the scenes are made. */

@@ -1,5 +1,5 @@
 import type { Ai } from "../ai/ai.ts";
-import { tokenCost } from "../ai/catalog.ts";
+import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
 import type { Generate } from "../generate/service.ts";
 import { needsOutline, SCRIPT_MAX_TOKENS } from "./director.ts";
 import type { Setup } from "./mode.ts";
@@ -31,7 +31,7 @@ export async function estimateRun(
   const words = wordsFor(request.durationMs);
   const scenes = estimateScenes(request.durationMs);
   const drawn = scenes * (setup.mode === "single" ? SINGLE : 1);
-  const lead = ai.info(setup.lead);
+  const lead = await ai.describe(ownerId, setup.lead);
   const none = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   let usd =
     tokenCost(lead, {
@@ -40,14 +40,14 @@ export async function estimateRun(
       cacheWrite: RULES_TOKENS + (needsOutline(request) ? words * 2 : 0),
       output: words * SCRIPT_TOKENS_PER_WORD[lead.tier],
     }) +
-    tokenCost(ai.info(setup.scenes), {
+    tokenCost(await ai.describe(ownerId, setup.scenes), {
       ...none,
       cacheRead: drawn * SCENE.cacheRead,
       cacheWrite: drawn * SCENE.input,
       output: drawn * SCENE.output,
     });
   if (setup.reviewer)
-    usd += tokenCost(ai.info(setup.reviewer), {
+    usd += tokenCost(await ai.describe(ownerId, setup.reviewer), {
       ...none,
       input: RULES_TOKENS + scenes * REVIEW.input,
       output: 300 + scenes * REVIEW.output,
@@ -74,16 +74,16 @@ export async function estimateRun(
     highUsd: cents(usd * DEARER + media),
     minutes: Math.max(1, Math.ceil((15 + words * 0.17 + scenes) / 60)),
     budgetUsd: request.budgetUsd,
-    leastUsd: leastBudget(request, setup, ai),
+    leastUsd: leastBudget(request, lead),
   };
 }
 
 const cents = (value: number) => Math.ceil(value * 100) / 100;
 
 /** The first call sets aside the most it could cost, so a lower budget could not even start. */
-export const leastBudget = (request: StudioRequest, setup: Setup, ai: Ai) =>
+export const leastBudget = (request: StudioRequest, lead: LanguageModelInfo) =>
   cents(
-    tokenCost(ai.info(setup.lead), {
+    tokenCost(lead, {
       input: 0,
       cacheRead: 0,
       cacheWrite: RULES_TOKENS * 2 + Buffer.byteLength(JSON.stringify(request.brief)) / 3,
