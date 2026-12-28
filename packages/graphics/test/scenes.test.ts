@@ -510,6 +510,42 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
   expect(bad).toEqual([]);
 }, 120_000);
 
+test("no sign covers the words of another on the way", () => {
+  const bad: string[] = [];
+  const years = savings.stops.map(({ label }) => label);
+  for (const [width, height] of SHAPES)
+    for (const captions of [false, true])
+      for (const thing of ["ball", "train"])
+        for (const labels of [years, names, arabic]) {
+          const { ctx } = context(width, height);
+          const u = Math.min(width, height) / 1080;
+          const stops = savings.stops.map((stop, i) => ({ ...stop, label: labels[i]! }));
+          const spec = journey({ thing, prefix: "$", stops }, { variant: "up" });
+          for (let localMs = 1200; localMs < 6500; localMs += 200) {
+            const frame = { localMs, durationMs: 7000, width, height, captions };
+            const texts = textsIn(ctx, spec, frame);
+            // The words of the story are drawn after the signs, each of which has two texts.
+            const signs = texts.slice(
+              0,
+              texts.findIndex((r) => r.role === "heading"),
+            );
+            for (let i = 2; i < signs.length; i += 2) {
+              const [value, label] = [signs[i]!, signs[i + 1]!];
+              if (value.prop) continue;
+              const left = Math.min(value.ink.x, label.ink.x) - 18 * u;
+              const right = Math.max(value.ink.x + value.ink.w, label.ink.x + label.ink.w) + 18 * u;
+              for (const { text, ink } of signs.slice(0, i))
+                if (ink.x < right && ink.x + ink.w > left)
+                  if (ink.y < label.ink.y + label.ink.h && ink.y + ink.h > value.ink.y)
+                    bad.push(
+                      `${label.text} over ${text}: ${thing} ${width}x${height} ${captions} ${localMs}`,
+                    );
+            }
+          }
+        }
+  expect(bad).toEqual([]);
+}, 60_000);
+
 test("a sign stays at its place while the camera moves", () => {
   for (const [width, height] of SHAPES) {
     const { ctx } = context(width, height);
