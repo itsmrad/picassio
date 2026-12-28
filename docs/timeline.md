@@ -59,6 +59,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Shift+A | Select everything from here on |
 | Shift+M | Mute the clip |
 | M | Add a marker (double-click a marker to rename it) |
+| C | Write a comment at the playhead |
 | N | Snapping on or off |
 | P | Close gaps on or off |
 | , and . | Move the clip one frame earlier or later |
@@ -108,6 +109,13 @@ with studio green. Press the dropper and click the wall in the picture to take i
 It works for pictures too. A strong colour such as green, blue, or pink on an even, well-lit wall gives the
 best edges. White, gray, and black can be removed, but leave a thin pale or dark outline that no setting
 takes off. It shows most when the new background is the opposite: a logo cut from white, over black.
+
+## Comments
+
+Press **C** to write a comment at the playhead. A pin beside the markers shows where it is: click it to
+read the comment, mark it as done, or delete it. Comments that are close together share a pin until you
+zoom in. No export, copy, or saved version of a project has its comments. A comment keeps its time when
+you cut the video before it.
 
 ## One-click edits
 
