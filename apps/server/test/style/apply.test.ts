@@ -675,6 +675,22 @@ describe("applying a style", () => {
     );
   });
 
+  test("captions and music that a style turns off are named, with the way back", () => {
+    const { doc, made } = planStyle(project(), fast, context);
+    const silent = { "captions.on": false, "music.on": false };
+    const { doc: after, parts } = planStyle(doc, silent, { ...context, made });
+    expect([track(after, "trk_captions").hidden, track(after, "trk_music").muted]).toEqual([
+      true,
+      true,
+    ]);
+    const done = Object.fromEntries(parts.map((p) => [p.part, p.done]));
+    expect(done.captions).toMatch(/captions are hidden.*"Show Captions" in the timeline/);
+    expect(done.music).toMatch(/music is off.*"Unmute Music" in the timeline/);
+    // Without captions there is nothing to miss.
+    const [none] = planStyle(project(), silent, { ...context, parts: ["captions"] }).parts;
+    expect(none).toMatchObject({ result: "same", done: null });
+  });
+
   test("the same style again changes nothing, and says so", () => {
     for (const { id, values } of PRESETS) {
       const { doc, made } = planStyle(project(), values, context);

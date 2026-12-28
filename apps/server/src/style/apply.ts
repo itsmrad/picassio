@@ -170,6 +170,7 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   const [doc, done, made, before] = [edit.doc, edit.ops.length, { ...edit.made }, far()];
   edit.did = [];
   edit.stopped = null;
+  edit.turnedOff = null;
   const kept = edit.kept.size;
   step();
   const after = far();
@@ -185,7 +186,7 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   if (!isDeepStrictEqual(edit.doc, doc)) {
     edit.notes.push(...edit.did);
     if (!ABOUT[part].unproven && before !== null && after !== null)
-      return { result: "closer" as const, why: null, ...distances };
+      return { result: "closer" as const, why: null, done: edit.turnedOff, ...distances };
     const did = whatChanged(doc, edit.doc) || many(edit.ops.length - done, "change");
     return { result: "changed" as const, why: null, done: did, before: null, after: null };
   }
@@ -271,6 +272,8 @@ class Edit {
   did: string[] = [];
   /** Why some or all of the current part stays as it is. */
   stopped: string | null = null;
+  /** What the current part no longer shows or plays, and how to bring it back. */
+  turnedOff: string | null = null;
   made: Made;
   private heard: { doc: ProjectDoc; words: SpokenWord[] } | null = null;
   /** What was left because it was set by hand: the setting and the clip. */
@@ -697,6 +700,7 @@ function setCaptions(edit: Edit) {
   if (!on) {
     if (!track || track.hidden || (track.clips.length && yours(track.captionStyle))) return;
     hide(edit, track, true);
+    edit.turnedOff = `Your captions are hidden, as in the style. "Show ${track.name}" in the timeline brings them back.`;
     return;
   }
   if (!track) {
@@ -805,10 +809,12 @@ function setMusic(edit: Edit) {
       edit.stop(`This style has music${tempo(style)}. Add a track to get its sound.`);
     return;
   }
-  for (const { id, muted } of tracks) {
+  for (const { id, muted, name } of tracks) {
     if (muted !== on || edit.keepsLook("muted", muted && id, false, id)) continue;
     edit.do({ type: "track.update", trackId: id, patch: { muted: !on } });
-    if (!on) rememberLook(edit.made, "muted", id);
+    if (on) continue;
+    rememberLook(edit.made, "muted", id);
+    edit.turnedOff = `Your music is off, as in the style. "Unmute ${name}" in the timeline brings it back.`;
   }
   const heard = edit.tracks("music").filter((t) => t.clips.length && !t.muted);
   if (!on || !heard.length) return;
