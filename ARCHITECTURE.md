@@ -396,6 +396,10 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
   the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
   calls it goes on to its end, and what was found is kept for the next time. Each person has one at a time.
+- `look_at_photos` and `photo_reel` (`agent/tools/photos.ts`) make a video from photos. The model chooses,
+  orders, and writes. `photos/plan.ts` does the rest without a model: lengths in beats of the music, the
+  path of the camera, and where words cover nobody. People are cut out only to lie on the same photo and
+  grow faster than it. A cut-out that is late goes on being made, and the next call uses it.
 - What a tool `does` is the scope that a key needs for it.
 
 ## Pages

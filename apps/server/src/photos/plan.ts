@@ -167,11 +167,17 @@ export function cameraFor(
     }
     return { x: cx, y: cy, zoom };
   };
-  /** How much is lost at the edges: people first, then boats and the like. */
+  const whole = subjectOf(photo);
+  /** How bad the edges look: people first, then boats and the like. */
   const lost = (view: View) => {
     const now = shown(view, photo, frame);
     const cut = photo.things.filter((t) => isCutAcross(t, now));
-    return cut.reduce((sum, t) => sum + (t.person ? 1 : 0.3) * (0.3 + t.h), 0);
+    return cut.reduce((sum, t) => {
+      const weight = (t.person ? 1 : 0.3) * (0.3 + t.h);
+      // An arm of somebody else is worse than a sleeve missing from whom this is about.
+      const missing = 1 - shared(t, { ...now, y: t.y, h: t.h }) / (t.w * t.h);
+      return sum + weight * (t === whole ? missing : 1);
+    }, 0);
   };
   const best = (views: View[], from: number) =>
     views.reduce((a, b) => {
@@ -196,7 +202,9 @@ export function cameraFor(
   );
   const from = end.x > 0.501 || (end.x > 0.499 && turn % 2) ? -1 : 1;
   const most = (FASTEST * lengthMs) / 1000;
-  const starts = TRAVELS.map((t) => at(end.x + (from * Math.min(t, most)) / wide, wide));
+  const starts = [from, -from].flatMap((side) =>
+    TRAVELS.map((t) => at(end.x + (side * Math.min(t, most)) / wide, wide)),
+  );
   // As far as nobody is in the way, because the first picture is seen for as long as the last.
   const start = starts.reduce((a, b) => {
     const cost = (v: View) => lost(v) - 1.5 * Math.abs(v.x - end.x);
@@ -337,6 +345,8 @@ const BAR = 4;
 const SHORTEST_MS = 500;
 /** The last photo stays at least this long. */
 const LAST_MS = 2800;
+/** Photos with people as near as this are never quick. */
+const NEAR = 0.2;
 /** Beats of quick photos that share a bar, by how many there are. */
 const QUICK = [[BAR], [BAR], [2, 2], [2, 1, 1], [1, 1, 1, 1]];
 
@@ -371,7 +381,8 @@ function shots(photos: Photo[], beatMs: number, held: Set<number>): Shot[] {
     result.push({ photo: result.length, from: at, to: at + beats });
     at += beats;
   };
-  const isQuick = (i: number) => i > 0 && i < last && !held.has(i) && !photos[i]!.readingMs;
+  const isQuick = (i: number) =>
+    i > 0 && i < last && !held.has(i) && !photos[i]!.readingMs && nearness(photos[i]!) < NEAR;
   const most = [4, 2, 1].find((n) => n === 1 || (BAR / n) * beatMs >= SHORTEST_MS)!;
   while (result.length <= last) {
     const i = result.length;
@@ -394,7 +405,7 @@ export function leaves(photo: Photo, [, end]: [View, View], frame: Size): Area |
 }
 
 /** Heights of the middle of a text that no phone app covers, the best one first. */
-const HEIGHTS = [0.24, 0.3, 0.36, 0.56, 0.5, 0.43];
+const HEIGHTS = [0.24, 0.2, 0.3, 0.36, 0.56, 0.5, 0.43];
 
 /** Where words of this height cover the least of heads and things while the camera moves. */
 export function textHeight(photo: Photo, views: [View, View], frame: Size, height: number): number {

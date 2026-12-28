@@ -116,6 +116,8 @@ test("people are held longer than views", () => {
   expect(long[4]).toBe(4);
   expect(long[7]).toBe(4);
   expect(Math.min(...long)).toBeLessThan(3);
+  const near = Array.from({ length: 12 }, () => wide({ things: [person(0.5)] }));
+  expect(Math.min(...timing(near, 600).map((s) => s.to - s.from))).toBe(4);
 });
 
 test("close shows one person of a group, larger than the whole photo does", () => {
@@ -152,6 +154,20 @@ test("someone in front lies on themselves at first, and comes closer than the ph
   expect(front.scale! * contain).toBeCloseTo(back.scale! * cover, 2);
   const end = (t: typeof back) => t.keyframes!.scale!.at(-1)!.value;
   expect((end(front) * contain) / (end(back) * cover)).toBeCloseTo(1.07, 2);
+});
+
+test("no arm of somebody else reaches into a close shot", () => {
+  // A child who runs, and somebody behind them to the right.
+  const child = { x: 0.48, y: 0.65, w: 0.19, h: 0.54, person: true };
+  const other = { x: 0.62, y: 0.43, w: 0.12, h: 0.4, person: true };
+  const photo = wide({
+    ...{ heads: [head(0.44, 0.45, 0.14), head(0.63, 0.25, 0.1)], things: [child, other] },
+    ...{ close: true, focus: { x: 0.45, y: 0.47 } },
+  });
+  for (const now of seenDuring(photo, 0)) {
+    expect(now.x + now.w / 2).toBeLessThan(0.565);
+    expect(isCut(photo.heads[0]!, now)).toBe(false);
+  }
 });
 
 test("nobody comes out of a photo in which people are small", () => {

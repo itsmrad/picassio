@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   AssetRef,
   CHOSEN_SOUNDS,
@@ -36,6 +37,7 @@ import type { EditSession } from "../session.ts";
 import { sec, span } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
+import { patienceMs } from "./waiting.ts";
 
 const MOST = 40;
 
@@ -146,6 +148,8 @@ export const photoReel = defineTool({
   }),
   does: "edit",
   async run(session, input, signal = new AbortController().signal) {
+    // The rest of the time is for the edit and its pictures.
+    const until = Date.now() + patienceMs(session.options) * 0.6;
     const files = await Promise.all(input.photos.map((p) => photoOf(session, p.file)));
     const different = [...new Map(files.map((f) => [f.id, f])).values()];
     const [seen, song] = await Promise.all([
@@ -177,7 +181,7 @@ export const photoReel = defineTool({
       const words = input.photos[shot.photo]!.text;
       return { photo, file: files[shot.photo]!, views, startMs, durationMs, words };
     });
-    const layers = await peopleInFront(session, scenes, signal);
+    const { layers, unfinished } = await peopleInFront(session, scenes, signal, until);
     const draft = new Draft(session.doc);
     const old = session.doc.tracks.filter((t) => !t.locked).flatMap((t) => t.clips);
     if (old.length) {
@@ -208,7 +212,7 @@ export const photoReel = defineTool({
       if (words) {
         const y = textHeight(photo, views, TALL, 0.14);
         const track = draft.trackFor("overlay", startMs, durationMs);
-        const text = titleClip(words, y, startMs, durationMs);
+        const text = titleClip(words, y, startMs, durationMs, scene === scenes[0]);
         draft.do({ type: "clip.add", trackId: track.id, clip: text });
       }
     }
@@ -230,7 +234,14 @@ export const photoReel = defineTool({
       ({ file, startMs, durationMs }) =>
         `${span(startMs, startMs + durationMs)} ${session.assets.of(file.id)}`,
     );
-    const advice = whatToChange(scenes, (scene) => session.assets.of(scene.file.id));
+    const advice = [
+      ...whatToChange(scenes, (scene) => session.assets.of(scene.file.id)),
+      unfinished &&
+        "People are still being cut out of some photos, for more depth. Call this again to have them.",
+    ]
+      .filter(Boolean)
+      .map((line) => `${line}\n`)
+      .join("");
     return {
       text: `Made a reel of ${files.length} photos, ${sec(projectDurationMs(session.doc))}s, cut on the beat of ${quoted(song.asset.name)}. ${change}\n${list.join("\n")}\n${advice}Here is how the texts look. If one is hard to read or covers something that matters, give that photo another text or point and call this again.`,
       said: `Made a reel of ${files.length} photos`,
@@ -253,26 +264,31 @@ interface Scene {
 }
 
 /** What a stranger would miss, for the agent to repair. */
-function whatToChange(scenes: Scene[], name: (scene: Scene) => string): string {
+function whatToChange(scenes: Scene[], name: (scene: Scene) => string) {
   const [first, last] = [scenes[0]!, scenes.at(-1)!];
   const nearest = scenes.reduce((a, b) => (nearness(b.photo) > nearness(a.photo) ? b : a));
-  const advice = [
+  return [
     nearness(first.photo) < nearness(nearest.photo) * 0.4 &&
       `Change this: it opens without anybody near. ${name(nearest)} shows somebody much larger. Open on a traveller who does something.`,
     !first.words && "Change this: the first photo has no text.",
     !last.words && "Change this: the last photo has no text to end on.",
     scenes.filter((scene) => scene.words).length > 4 &&
       "Change this: more than four texts. Keep the best.",
-  ].filter(Boolean);
-  return advice.map((line) => `${line}\n`).join("");
+  ];
 }
 
-/** Longer than this and the video is made without. */
-const CUT_OUT_MS = 120_000;
 const MOST_CUT_OUT = 4;
 
-/** Cut-outs of people who come closer than what is behind them. Without one, the photo stays flat. */
-async function peopleInFront(session: EditSession, scenes: Scene[], signal: AbortSignal) {
+/**
+ * Cut-outs of people who come closer than what is behind them. Without one, the photo stays flat.
+ * One that is not ready in time goes on being made, so that the next call has it.
+ */
+async function peopleInFront(
+  session: EditSession,
+  scenes: Scene[],
+  signal: AbortSignal,
+  until: number,
+) {
   const { ownerId, projectId } = session.options;
   const chosen = scenes
     .flatMap((scene) => {
@@ -280,27 +296,31 @@ async function peopleInFront(session: EditSession, scenes: Scene[], signal: Abor
       return area && scene.durationMs >= 1500 ? [{ scene, area }] : [];
     })
     .slice(0, MOST_CUT_OUT);
-  const enough = AbortSignal.any([signal, AbortSignal.timeout(CUT_OUT_MS)]);
   const layers = new Map<Scene, { file: Asset; area: Area }>();
-  await Promise.all(
-    chosen.map(async ({ scene, area }) => {
-      try {
-        const asset = { ...scene.file, ownerId, projectId };
-        const file = await copyFile(session.services, CUT_OUT, asset, null, { signal: enough });
-        layers.set(scene, { file, area });
-      } catch {
-        signal.throwIfAborted();
-      }
-    }),
-  );
-  return layers;
+  let unfinished = chosen.length;
+  const made = chosen.map(async ({ scene, area }) => {
+    try {
+      const asset = { ...scene.file, ownerId, projectId };
+      const file = await copyFile(session.services, CUT_OUT, asset, null, { signal });
+      layers.set(scene, { file, area });
+    } catch {
+      // Nobody was found after all.
+    }
+    unfinished--;
+  });
+  const enough = new AbortController();
+  const late = sleep(Math.max(0, until - Date.now()), undefined, { signal: enough.signal });
+  await Promise.race([Promise.all(made), late.catch(() => {})]);
+  enough.abort();
+  signal.throwIfAborted();
+  return { layers: new Map(layers), unfinished };
 }
 
 const TALL = { width: 1080, height: 1920 };
 
 const readingMs = (words: string) => Math.max(1500, 500 + words.split(/\s+/).length * 330);
 
-function titleClip(text: string, y: number, startMs: number, durationMs: number) {
+function titleClip(text: string, y: number, startMs: number, durationMs: number, isFirst: boolean) {
   const longest = Math.max(...text.split(/\s+/).map((word) => word.length));
   return {
     type: "text" as const,
@@ -312,7 +332,7 @@ function titleClip(text: string, y: number, startMs: number, durationMs: number)
     style: {
       font: "Montserrat",
       weight: 800,
-      size: longest > 11 ? 0.036 : 0.044,
+      size: longest > 11 ? 0.036 : isFirst ? 0.052 : 0.044,
       lineHeight: 1.08,
       maxWidth: 0.72,
       shadow: true,
