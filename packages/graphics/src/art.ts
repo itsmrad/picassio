@@ -1,6 +1,6 @@
 import { onLayer, stamp } from "@picassio/render/layers";
 import { alpha, isDark, mix } from "./color.ts";
-import { type Art, MORE } from "./decor.ts";
+import { type Art, LANDSCAPES, MORE } from "./decor.ts";
 import { clamp01, EASE, lerp, noise } from "./ease.ts";
 import { cloud, halftone, hill, leaf } from "./motifs.ts";
 import {
@@ -37,11 +37,40 @@ export function backdrop(s: Stage, art?: Box | "plain", photo?: Picture | null) 
     if (s.theme.texture === "vignette") glow(s, free);
   }
   leave(s);
-  if (photo || s.overlay || art === "plain") return;
+  if (photo || s.overlay || (art === "plain" && !s.phone)) return;
   ctx.save();
   const looks = [ART[s.theme.art], ...MORE[s.theme.art]];
-  looks[s.look % looks.length]!(s, free ?? edge(s), !free);
+  const look = looks[s.look % looks.length]!;
+  const landscape = look === hills || LANDSCAPES.has(look);
+  // Lint draws on a canvas without pixels.
+  if (landscape && free && s.fitted && s.shape === "wide" && !guessesWidths(ctx))
+    fadedTowardsWords(s, free, (layer) => look(layer, free, false));
+  else look(s, free ?? edge(s), !free);
   ctx.restore();
+}
+
+/** Draws a landscape that dissolves where the words beside it begin. */
+function fadedTowardsWords(s: Stage, free: Box, draw: (s: Stage) => void) {
+  onLayer(
+    s.ctx,
+    (layer) => {
+      draw(s.onto(layer as CanvasRenderingContext2D));
+      const words = s.rtl ? free.x + free.w : free.x;
+      const way = s.rtl ? -1 : 1;
+      const mist = layer.createLinearGradient(
+        words - way * s.w * 0.1,
+        0,
+        words + way * s.w * 0.12,
+        0,
+      );
+      mist.addColorStop(0, "#000000ff");
+      mist.addColorStop(1, "#00000000");
+      layer.globalCompositeOperation = "destination-out";
+      layer.fillStyle = mist;
+      layer.fillRect(0, 0, s.w, s.h);
+    },
+    (picture) => stamp(s.ctx, picture, s.ctx.globalAlpha),
+  );
 }
 
 /** Everything drawn after this fades and lifts away in the last moments of the clip. */
@@ -73,17 +102,27 @@ export function veil(s: Stage) {
 
 /**
  * A solid block from the left edge of the frame to `right`, so words read over any picture.
- * It runs off the bottom, except where captions or the buttons of a phone app are.
+ * It runs off the bottom, except where captions or the buttons of a phone app are. Without footage that
+ * these would hide, it `runsOff` under the buttons too.
  */
-export function plate(s: Stage, right: number, top: number, bottom: number) {
+export function plate(s: Stage, right: number, top: number, bottom: number, runsOff = false) {
   const reach = right * s.grow(0, 520);
-  const floor = s.shape === "tall" || s.captions ? bottom : s.h * 1.05;
+  const floor = (s.shape === "tall" && !runsOff) || s.captions ? bottom : s.h * 1.05;
   fillBox(s.ctx, { x: 0, y: top, w: reach, h: floor - top }, s.colors.bg);
   fillBox(s.ctx, { x: 0, y: top - 12 * s.u, w: reach, h: 12 * s.u }, s.colors.accent);
 }
 
 /** Where art goes when the clip has no free space: a corner, half outside the frame. */
 function edge(s: Stage): Box {
+  // Under the words of a tall picture, in the part that the buttons of an app cover.
+  if (s.phone)
+    return s.along({ x: s.w * 0.4, y: s.h * 0.72, w: s.w * 0.7, h: s.h * 0.33 }, { x: 0, w: s.w });
+  if (s.fitted) {
+    // So small that it hardly reaches the words.
+    const size = Math.min(s.w, s.h) * 0.38;
+    const corner = { x: s.w - size * 0.42, y: s.h - size * 0.45, w: size, h: size };
+    return s.along(corner, { x: 0, w: s.w });
+  }
   const size = Math.min(s.w, s.h) * 0.5;
   const area =
     s.shape === "tall"
