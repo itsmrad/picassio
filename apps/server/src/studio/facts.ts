@@ -45,20 +45,27 @@ function drawnFigures(content: unknown): Figure[] {
 
 const isShare = ({ units }: Figure) => units.includes("%");
 
-/** Finds what is shown among the figures that were said. */
-function wasSaid(shown: Figure, said: Figure[]): boolean {
+/** Shows the parts of a whole next to each other. */
+const PARTS = ["share", "bars"];
+
+/** Which of the figures `shown` in a picture nobody said. */
+function unsaid(template: string, shown: Figure[], said: Figure[]): Figure[] {
   const everywhere = said.flatMap((f) => f.units);
-  return said.some((f) => {
-    // When 40% is said, the other 60% may be shown.
-    const rest =
-      isShare(f) && !shown.units.some((u) => u !== "%") ? f.values.map((n) => 100 - n) : [];
-    const sizes = [...f.values, ...rest];
-    const agrees =
-      overlap(shown.values, sizes) ||
-      // The heading can say "in millions".
-      (shown.values.length === 1 && overlap(shown.values, f.bare));
-    return agrees && sameUnit(shown.units, f.units, everywhere);
-  });
+  // When 40% is said, the other 60% may stand beside it, but not alone.
+  const rests = said
+    .filter(isShare)
+    .filter((f) => PARTS.includes(template) || shown.some((s) => overlap(s.values, f.values)))
+    .flatMap((f) => f.values.map((n) => 100 - n));
+  const wasSaid = (one: Figure) =>
+    (overlap(one.values, rests) && !one.units.some((unit) => unit !== "%")) ||
+    said.some(
+      (f) =>
+        (overlap(one.values, f.values) ||
+          // The heading can say "in millions".
+          (one.values.length === 1 && overlap(one.values, f.bare))) &&
+        sameUnit(one.units, f.units, everywhere),
+    );
+  return shown.filter((one) => !wasSaid(one));
 }
 
 /**
@@ -79,7 +86,7 @@ export function chartProblems(
   };
   if (template !== "number") {
     // Many charts start from nothing, and nobody says so.
-    const made = drawnFigures(content).filter((f) => f.values[0] !== 0 && !wasSaid(f, spoken));
+    const made = unsaid(template, drawnFigures(content), spoken).filter((f) => f.values[0] !== 0);
     if (made.length)
       problems.push(
         `its chart needs ${[...new Set(made.map((f) => f.text))].slice(0, 4).join(", ")}, which nobody gave. A chart may hold only figures from the narration or the brief. Use a template without figures`,
@@ -169,9 +176,8 @@ export function inventedFigures(
   const written = texts.flatMap((text) => figuresIn(text, language));
   const harmless = ({ values, units }: Figure) =>
     values.some((n) => Number.isInteger(n) && n <= HARMLESS) && !units.includes("%");
-  const wrong = [...written, ...drawnFigures(content)].filter(
-    (f) => !harmless(f) && !wasSaid(f, said),
-  );
+  const shown = [...written, ...drawnFigures(content)];
+  const wrong = unsaid(template, shown, said).filter((f) => !harmless(f));
   if (template === "number") {
     const { from: _, ...now } = content as { from?: number };
     const everywhere = said.flatMap((f) => f.units);
@@ -195,6 +201,13 @@ function namesIn(text: string) {
   const inside = text.matchAll(/(\p{L}[\p{L}\p{M}'’]*),? +(?=(\p{Lu}[\p{L}\p{M}'’]*))/gu);
   return [...inside].map(([, before, name]) => ({ name: name!, before: before!.toLowerCase() }));
 }
+
+/** They stand before any word, so they prove nothing about it. */
+const COMMON = new Set(
+  "the a an in of on at to by for from with and or as is was this that his her its their our my your".split(
+    " ",
+  ),
+);
 
 /** From this length on, a word that is one letter off is hardly ever another word. */
 const LONG_NAME = 7;
@@ -220,8 +233,9 @@ export function misspelledNames(
         const ending = plain.startsWith(other.slice(0, -1)) || other.startsWith(plain.slice(0, -1));
         return !ending && plain[0] === other[0] && oneLetterApart(plain, other);
       });
-      const beside = near.find(({ before }) => before === words[i - 1]?.toLowerCase());
-      const right = (beside ?? near[0])?.name;
+      const previous = words[i - 1]?.toLowerCase() ?? "";
+      const beside = !COMMON.has(previous) && near.find(({ before }) => before === previous);
+      const right = (beside || near[0])?.name;
       if (right)
         found.set(word, { wrong: word, right, sure: !!beside || word.length >= LONG_NAME });
     }
