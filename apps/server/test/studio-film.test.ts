@@ -219,14 +219,9 @@ test("one shot is made again, and the others stay", async () => {
   await ana("POST", `/api/runs/${runId}/scenes`, { scenes: [{ id: "s01", says }] });
   await reach(runId, "succeeded");
   expect(orders.map((o) => o.kind)).toEqual(["voice", "voice"]);
-<<<<<<< HEAD
-  expect(provider.voices).toEqual(["You first.", "No, you."]);
-  const spoken = clipsOf(await project(projectId), "voice").filter((c) => c.id.includes("_s01_"));
-=======
   // Both are made at once, so either can be first.
   expect(provider.voices.toSorted()).toEqual(["No, you.", "You first."]);
-  const spoken = clipsOf(await project(projectId), "voice").filter((c) => c.id.includes("s01"));
->>>>>>> origin/main
+  const spoken = clipsOf(await project(projectId), "voice").filter((c) => c.id.includes("_s01_"));
   expect(spoken).toHaveLength(2);
 }, 60_000);
 
