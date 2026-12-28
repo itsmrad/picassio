@@ -15,8 +15,6 @@ export interface Sound {
   durationMs: number;
   /** Playing on from `endMs` at `startMs` cannot be heard as a cut. Null for a single sound. */
   loop: { startMs: number; endMs: number } | null;
-  /** Not good enough to be chosen for someone. People can still add it, and projects with it keep it. */
-  setAside?: true;
 }
 
 /** Music is levelled to -20 LUFS, ambience to -26 LUFS, and other effects to a peak of -3 dB. */
@@ -128,7 +126,6 @@ export const SOUNDS: readonly Sound[] = [
     tempo: null,
     durationMs: 900,
     loop: null,
-    setAside: true,
   },
   {
     id: "whoosh-fast",
@@ -138,7 +135,6 @@ export const SOUNDS: readonly Sound[] = [
     tempo: null,
     durationMs: 400,
     loop: null,
-    setAside: true,
   },
   {
     id: "riser",
@@ -184,7 +180,6 @@ export const SOUNDS: readonly Sound[] = [
     tempo: null,
     durationMs: 472,
     loop: null,
-    setAside: true,
   },
   {
     id: "hit-deep",
@@ -257,12 +252,14 @@ export const SOUNDS: readonly Sound[] = [
     tempo: null,
     durationMs: 17668,
     loop: { startMs: 500, endMs: 16168 },
-    setAside: true,
   },
 ];
 
+/** Not good enough to be chosen for someone. People can still add them, and projects with them keep them. */
+const SET_ASIDE = ["whoosh-soft", "whoosh-fast", "thud-soft", "traffic"];
+
 /** What the assistant and the studio may choose from. */
-export const CHOSEN_SOUNDS = SOUNDS.filter((s) => !s.setAside);
+export const CHOSEN_SOUNDS = SOUNDS.filter((s) => !SET_ASIDE.includes(s.id));
 
 export const findSound = (id: string) => SOUNDS.find((s) => s.id === id);
 
