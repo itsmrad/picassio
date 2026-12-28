@@ -97,6 +97,9 @@ Agent.prototype.dispatch = function (options, handler) {
   if (origin === STOCK_FILES) return files.get(STOCK_FILES).dispatch(options, handler);
   // Whether this machine may be reached is for the app to decide.
   if (hostname === "localhost") return dispatch.call(this, options, handler);
+  // The free models: `fetch` comes through here too, and GitHub sends it on to its file hosts.
+  if (hostname === "github.com" || hostname.endsWith(".githubusercontent.com"))
+    return dispatch.call(this, options, handler);
   throw new Error(`The test server may not call ${origin}.`);
 };
 
