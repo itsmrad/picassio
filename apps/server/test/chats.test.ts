@@ -1067,3 +1067,52 @@ test("an answer does not wait for the same person's exports", async () => {
     end();
   }
 }, 30_000);
+
+test("a yes is taken once for each price, also when a service uses its call ids again", async () => {
+  const service = createServer(async (request, response) => {
+    if (request.url === "/v1/models") return response.end('{"data":[{"id":"org/local"}]}');
+    let body = "";
+    for await (const piece of request) body += piece;
+    const last = JSON.parse(body).messages.at(-1);
+    const isOver = last.role === "tool" || JSON.stringify(last.content).includes("Yes, make it");
+    const plan = JSON.stringify({ lines: [{ label: "Story", text: "A car." }], make: [] });
+    const call = { index: 0, id: "functions.show_plan:0" };
+    const delta = isOver
+      ? { content: "Press the button." }
+      : { tool_calls: [{ ...call, function: { name: "show_plan", arguments: plan } }] };
+    response.setHeader("content-type", "text/event-stream");
+    for (const choice of [{ delta }, { delta: {}, finish_reason: isOver ? "stop" : "tool_calls" }])
+      response.write(
+        `data: ${JSON.stringify({ id: "c", choices: [{ index: 0, ...choice }] })}\n\n`,
+      );
+    response.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>((ready) => service.listen(0, "127.0.0.1", ready));
+  const { config } = server.services;
+  config.ALLOW_LOCAL_MODELS = true;
+  try {
+    const { port } = service.address() as AddressInfo;
+    const own = { baseUrl: `http://127.0.0.1:${port}/v1/`, models: [{ name: "org/local" }] };
+    await ana("PUT", "/api/providers/custom/key", { key: "local", ...own });
+    const pressIn = async (made: Awaited<ReturnType<typeof newChat>>) => {
+      await made.ask("Make a video", { model: "custom/org/local" });
+      const { id, parts } = await made.answered();
+      const { id: partId, offer } = parts.find((p: { offer?: object }) => p.offer);
+      const yes = { accept: true, partId, upToUsd: offer.upToUsd };
+      expect((await ana("POST", made.url(id, "offer"), yes)).status).toBe(200);
+      await made.answered();
+      const { messages } = (await ana("GET", `/api/chats/${made.chat.id}`)).body;
+      expect(messages.at(-2).parts[0].text).toBe("Yes, make it.");
+      return messages.length;
+    };
+    const one = await newChat();
+    expect([await pressIn(one), await pressIn(one)]).toEqual([4, 8]);
+    expect(await pressIn(await newChat())).toBe(4);
+    // Nobody can send one of these ids before the press does.
+    expect((await one.ask("Hi", { id: "yes_0123456789abcdef" })).status).toBe(400);
+  } finally {
+    await ana("DELETE", "/api/providers/custom/key");
+    config.ALLOW_LOCAL_MODELS = false;
+    service.close();
+  }
+});

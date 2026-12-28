@@ -31,6 +31,8 @@ const MAX_STEPS = 16;
  * video of drawn scenes takes a hundred or more.
  */
 const MAX_CALLS = 1000;
+/** The same call this often in a row leads nowhere. */
+const MOST_ALIKE = 20;
 /** Most one answer may cost, whatever it does. */
 const TURN_LIMIT_USD = 0.5;
 const MAX_OUTPUT_TOKENS = 8000;
@@ -230,6 +232,8 @@ async function converseWithProgram(
   const own = await services.programTokens.find(session.options.ownerId, program);
   const keyId = currentKeyId();
   let calls = 0;
+  let last = "";
+  let alike = 0;
   const over = new AbortController();
   const open = new Set<Promise<unknown>>();
   const use: Call = async (tool, { revision, ...input }, callSignal) => {
@@ -239,6 +243,13 @@ async function converseWithProgram(
       const text =
         "This message may take no more steps. Tell the user what is done and what is left.";
       throw new AppError(429, "too_many_steps", text);
+    }
+    const call = JSON.stringify([tool.name, input]);
+    alike = call === last ? alike + 1 : 1;
+    last = call;
+    if (alike > MOST_ALIKE) {
+      const text = `This is the same call ${MOST_ALIKE} times in a row. Tell the user what is done and what is left, and end your answer.`;
+      throw new AppError(429, "same_again", text);
     }
     const id = randomUUID();
     await answer.toolStarted(id, tool.name, tool.title);
@@ -459,15 +470,16 @@ class Answer {
     if (this.parts.some((p) => p.type === "tool" && p.id === id)) return;
     this.newText();
     this.parts.push({ type: "tool", id, name, title, status: "running" });
-    await this.save();
+    await this.saveStep(this.parts.length - 1);
   }
 
   async toolEnded(id: string, status: "done" | "failed", { text, said, offer }: ToolResult) {
-    const part = this.parts.find((p) => p.type === "tool" && p.id === id);
+    const at = this.parts.findIndex((p) => p.type === "tool" && p.id === id);
+    const part = this.parts[at];
     if (part?.type !== "tool" || part.status !== "running") return;
     const more = { ...(said && { said }), ...(offer && { offer }) };
     Object.assign(part, { status, summary: text.slice(0, 4000), ...more });
-    await this.save();
+    await this.saveStep(at);
   }
 
   async toolFailed(id: string, error: unknown) {
@@ -492,11 +504,18 @@ class Answer {
     await this.save(change);
   }
 
-  private async save(change: Partial<ChatMessage> = {}) {
+  /** Pages hear only of the step: the whole answer again for each of many steps is too much. */
+  private async saveStep(at: number) {
+    await this.save({}, false);
+    await this.services.chats.step(this.chat, this.message.id, this.parts, at);
+  }
+
+  private async save(change: Partial<ChatMessage> = {}, announce = true) {
     this.flush();
     clearTimeout(this.saving);
     this.saving = undefined;
     await this.sending;
-    await this.services.chats.save(this.chat, this.message.id, { ...change, parts: this.parts });
+    const { chats } = this.services;
+    await chats.save(this.chat, this.message.id, { ...change, parts: this.parts }, announce);
   }
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { newId } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import type { Right } from "../access/project.ts";
@@ -6,6 +7,7 @@ import {
   budgets,
   type ChatContext,
   type ChatOffer,
+  type ChatPart,
   type ChatProposal,
   chatMessages,
   chats,
@@ -31,6 +33,13 @@ const offerGone = () =>
 /** Money that was agreed to and not used is not kept open for longer. */
 const BUDGET_LASTS = sql`now() - interval '1 day'`;
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
+
+/** Begins the ids that only this server gives. A key could otherwise take the place of a press. */
+const OURS = "yes_";
+/** Some services count their calls from zero in each answer, so a part has a name only in its message. */
+const yesTo = (messageId: string, partId: string) =>
+  OURS + createHash("sha256").update(`${messageId} ${partId}`).digest("hex").slice(0, 40);
+export const isFree = (id: string) => !id.startsWith(OURS);
 
 export interface SendInput {
   text: string;
@@ -237,7 +246,7 @@ export class Chats {
       : null;
   }
 
-  /** The plan of this chat, and what the person agreed to pay for it. */
+  /** The newest plan of this chat, and what the person agreed to pay for it. */
   async work(chatId: string, ownerId: string) {
     const [newest, [budget]] = await Promise.all([
       this.newestOffer(chatId, { plans: true }),
@@ -281,7 +290,7 @@ export class Chats {
         text,
         model: model ?? message.model!,
         mode: "apply",
-        id: `yes_${partId}`.slice(0, 64),
+        id: yesTo(messageId, partId),
       },
       async (tx) => {
         const { budgetId, items } = await this.closeOffer(tx, chat, messageId, partId, "agreed");
@@ -303,9 +312,10 @@ export class Chats {
   async decline(chatId: string, messageId: string, ownerId: string, partId: string) {
     const chat = await this.get(chatId, ownerId, "edit");
     await this.db.transaction(async (tx) => {
-      const { budgetId } = await this.closeOffer(tx, chat, messageId, partId, "declined");
-      // That work is over, so each message has its usual limit again.
-      const mine = and(eq(budgets.id, budgetId ?? ""), eq(budgets.ownerId, ownerId));
+      await this.closeOffer(tx, chat, messageId, partId, "declined");
+      // That work is over, so each message has its usual limit again. An earlier plan must not pay for
+      // what comes after a no.
+      const mine = and(eq(budgets.chatId, chatId), eq(budgets.ownerId, ownerId));
       await tx.delete(budgets).where(mine);
     });
     return this.message(chatId, messageId, ownerId);
@@ -583,6 +593,23 @@ export class Chats {
       },
       tx,
     );
+  }
+
+  /**
+   * One step of an answer, which can have a thousand. `textBefore` is how long the text above it is, so
+   * a page that lost some of it can tell.
+   */
+  step(chat: Chat, messageId: string, parts: ChatPart[], at: number) {
+    const before = parts[at - 1];
+    return this.services.events.publish({
+      ownerId: chat.ownerId,
+      projectId: chat.projectId,
+      type: "chat.step",
+      data: {
+        ...{ chatId: chat.id, messageId, at, part: parts[at] },
+        textBefore: before?.type === "text" ? before.text.length : null,
+      },
+    });
   }
 
   /** Text as it is typed. `at` is how much came before, so a page that joins late can tell. */

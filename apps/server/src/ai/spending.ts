@@ -37,6 +37,9 @@ export interface SpendContext {
   workerId?: string | null;
 }
 
+/** Who sets the limit: a run, a message, or what a person agreed to. Jobs carry it along. */
+export type SpendLimit = Pick<SpendContext, "runId" | "runLimitUsd" | "budgetId">;
+
 export interface Reservation {
   /** Keeps the reservation reachable from another process: see `Spending.resume`. */
   id: string;
@@ -232,6 +235,12 @@ export class Spending {
 
   budgetTotal(budgetId: string) {
     return total(this.database.db, eq(usage.budgetId, budgetId));
+  }
+
+  /** Whether calls are under way whose real price is not known yet. */
+  async isWaiting(budgetId: string): Promise<boolean> {
+    const open = inArray(usage.status, ["reserved", "sent"]);
+    return (await this.database.db.$count(usage, and(eq(usage.budgetId, budgetId), open))) > 0;
   }
 
   /** How many of each kind were ordered from what a person agreed to. */

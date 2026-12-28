@@ -9,7 +9,8 @@ import { EditSession, mediaRun, type SessionOptions } from "../src/agent/session
 import { agentTools } from "../src/agent/tools/index.ts";
 import { clipLine, projectView } from "../src/agent/view.ts";
 import { Assets } from "../src/assets/service.ts";
-import { apiKeys, type ChatOffer, usage } from "../src/db/schema.ts";
+import { apiKeys, budgets, type ChatOffer, usage } from "../src/db/schema.ts";
+import { GenerateRequest } from "../src/generate/request.ts";
 import type { Job } from "../src/jobs/queue.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { stream } from "./fake-claude.ts";
@@ -696,6 +697,94 @@ test("not now leaves each message its usual limit", async () => {
   await chat.ask("Only make a picture of rice");
   expect((await chat.ended()).parts[0].status).toBe("done");
   expect((await chats.work(answer.chatId, ownerId)).budget).toBeUndefined();
+});
+
+/** A chat about the film, and a press on the price that its newest answer shows. */
+async function pricedChat() {
+  const chat = await filmChat();
+  const say = async (text: string) => {
+    await chat.ask(text);
+    return chat.ended();
+  };
+  const priceIn = (answer: { parts: Part[] }) => answer.parts.find((p) => p.offer)!;
+  const press = async (answer: { id: string; chatId: string; parts: Part[] }, accept: boolean) => {
+    const { id: partId, offer } = priceIn(answer);
+    const json = accept ? { accept, partId, upToUsd: offer!.upToUsd } : { accept, partId };
+    const url = `/api/chats/${answer.chatId}/messages/${answer.id}/offer`;
+    expect((await ana("POST", url, json)).status).toBe(200);
+    return chat.ended();
+  };
+  return { say, press, priceIn };
+}
+
+test("after a no to a changed plan, the plan before it pays for nothing", async () => {
+  const { say, press } = await pricedChat();
+  steps = [[planned], ["Press the button."]];
+  const first = await say("Make me a video about a toy car");
+  steps = [["I begin."]];
+  await press(first, true);
+  const dragons = { lines: [{ label: "Story", text: "Dragons." }], make: planned.input.make };
+  steps = [[{ tool: "show_plan", input: dragons }], ["Press the button."]];
+  await press(await say("With dragons"), false);
+  asked = [];
+  steps = [["What would you like?"]];
+  const next = await say("Hello, what now?");
+  const told = JSON.stringify(asked.at(-1)!.messages.at(-1));
+  expect(told).toContain("The user said no to this plan. Nothing is agreed");
+  expect(told).not.toContain("The user agreed");
+  expect((await server.services.chats.work(next.chatId, ownerId)).budget).toBeUndefined();
+});
+
+test("an agreed price is enough to start what sets aside more than it usually costs", async () => {
+  const { say, press, priceIn } = await pricedChat();
+  const model = "fal/nano-banana-3";
+  const input = { ...planned.input, make: [{ kind: "image", count: 1, model }] };
+  steps = [[{ tool: "show_plan", input }], ["Press the button."]];
+  const first = await say("Make a picture of a toy car");
+  const { offer } = priceIn(first);
+  const most = await server.services.generate.estimateMost(
+    GenerateRequest.parse({ kind: "image", prompt: "a", model }),
+    ownerId,
+  );
+  expect(most.mostUsd).toBeGreaterThan(offer!.usd * 1.25);
+  expect(offer!.upToUsd).toBeGreaterThanOrEqual(most.mostUsd);
+
+  // The next one has to wait until the real price of the first is known. That is no limit yet.
+  const picture = { kind: "image", prompt: "a toy car", name: "Car", model };
+  const order = { tool: "generate_media", input: picture };
+  falIsSlow = true;
+  try {
+    steps = [[order], [order], ["They are being made."]];
+    const second = await press(first, true);
+    expect(second.parts[0].status).toBe("done");
+    expect(second.parts[1]).toMatchObject({ status: "failed" });
+    expect(second.parts[1].why).toMatch(/^Not ordered yet/);
+    expect(second.parts[1].offer).toBeUndefined();
+  } finally {
+    falIsSlow = false;
+  }
+});
+
+test("every tool that costs something waits for the yes, and counts towards the sum", async () => {
+  const { spending } = server.services;
+  const create = async (options: Partial<SessionOptions>) => {
+    const made = await filmProject(options);
+    await made.use("captions", { action: "create" });
+    return made;
+  };
+  const inHindi = { action: "translate", language: "hi" };
+  const waiting = await create({ waitsForYes: true });
+  await expect(waiting.use("captions", inHindi)).rejects.toThrow("waits for a yes");
+
+  const { id: chatId } = await server.services.chats.create(ownerId, waiting.project.id);
+  const budget = { id: `bdg_${crypto.randomUUID()}`, limitUsd: 0, items: [] };
+  await server.services.database.db.insert(budgets).values({ ...budget, ownerId, chatId });
+  const free = await create({ budget });
+  await expect(free.use("captions", inHindi)).rejects.toThrow(
+    "This costs money, and the plan did not.",
+  );
+  await expect(free.use("captions", inHindi)).rejects.toThrow("the limit is reached");
+  expect(await spending.budgetTotal(budget.id)).toBe(0);
 });
 
 test("while calls wait for a file, others go on", { timeout: 60_000 }, async () => {

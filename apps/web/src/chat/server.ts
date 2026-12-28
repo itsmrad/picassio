@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
-import type { Typing } from "./live.ts";
+import type { Step, Typing } from "./live.ts";
 import type { Attachment, NewTurn, Part, Turn } from "./types.ts";
 
 /** The only file that knows how the server spells the chat. */
@@ -39,6 +39,7 @@ export interface ChatRemote {
   listen(on: {
     message(message: Message): void;
     typing(typing: Typing & { chatId: string }): void;
+    step(step: Step & { chatId: string }): void;
     /** From here on nothing is missed, but something may have been before. */
     connect(): void;
   }): () => void;
@@ -73,6 +74,7 @@ export const serverChat = (projectId: string): ChatRemote => ({
       {
         "chat.message": (event) => on.message(event as unknown as Message),
         hello: on.connect,
+        "chat.step": (event) => on.step(event as unknown as Step & { chatId: string }),
         "chat.typing": (event) => on.typing(event as unknown as Typing & { chatId: string }),
       },
       on.connect,

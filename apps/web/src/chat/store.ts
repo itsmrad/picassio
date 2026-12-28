@@ -2,7 +2,14 @@ import { newId } from "@picassio/core";
 import { createStore } from "zustand";
 import { playback } from "../editor/playback.ts";
 import type { ApiError } from "../lib/api.ts";
-import { addTyping, mergeLoaded, putMessage, type Typing } from "./live.ts";
+import {
+  addStep,
+  addTyping,
+  mergeLoaded,
+  putMessage,
+  type Step as SentStep,
+  type Typing,
+} from "./live.ts";
 import type { ChatRemote, Message } from "./server.ts";
 import {
   type Attachment,
@@ -248,6 +255,17 @@ export function createChat(remote: ChatRemote, projectId: string) {
       else if (next !== messages) set({ messages: next });
     };
 
+    const addArrived = (step: SentStep & { chatId: string }) => {
+      if (step.chatId !== get().chatId) return;
+      // What was typed before it comes first.
+      clearTimeout(drawing);
+      drawTyped();
+      const { messages } = get();
+      const next = addStep(messages, step);
+      if (!next) void fillGap();
+      else if (next !== messages) set({ messages: next });
+    };
+
     const show = (chatId: string | null) => {
       chosen = true;
       set({
@@ -292,6 +310,7 @@ export function createChat(remote: ChatRemote, projectId: string) {
         typed.push(piece);
         drawing ??= setTimeout(drawTyped, DRAW_EVERY_MS);
       },
+      step: addArrived,
       connect: () => void attempt(load),
     });
     const onStorage = ({ key }: StorageEvent) => {
