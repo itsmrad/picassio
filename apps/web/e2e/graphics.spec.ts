@@ -1,4 +1,4 @@
-import type { ClipOf } from "@picassio/core";
+import { type ClipOf, newId } from "@picassio/core";
 import { expect, test } from "./setup.ts";
 
 test("a graphic is added from the gallery and gets its own words", async ({ page, project }) => {
@@ -166,6 +166,24 @@ test("a graphic of a newer version is named on its clip and before an export", a
   await expect(clip).toContainText("Can't be shown");
   await expect(warning).toBeVisible();
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Export" }).locator(warning)).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await expect(dialog.locator(warning)).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Export", exact: true }),
+  ).toHaveAccessibleDescription(/can't be shown/);
+
+  // Only what is in the export counts.
+  const later = { ...added!, id: newId("clip"), startMs: 20_000 };
+  await project.edit({ type: "clip.add", trackId: "trk_overlay", clip: later });
+  await dialog.getByText("Only a part").click();
+  await dialog.getByRole("spinbutton", { name: "From" }).fill("15");
+  await page.keyboard.press("Enter");
+  await expect(dialog.locator(warning)).toBeHidden();
+  await dialog.getByText("Everything").click();
+  await expect(dialog.locator(warning)).toBeVisible();
+  const [track] = (await project.doc()).tracks;
+  await project.edit({ type: "track.update", trackId: track!.id, patch: { hidden: true } });
+  await expect(dialog.locator(warning)).toBeHidden();
   await page.keyboard.press("Escape");
+  await expect(warning).toBeVisible();
 });

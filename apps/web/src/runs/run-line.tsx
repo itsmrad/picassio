@@ -1,6 +1,26 @@
 import { CircleAlert } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { useEditorStore } from "../editor/store.ts";
 import { runTitle } from "./live.ts";
-import type { Run } from "./server.ts";
+import type { Run, useRun } from "./server.ts";
+
+/** Reads out how the video goes on. `open`: its screen shows, which says most of it itself. */
+export function useRunNews({ run, loading, error }: ReturnType<typeof useRun>, open: boolean) {
+  const editor = useEditorStore();
+  const known = useRef<Run | null>(undefined);
+  useEffect(() => {
+    if (loading || error) return;
+    const before = known.current;
+    known.current = run;
+    // What was there when the project opened is no news.
+    if (!run || before === undefined) return;
+    const same = before?.id === run.id;
+    if (same && runTitle(before) === runTitle(run)) return;
+    // A screen that has only just appeared is not read out.
+    const stays = same && before.status !== "review" && run.status !== "review";
+    if (!open || !stays) editor.getState().tell(runTitle(run));
+  }, [run, loading, error, open, editor]);
+}
 
 interface Props {
   run: Run | null;
