@@ -34,3 +34,10 @@ export const notFound = (what: string) => new AppError(404, "not_found", `${what
 /** A name inside a message that people and models both read. It cannot end its quotes or its line. */
 export const inQuotes = (name: string) =>
   `"${name.replace(/[\s\u0085]+/g, " ").replaceAll('"', "'")}"`;
+
+/** The code that Postgres gave an error, such as 23505. */
+export function databaseCode(error: unknown): string | undefined {
+  for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++)
+    if ("code" in e && typeof e.code === "string") return e.code;
+  return undefined;
+}

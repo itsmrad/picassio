@@ -20,7 +20,7 @@ import type { SpendContext, Spending } from "../ai/spending.ts";
 import { type Database, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
-import { AppError, notFound, PlainError } from "../errors.ts";
+import { AppError, databaseCode, notFound, PlainError } from "../errors.ts";
 import type { Events } from "../events.ts";
 import {
   allUnlessFinished,
@@ -847,13 +847,6 @@ function clean(result: TaskResult): TaskResult {
   return JSON.parse(text, (_, value) =>
     typeof value === "string" ? value.replace(/\0|\p{Surrogate}/gu, "") : value,
   );
-}
-
-/** The code that Postgres gave an error, such as 23505. */
-function databaseCode(error: unknown): string | undefined {
-  for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++)
-    if ("code" in e && typeof e.code === "string") return e.code;
-  return undefined;
 }
 
 /** Errors from the database quote the query, which tells a person nothing. */
