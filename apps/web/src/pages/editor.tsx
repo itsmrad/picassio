@@ -8,6 +8,7 @@ import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { useDroppedFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
@@ -122,6 +123,7 @@ function Workspace() {
   const wide = useWide();
   useNotices();
   useRetryAfterSignIn();
+  useDroppedFiles();
   return (
     <div className="flex h-full flex-col gap-px">{wide ? <WideLayout /> : <NarrowLayout />}</div>
   );
