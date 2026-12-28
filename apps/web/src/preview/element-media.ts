@@ -34,18 +34,24 @@ const pictureOf = (video: HTMLVideoElement): Picture | null =>
     ? { image: video, width: video.videoWidth, height: video.videoHeight }
     : null;
 
-/** The picture can come after "seeked", and "loadeddata" comes only once. */
 const NEWS = ["seeked", "loadeddata", "canplay", "error"];
+const LOOK_MS = 50;
 
-/** Resolves once the element shows the place it was sent to. */
+const isSettled = (video: HTMLVideoElement) =>
+  !!video.error || (!video.seeking && video.readyState >= 2);
+
+/** Resolves once the element shows the place it was sent to. Never, when it is released before. */
 function settled(video: HTMLVideoElement): Promise<void> {
-  if (!video.seeking && video.readyState >= 2) return Promise.resolve();
+  if (isSettled(video)) return Promise.resolve();
   return new Promise((resolve) => {
     const check = () => {
-      if (!video.error && (video.seeking || video.readyState < 2)) return;
+      if (!isSettled(video) && video.isConnected) return;
+      clearInterval(timer);
       for (const name of NEWS) video.removeEventListener(name, check);
-      resolve();
+      if (isSettled(video)) resolve();
     };
+    // Firefox can say "seeked" before it has the picture, and at the end of a file no event follows.
+    const timer = setInterval(check, LOOK_MS);
     for (const name of NEWS) video.addEventListener(name, check);
   });
 }
