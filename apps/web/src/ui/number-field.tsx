@@ -23,7 +23,6 @@ interface Props {
   /** Ctrl or Cmd + click goes back to this. */
   reset?: number;
   disabled?: boolean;
-  id?: string;
   className?: string;
 }
 
@@ -99,7 +98,6 @@ export function NumberField(props: Props) {
       {prefix && <span className="select-none text-text-3">{prefix}</span>}
       <input
         ref={input}
-        id={props.id}
         role="spinbutton"
         aria-label={label}
         aria-valuenow={shown ?? undefined}
