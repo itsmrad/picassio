@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "tsx watch --clear-screen=false --env-file-if-exists=../../.env.local src/main.ts",
-    "start": "tsx --env-file-if-exists=../../.env.local src/main.ts",
+    "start": "tsx --no-wasm-code-gc --env-file-if-exists=../../.env.local src/main.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
