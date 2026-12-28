@@ -181,6 +181,21 @@ export async function keepOwnUploads(tx: Tx, projectId: string, userId: string) 
     on conflict do nothing`);
 }
 
+/**
+ * Before a project is gone for good: files of others in it still work in its owner's other projects,
+ * such as a duplicate.
+ */
+export async function keepForOwner(tx: Tx, projectId: string) {
+  await tx.execute(sql`
+    insert into ${projectAssets} (project_id, asset_id)
+    select other.id, a.id from projects p
+    join projects other on other.owner_id = p.owner_id and other.id <> p.id
+    join assets a on a.owner_id <> p.owner_id and (a.project_id = p.id
+      or exists (select 1 from project_assets g where g.project_id = p.id and g.asset_id = a.id))
+    where p.id = ${projectId} and a.id in ${filesEverIn(sql`other.id`)}
+    on conflict do nothing`);
+}
+
 /** Every file that a project uses, or used at some time, so that undo brings nothing unreadable. */
 export const filesEverIn = (projectId: SQL | string) => sql`(
   select jsonb_object_keys(f.doc->'assets') from projects f where f.id = ${projectId}

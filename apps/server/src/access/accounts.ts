@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, not, or, sql } from "drizzle-orm";
 import {
   account,
   apiKeys,
@@ -60,7 +60,11 @@ export class Accounts {
       .from(projects)
       .where(eq(projects.ownerId, ownerId));
     // What they added to a project of somebody else stays there.
-    const goes = or(isNull(assets.projectId), inArray(assets.projectId, theirs));
+    const inTheirs = or(isNull(assets.projectId), inArray(assets.projectId, theirs));
+    // So does a file of their own that is used there, see `giveAway`.
+    const lent = sql`exists (select 1 from project_assets g join projects p on p.id = g.project_id
+      where g.asset_id = ${assets.id} and p.owner_id <> ${ownerId})`;
+    const goes = and(inTheirs, not(lent));
     const made = eq(assets.source, "export");
     const kept = or(isNull(projects.deletedAt), gt(projects.deletedAt, keptSince()));
     const [
@@ -72,7 +76,7 @@ export class Accounts {
       keys,
       hooks,
       services,
-      joined,
+      staying,
       others,
       hasPassword,
     ] = await Promise.all([
@@ -84,15 +88,15 @@ export class Accounts {
       db.$count(apiKeys, and(eq(apiKeys.ownerId, ownerId), isNull(apiKeys.revokedAt))),
       db.$count(webhooks, eq(webhooks.ownerId, ownerId)),
       db.$count(providerKeys, eq(providerKeys.ownerId, ownerId)),
-      db.$count(projectMembers, eq(projectMembers.userId, ownerId)),
+      db.$count(assets, and(media, not(goes!))),
       db.$count(projectMembers, inArray(projectMembers.projectId, theirs)),
       this.hasPassword(ownerId),
     ]);
     return {
       ...{ projects: projectCount, files, exports: exported, styles: styleCount },
       ...{ links, apiKeys: keys, webhooks: hooks, providerKeys: services },
-      /** Projects of other people that they are in, and people who are in theirs. */
-      ...{ joined, others },
+      /** Files that stay in projects of other people, and people who are in theirs. */
+      ...{ staying, others },
       proof: hasPassword ? "password" : (await this.isFresh(asker)) ? "email" : "sign-in",
     } as const;
   }

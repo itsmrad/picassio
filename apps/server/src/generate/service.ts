@@ -279,17 +279,19 @@ export class Generate {
     if (!reuse && !mayPay) return null;
     let generation: Generation = { ...old, tryId };
     if (!reuse) {
+      // Where it is now. The project it was made in may be gone, or belong to somebody else.
+      const projectId = asset.projectId ?? undefined;
       // Checked again, because a voice or a picture may not be theirs to use any more.
-      const { request } = await this.check(old.request, ownerId);
+      const { request } = await this.check({ ...old.request, projectId }, ownerId);
       // The person asks for it now, so it is not held to the budget of the message or run before.
-      const { projectId, purpose } = old.context;
+      const { purpose } = old.context;
       const paid = await this.setAside(
         { ownerId, projectId, purpose },
         request,
         tryId,
         old.checked,
       );
-      generation = { ...paid, context: old.context, asked: old.asked };
+      generation = { ...paid, context: { ...old.context, projectId }, asked: old.asked };
     }
     let claimed: Asset | null = null;
     try {
@@ -318,16 +320,18 @@ export class Generate {
     order?: Order,
   ): Promise<Asset> {
     const asset = await this.deps.assets.get(assetId, ownerId);
-    const { request, context } = generationOf(asset);
-    const projectId =
+    const { request } = generationOf(asset);
+    // Not where it was made: that project may be gone, or belong to somebody else.
+    const place =
       asset.ownerId === ownerId
-        ? context.projectId
+        ? asset.projectId
         : await this.deps.assets.placeToEdit(asset, ownerId);
+    const projectId = place ?? undefined;
     const { seed, ...params } = request.params;
     return this.start(
       // A new wish of the person, so it is not held to the budget of the run that came first.
       { ownerId, projectId, purpose: request.kind },
-      { ...request, ...changes, params: { ...params, ...changes.params } },
+      { ...request, projectId, ...changes, params: { ...params, ...changes.params } },
       order,
     );
   }

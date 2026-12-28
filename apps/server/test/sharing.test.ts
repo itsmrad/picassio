@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join as joinPath } from "node:path";
 import { AssetRef, newId, Op, SOUNDS } from "@picassio/core";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { requireRight } from "../src/access/project.ts";
@@ -194,7 +194,8 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "POST /generate/:assetId/transcript/estimate": { needs: "read", body: {} },
   // Trying again uses the money of whoever made the file, here the owner.
   "POST /generate/:assetId/retry": { needs: "own" },
-  "DELETE /assets/:id": { needs: "edit" },
+  // The file is the owner's. An editor deletes their own.
+  "DELETE /assets/:id": { needs: "own" },
   "POST /projects/:id/invites": { needs: "own", body: { email: "x@example.com", role: "viewer" } },
   "DELETE /projects/:id/invites/:inviteId": { needs: "own" },
   "PATCH /projects/:id/people/:userId": { needs: "own", body: { role: "editor" } },
@@ -905,6 +906,22 @@ test("whoever starts paid work pays, with their own key", async () => {
   await until(async () => (await services.assets.forCleanUp(varied.body.id))?.status === "failed");
   expect(used.every((key) => key.includes("key-of-ana"))).toBe(true);
 
+  // A picture that came from a project which is gone by now, with the account of its maker.
+  const gone = sql`'"prj_gone"'::jsonb`;
+  const { generation } = assetTable;
+  await db
+    .update(assetTable)
+    .set({
+      generation: sql`jsonb_set(jsonb_set(${generation}, '{context,projectId}', ${gone}), '{request,projectId}', ${gone})`,
+    })
+    .where(eq(assetTable.id, varied.body.id));
+  const made = await ana("POST", `/api/generate/${varied.body.id}/vary`, {});
+  expect([made.status, made.body.projectId]).toEqual([201, id]);
+  const tried = await ana("POST", `/api/generate/${varied.body.id}/retry`);
+  expect([tried.status, tried.body.error]).toEqual([200, null]);
+  for (const one of [made, tried])
+    await until(async () => (await services.assets.forCleanUp(one.body.id))?.status === "failed");
+
   // Ed leaves, his file goes to Ana, and he is let in again: his old job may not use her key.
   const [job] = await db
     .select()
@@ -1047,6 +1064,47 @@ test("nobody learns what others paid, or the name of a project they cannot see",
   expect(await names()).toEqual(["Trip"]);
   await remove(id, ed);
   expect(await names()).toEqual([null]);
+});
+
+test("an editor deletes only files they added, and the owner any", async () => {
+  const id = await sharedProject();
+  const [hers, his, another] = [
+    await makeAsset(ana, id),
+    await makeAsset(ed, id),
+    await makeAsset(ed, id),
+  ];
+  const drop = async (person: Person, asset: { id: string }) => {
+    const { status, body } = await person("DELETE", `/api/assets/${asset.id}`);
+    return [status, body.error?.code];
+  };
+  expect(await drop(ed, hers)).toEqual([403, "not_yours"]);
+  // To name it is not to delete it.
+  expect((await ed("PATCH", `/api/assets/${hers.id}`, { name: "b.mp4" })).status).toBe(200);
+  expect(await drop(vic, his)).toEqual([403, "view_only"]);
+  expect(await drop(ed, his)).toEqual([200, undefined]);
+  expect(await drop(ana, another)).toEqual([200, undefined]);
+  expect(await drop(ana, hers)).toEqual([200, undefined]);
+});
+
+test("a copy of a project keeps the files of others when the first one is gone for good", async () => {
+  const { db } = server.services.database;
+  const { assets } = server.services;
+  const id = await sharedProject();
+  const uploaded = await makeAsset(ed, id);
+  await place(ed, id, uploaded);
+  const unused = await makeAsset(ed, id);
+  const copy = (await ana("POST", `/api/projects/${id}/duplicate`)).body.id;
+  await ed("DELETE", `/api/assets/${uploaded.id}`);
+  await ana("DELETE", `/api/projects/${id}`);
+  const longAgo = new Date(Date.now() - 8 * 24 * 3600_000);
+  await db.update(projectTable).set({ deletedAt: longAgo }).where(eq(projectTable.id, id));
+  await db.update(assetTable).set({ deletedAt: longAgo }).where(eq(assetTable.id, uploaded.id));
+  await assets.rehome();
+  await assets.purge();
+  expect(await assets.getMany([uploaded.id, unused.id], ana.userId)).toMatchObject([
+    { id: uploaded.id, ownerId: ed.userId, projectId: null },
+  ]);
+  expect((await ana("GET", `/api/projects/${copy}`)).body.doc.assets).toHaveProperty(uploaded.id);
 });
 
 test("the clean-up gives files back that their person could not reach", async () => {

@@ -253,7 +253,7 @@ test("everything of a person goes, and nothing of anybody else", async () => {
   const summary = (await ana("GET", "/api/account")).body;
   expect(summary).toEqual({
     ...{ projects: 2, files: 4, exports: 1, styles: 2, links: 2 },
-    ...{ apiKeys: 1, webhooks: 1, providerKeys: 1, joined: 0, others: 1 },
+    ...{ apiKeys: 1, webhooks: 1, providerKeys: 1, staying: 0, others: 1 },
     proof: "password",
   });
   for (const link of [hers.link, hers.styleLink])
@@ -615,6 +615,13 @@ test.each(["is still in it", "was taken out before"])(
       expect((await amy("DELETE", path)).status).toBeLessThan(300);
     }
     await quiet();
+    // Only what goes is counted. What he added is Amy's already once he was taken out.
+    const staying = when === "was taken out before" ? 1 : 3;
+    expect((await bob("GET", "/api/account")).body).toMatchObject({
+      files: 1,
+      exports: 0,
+      staying,
+    });
     expect((await remove(bob)).status).toBe(200);
     await until(() => isGone(bob));
 
