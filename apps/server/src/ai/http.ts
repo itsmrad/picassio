@@ -49,7 +49,8 @@ const REFUSED_CODE =
   /content_policy|content_filter|moderation|safety|nsfw|prohibited|jailbreak|blocklist/i;
 const REFUSED =
   /content.(policy|filter|moderation)|moderation (system|filter|policy)|nsfw|safety (system|filter|check|policy|setting|reason)|prohibited (content|use)|violat\w+ .{0,40}(polic|terms|guideline)/i;
-const BAD_KEY = /invalid_api_key|API_KEY_INVALID|authentication|authorization_error/i;
+const BAD_KEY =
+  /invalid_api_key|API_KEY_INVALID|invalid or missing api key|authentication|authorization_error/i;
 
 /** Some providers repeat the key in their error, also written in another way. */
 function withoutKey(text: string, key: string): string {
@@ -201,9 +202,10 @@ export function cutShort(response: Response, longest = LONGEST_TEXT): Response {
 export async function callProvider(
   provider: ProviderId,
   url: string,
-  init: RequestInit & { timeoutMs?: number; fetch?: typeof fetch },
+  /** `key` is needed only when it is not in a header, so that it can be taken out of errors. */
+  init: RequestInit & { timeoutMs?: number; fetch?: typeof fetch; key?: string },
 ): Promise<Response> {
-  const { timeoutMs = 60_000, signal, fetch: send = fetch, ...rest } = init;
+  const { timeoutMs = 60_000, signal, fetch: send = fetch, key, ...rest } = init;
   for (let attempt = 1; ; attempt++) {
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
@@ -224,7 +226,7 @@ export async function callProvider(
       provider,
       response.status,
       await cutShort(response).text(),
-      keyIn(new Headers(rest.headers)),
+      key ?? keyIn(new Headers(rest.headers)),
     );
     const wait =
       error.reason === "no_credit"

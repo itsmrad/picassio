@@ -88,7 +88,10 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
         api.generate[":assetId"].transcript.$post({ param: { assetId }, json: { language } }),
       );
       started.current.add(job.id);
-      queries.setQueryData<Job[]>(jobsKey, (known = []) => [job, ...known]);
+      queries.setQueryData<Job[]>(jobsKey, (known = []) => [
+        job,
+        ...known.filter((k) => k.id !== job.id),
+      ]);
     },
   };
 }

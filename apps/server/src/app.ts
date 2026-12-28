@@ -37,6 +37,7 @@ import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
 import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
+import { stockRoutes } from "./routes/stock.ts";
 import { styleRoutes } from "./routes/styles.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
@@ -197,6 +198,7 @@ export function createApp(services: Services) {
     .route("/chats", chatRoutes(services))
     .route("/generate", generateRoutes(services))
     .route("/providers", providerRoutes(services))
+    .route("/stock", stockRoutes(services))
     .route("/usage", usageRoutes(services))
     .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))

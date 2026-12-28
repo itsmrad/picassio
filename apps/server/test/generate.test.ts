@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -6,6 +6,8 @@ import { PER_MINUTE } from "../src/access/limits.ts";
 import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
 import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
+import type { Listener } from "../src/speech/types.ts";
+import { localWhisper } from "../src/speech/whisper.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -1024,6 +1026,11 @@ test("the price is known before anything is made, and matches the list", async (
   expect(calls).toHaveLength(0);
 });
 
+const brokenAfter = (text: string) =>
+  new ReadableStream({
+    start: (to) => to.enqueue(new TextEncoder().encode(text)),
+    pull: (to) => to.error(new Error("cut")),
+  });
 test("sends the chosen part of a clip, in a size and format the model takes", async () => {
   const { assets, config, ffmpeg, storage } = server.services;
   const clip = join(config.DATA_DIR, "clip.mkv");
@@ -1080,6 +1087,114 @@ test("sends the chosen part of a clip, in a size and format the model takes", as
   const late = { ...request, params: { startMs: 5000 } };
   expect((await generate(late)).body.error.message).toBe("Only 1 s of video is left there.");
 }, 30_000);
+
+test("without a key, English is written down here for free, and other languages are not", async () => {
+  const { assets, config, database, ffmpeg, jobs, speech, storage } = server.services;
+  const { local } = speech;
+  const { ELEVENLABS_API_KEY, SARVAM_API_KEY } = config;
+  Object.assign(config, { ELEVENLABS_API_KEY: undefined, SARVAM_API_KEY: undefined });
+  const heard: Parameters<Listener["listen"]>[] = [];
+  const words = [{ text: "Hello", startMs: 0, endMs: 400 }];
+  const finish = Promise.withResolvers<void>();
+  speech.local = {
+    model: "stand-in",
+    usdPerMinute: 0,
+    listen: async (...given) => {
+      heard.push(given);
+      await finish.promise;
+      return { language: "en", words };
+    },
+  };
+  try {
+    const sound = join(config.DATA_DIR, "free.wav");
+    await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
+    await storage.putFile("test/free", sound, "audio/wav");
+    const { body: project } = await ana("POST", "/api/projects", { name: "Talk" });
+    const { id } = await assets.create({
+      ownerId: ana.userId,
+      projectId: project.id,
+      kind: "audio",
+      name: "Tone",
+      status: "ready",
+      source: "upload",
+      mime: "audio/wav",
+      durationMs: 1000,
+      files: { original: "test/free" },
+    });
+    const ask = (body: object) => ana("POST", `/api/generate/${id}/transcript`, body);
+    const hindi = await ask({ language: "hi" });
+    expect(hindi.status).toBe(422);
+    expect(hindi.body.error.message).toBe(
+      "Free transcripts are only for English. Add a key for Sarvam or ElevenLabs in Settings for this language.",
+    );
+    await database.db.delete(usage);
+    // Other languages would come out as made-up English, so it is not guessed.
+    expect((await ask({})).body.error.code).toBe("choose_language");
+    const presses = await Promise.all([1, 2, 3].map(() => ask({ language: "en" })));
+    const { body } = presses[0]!;
+    await until(async () => heard.length > 0);
+    presses.push(await ask({ language: "en" }));
+    expect(new Set(presses.map((press) => press.body.id)).size).toBe(1);
+    // With a key other languages are possible, but not while this one is being written down.
+    config.ELEVENLABS_API_KEY = "test";
+    const other = await ask({ language: "hi" });
+    expect(other.status).toBe(409);
+    expect(other.body.error.message).toBe(
+      "A transcript is being made. Stop it first to change the language.",
+    );
+    expect((await ask({})).body.id).toBe(body.id);
+    config.ELEVENLABS_API_KEY = undefined;
+    // The editor asks for this after a reload, to show what is still running.
+    const list = (type: string) => ana("GET", `/api/projects/${project.id}/jobs?type=${type}`);
+    expect((await list("asset.transcribe")).body).toMatchObject([{ id: body.id, assetId: id }]);
+    expect((await list("asset.trans")).body).toEqual([]);
+    finish.resolve();
+    await until(async () => (await jobs.get(body.id, ana.userId)).status === "succeeded");
+    expect(heard).toHaveLength(1);
+    expect((await assets.get(id, ana.userId)).transcript).toEqual({ language: "en", words });
+    expect(heard[0]![1].samples).toBe(16_000);
+    expect(await database.db.select().from(usage)).toHaveLength(0);
+
+    speech.local = null;
+    expect((await ask({ language: "en" })).body.error.message).toBe(
+      "Add a key for ElevenLabs in Settings for this language.",
+    );
+  } finally {
+    speech.local = local;
+    Object.assign(config, { ELEVENLABS_API_KEY, SARVAM_API_KEY });
+  }
+});
+
+test("the free speech model is fetched when first needed, and only the right one is kept", async () => {
+  const folder = join(server.services.config.DATA_DIR, "models-test");
+  const said: string[] = [];
+  const sound = { path: "", samples: 16_000, rate: 16_000 };
+  const listen = (signal?: AbortSignal) =>
+    localWhisper(folder).listen("", sound, { signal, say: (message) => said.push(message) });
+  await expect(listen()).rejects.toThrow("could not be downloaded. Try again.");
+  expect(said).toEqual(["Downloading the free speech model (210 MB, only once)"]);
+  // Always the same version, whatever happens to its page.
+  const { url } = calls[0]!;
+  expect(url).toMatch(/\/resolve\/[0-9a-f]{40}\/config\.json$/);
+
+  // The sign-in page of a public Wi-Fi, shorter and longer than the real file.
+  for (const page of ["<html>Sign in</html>", "<html>".repeat(1000)]) {
+    answers[`GET ${url}`] = () => new Response(page);
+    await expect(listen()).rejects.toThrow(/Something else arrived|too large/);
+  }
+  answers[`GET ${url}`] = () => new Response(brokenAfter("{"));
+  await expect(listen()).rejects.toThrow("The download was cut off. Try again.");
+  expect(await readdir(join(folder, "whisper-base-608c49e"))).toEqual([]);
+
+  // Cancelled while it downloads.
+  const stop = new AbortController();
+  answers[`GET ${url}`] = () => {
+    setTimeout(() => stop.abort(), 20);
+    return new Response(new ReadableStream());
+  };
+  await expect(listen(stop.signal)).rejects.toThrow();
+  expect(await readdir(join(folder, "whisper-base-608c49e"))).toEqual([]);
+});
 
 test("a transcript that may have been made is counted, and never made twice", async () => {
   const { assets, config, database, ffmpeg, jobs, storage } = server.services;
@@ -1168,6 +1283,66 @@ test("a transcript that may have been made is counted, and never made twice", as
     expect((await end(again)).status).toBe("succeeded");
   }
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
+}, 30_000);
+
+test("a stopped transcript is paid for, and does not take the place of the next one", async () => {
+  const { assets, config, database, ffmpeg, jobs, storage } = server.services;
+  const sound = join(config.DATA_DIR, "stopped.wav");
+  await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
+  await storage.putFile("test/stopped", sound, "audio/wav");
+  const { id } = await assets.create({
+    ownerId: ana.userId,
+    kind: "audio",
+    name: "Tone",
+    status: "ready",
+    source: "upload",
+    mime: "audio/wav",
+    durationMs: 1000,
+    files: { original: "test/stopped" },
+  });
+  const said = (language_code: string, text: string) =>
+    json({ language_code, words: [{ text, start: 0, end: 0.5, type: "word" }] });
+  const english = Promise.withResolvers<Response>();
+  const french = Promise.withResolvers<Response>();
+  const replies = [english.promise, french.promise];
+  answers["POST https://api.elevenlabs.io/v1/speech-to-text"] = () =>
+    replies.shift() as unknown as Response;
+  const ask = async (language: string): Promise<string> =>
+    (await ana("POST", `/api/generate/${id}/transcript`, { language })).body.id;
+  const ended = (jobId: string) =>
+    until(async () => {
+      const { status, error } = await jobs.get(jobId, ana.userId);
+      return ["succeeded", "failed", "cancelled"].includes(status) && { status, error };
+    }, 20_000);
+  await database.db.delete(usage);
+  calls = [];
+
+  const first = await ask("en");
+  await until(async () => calls.length === 1);
+  await jobs.cancel(first, ana.userId);
+  const second = await ask("fr");
+  await until(async () => calls.length === 2);
+  // An old one that is tried again meanwhile would be paid for as well.
+  const old = await jobs.enqueue({
+    type: "asset.transcribe",
+    ownerId: ana.userId,
+    createdAt: new Date(Date.now() - 60_000),
+    payload: { assetId: id, provider: "elevenlabs", paidBy: "platform" },
+  } as Parameters<typeof jobs.enqueue>[0]);
+  expect(await ended(old.id)).toEqual({
+    status: "failed",
+    error: "Another transcript of this file is being made.",
+  });
+  french.resolve(said("fra", "Bonjour"));
+  expect((await ended(second)).status).toBe("succeeded");
+  english.resolve(said("eng", "Hello"));
+  expect((await ended(first)).status).toBe("cancelled");
+
+  const { transcript } = await assets.get(id, ana.userId);
+  expect(transcript!.words.map((word) => word.text)).toEqual(["Bonjour"]);
+  expect(calls).toHaveLength(2);
+  const books = await database.db.select().from(usage);
+  expect(books.map((row) => row.status)).toEqual(["spent", "spent"]);
 }, 30_000);
 
 test.each(["before it is written down", "right before sending"])(

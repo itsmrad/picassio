@@ -243,6 +243,9 @@ test("a key for one project cannot reach another through any route", async () =>
     } else if (name === "GET /api/generate/models") {
       // The same list for everybody.
       expect(answer.status).toBe(200);
+    } else if (name === "GET /api/stock") {
+      // Open to every key, and it holds nothing of anybody's. Here it is asked for nothing.
+      expect(answer.status).toBe(400);
     } else if (name === "GET /api/sounds") {
       // The same list for everyone. It holds nothing of any project.
       expect(answer.body).toEqual(SOUNDS);

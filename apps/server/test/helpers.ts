@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "pino";
 import { createApp } from "../src/app.ts";
-import { openDatabase } from "../src/db/client.ts";
+import { type Database, openDatabase } from "../src/db/client.ts";
 import { loadConfig } from "../src/env.ts";
 import { createServices } from "../src/services.ts";
 
@@ -23,18 +23,19 @@ for (const name of readdirSync(tmpdir())) {
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
 export async function testServer(
   settings: Record<string, string> = {},
-  options: { log?: Logger } = {},
+  options: { log?: Logger; database?: Database } = {},
 ) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
+    MODELS_DIR: process.env.MODELS_DIR,
     ...settings,
   });
   const services = await createServices(config, {
-    database: await openDatabase({ url }),
     ...options,
+    database: options.database ?? (await openDatabase({ url })),
   });
   const app = createApp(services);
 

@@ -18,6 +18,7 @@ import { Projects } from "./projects/service.ts";
 import { Models } from "./smart/models.ts";
 import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
+import { Stock } from "./stock/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Styles } from "./style/service.ts";
@@ -43,6 +44,7 @@ export interface Services {
   ai: Ai;
   generate: Generate;
   speech: Speech;
+  stock: Stock;
   chats: Chats;
   runs: Runs;
   styles: Styles;
@@ -89,7 +91,18 @@ export async function createServices(
     spending,
     storage,
   });
-  const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
+  const speech = new Speech({
+    ai,
+    assets,
+    config,
+    database,
+    ffmpeg,
+    generate,
+    jobs,
+    spending,
+    storage,
+  });
+  const stock = new Stock({ ai, assets, config, jobs });
   const runs = new Runs({ database, events, jobs, spending, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
@@ -114,6 +127,7 @@ export async function createServices(
     ai,
     generate,
     speech,
+    stock,
     runs,
     styles,
   };

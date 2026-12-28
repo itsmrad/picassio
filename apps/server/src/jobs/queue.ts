@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
@@ -22,6 +22,8 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
+  /** It takes most of the machine, so these run one at a time, beside the other jobs. */
+  alone?: boolean;
   /** How many of one person's jobs run at once, so that slow ones do not hold up other people. */
   perPerson?: number;
   /**
@@ -52,6 +54,8 @@ const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
 const MAX_WAITING_JOBS = 16;
+/** People whose last turn a worker remembers. */
+const MAX_SERVED = 1000;
 const CHANNEL = "picassio_jobs";
 /** By the database's clock, which also decides when a lease has ended or a job is due. */
 const fromNow = (ms: number) => sql`now() + ${ms} * interval '1 millisecond'`;
@@ -121,6 +125,7 @@ export class Jobs {
     return job;
   }
 
+  /** `type` also finds the kinds below it: "asset.transcribe" finds "asset.transcribe.local". */
   async list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
@@ -129,7 +134,7 @@ export class Jobs {
         and(
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
-          type ? eq(jobs.type, type) : undefined,
+          type ? or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`) : undefined,
           await olderThan(this.db, jobs, ownerId, before),
         ),
       )
@@ -221,7 +226,11 @@ export class Jobs {
       () => this.sayAlive().catch((err) => this.log.warn({ err }, "could not say alive")),
       ALIVE_MS,
     );
-    this.lanes = [this.lane(false, concurrency), this.lane(true, MAX_WAITING_JOBS)];
+    this.lanes = [
+      this.lane((handler) => !handler.waits && !handler.alone, concurrency),
+      this.lane((handler) => !!handler.waits, MAX_WAITING_JOBS),
+      this.lane((handler) => !!handler.alone, 1),
+    ];
   }
 
   private async sayAlive() {
@@ -249,16 +258,19 @@ export class Jobs {
   }
 
   /** Takes jobs of one sort and runs up to `limit` of them at a time. */
-  private async lane(waits: boolean, limit: number) {
+  private async lane(takes: (handler: HandlerOptions) => boolean, limit: number) {
     let active = 0;
+    /** Whose jobs this lane took, the latest last. */
+    let served: string[] = [];
     while (!this.closing) {
       const seen = this.wakes;
       try {
-        const job = active < limit ? await this.claim(waits) : null;
+        const job = active < limit ? await this.claim(takes, served) : null;
         if (!job) {
           if (seen === this.wakes) await this.pause();
           continue;
         }
+        served = [...served.filter((id) => id !== job.ownerId), job.ownerId].slice(-MAX_SERVED);
         if (this.closing) {
           await this.handBack(job);
           break;
@@ -298,9 +310,16 @@ export class Jobs {
     });
   }
 
-  /** Takes the next job that is due, or one whose worker stopped renewing its lease. */
-  private async claim(waits: boolean): Promise<Job | null> {
-    const types = [...this.handlers].filter(([, h]) => !!h.waits === waits).map(([t]) => t);
+  /**
+   * Takes the next job that is due, or one whose worker stopped renewing its lease. People
+   * take turns: whoever was served longest ago goes first, so that 500 files of one person hold up
+   * nobody. shortcut: each worker keeps its own turns, share them if there are ever many workers.
+   */
+  private async claim(
+    takes: (handler: HandlerOptions) => boolean,
+    served: string[],
+  ): Promise<Job | null> {
+    const types = [...this.handlers].filter(([, h]) => takes(h)).map(([t]) => t);
     if (!types.length) return null;
     const list = sql.join(
       types.map((t) => sql`${t}`),
@@ -330,7 +349,7 @@ export class Jobs {
           sql`(select id from jobs
                where type in (${list})
                  and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
-               order by priority desc, run_at
+               order by priority desc, coalesce(array_position(${sql.param(served)}::text[], owner_id), 0), run_at
                limit 1 for update skip locked)`,
         ),
       )

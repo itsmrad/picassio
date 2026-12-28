@@ -34,6 +34,8 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
           costUsd: generation.costUsd as number,
         }
       : null,
+    /** Who made it, for stock media. */
+    attribution: asset.attribution,
   };
 }
 
@@ -87,5 +89,6 @@ export function shownExample({ analysis, ...example }: Example & { costUsd: numb
     durationMs: analysis?.durationMs ?? null,
     costUsd: example.costUsd,
     notes: analysis?.notes ?? [],
+    canRetry: status === "failed" || !!analysis?.unseen,
   };
 }

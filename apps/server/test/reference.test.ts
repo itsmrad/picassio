@@ -192,6 +192,18 @@ test("real answers match what the reference says", async () => {
   const spent = await matches("GET /usage", `/usage?projectId=${id}`);
   expect([spent.byRun.length, spent.recent.length > 1]).toEqual([1, true]);
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
+  const { stock } = server.services;
+  const found = {
+    ...{ source: "openverse" as const, id: "a1", kind: "image" as const, title: "Hill" },
+    ...{ author: "Bo", license: "CC0", sourceUrl: "https://example.com/hill" },
+    ...{ fileUrl: "https://example.com/hill.png", mime: "image/png", width: 8, height: 8 },
+  };
+  stock["sources"].openverse.search = async () => ({ items: [found], more: false });
+  stock.fetch = async () => new Response(null, { status: 404 });
+  await matches("GET /stock", "/stock?query=hill&kind=image&source=openverse");
+  const chosen = { source: "openverse", kind: "image", id: "a1", projectId: id };
+  const added = await matches("POST /stock", "/stock", chosen);
+  expect(added.attribution).toMatchObject({ author: "Bo", license: "CC0" });
   await matches("GET /styles/fields", "/styles/fields");
   const style = await matches("POST /styles", "/styles", { name: "Calm" });
   await matches("PATCH /styles/:id", `/styles/${style.id}`, {
