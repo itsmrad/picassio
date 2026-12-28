@@ -78,6 +78,8 @@ const figure = {
 export const Person = z.strictObject({
   kind: z.literal("person"),
   ...figure,
+  /** Small heads with drawn faces, or large ones with eyes that stand out. */
+  look: z.enum(["classic", "big-head"]).default("classic"),
   skin: Colour.default("#f0b48a"),
   hair: z.enum(HAIR).default("short"),
   hairColour: Colour.default("#4a2416"),

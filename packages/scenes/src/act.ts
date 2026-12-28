@@ -185,7 +185,8 @@ export class Acting {
     if (figure) {
       const { x, z, up } = this.stand(what, t, false);
       const own = this.shot.people[what] ?? {};
-      const { y, z: ahead } = faceOf(figure);
+      const { y: whole, z: ahead, sits } = faceOf(figure);
+      const y = whole - (own.pose === "sit" ? sits : 0);
       const s = figure.size;
       const { flat } = this.posture(own, this.of(what), t);
       const low = own.pose === "crouch" ? 0.75 : 1;
@@ -217,7 +218,7 @@ export class Acting {
     const lean = this.leans.get(id)!;
     const { yaw } = this.stand(id, t);
     // From where they bend up to the face.
-    const long = (faceOf(figure).y - (figure.kind === "person" ? 0.78 : 0)) * figure.size;
+    const long = (faceOf(figure).y - faceOf(figure).hips) * figure.size;
     const ahead = Math.sin(lean) * long;
     return [x + Math.sin(yaw) * ahead, y - (1 - Math.cos(lean)) * long, z + Math.cos(yaw) * ahead];
   }

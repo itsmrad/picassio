@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { ANIMAL_SHAPES } from "./animals.ts";
+import { classic } from "./classic.ts";
 import { group, mesh, paint, partMesh } from "./parts.ts";
 import type { Pose, Way } from "./pose.ts";
 import type { Animal, Built, Figure, Person } from "./schema.ts";
@@ -36,7 +37,8 @@ const darker = (colour: string, by: number) =>
   `#${new THREE.Color(colour).multiplyScalar(by).getHexString()}`;
 
 export function buildFigure(figure: Figure): Body {
-  if (figure.kind === "person") return person(figure);
+  if (figure.kind === "person")
+    return figure.look === "big-head" ? person(figure) : classic(figure, hatOf(figure), stand);
   return figure.kind === "animal" ? animal(figure) : built(figure);
 }
 

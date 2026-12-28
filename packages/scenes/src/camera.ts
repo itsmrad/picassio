@@ -28,6 +28,7 @@ interface Subject {
   isPerson: boolean;
   /** Whoever lies looks up, so the camera has to look down at them. */
   isFlat?: boolean;
+  hasSmallFace?: boolean;
   id?: string;
 }
 
@@ -39,6 +40,8 @@ const SHOWS: Record<Camera["size"], [number, number, number]> = {
   full: [1.5, 0.9, 0.3],
   wide: [2.7, 2.2, 0.52],
 };
+/** The drawn faces are smaller, so the lens comes closer to them. */
+const SMALL_FACE = { eyes: 0.6, close: 0.74, medium: 0.84, full: 1, wide: 1 };
 const HEIGHTS = { low: -16, eye: 3, high: 24, top: 68 };
 
 /** Width, height, and depth of a prop at size 1, and its middle. */
@@ -86,6 +89,7 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
           half: half * figure.size,
           yaw,
           isPerson: true,
+          hasSmallFace: figure.kind === "person" && figure.look === "classic",
           isFlat,
           id,
         },
@@ -249,7 +253,8 @@ function frame(acting: Acting, t: number, shape: Film["shape"], { turn, gone }: 
     ? all
     : [{ face: [0, 1.8, 0] as Way, floor: 0, high: 3, half: 1.5, yaw: 0, isPerson: false }];
   const one = list.length === 1 ? list[0]! : undefined;
-  const [needH, needW, from] = SHOWS[c.size];
+  const nearer = one?.hasSmallFace ? SMALL_FACE[c.size] : 1;
+  const [needH, needW, from] = SHOWS[c.size].map((n, i) => (i < 2 ? n * nearer : n)) as Way;
   const swing = c.move === "left" ? -11 : c.move === "right" ? 11 : c.move === "around" ? 42 : 0;
   const base = one ? one.yaw : 0;
   const angle =

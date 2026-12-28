@@ -100,9 +100,26 @@ export const ANIMAL_SHAPES: Record<(typeof ANIMALS)[number], AnimalShape> = {
   },
 };
 
-/** Of a figure at size 1: how high and how far forward its face is, how high all of it, and half its width. */
-export function faceOf(figure: Figure): { y: number; z: number; high: number; half: number } {
-  if (figure.kind === "person") return { y: 2.3, z: 0.2, high: 3.05, half: 0.8 };
+interface Shape {
+  /** The middle of the face, and how far forward it is. */
+  y: number;
+  z: number;
+  /** Half the width of the face. */
+  face: number;
+  /** All of it: how high, and half its width. */
+  high: number;
+  half: number;
+  /** Where it bends, and how much lower it is on a chair. */
+  hips: number;
+  sits: number;
+}
+
+/** Of a figure at size 1. */
+export function faceOf(figure: Figure): Shape {
+  if (figure.kind === "person")
+    return figure.look === "big-head"
+      ? { y: 2.3, z: 0.2, face: 0.62, high: 3.05, half: 0.8, hips: 0.78, sits: 0 }
+      : { y: 2.47, z: 0.2, face: 0.43, high: 3.05, half: 0.6, hips: 1, sits: 0.2 };
   if (figure.kind === "animal") {
     const { legs, high, neck, long, head, wide } = ANIMAL_SHAPES[figure.animal];
     const y = legs + high * 0.8 + neck;
@@ -111,10 +128,20 @@ export function faceOf(figure: Figure): { y: number; z: number; high: number; ha
       z: long / 2 + head * 0.35 + neck * 0.35,
       high: y + head * 1.15,
       half: Math.max(wide, head * 1.2) / 2,
+      face: Math.max(wide, head * 1.2) * 0.4,
+      ...{ hips: 0, sits: 0 },
     };
   }
   const { face, parts } = figure;
   const top = Math.max(...parts.map((p) => p.at[1] + p.size[1] / 2));
   const half = Math.max(...parts.map((p) => Math.abs(p.at[0]) + p.size[0] / 2));
-  return { y: face?.at[1] ?? top / 2, z: face?.at[2] ?? 0, high: top, half };
+  return {
+    y: face?.at[1] ?? top / 2,
+    z: face?.at[2] ?? 0,
+    high: top,
+    half,
+    face: half * 0.8,
+    hips: 0,
+    sits: 0,
+  };
 }

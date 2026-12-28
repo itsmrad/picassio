@@ -4,7 +4,8 @@ import type { MATERIALS, Part } from "./schema.ts";
 import { seeded } from "./sums.ts";
 import { toy } from "./toy.ts";
 
-export type Material = (typeof MATERIALS)[number];
+/** Skin is only for people, and nobody asks for it by name. */
+export type Material = (typeof MATERIALS)[number] | "skin";
 
 /** Blocks that one picture of a surface covers. */
 const COVERS = 3;
@@ -58,12 +59,14 @@ const SURFACES: Partial<Record<Material, (pen: Pen, random: () => number) => voi
       }
   },
   cloth(pen, random) {
-    pen.fillStyle = grey(235);
+    pen.fillStyle = grey(236);
     pen.fillRect(0, 0, SIDE, SIDE);
-    for (let i = 0; i < SIDE; i += 8) {
-      pen.fillStyle = `rgba(0,0,0,${0.05 + random() * 0.07})`;
-      pen.fillRect(i, 0, 3, SIDE);
-      pen.fillRect(0, i, SIDE, 3);
+    for (let i = 0; i < 9000; i++) {
+      pen.fillStyle = random() > 0.5 ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.09)";
+      const long = 3 + random() * 8;
+      const [x, y] = [random() * SIDE, random() * SIDE];
+      if (i % 2) pen.fillRect(x, y, 1.5, long);
+      else pen.fillRect(x, y, long, 1.5);
     }
   },
   plaster(pen, random) {
@@ -129,6 +132,7 @@ function surface(material: Material): THREE.Texture | null {
 
 const FEEL: Record<Material, { gloss: number; shine: number }> = {
   plastic: { gloss: 46, shine: 0.6 },
+  skin: { gloss: 14, shine: 0.1 },
   wood: { gloss: 20, shine: 0.25 },
   cloth: { gloss: 6, shine: 0.05 },
   metal: { gloss: 70, shine: 1.5 },

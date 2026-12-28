@@ -112,8 +112,8 @@ function lensOf(acting: Acting, t: number, shape: FilmPlan["shape"]) {
 }
 
 /** Of the height of the picture. A smaller face is a dot on a phone, and one below the second tells no feeling. */
-const SMALLEST_FACE = 0.05;
-const READABLE_FACE = 0.1;
+const SMALLEST_FACE = 0.035;
+const READABLE_FACE = 0.075;
 /** How much of a face may lie under the captions: the chin, but not the mouth. */
 const COVERED = { flaw: 0.2, fault: 0.4 };
 
@@ -152,7 +152,7 @@ function facesAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t:
     const turned = isFlat
       ? Math.atan2(Math.hypot(dx, dz), dy)
       : Math.abs(Math.atan2(Math.sin(way), Math.cos(way)));
-    const half = (figure.kind === "person" ? 0.62 : faceOf(figure).half * 0.8) * figure.size;
+    const half = faceOf(figure).face * figure.size;
     const middle = new THREE.Vector3(...face).project(camera);
     const edge = new THREE.Vector3(...face)
       .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), half)
