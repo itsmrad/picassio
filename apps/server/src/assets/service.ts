@@ -31,7 +31,7 @@ import {
 } from "../access/project.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { type AssetFiles, assets, projects, shares, styleExamples } from "../db/schema.ts";
+import { type AssetFiles, assets, jobs, projects, shares, styleExamples } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -41,6 +41,7 @@ import { shownAsset } from "../shown.ts";
 import { COPIES, lookKeys, samePictureAs, type Transcript, wordsIn } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
 import { plainName } from "../text.ts";
+import { LINK_JOB } from "./from-link.ts";
 
 export async function hashOf(content: Readable): Promise<string> {
   const hash = createHash("sha256");
@@ -501,6 +502,9 @@ export class Assets {
       .returning();
     if (!unfinished) {
       await this.update(assetId, { deletedAt: new Date() });
+      // Or it would download to its end, and keep one of the person's places.
+      const isItsLink = sql`${jobs.payload} ->> 'assetId' = ${assetId}`;
+      await this.jobs.cancelAll(asset.ownerId, eq(jobs.type, LINK_JOB), isItsLink);
       return;
     }
     await rm(this.uploadPath(assetId), { force: true });

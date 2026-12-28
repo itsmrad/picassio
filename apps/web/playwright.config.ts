@@ -1,8 +1,11 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, type PlaywrightWorkerOptions } from "@playwright/test";
 import { freePort, serverEnv } from "./e2e/server.ts";
 
 // Every test process reads this file, and all must agree on the ports.
 process.env.E2E_PORT ??= String(await freePort());
+/** Stands in for Claude Code and Codex. */
+const program = fileURLToPath(new URL("../server/test/fixtures/fake-program.mjs", import.meta.url));
 const env = serverEnv(process.env.E2E_PORT, "node_modules/.e2e");
 process.env.SCRIPTED_PORT ??= String(await freePort());
 const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
@@ -10,7 +13,7 @@ const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
  * These need a language model, so they use a second server whose model follows a script. It sends no
  * email either, so the page shows the link of an invitation.
  */
-const needsModel = /(chat|clips|moments|people|runs|styles)\.spec/;
+const needsModel = /(chat|clips|links|moments|people|runs|styles)\.spec/;
 
 /** E2E_BROWSER picks another browser: webkit or firefox. */
 const browserName = (process.env.E2E_BROWSER ||
@@ -61,7 +64,10 @@ export default defineConfig({
         "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-provider.ts --import ../web/e2e/stand-in-model.ts src/main.ts",
       url: `${env.APP_URL}/api/health`,
       timeout: 90_000,
-      env: { ...env, FAL_KEY: "stand-in", ANTHROPIC_API_KEY: "stand-in" },
+      env: {
+        ...{ ...env, FAL_KEY: "stand-in", ANTHROPIC_API_KEY: "stand-in" },
+        ...{ LOCAL_AGENTS: "true", CLAUDE_PATH: program, CODEX_PATH: program },
+      },
     },
     {
       command: "npx tsx e2e/scripted-server.ts",

@@ -103,7 +103,7 @@ test("a link that is not one video is refused, and says what to paste", async ({
   await page.getByRole("textbox", { name: "Link to a video" }).fill("https://example.com/video");
   await page.getByRole("button", { name: "Add link" }).click();
   await expect(
-    page.getByText("Paste the link of one YouTube or Instagram video.", { exact: true }),
+    page.getByText(/^We can get videos only from YouTube and Instagram\./),
   ).toBeVisible();
   // No empty style is left behind.
   await page.getByRole("button", { name: "All styles" }).click();

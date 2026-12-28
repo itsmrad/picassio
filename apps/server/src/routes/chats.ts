@@ -1,8 +1,9 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { madeHere } from "../access/address.ts";
+import { currentKeyId } from "../access/current.ts";
 import { requireScope } from "../access/scope.ts";
-import { findProgram, programs, whyUnavailable } from "../agent/programs.ts";
+import { findProgram, lastLimits, programs, whyUnavailable } from "../agent/programs.ts";
 import { tokenCost } from "../ai/catalog.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { AppError } from "../errors.ts";
@@ -13,6 +14,8 @@ import { valid } from "./valid.ts";
 
 /** Measured in docs/benchmarks/editing-agent.md. */
 const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
+const OTHER_COMPUTER =
+  "This uses a subscription on the computer that runs Picassio, so it works only there.";
 const inChat = { param: "id" };
 /** What an ordinary request used in that measurement. */
 const TYPICAL = { input: 0, cacheRead: 14_000, cacheWrite: 2000, output: 500 };
@@ -28,29 +31,38 @@ const PointedAt = z.strictObject({
 const providerOf = (modelId: string) => modelId.split("/")[0] as ProviderId;
 
 /** Chat about a project. Answers arrive through /api/events as chat.message and chat.typing. */
-export const chatRoutes = ({ chats, config, ai }: Services) => {
+export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
   /** A subscription is for one person, so nobody else on the network may use it up. */
   const requireThisComputer = (c: Context, id: string | undefined) => {
     if (!id || !findProgram(config, id) || madeHere(c)) return;
-    throw new AppError(
-      403,
-      "other_computer",
-      "This uses a subscription on the computer that runs Picassio, so it works only there. Pick another model.",
-    );
+    throw new AppError(403, "other_computer", `${OTHER_COMPUTER} Pick another model.`);
   };
   return new Hono<AppEnv>()
     .get("/models", requireScope("read", "filtered"), async (c) => {
-      const local = await Promise.all(
-        programs(config).map(async (program) => ({
-          id: program.id,
-          label: program.name,
-          tier: "own" as const,
-          typicalUsd: null,
-          paidBy: "subscription",
-          unavailable: await whyUnavailable(program, config),
-        })),
-      );
       const userId = c.get("userId");
+      const local = await Promise.all(
+        programs(config).map(async (program) => {
+          const here = madeHere(c);
+          const tokenOf = (await programTokens.has(userId, program)) ? userId : null;
+          const usual = {
+            id: program.id,
+            label: program.name,
+            tier: "own" as const,
+            typicalUsd: null,
+            paidBy: "subscription",
+            unavailable: here ? await whyUnavailable(program, config, tokenOf) : OTHER_COMPUTER,
+            note: program.models ? "The usual model of your plan." : null,
+            // How much somebody works is not for an API key to read.
+            limits: here && !currentKeyId() ? lastLimits(program, tokenOf) : null,
+          };
+          const { id, name, models = [] } = program;
+          const choices = models.map((m) => ({
+            ...usual,
+            ...{ id: `${id}/${m.id}`, label: `${name}: ${m.name}`, note: m.note },
+          }));
+          return [usual, ...choices];
+        }),
+      );
       const models = (await ai.models(userId)).map((m) => ({
         id: m.id,
         label: m.label,
@@ -60,8 +72,10 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
         unavailable: m.available
           ? null
           : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
+        note: null,
+        limits: null,
       }));
-      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local] });
+      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local.flat()] });
     })
     .get(
       "/",

@@ -524,6 +524,20 @@ const ChatModels = z.strictObject({
         .enum(["key", "subscription"])
         .describe("subscription: a program on your own computer, with your own sign-in."),
       unavailable: nullableText.describe("Why it cannot answer now."),
+      note: nullableText.describe("What it is good for."),
+      limits: z
+        .strictObject({
+          at: z.number().describe("When it said so, in milliseconds since 1970."),
+          windows: z.array(
+            z.strictObject({
+              id: z.enum(["hours", "week"]),
+              used: z.number().describe("0 to 1."),
+              resetsAt: z.number(),
+            }),
+          ),
+        })
+        .nullable()
+        .describe("How much of a subscription was used at its last answer."),
     }),
   ),
 });

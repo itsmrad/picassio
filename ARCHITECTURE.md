@@ -228,7 +228,9 @@ again. The model gives four scores for each clip, and `score` is our sum of them
 once more alone, and those that are not clear without the rest are dropped.
 
 An `asset.link` job (`assets/from-link.ts`) fetches a video from a link into the library, through the same
-gate as style examples (`style/import-link.ts`), and hands it over like the end of an upload.
+gate as style examples (`style/import-link.ts`), and hands it over like the end of an upload. The Library, the
+clips page, the chat (`video_from_link`), and the API all start it. `REASONS` in `import-link.ts` turns what the
+program says into a sentence for people.
 
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
@@ -410,6 +412,12 @@ With `LOCAL_AGENTS=true` the chat can also be answered by Claude Code or Codex, 
 on the computer that runs the server (`agent/programs.ts`). They appear in the list of models, and use
 the person's own subscription. We never read or keep the sign-in: we only ask the program whether
 somebody is signed in.
+
+A person can also save a token of their own, made with `claude setup-token` (`agent/program-tokens.ts`).
+It is sealed like a provider's key and lies in the same table, but `ai/` does not know it: we never call
+Anthropic with it. It goes to Claude Code only, in the environment and never in an argument, for messages of
+its owner. The program then gets a settings folder of its own, so that a refused token does not fall back to the
+sign-in of the computer.
 
 - The server refuses to start with it in production, or when `APP_URL` is not on this computer. It then
   listens on 127.0.0.1 only, and the chat refuses requests that a proxy or tunnel passed on. It cannot

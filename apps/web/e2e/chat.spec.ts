@@ -316,3 +316,13 @@ test("a long list of models is searched by name", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Model: Made up 398" })).toBeFocused();
 });
+
+test("a link in a message becomes a video on the timeline", async ({ page }) => {
+  await say(page, "Put this at the end: https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  const done = turn(page, "done");
+  await expect(turn(page, "running").getByText("Your video is on its way.")).toBeVisible();
+  await expect(done.getByText("The video from your link now plays at the end")).toBeVisible({
+    timeout: 25_000,
+  });
+  expect(await seconds(page)).toBe(86);
+});
