@@ -270,11 +270,11 @@ function faults({ scene: source, steps }: { scene: string; steps: Content["steps
   const found: string[] = [];
   const last = steps.length + 1;
   const late = all.find((p) =>
-    [p.in, p.out, ...p.go].some((m) => m && (m.step < 1 || m.step >= last)),
+    [p.in, p.out, ...p.go].some((m) => m && (m.step < 1 || (m === p.in && m.step >= last))),
   );
   if (late)
     found.push(
-      `<${late.mark.tag}> moves at a step that is not there. The steps are 1 to ${steps.length}`,
+      `<${late.mark.tag}${late.in ? ` in="${late.in.step} ${late.in.how}"` : ""}> comes at a step that is not there. The steps are 1 to ${steps.length}`,
     );
   steps.forEach((step, i) => {
     const now = (move?: { step: number }) => !!move && Math.floor(move.step) === i + 1;
@@ -321,25 +321,29 @@ export const drawing = template({
 });
 
 /** When each step begins, and when the last one is over. */
-function stepTimes(s: Stage, { steps }: Content): number[] {
-  const count = steps.length;
+export function stepsOf({ steps }: Content, durationMs: number, beats?: number[]): number[] {
   const all = steps.reduce((sum, step) => sum + sayMs(step.say), 0);
   let passed = 0;
   const begins = steps.map((step, i) => {
-    // The first one is there at once, whatever is said.
-    const begin = !i ? 0 : s.timed ? s.moment(i, count) : (passed / all) * s.durationMs;
+    const said = beats?.[i];
+    const begin = said === undefined ? (passed / all) * durationMs : Math.max(0, said - 120);
     passed += sayMs(step.say);
-    return begin;
+    // The first one is there at once, whatever is said.
+    return i ? Math.min(begin, durationMs - 700) : 0;
   });
-  return [...begins, s.durationMs];
+  return [...begins, durationMs];
 }
 
-function draw(s: Stage, c: Content) {
+function draw(stage: Stage, c: Content) {
+  // It stays whole until the next clip covers it. An emptied picture would be a hole between two.
+  const s: Stage = Object.assign(Object.create(stage), { staying: 1 });
   backdrop(s, "plain");
   const { u, safe } = s;
-  const begins = stepTimes(s, c);
+  const begins = stepsOf(c, s.durationMs, s.beats);
   const now = begins.findLastIndex((begin, i) => i < c.steps.length && s.t >= begin);
   const when = (step: number) => {
+    // What is to happen after the last step never does.
+    if (step >= c.steps.length + 1) return Number.POSITIVE_INFINITY;
     const i = Math.min(c.steps.length, Math.floor(step)) - 1;
     return lerp(begins[i]!, begins[i + 1]!, step - Math.floor(step));
   };
@@ -435,7 +439,7 @@ function draw(s: Stage, c: Content) {
       : behindAt(0);
     const [from, to] = wide
       ? [room.x + room.w * 0.9, room.x + room.w * 1.12]
-      : [room.y + room.h * 0.92, room.y + room.h + 70 * u];
+      : [room.y + room.h * 0.86, room.y + room.h + 130 * u];
     const fade = wide
       ? s.ctx.createLinearGradient(from, 0, to, 0)
       : s.ctx.createLinearGradient(0, from, 0, to);

@@ -112,7 +112,8 @@ export class Stage {
   private readonly leavesInMs;
   /** Drawn over other footage. */
   readonly overlay: boolean;
-  private readonly beats;
+  /** When each item is talked about, if somebody talks. */
+  readonly beats;
   private readonly findImage;
 
   constructor(input: StageInput) {
@@ -209,11 +210,6 @@ export class Stage {
   beat(index: number, count: number, firstMs?: number): number {
     const said = this.moment(index, count, firstMs);
     return index === 0 && count > 1 ? Math.min(said, OPENING_MS) : said;
-  }
-
-  /** Whether a voice or a person decides when the items come. */
-  get timed(): boolean {
-    return !!this.beats?.length;
   }
 
   /** When item `index` of `count` is talked about, however late that is. */

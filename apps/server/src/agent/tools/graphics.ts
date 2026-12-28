@@ -22,6 +22,7 @@ import { z } from "zod";
 import { type Asset, Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import { Draft } from "../draft.ts";
+import { ALL_FROM_NOTHING, stepPicture } from "../drawings.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
@@ -40,7 +41,7 @@ const MAX_CONTENT = 20_000;
 export const graphicTemplates = defineTool({
   name: "graphic_templates",
   title: "Looking at graphics",
-  description: `What to fill in for an animated graphic, or what one on the timeline says now. Call it before graphic. Templates: ${uses}`,
+  description: `What to fill in for an animated graphic, or what one on the timeline says now. Call it before graphic, also to make a whole video from nothing. Templates: ${uses}`,
   input: z.object({
     templates: z.array(z.string()).max(6).default([]).describe("The ones you think of using"),
     clip: z.string().optional().describe("A graphic on the timeline"),
@@ -55,7 +56,11 @@ export const graphicTemplates = defineTool({
     const says =
       now && `${input.clip} is now ${JSON.stringify({ template, theme, content, ground })}`;
     return {
-      text: [says && contained(cutTo(says, MAX_CONTENT)), describeTemplates(names)]
+      text: [
+        session.durationMs ? "" : ALL_FROM_NOTHING,
+        says && contained(cutTo(says, MAX_CONTENT)),
+        describeTemplates(names),
+      ]
         .filter(Boolean)
         .join("\n\n"),
     };
@@ -65,7 +70,7 @@ export const graphicTemplates = defineTool({
 export const graphic = defineTool({
   name: "graphic",
   title: "Making a graphic",
-  description: `Put an animated graphic on the timeline, or change one (give clip, and only what should change). For numbers, charts, lists, maps, quotes, chapters, and names. For plain words on the picture use text. Get what content takes from graphic_templates first. Use only facts and numbers the user gave or somebody says. Themes: ${themes} Keep one theme in a video.`,
+  description: `Put an animated graphic on the timeline, or change one (give clip, and only what should change). For pictures that you draw, numbers, charts, lists, maps, quotes, chapters, and names. For plain words on the picture use text. Get what content takes from graphic_templates first. Use only facts and numbers the user gave or somebody says. Themes: ${themes} Keep one theme in a video.`,
   input: z.object({
     template: z.string().optional().describe("Needed for a new one"),
     content: z.record(z.string(), z.unknown()).optional().describe("All of it, also in a change"),
@@ -76,9 +81,11 @@ export const graphic = defineTool({
     theme: z.string().optional().describe("If not given, the one of the graphics already there"),
     how: z
       .enum(["over", "insert"])
-      .default("over")
-      .describe('"over" shows it while the sound goes on. "insert" pushes the rest later'),
-    at: Time.optional().describe('When it starts. If not given: 0, or the end for "insert"'),
+      .optional()
+      .describe(
+        '"over" shows it while the sound goes on. "insert" pushes the rest later. If not given: "insert" at the end of the video, else "over"',
+      ),
+    at: Time.optional().describe('When it starts. If not given: 0 for "over", or the end'),
     seconds: z.number().min(0.5).max(120).optional().describe("Leave out for a good length"),
     ground: z
       .enum(["base", "alt", "accent", "none"])
@@ -112,8 +119,9 @@ export const graphic = defineTool({
     }
 
     const isNew = !old;
-    const insert = isNew && (input.how === "insert" || !session.durationMs);
     const end = session.durationMs;
+    const atEnd = input.at !== undefined && session.at(input.at) >= end;
+    const insert = isNew && (input.how === "insert" || !end || (!input.how && atEnd));
     const startMs =
       input.at === undefined ? (old?.startMs ?? (insert ? end : 0)) : session.at(input.at);
     let durationMs =
@@ -171,12 +179,14 @@ export const graphic = defineTool({
         clip: { type: "graphic", id: clipId, ...clip },
         ripple: insert ? "all" : "none",
       });
+      if (insert) crossInto(draft, clipId);
     }
     const change = await session.edit(
       `${old ? "Change" : "Add"} ${template.title.toLowerCase()} graphic`,
       draft.ops,
     );
     const { width, height } = doc.canvas;
+    const shot = { width, height, durationMs };
     const problems = [
       ...missed.map((cue) => `Nobody says the cue ${quoted(cue)} meanwhile.`),
       ...lintGraphic(spec, { width, height, durationMs, captions }).slice(0, 5),
@@ -185,9 +195,28 @@ export const graphic = defineTool({
       text: `${old ? "Changed" : "Added"} ${session.clips.of(clipId)}, a ${id} graphic at ${span(startMs, startMs + durationMs)}. ${change}${
         problems.length ? `\nThis could be better:\n${problems.join("\n")}` : ""
       }`,
+      ...(id === "drawing" && { images: [stepPicture(spec, shot)] }),
     };
   },
 });
+
+/** How the ways from one graphic to the next take turns, so that no two neighbours are alike. */
+const CROSSINGS = ["iris", "slideLeft", "ink", "zoom", "dots", "slideUp"] as const;
+const CROSSING_MS = 450;
+
+/** From one graphic that fills the frame to the next there is a movement and no hard cut. */
+function crossInto(draft: Draft, clipId: string) {
+  const main = draft.doc.tracks.find((t) => t.role === "main")!;
+  const at = main.clips.findIndex((c) => c.id === clipId);
+  const [before, clip] = [main.clips[at - 1], main.clips[at]];
+  if (before?.type !== "graphic" || clip?.type !== "graphic") return;
+  const type = CROSSINGS[(at - 1) % CROSSINGS.length]!;
+  draft.do({
+    type: "clip.update",
+    clipId,
+    patch: { transitionIn: { type, durationMs: CROSSING_MS } },
+  });
+}
 
 /** For a clip that skipped `offsetMs` and now starts at its beginning: its fades and zooms look the same. */
 function keyframesFrom(transform: Transform, offsetMs: number): Transform["keyframes"] {

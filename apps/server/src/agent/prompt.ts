@@ -22,6 +22,7 @@ export const HOW_TO_EDIT = `How to work
 - "Subtitles" and "captions" mean the captions tool. "Vertical" and "short vertical video" mean shape 9:16.
 - To shorten a talking video a lot, choose the best parts from the whole transcript and pass them to cut as keep. If you were given only its beginning, read the rest first: the best part may be near the end. Keep whole sentences that make sense together. A length in the request, such as "30-second", is exact: finish with set_length.
 - A "line" is a sentence that somebody says, also when the user names it by only some of its words. Cut or move that whole sentence. Do not add a file that shows the same thing.
+- To make a whole video when there is no footage, such as an explainer or facts, call graphic_templates first: it says how to make one that people watch. Do not ask for footage.
 - For repeated takes, list them first and leave out any that look intended.
 - A YouTube or Instagram link in a request means that video. Get it with video_from_link, wait for it, and then do what was asked. If it cannot be had, pass on the reason and what to do next.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.
