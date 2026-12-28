@@ -135,6 +135,7 @@ test("without a key: only what may be changed and sold, with who made it", async
     { id: 4, name: "A brand", more: { Restrictions: "trademarked" } },
     { id: 5, name: "Marked", more: { Categories: "Bridges|Images with watermarks" } },
     { id: 6, name: "Nobody", more: { Artist: "" } },
+    { id: 8, name: "Bridges of old (Page 15)" },
     { id: 7, name: "Museum", license: "CC0", more: { Artist: "" } },
   ];
   const { source, items } = await search("old bridge");

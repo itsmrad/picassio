@@ -474,6 +474,8 @@ function commonsItem(page: CommonsPage, kind: AssetKind): StockFile | undefined 
   const sourceUrl = link(info.descriptionurl);
   if (!sourceUrl || !COMMONS_LICENSE.test(license) || COMMONS_UNFIT.test(about("Categories")))
     return undefined;
+  // One page of a scanned book.
+  if (/\(page \d+\)/i.test(page.title)) return undefined;
   // Such as a trademark, or a person who has not agreed to be in an ad.
   if (about("Restrictions")) return undefined;
   if (/^CC BY/i.test(license) && !author) return undefined;
