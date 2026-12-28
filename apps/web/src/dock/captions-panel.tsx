@@ -12,6 +12,7 @@ import { captionStyleOf } from "@picassio/render";
 import { useQueries } from "@tanstack/react-query";
 import { AudioLines, Ellipsis } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
@@ -22,32 +23,35 @@ import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { Select } from "../ui/select.tsx";
+import { cutWords } from "./bring-back.ts";
 import { CaptionGallery } from "./caption-gallery.tsx";
 import { CaptionLook as LookFields } from "./caption-sections.tsx";
-import { CleanUp, cutVideo } from "./clean-up.tsx";
+import { bringBack, CleanUp, CutFound, cutVideo } from "./clean-up.tsx";
 import { cuesThatFit, TOO_MANY_CUES } from "./clip-edits.ts";
 import { aboutHowLong, dollars } from "./draft.ts";
 import { MissingLetters } from "./missing-letters.tsx";
-import { readSubtitles, writeSrt } from "./subtitles.ts";
+import { readSubtitles, subtitleText, writeSrt } from "./subtitles.ts";
 import {
   captionsOf,
   captionTrack,
   cutOps,
   joinOps,
   rewordOps,
+  search,
   splitOps,
   wordNames,
 } from "./transcript.ts";
 import { TranscriptText } from "./transcript-text.tsx";
+import { TranslateCaptions } from "./translate-captions.tsx";
 import { useTranscripts } from "./use-transcripts.ts";
 
-const names = new Intl.DisplayNames("en", { type: "language" });
+const languages = new Intl.DisplayNames("en", { type: "language" });
 const AUTOMATIC = "auto";
 const LANGUAGES = [
   { value: AUTOMATIC, label: "Detect the language" },
   ..."ar bn de en es fr gu hi id it ja kn ko ml mr nl pa pl pt ru ta te tr uk ur vi zh"
     .split(" ")
-    .map((value) => ({ value, label: names.of(value) ?? value }))
+    .map((value) => ({ value, label: languages.of(value) ?? value }))
     .sort((a, b) => a.label.localeCompare(b.label)),
 ];
 
@@ -55,11 +59,15 @@ const LANGUAGES = [
 export function CaptionsPanel() {
   const editor = useEditorStore();
   const projectId = useEditor((s) => s.projectId);
-  const [view, setView] = useState<"words" | "style" | "clean">("words");
+  const [view, setView] = useState<"words" | "style" | "clean" | "translate" | "found">("words");
+  const [find, setFind] = useState("");
   // Finding every word again for each step of a drag would hold it up. A look does show at once.
   const doc = useEditor((s) => (view === "style" ? s.doc : s.settled));
   const said = useTranscripts(projectId, doc);
   const file = useRef<HTMLInputElement>(null);
+  /** The file whose words are to be written down once more. */
+  const [again, setAgain] = useState<string | null>(null);
+  const findField = useRef<HTMLInputElement>(null);
 
   const track = captionsOf(doc);
   const cues = (track?.clips ?? []) as ClipOf<"caption">[];
@@ -68,6 +76,9 @@ export function CaptionsPanel() {
     () => shownWords(spoken, track ? captionWords(doc, track.id) : []),
     [doc, spoken, track],
   );
+  const names = useMemo(() => wordNames(doc, words), [doc, words]);
+  const cuts = useMemo(() => cutWords(doc, said.transcripts), [doc, said.transcripts]);
+  const matches = useMemo(() => search(words, find), [words, find]);
   const { commit, say } = editor.getState();
   const inCaption = (word: SpokenWord) => !track?.locked && cues.some((c) => c.id === word.clipId);
   /** A change to the captions around a word, or null when there is nothing to change. */
@@ -78,7 +89,13 @@ export function CaptionsPanel() {
 
   const setCaptions = (label: string, clips: ClipOf<"caption">[]) => {
     const { track, ops } = captionTrack(doc);
-    commit(label, [...ops, { type: "captions.set", trackId: track.id, clips }]);
+    commit(label, [
+      ...ops,
+      ...(clips.length
+        ? [{ type: "track.update" as const, trackId: track.id, patch: { hidden: false } }]
+        : []),
+      { type: "captions.set", trackId: track.id, clips },
+    ]);
   };
   const addCaptions = () => {
     const { track, ops } = captionTrack(doc);
@@ -110,7 +127,7 @@ export function CaptionsPanel() {
   };
   const importFile = async (chosen: File) => {
     try {
-      const clips = readSubtitles(await chosen.text());
+      const clips = readSubtitles(subtitleText(await chosen.arrayBuffer()));
       setCaptions(`Import ${chosen.name}`.slice(0, 200), clips);
     } catch (error) {
       say((error as Error).message, "error");
@@ -120,8 +137,23 @@ export function CaptionsPanel() {
     saveFile("captions.srt", new Blob([writeSrt(cues)], { type: "application/x-subrip" }));
   const importButton = <Button onClick={() => file.current?.click()}>Import subtitles</Button>;
 
+  const backToFind = () => {
+    flushSync(() => setView("words"));
+    // On a phone the keyboard would open over the text.
+    if (!matchMedia("(pointer: coarse)").matches) findField.current?.focus();
+  };
+
   if (view === "clean")
     return <CleanUp doc={doc} words={spoken} back="Transcript" onBack={() => setView("words")} />;
+  if (view === "translate")
+    return (
+      <TranslateCaptions
+        version={cues.map((c) => c.words.map((w) => w.text).join(" ")).join("\n")}
+        onBack={() => setView("words")}
+      />
+    );
+
+  if (view === "found") return <CutFound doc={doc} words={words} text={find} onBack={backToFind} />;
 
   return (
     <div className="flex min-h-full flex-col">
@@ -148,16 +180,33 @@ export function CaptionsPanel() {
             { value: "style", label: "Style" },
           ]}
         />
-        {view === "words" && spoken.length > 0 && (
-          <Button size="sm" onClick={() => setView("clean")}>
-            Cut pauses
-          </Button>
+        {view === "words" && (
+          <div className="flex gap-1">
+            {spoken.length > 0 && (
+              <Button size="sm" onClick={() => setView("clean")}>
+                Cut pauses
+              </Button>
+            )}
+            {cues.length > 0 && (
+              <Button size="sm" onClick={() => setView("translate")}>
+                Translate
+              </Button>
+            )}
+          </div>
         )}
         <Menu
           align="end"
           items={[
             { label: "Import subtitles", onSelect: () => file.current?.click() },
             { label: "Download subtitles", disabled: !cues.length, onSelect: download },
+            {
+              label: "Transcribe again",
+              disabled: !said.known.length,
+              onSelect: () => {
+                setView("words");
+                setAgain(said.known[0]!.assetId);
+              },
+            },
             "separator",
             {
               label: "Remove captions",
@@ -199,6 +248,13 @@ export function CaptionsPanel() {
       ) : (
         <>
           <ToWriteDown said={said} />
+          <ToWriteDown
+            said={{
+              ...said,
+              missing: said.known.filter((f) => f.active || f.assetId === again),
+            }}
+            again={{ known: said.known, onChange: setAgain }}
+          />
           {said.error && (
             <p role="alert" className="px-4 pb-2 text-danger text-sm">
               {said.error.message}
@@ -212,7 +268,14 @@ export function CaptionsPanel() {
           {words.length > 0 ? (
             <TranscriptText
               words={words}
-              names={wordNames(doc, words)}
+              names={names}
+              cuts={cuts}
+              onBringBack={(cut) => bringBack(editor, cut, said.transcripts)}
+              find={find}
+              onFind={setFind}
+              findField={findField}
+              matches={matches}
+              onCutMatches={() => setView("found")}
               captioned={cues.length > 0}
               canFix={inCaption}
               split={captionEdit("Split caption", splitOps)}
@@ -247,8 +310,19 @@ export function CaptionsPanel() {
   );
 }
 
-/** Files on the timeline whose words are not known yet. */
-function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
+type Said = ReturnType<typeof useTranscripts>;
+
+/** Files on the timeline whose words are not known yet, or are wrong and wanted `again`. */
+export function ToWriteDown({
+  said,
+  name: only,
+  again,
+}: {
+  said: Omit<Said, "known">;
+  /** For one file that need not be in the project. */
+  name?: string;
+  again?: { known: Said["known"]; onChange(assetId: string | null): void };
+}) {
   const editor = useEditorStore();
   const assets = useEditor((s) => s.doc.assets);
   const [language, setLanguage] = useState<string | null>(null);
@@ -257,12 +331,18 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
   // This box goes away when the words are there, so that has to be read out.
   useEffect(() => {
     for (const { assetId, active } of said.missing) if (active) waited.current.add(assetId);
-    const done = [...waited.current].filter((id) => said.transcripts.has(id));
+    // The old words are there all the while, so then only the job tells.
+    const isDone = (id: string) =>
+      again
+        ? again.known.some((f) => f.assetId === id && f.job?.status === "succeeded")
+        : said.transcripts.has(id);
+    const done = [...waited.current].filter(isDone);
     if (!done.length) return;
     for (const id of done) waited.current.delete(id);
     const names = done.map((id) => assets[id]?.name ?? "A file");
     editor.getState().tell(`Written down: ${names.join(", ")}.`);
-  }, [said.missing, said.transcripts, assets, editor]);
+    again?.onChange(null);
+  }, [said.missing, said.transcripts, again, assets, editor]);
   const spoken = language === AUTOMATIC ? undefined : (language ?? undefined);
   const estimates = useQueries({
     queries: waiting.map(({ assetId }) => ({
@@ -313,10 +393,34 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
     }
   };
   return (
-    <section aria-label="Files to write down" className="mx-4 mb-3 rounded-control bg-bg-2 p-3">
+    <section
+      aria-label={again ? "Transcribe again" : "Files to write down"}
+      className="mx-4 mb-3 rounded-control bg-bg-2 p-3"
+    >
+      {again && waiting.length > 0 && (
+        <div className="mb-3 flex flex-col gap-2">
+          <p className="text-sm text-text-2">
+            The new words take the place of the old ones. Captions stay until you make them again.
+          </p>
+          {again.known.length > 1 && (
+            <Select
+              label="File"
+              size="sm"
+              value={waiting[0]!.assetId}
+              onChange={again.onChange}
+              options={again.known
+                .filter((f) => !f.active)
+                .map(({ assetId }) => ({
+                  value: assetId,
+                  label: assets[assetId]?.name ?? "A file",
+                }))}
+            />
+          )}
+        </div>
+      )}
       <ul className="flex flex-col gap-2">
         {said.missing.map(({ assetId, job, active }) => {
-          const name = assets[assetId]?.name ?? "A file";
+          const name = only ?? assets[assetId]?.name ?? "A file";
           const problem = !refused && files.find((f) => f.assetId === assetId)?.error?.message;
           return (
             <li key={assetId}>
@@ -330,6 +434,21 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
                     {job.message ?? "Waiting to start"}
                   </p>
                   <Progress value={job.progress} label={`Listening to ${name}`} />
+                  {/* Others are paid for once they have started, so stopping saves nothing. */}
+                  {job.type === "asset.transcribe.local" && (
+                    <Button
+                      size="sm"
+                      className="mt-2"
+                      aria-label={`Stop listening to ${name}`}
+                      onClick={() =>
+                        said
+                          .stop(job.id)
+                          .catch((e: Error) => editor.getState().say(e.message, "error"))
+                      }
+                    >
+                      Stop
+                    </Button>
+                  )}
                 </>
               )}
               {job?.status === "failed" && job.error && (
@@ -367,6 +486,11 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
             Transcribe
             {usd > 0 && <span className="tabular-nums">{dollars(usd)}</span>}
           </Button>
+          {again && (
+            <Button size="sm" look="quiet" onClick={() => again.onChange(null)}>
+              Cancel
+            </Button>
+          )}
         </div>
       )}
       {refused && (

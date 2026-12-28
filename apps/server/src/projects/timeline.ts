@@ -111,6 +111,12 @@ export function leftOut(doc: ProjectDoc, media: MediaFiles): string[] {
       "colour changes, blur, and grain are left out.",
     ),
     ...line(
+      count((c) => "removeColor" in c && !!c.removeColor),
+      "clip",
+      "clips",
+      "a colour made see-through, such as green, is there again.",
+    ),
+    ...line(
       count((c) => "gainDb" in c && c.fadeInMs + c.fadeOutMs > 0),
       "clip",
       "clips",

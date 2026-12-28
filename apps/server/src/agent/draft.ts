@@ -4,6 +4,7 @@ import {
   clipEnd,
   freeOnTop,
   isFree,
+  MAX_OPS,
   mergeRanges,
   newId,
   type Op,
@@ -15,6 +16,7 @@ import {
   type Range,
   Track,
   type TrackRole,
+  topIndex,
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
@@ -36,9 +38,6 @@ export function orRefuse<T>(edit: () => T): T {
     throw error;
   }
 }
-
-/** One call must not keep the server busy for long. An hour with captions needs about 5000. */
-const MAX_OPS = 10_000;
 
 /**
  * Builds an edit out of several operations, where later ones depend on what earlier ones did.
@@ -103,7 +102,8 @@ export class Draft {
       name: `${NAMES[role]}${number > 1 ? ` ${number}` : ""}`,
       ...(role === "captions" && { captionStyle: {} }),
     });
-    this.do({ type: "track.add", track, ...(same >= 0 && { index: same + 1 }) });
+    const index = role === "overlay" ? topIndex(this.doc) : same >= 0 ? same + 1 : undefined;
+    this.do({ type: "track.add", track, index });
     return track;
   }
 

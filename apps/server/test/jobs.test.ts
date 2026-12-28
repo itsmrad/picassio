@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { jobs as rows } from "../src/db/schema.ts";
+import { PlainError } from "../src/errors.ts";
 import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { testServer, until } from "./helpers.ts";
@@ -55,6 +56,7 @@ beforeAll(async () => {
   );
   await jobs.start(3);
 });
+afterEach(() => void vi.restoreAllMocks());
 afterAll(() => server.close());
 
 const BREAKS = {
@@ -62,7 +64,8 @@ const BREAKS = {
   database: () => server.services.database.db.execute(sql`select * from no_such_table`),
   ffmpeg: () => Promise.reject(new FfmpegError("[error] /data/work/a.mp4: Invalid data")),
   "ffmpeg in another thread": () => Promise.reject(new Error("[error] /data/work/a.mp4: Invalid")),
-  "our own words": () => Promise.reject(new Error("The website is busy. Try again.")),
+  "an error nobody marked": () => Promise.reject(new Error("secret.mp4 is broken")),
+  "our own words": () => Promise.reject(new PlainError("The website is busy. Try again.")),
 };
 
 const enqueue = (type: string, extra = {}) =>
@@ -403,6 +406,35 @@ test("runs a job again when its start could not be announced", async () => {
   await queue.stop();
 });
 
+test.each([
+  ["is told of its end when the news fails once", 1, 2],
+  ["ends without its news when that keeps failing", Number.POSITIVE_INFINITY, 4],
+])("work that is done never runs again: it %s", async (_, failures, tries) => {
+  const { events } = server.services;
+  const queue = worker();
+  const heard: unknown[] = [];
+  queue.onFinish(async ({ status }) => {
+    heard.push(status);
+  });
+  let runs = 0;
+  queue.handle("told", async () => ({ run: ++runs }));
+  const publish = events.publish.bind(events);
+  let tried = 0;
+  vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
+    const isEnd = event.data.type === "told" && event.data.status === "succeeded";
+    if (isEnd && ++tried <= failures) throw new Error("The database is away.");
+    return publish(event, tx);
+  });
+  const job = await enqueue("told");
+  await queue.start(1);
+  await until(async () => heard.length > 0);
+  const { result } = await reach(job.id, "succeeded");
+  await queue.stop();
+  expect({ runs, tried, heard, result }).toEqual({
+    ...{ runs: 1, tried: tries, heard: ["succeeded"], result: { run: 1 } },
+  });
+});
+
 test("long jobs leave a place for short ones", async () => {
   const queue = worker();
   const seen: string[] = [];
@@ -486,6 +518,67 @@ test("thousands of jobs from one person do not slow down the next person's", asy
   expect(Date.now() - started).toBeLessThan(3000);
   await db.delete(rows).where(eq(rows.type, "crowded"));
 });
+
+/** What `claim` gives to workers that all look at the same moment. */
+const claims = (queue: Jobs, count: number) => {
+  const look = queue as unknown as {
+    claim(takes: () => boolean, served: string[]): Promise<Job | null>;
+  };
+  return Promise.all(Array.from({ length: count }, () => look.claim(() => true, [])));
+};
+const insertJobs = (type: string, ownerId: string, count: number, extra = {}) =>
+  server.services.database.db.insert(rows).values(
+    Array.from({ length: count }, () => ({
+      ...{ id: `tsk_${crypto.randomUUID()}`, type, ownerId, payload: {}, runAt: new Date(0) },
+      ...extra,
+    })),
+  );
+
+// Embedded Postgres has one connection, so only a real one looks for two workers at once.
+test.runIf(realDatabase).each([1, 8])(
+  "workers that look at once give one person no more than %i places",
+  async (perPerson) => {
+    const { db } = server.services.database;
+    const queue = worker();
+    const type = `rush.${perPerson}`;
+    queue.handle(type, async () => ({}), { waits: true, perPerson });
+    const dan = await server.signUp("dan");
+    const running = { status: "running" as const, leaseUntil: new Date(Date.now() + 60_000) };
+    for (let round = 0; round < 20; round++) {
+      for (const { userId } of [ana, dan]) {
+        // One place is left.
+        if (perPerson > 1) await insertJobs(type, userId, perPerson - 1, running);
+        await insertJobs(type, userId, 12);
+      }
+      const taken = await claims(queue, 10);
+      const of = (id: string) => taken.filter((job) => job?.ownerId === id).length;
+      expect([of(ana.userId), of(dan.userId)]).toEqual([1, 1]);
+      await db.delete(rows).where(eq(rows.type, type));
+    }
+  },
+  30_000,
+);
+
+test.runIf(realDatabase)(
+  "a worker that hangs on one person's job holds up nobody else",
+  async () => {
+    const { db } = server.services.database;
+    const queue = worker();
+    queue.handle("stuck", async () => ({}), { waits: true, perPerson: 1 });
+    const eli = await server.signUp("eli");
+    await insertJobs("stuck", ana.userId, 2);
+    await insertJobs("stuck", eli.userId, 1);
+    await db.transaction(async (tx) => {
+      const key = `claim:stuck:${ana.userId}`;
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+      const taken = await claims(queue, 1);
+      expect(taken.map((job) => job?.ownerId)).toEqual([eli.userId]);
+      expect(await claims(queue, 1)).toEqual([null]);
+    });
+    expect((await claims(queue, 1))[0]?.ownerId).toBe(ana.userId);
+    await db.delete(rows).where(eq(rows.type, "stuck"));
+  },
+);
 
 test("streams changes, only to their owner", async () => {
   const bob = await server.signUp("bob");

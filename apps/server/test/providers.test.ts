@@ -7,11 +7,12 @@ import { MockAgent } from "undici";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { openrouterPrice } from "../src/ai/ai.ts";
 import { LANGUAGE_MODELS, tokenCost } from "../src/ai/catalog.ts";
-import { cutShort } from "../src/ai/http.ts";
+import { callProvider, cutShort } from "../src/ai/http.ts";
 import { open, seal } from "../src/ai/seal.ts";
 import { providerKeys, usage } from "../src/db/schema.ts";
 import { isPublicAddress, publicFetch, publicFetchVia } from "../src/public-fetch.ts";
 import { testServer, until } from "./helpers.ts";
+import { streamed } from "./provider.ts";
 
 const realFetch = fetch;
 const KEY = "sk-ant-test-0123456789-WXYZ";
@@ -689,7 +690,7 @@ test("shows how much of this server's keys is used, but not in dollars", async (
 
 test("voices a person made themselves need their own ElevenLabs key", async () => {
   const { config, generate } = server.services;
-  config.ELEVENLABS_API_KEY = "server-key";
+  Object.assign(config, { ELEVENLABS_API_KEY: "server-key", ANTHROPIC_API_KEY: "server-key" });
   const request = { kind: "voice", prompt: "Hi", voice: "myOwnVoice" } as const;
   const refused = { message: expect.stringContaining("no voice called myOwnVoice") };
   await expect(generate.estimate(request, ana.userId)).rejects.toMatchObject(refused);
@@ -709,6 +710,7 @@ test("voices a person made themselves need their own ElevenLabs key", async () =
   // It fails, and then the person removes their key: retry must not use the voice on ours.
   const cut = "https://api.elevenlabs.io/v1/text-to-speech/myOwnVoice/with-timestamps";
   answers[cut] = () => json({ detail: "no" }, 422);
+  answers[MESSAGES] = () => streamed('{"realPerson": false, "who": ""}');
   await server.services.jobs.start(1);
   const { body } = await ana("POST", "/api/generate", request);
   await until(async () => (await ana("GET", `/api/assets/${body.id}`)).body.status === "failed");
@@ -718,4 +720,30 @@ test("voices a person made themselves need their own ElevenLabs key", async () =
   expect(again.status).toBe(422);
   expect(again.body.error.message).toContain("no voice called myOwnVoice");
   expect(calls).toHaveLength(0);
+});
+
+test("a call that may take longer than fetch waits by itself still arrives whole", async () => {
+  const sizes: number[] = [];
+  const provider = createServer(async (request, response) => {
+    let size = 0;
+    for await (const part of request) size += part.length;
+    sizes.push(size);
+    response.end('{"words":[]}');
+  });
+  await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
+  const send = vi.fn(realFetch);
+  try {
+    for (const timeoutMs of [300_000, 1_800_000]) {
+      const body = new FormData();
+      body.set("file", new Blob([new Uint8Array(1_000_000)]), "sound.wav");
+      const init = { method: "POST", body, timeoutMs, fetch: send };
+      expect(await (await callProvider("elevenlabs", url, init)).json()).toEqual({ words: [] });
+    }
+  } finally {
+    provider.close();
+  }
+  expect(sizes.every((size) => size > 1_000_000)).toBe(true);
+  // Its own limit of 5 minutes is lifted only where more was asked for.
+  expect(send.mock.calls.map(([, init]) => "dispatcher" in init!)).toEqual([false, true]);
 });

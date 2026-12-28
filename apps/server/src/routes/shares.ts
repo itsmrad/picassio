@@ -8,13 +8,15 @@ import { requireScope } from "../access/scope.ts";
 import { shares } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { takesComments } from "../share/comment-form.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
-  const link = ({ id, assetId, title }: typeof shares.$inferSelect) => ({
-    ...{ id, assetId, title },
-    url: `${config.SHARE_URL ?? `${config.APP_URL}/s`}/${id}`,
+  const link = ({ id, assetId, title, comments }: typeof shares.$inferSelect) => ({
+    ...{ id, assetId, title, comments },
+    // The pages at SHARE_URL can only be watched.
+    url: `${(!comments && config.SHARE_URL) || `${config.APP_URL}/s`}/${id}`,
   });
   /** Whoever may see the video may see its link. */
   const find = async (assetId: string, userId: string) => {
@@ -35,13 +37,27 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
     .post(
       "/",
       requireScope("export", { body: "assetId" }),
-      valid("json", z.object({ assetId: z.string(), title: z.string().trim().min(1).max(200) })),
+      valid(
+        "json",
+        z.object({
+          assetId: z.string(),
+          title: z.string().trim().min(1).max(200),
+          comments: z.boolean().optional(),
+        }),
+      ),
       async (c) => {
-        const { assetId, title } = c.req.valid("json");
+        const { assetId, title, comments } = c.req.valid("json");
         const asset = await assets.get(assetId, c.get("userId"));
         await assets.checkMayPublish(asset, c.get("userId"));
         if (asset.status !== "ready" || asset.kind !== "video") {
           throw new AppError(422, "not_shareable", "Only a finished video can be shared.");
+        }
+        if (comments && !takesComments(asset)) {
+          throw new AppError(
+            422,
+            "no_comments",
+            "Only a video exported from a project can have comments, and not a GIF.",
+          );
         }
         const [share] = await db.transaction(async (tx) => {
           await lockAsker(tx, c.get("asker"));
@@ -52,20 +68,23 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
               ownerId: c.get("userId"),
               assetId,
               title,
+              comments,
             })
-            .onConflictDoUpdate({ target: shares.assetId, set: { title } })
+            .onConflictDoUpdate({ target: shares.assetId, set: { title, comments } })
             .returning();
         });
         return c.json(link(share!), 201);
       },
     )
-    .delete("/:id", requireScope("export"), async (c) => {
+    .delete("/:id", requireScope("export", "filtered"), async (c) => {
       const [share] = await db
         .select()
         .from(shares)
         .where(eq(shares.id, c.req.param("id")));
       const [asset] = share ? await assets.getMany([share.assetId], c.get("userId")) : [];
       if (!share || !asset) throw notFound("Link");
+      const grant = c.get("grant");
+      if (grant) await c.get("access").requireInProject(grant, [share.assetId]);
       await assets.checkMayPublish(asset, c.get("userId"));
       await db.delete(shares).where(eq(shares.id, share.id));
       return c.json({ ok: true });

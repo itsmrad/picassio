@@ -18,7 +18,7 @@ const threadBytes = (size: Size) => THREAD_BYTES + pixelBytes(size) * size.width
 
 export class NoMemory extends Error {
   override message =
-    "The server has too little free memory for a video this large. Try again later, or choose a smaller size.";
+    "The server has too little free memory for a video this large. Choose a smaller size, or try again later.";
 }
 
 /** Large frames get fewer threads, so that an export takes at most half of the free memory. */
@@ -28,13 +28,18 @@ export function renderThreads(size: Size, free = freeMemory()): number {
   return Math.max(1, Math.min(mostThreads(), Math.floor(free / 2 / each)));
 }
 
+/** Other exports give their memory back when they end. */
 const MEMORY_WAIT_MS = 10 * 60_000;
+/** Without any, only other programs could, and this person's smaller exports wait behind this one. */
+const MEMORY_WAIT_ALONE_MS = 60_000;
 const LOOK_AGAIN_MS = 3000;
 
 /** Threads take this long to use all their memory. Until then it still counts as free. */
 const SETTLE_MS = 60_000;
 /** What exports that just began are still going to take. */
 let promised = 0;
+/** How many exports have their threads now. */
+let rendering = 0;
 
 function promise(bytes: number): () => void {
   promised += bytes;
@@ -55,12 +60,24 @@ export async function threadsWhenFree(
   const { signal, onWait, free = freeMemory } = options;
   // On a machine that never has that much, waiting cannot help.
   renderThreads(size, allMemory());
-  for (const until = Date.now() + MEMORY_WAIT_MS; ; ) {
+  const start = Date.now();
+  for (let aloneSince = start; ; ) {
     try {
       const threads = renderThreads(size, free() - promised);
-      return { threads, done: promise(threads * threadBytes(size)) };
+      const settled = promise(threads * threadBytes(size));
+      rendering++;
+      return {
+        threads,
+        done: () => {
+          settled();
+          rendering--;
+        },
+      };
     } catch (error) {
-      if (!(error instanceof NoMemory) || Date.now() >= until) throw error;
+      if (!(error instanceof NoMemory)) throw error;
+      const now = Date.now();
+      if (rendering) aloneSince = now;
+      if (now - start >= MEMORY_WAIT_MS || now - aloneSince >= MEMORY_WAIT_ALONE_MS) throw error;
     }
     onWait();
     await sleep(LOOK_AGAIN_MS, undefined, { signal });

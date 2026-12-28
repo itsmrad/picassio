@@ -200,6 +200,43 @@ describe("applying a style", () => {
     expect(stayed).toEqual([]);
   });
 
+  test("a closer framing also goes from under a slow zoom that stays", () => {
+    const parts = ["shots"] as const;
+    // What shows: the keyframes of a zoom replace the size of the shot.
+    const widest = (clip: Clip) => {
+      const zoom = "transform" in clip ? (clip.transform.keyframes.scale ?? []) : [];
+      return zoom.length ? Math.min(...zoom.map((k) => k.value)) : scaleOf(clip);
+    };
+    const near = (doc: ProjectDoc) => main(doc).filter((c) => widest(c) > 1.001);
+    const zooms = (doc: ProjectDoc) =>
+      main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length).length;
+    const zooming: StyleValues = { "zoom.driftShare": 0.2, "zoom.drift": 2 };
+    const first = planStyle(project(), { ...fast, ...zooming }, { ...context, parts });
+    const count = near(first.doc).length;
+    expect(count).toBeGreaterThan(3);
+
+    // The same pace and zooms, but whole takes again would be further from it, so the cuts stay.
+    const { "zoom.punchesPerMin": _, "cuts.jump": __, ...wide } = { ...fast, ...zooming };
+    const next = planStyle(first.doc, wide, { ...context, parts, made: first.made });
+    expect(near(next.doc)).toEqual([]);
+    expect(zooms(next.doc)).toBe(zooms(first.doc));
+    expect(next.parts[0]!.done).toBe(`${count} closer framings removed`);
+
+    // The zooms are still known as the style's, and one set by hand stays as it was.
+    const none = { ...wide, "zoom.driftShare": 0 };
+    expect(zooms(planStyle(next.doc, none, { ...context, parts, made: next.made }).doc)).toBe(0);
+    const mine = near(first.doc)[0]!;
+    const scale = [
+      { atMs: 0, value: 1.5, ease: "linear" as const },
+      { atMs: mine.durationMs, value: 2, ease: "linear" as const },
+    ];
+    const patch = { transform: { keyframes: { scale } } };
+    const edited = applyOps(first.doc, [{ type: "clip.update", clipId: mine.id, patch }]);
+    const after = planStyle(edited, wide, { ...context, parts, made: first.made });
+    expect(near(after.doc)).toEqual([main(edited).find((c) => c.id === mine.id)]);
+    expect(after.parts[0]!.done).toBe(`${count - 1} closer framings removed`);
+  });
+
   test("cuts by hand do not bring more closer framings than the style has", () => {
     const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
     const cuts = Array.from({ length: 19 }, (_, i) => ({
@@ -348,9 +385,10 @@ describe("applying a style", () => {
   });
 
   test("filler words that came back are not said to be gone", () => {
-    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, text: "um" } : w));
+    const filler = { text: "um", language: "en" };
+    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, ...filler } : w));
     const cut = { ...context, transcripts: new Map([["talk", um]]), parts: ["pauses"] as const };
-    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "um" went too');
+    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "uh" went too');
 
     const even = um.map((w, i) => ({ ...w, startMs: i * 500, endMs: i * 500 + 350 }));
     const same = { ...cut, transcripts: new Map([["talk", even]]) };

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { ZodType } from "zod";
 import {
   assets,
@@ -17,6 +17,7 @@ import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { Plan } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
+import { findsNobody } from "./provider.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 let server: Server;
@@ -27,7 +28,10 @@ beforeAll(async () => {
   ana = await server.signUp("ana");
   spec = (await server.anonymous("GET", "/api/openapi.json")).body;
 });
-afterAll(() => server.close());
+afterAll(() => {
+  vi.unstubAllGlobals();
+  return server.close();
+});
 
 const operations = () =>
   Object.entries(spec.paths).flatMap(([path, methods]) =>
@@ -59,6 +63,14 @@ test("every reference inside the document leads somewhere", () => {
   const edit = spec.paths["/projects/{id}/commits"]!.post!;
   expect(edit["x-scope"]).toBe("edit");
   const body = spec.components.schemas.postProjectsIdCommitsBody!;
+  expect(body.additionalProperties).toBe(false);
+  const once = operations().filter(([, o]) => o.parameters.some((p) => p.in === "header"));
+  expect(once.map(([name]) => name).sort()).toEqual([
+    "POST /generate",
+    "POST /generate/:assetId/retry",
+    "POST /generate/:assetId/vary",
+    "POST /runs",
+  ]);
   expect(body.properties!.ops!.items!.$ref).toBe("#/components/schemas/Op");
 });
 
@@ -109,6 +121,7 @@ test("real answers match what the reference says", async () => {
   await matches("GET /assets", "/assets");
   await matches("GET /assets/:id", `/assets/${asset.id}`);
   await matches("PATCH /assets/:id", `/assets/${asset.id}`, { tags: ["a"] });
+  await matches("GET /assets/:id/jobs", `/assets/${asset.id}/jobs`);
   await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
   await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
   await matches("GET /assets/:id/upload/hashes", `/assets/${asset.id}/upload/hashes`);
@@ -206,7 +219,14 @@ test("real answers match what the reference says", async () => {
   });
   await matches("POST /projects/:id/exports", `/projects/${id}/exports`, { format: "mp4" });
   await matches("GET /projects/:id/exports", `/projects/${id}/exports`);
-  Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
+  const keys = { FAL_KEY: "x", ELEVENLABS_API_KEY: "x", ANTHROPIC_API_KEY: "x" };
+  Object.assign(server.services.config, keys);
+  const real = fetch;
+  vi.stubGlobal(
+    "fetch",
+    async (url: string | URL, init?: RequestInit) =>
+      findsNobody(String(url), init) ?? real(url, init),
+  );
   const wish = { kind: "image", prompt: "A cup", projectId: id };
   await matches("GET /generate/models", "/generate/models");
   await matches("POST /generate/estimate", "/generate/estimate", wish);
@@ -224,7 +244,6 @@ test("real answers match what the reference says", async () => {
   await server.services.assets.update(asset.id, {
     ...{ durationMs: 90_000, transcript: { language: "en", words } },
   });
-  Object.assign(server.services.config, { ANTHROPIC_API_KEY: "x" });
   await matches("POST /smart/highlights/estimate", "/smart/highlights/estimate", {
     assetId: asset.id,
   });
@@ -246,6 +265,18 @@ test("real answers match what the reference says", async () => {
   await matches("POST /smart/publish/estimate", "/smart/publish/estimate", publish);
   await matches("POST /smart/publish", "/smart/publish", publish);
   await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
+  const cue = { type: "caption", id: "clip_cue", startMs: 0, durationMs: 500, words };
+  await ana("POST", `/api/projects/${id}/commits`, {
+    ...{
+      label: "Captions",
+      ops: [{ type: "captions.set", trackId: "trk_captions", clips: [cue] }],
+    },
+  });
+  const translate = `/projects/${id}/captions/translate`;
+  await matches("POST /projects/:id/captions/translate/estimate", `${translate}/estimate`, {
+    language: "hi",
+  });
+  await matches("POST /projects/:id/captions/translate", translate, { language: "hi" });
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
   await matches("DELETE /shares/:id", `/shares/${share.id}`);

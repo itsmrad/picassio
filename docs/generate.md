@@ -30,13 +30,25 @@ that provider.
 | `POST /generate` with the same body as `estimate` | Makes it. Answers with an asset to wait for, as after an upload |
 | `POST /generate/:assetId/vary` | Makes another from one you made |
 | `POST /generate/:assetId/retry` | Tries a failed one again |
-| `POST /generate/:assetId/transcript` | Writes down the speech. `{"language":"en"}` is optional |
+| `POST /generate/:assetId/transcript` | Writes down the speech. `{"language":"en"}` is optional with a key. A transcript that is there already is not paid for again, unless you send `"again":true` |
 
-Without a key they are refused, and nothing is charged:
+Send the first three with an [`Idempotency-Key`](limits-and-errors.md#send-again-safely), so that a
+request sent twice is paid for once.
+
+Without a key for speech, the server writes down English for free, unless `LOCAL_SPEECH` is off. Send
+`{"language":"en"}` for it. Everything else is refused without a key, and nothing is charged:
 
 ```
 {"error":{"code":"no_key","message":"Add a key for fal in Settings to use this model."}} 422
 ```
+
+## Real people
+
+Before anything is made, a small model reads the words, usually for less than a cent. A request to show a real
+person, or to speak as one, is refused with `real_person`: describe an invented person instead. You may
+speak about people, as in news and history, and show or play someone who died more than a hundred years
+ago. The check needs a key for Anthropic, OpenAI, or Google
+Gemini, on the server or your own. Without one, nothing is made. A model decides, so it can be wrong.
 
 ## Voices
 

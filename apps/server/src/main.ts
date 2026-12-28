@@ -11,7 +11,7 @@ import { webApp } from "./web-app.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, runs, events, assets, webhooks, database } = services;
+const { log, jobs, runs, events, accounts, assets, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
@@ -34,7 +34,10 @@ if (config.ROLE !== "worker") {
   server = serve({ fetch: app.fetch, port: config.PORT, hostname }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
-  setInterval(() => {
+  // Often, because people were told that everything goes.
+  void accounts.finishAll();
+  setInterval(() => accounts.finishAll(), 15_000).unref();
+  const tidy = () => {
     for (const clean of [
       events.prune(),
       assets.removeAbandoned(),
@@ -45,7 +48,10 @@ if (config.ROLE !== "worker") {
     ]) {
       clean.catch((err) => log.warn({ err }, "cleaning up failed"));
     }
-  }, 3600_000).unref();
+  };
+  // At once too, because a server that restarts often never gets to the hour.
+  tidy();
+  setInterval(tidy, 3600_000).unref();
 }
 
 /** Docker waits 10 seconds before it kills a container. */

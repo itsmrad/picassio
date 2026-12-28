@@ -1,6 +1,8 @@
 import { newId } from "@picassio/core";
-import { and, asc, eq } from "drizzle-orm";
+
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+
 import { z } from "zod";
 import { requireRight } from "../access/project.ts";
 import { requireScope } from "../access/scope.ts";
@@ -13,7 +15,7 @@ import { shownComment } from "../shown.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
-/** The list is read whole. */
+/** The list is read whole. Those from public links have limits of their own. */
 const MAX_COMMENTS = 1000;
 
 /** Not part of the project document, so no undo, copy, or export of a project has them. */
@@ -54,7 +56,8 @@ export const commentRoutes = ({ database: { db }, events, projects }: Services) 
       ),
       async (c) => {
         const project = await projects.get(c.req.param("id"), c.get("userId"), "edit");
-        if ((await db.$count(comments, eq(comments.projectId, project.id))) >= MAX_COMMENTS) {
+        const own = and(eq(comments.projectId, project.id), isNull(comments.shareId));
+        if ((await db.$count(comments, own)) >= MAX_COMMENTS) {
           throw new AppError(
             409,
             "too_many_comments",

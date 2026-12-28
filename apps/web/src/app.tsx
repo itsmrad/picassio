@@ -74,6 +74,9 @@ export function App() {
   );
 }
 
+/** Whoever signed in here first. All that this page holds in memory is theirs. */
+let owner: string | undefined;
+
 function Pages() {
   const session = useSession();
   const unsaved = useUnsaved((s) => s.unsaved);
@@ -84,6 +87,8 @@ function Pages() {
   if (!unsaved || !user.current) user.current = now ?? null;
 
   if (user.current) {
+    owner ??= user.current.id;
+    if (user.current.id !== owner) return <StartAgain />;
     return (
       <>
         <SignedIn key={user.current.id} />
@@ -98,6 +103,26 @@ function Pages() {
       title="Can't reach the server"
       hint="Check your connection, then try again."
       action={<Button onClick={() => session.refetch()}>Try again</Button>}
+    />
+  );
+}
+
+/** Forgets the person before: what they copied, their messages, and all else kept in memory. */
+function StartAgain() {
+  const [stayed, setStayed] = useState(false);
+  useEffect(() => {
+    location.reload();
+    // The browser may ask first, and the person may choose to stay.
+    const timer = setTimeout(() => setStayed(true), 1000);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!stayed) return null;
+  return (
+    <EmptyState
+      className="h-full bg-bg-1"
+      title="Someone else was signed in here"
+      hint="Reload the page to see your projects."
+      action={<Button onClick={() => location.reload()}>Reload</Button>}
     />
   );
 }

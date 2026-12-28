@@ -20,6 +20,7 @@ import { createHealth } from "./health.ts";
 import { inlineScripts, pagePolicy } from "./page-policy.ts";
 import { referencePage } from "./reference/page.ts";
 import { describeApi } from "./reference/spec.ts";
+import { accountRoutes } from "./routes/account.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
@@ -45,8 +46,10 @@ import { styleRoutes } from "./routes/styles.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
+import { linkComments } from "./share/comments.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
+import { TRANSLATE } from "./smart/translate.ts";
 import { STOCK_HOSTS } from "./stock/sources.ts";
 
 const bodyUpTo = (maxSize: number) =>
@@ -62,6 +65,15 @@ const partBody = bodyUpTo(MAX_PART_BYTES);
 const jsonBody = bodyUpTo(10 * 1024 ** 2);
 /** Whoever has the id of a public link can watch, so logs do not hold it. */
 const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/, "$1/[link]");
+
+/** Postgres refused a row that names a person who deleted their account just now. Who it was, if so. */
+function goneOwner(error: unknown) {
+  for (let e = error; e instanceof Error; e = e.cause) {
+    const { code, constraint, detail } = e as { [name: string]: unknown } & Error;
+    if (code === "23503" && String(constraint).endsWith("_user_id_fk"))
+      return /=\((.*?)\)/.exec(String(detail))?.[1] ?? "";
+  }
+}
 
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
@@ -131,6 +143,13 @@ export function createApp(services: Services) {
       const message = error.message || "This request was refused.";
       return c.json({ error: { code: "invalid", message } }, error.status);
     }
+    const gone = goneOwner(error);
+    if (gone !== undefined) {
+      if (gone === c.get("userId"))
+        return c.json({ error: { code: "signed_out", message: "Please sign in." } }, 401);
+      const message = "This person has just deleted their account. Open the project again.";
+      return c.json({ error: { code: "person_gone", message } }, 404);
+    }
     c.get("log").error({ err: error }, "unhandled error");
     return c.json(
       {
@@ -171,7 +190,9 @@ export function createApp(services: Services) {
   );
   app.get("/docs/api", (c) => c.html(describe().page));
 
-  app.route("/s", sharePages(database.db, storage));
+  app.use("/s/*", bodyUpTo(16 * 1024));
+  app.route("/s", linkComments(services, limits, addressOf));
+  app.route("/s", sharePages(database.db, storage, true));
   app.use("/mcp", bodyUpTo(1024 ** 2));
   app.route("/mcp", mcpRoutes(services, limits));
 
@@ -179,7 +200,7 @@ export function createApp(services: Services) {
   const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
-    if (type === TURN_JOB) return ["edit", "generate"];
+    if (type === TURN_JOB || type === TRANSLATE) return ["edit", "generate"];
     if (type.startsWith("webhook.") && c.get("grant")) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }
@@ -242,6 +263,7 @@ export function createApp(services: Services) {
     .route("/styles", styleRoutes(services))
     .route("/imports", importRoutes())
     .route("/smart", smartRoutes(services))
+    .route("/account", accountRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
     .route("/connections", connectionRoutes(services))
     .route("/webhooks", webhookRoutes(services))

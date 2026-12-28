@@ -17,7 +17,7 @@ const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
  * These need a language model, so they use a second server whose model follows a script. It sends no
  * email either, so the page shows the link of an invitation.
  */
-const needsModel = /(chat|people|runs|styles)\.spec/;
+const needsModel = /(chat|moments|people|runs|styles)\.spec/;
 
 /** The built app on the real server, with an embedded database that starts empty. */
 export default defineConfig({

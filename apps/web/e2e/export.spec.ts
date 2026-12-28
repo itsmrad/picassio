@@ -74,15 +74,54 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await expect(item.getByLabel("Public link")).toBeFocused();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   await expect(item.getByLabel("Public link")).toHaveValue(url);
+  // The message does not take the Escape for itself.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await open();
   const stranger = await page.context().newPage();
   const played = stranger.waitForResponse((response) => response.url().endsWith("/video"));
   await stranger.goto(url);
   await expect(stranger.getByLabel("Test", { exact: true })).toHaveAttribute("controls", "");
   expect((await played).ok()).toBe(true);
+
+  // Whoever watches can comment on a moment, once they may. The export began at one second.
+  const send = stranger.getByRole("button", { name: "Send" });
+  await expect(send).toHaveCount(0);
+  const allow = item.getByRole("switch", { name: "Viewers can comment" });
+  // With a SHARE_URL, the page that takes comments has another address.
+  await page.route("**/api/shares", async (route) => {
+    const response = await route.fetch();
+    const link = await response.json();
+    await route.fulfill({ response, json: { ...link, url: `${link.url}?new` } });
+  });
+  await allow.click();
+  await expect(allow).toBeChecked();
+  await expect(page.getByText("the old link only plays the video.").first()).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${url}?new`);
+  await page.unroute("**/api/shares");
+  await stranger.reload();
+  await stranger.locator("video").evaluate((video: HTMLVideoElement) => {
+    video.currentTime = 1;
+  });
+  await expect(stranger.getByRole("heading", { name: "Comment at 0:01" })).toBeVisible();
+  await stranger.getByLabel("Your name").fill("Cleo");
+  await stranger.getByLabel("Comment", { exact: true }).fill("Louder here");
+  await send.click();
+  await expect(stranger.getByRole("status")).toContainText("Sent.");
+  await expect(send).toBeFocused();
   await stranger.close();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Comment at 0:02.00: Louder here" }).click();
+  await expect(page.getByRole("dialog", { name: "Comments at 0:02.00" })).toContainText(
+    "Cleo through the public link",
+  );
+  await page.keyboard.press("Escape");
+  await open();
   await item.getByRole("button", { name: "Stop sharing" }).press("Enter");
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeFocused();
   await expect(item.getByRole("status")).toContainText("Sharing stopped.");
+  // What came through the link is gone with it.
+  await expect(page.locator('[aria-label^="Comment at"]')).toHaveCount(0);
   expect((await fetch(url)).status).toBe(404);
 
   // Deleted in the library, also while the list is open.
@@ -182,7 +221,10 @@ test("what a person needs to publish: text with its price first, chapters, and a
     },
     {
       type: "markers.set",
-      markers: [16_000, 31_000].map((atMs, i) => ({ id: newId("mrk"), atMs, name: `Part ${i}` })),
+      markers: [
+        ...[16_000, 31_000].map((atMs, i) => ({ id: newId("mrk"), atMs, name: `Part ${i}` })),
+        { id: newId("mrk"), atMs: 20_000, name: "Too close" },
+      ],
     },
   );
   await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -193,6 +235,7 @@ test("what a person needs to publish: text with its price first, chapters, and a
   // Markers and the picture need no model.
   await kit.getByRole("button", { name: "Copy chapters" }).click();
   expect(await pasted()).toBe("0:00 Start\n0:16 Part 0\n0:31 Part 1");
+  await expect(kit.getByText(/^1 marker is left out\./)).toBeVisible();
   const title = kit.getByRole("textbox", { name: "Title on the cover" });
   await expect(title).toHaveValue("Test");
   const canvas = kit.getByRole("img", { name: "The cover at 0:00" });
@@ -213,6 +256,18 @@ test("what a person needs to publish: text with its price first, chapters, and a
   await expect(picture.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 30_000 });
   await expect(save).toBeFocused();
 
+  const model = kit.getByRole("combobox", { name: "Model" });
+  const own = (await model.textContent())!;
+  await model.click();
+  await page
+    .getByRole("option")
+    .filter({ hasText: "Add a key for OpenAI in Settings." })
+    .first()
+    .click();
+  await expect(kit.getByText(/^Add a key for OpenAI in Settings/)).toBeVisible();
+  await expect(kit.getByRole("button", { name: "Write the text" })).toBeDisabled();
+  await model.click();
+  await page.getByRole("option", { name: own }).first().click();
   await expect(kit.getByText(/^Costs about \$0\.00\d\.$/)).toBeVisible();
   await kit.getByRole("button", { name: "Write the text" }).click();
   await kit.getByRole("button", { name: "Copy title 2" }).click({ timeout: 30_000 });
@@ -226,4 +281,26 @@ test("what a person needs to publish: text with its price first, chapters, and a
   expect(await pasted()).toBe("0:00 The door\n0:15 The sink\n0:30 The oven");
   await kit.getByText("From your markers").click();
   await expect(kit.getByRole("textbox", { name: "chapters", exact: true })).toHaveValue(/Part 0/);
+});
+
+test("a cover whose file never loads says so, and is not tried for ever", async ({
+  page,
+  project,
+}) => {
+  test.setTimeout(90_000);
+  await page.route("**/api/assets/*/files/original*", (route) => route.abort());
+  await upload(page, media("lost.png", "testsrc2=s=640x360:d=1:r=1"));
+  await page.getByRole("button", { name: /^Add .*lost\.png to the timeline$/ }).dblclick();
+  await expect
+    .poll(async () => (await project.doc()).tracks.flatMap((t) => t.clips).length)
+    .toBe(1);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const kit = page
+    .getByRole("dialog", { name: "Export" })
+    .getByRole("region", { name: "To publish" });
+  await kit.getByRole("button", { name: "To publish" }).click();
+  await expect(kit.getByRole("alert")).toHaveText(/^This picture is not ready yet\./);
+  await expect(kit.getByRole("alert")).toHaveText(/^This picture does not load\./, {
+    timeout: 40_000,
+  });
 });

@@ -6,6 +6,7 @@ import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
+import { Switch } from "../ui/switch.tsx";
 import { toast } from "../ui/toast.tsx";
 import { describe, isMoving } from "./settings.ts";
 import { download, type Export, isActive, useExports, useIsDeleted } from "./use-exports.ts";
@@ -98,20 +99,29 @@ function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
         <>
           <Progress value={progress} label={`Exporting ${name}`} />
           <p className="text-sm text-text-2">
-            {message ?? "Waiting to start"}, {Math.round(progress * 100)}%
+            {message ?? "Waiting to start"}
+            {message?.endsWith(".") ? " " : ", "}
+            {Math.round(progress * 100)}%
           </p>
         </>
       )}
       {status === "failed" && <p className="text-danger text-sm">{error}</p>}
       {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
       {deleted && <p className="text-sm text-text-3">Deleted</p>}
-      {file && isMoving(settings.format) && <Share assetId={file} which={which} />}
+      {file && isMoving(settings.format) && (
+        <Share assetId={file} which={which} takesComments={settings.format !== "gif"} />
+      )}
     </li>
   );
 }
 
+interface ShareProps {
+  assetId: string;
+  which: string;
+  takesComments: boolean;
+}
 /** A page anyone with the link can watch, until the person stops sharing. */
-function Share({ assetId, which }: { assetId: string; which: string }) {
+function Share({ assetId, which, takesComments }: ShareProps) {
   const queries = useQueryClient();
   const title = useEditor((s) => s.name);
   const isOwner = useEditor((s) => s.role === "owner");
@@ -121,12 +131,12 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
     queryKey,
     queryFn: () => read(api.shares.$get({ query: { assetId } })),
   });
-  const copy = async (url: string) => {
+  const copy = async (url: string, warning = "") => {
     try {
       await navigator.clipboard.writeText(url);
-      setTold("Link copied. Anyone who has it can watch.");
+      setTold(`Link copied. ${warning || "Anyone who has it can watch."}`);
     } catch {
-      setTold("The link could not be copied. Select it and copy it yourself.");
+      setTold(`The link could not be copied. Select it and copy it yourself. ${warning}`.trim());
     }
   };
   // Not a toast, which would take the Escape that closes the dialog.
@@ -183,6 +193,7 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
               attempt(async () => {
                 await read(api.shares[":id"].$delete({ param: { id: share.id } }));
                 queries.setQueryData(queryKey, null);
+                void queries.invalidateQueries({ queryKey: ["comments"] });
                 setTold("Sharing stopped. The link no longer works.");
               })
             }
@@ -191,6 +202,32 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
           </Button>
         )}
       </div>
+      {takesComments && (
+        <>
+          <Switch
+            label={
+              <>
+                Viewers can comment<span className="sr-only"> on {which}</span>
+              </>
+            }
+            checked={share.comments}
+            onChange={(comments) =>
+              attempt(async () => {
+                const json = { assetId, title: share.title, comments };
+                const made = await read(api.shares.$post({ json }));
+                queries.setQueryData(queryKey, made);
+                if (comments && made.url !== share.url) {
+                  await copy(made.url, "Send this one: the old link only plays the video.");
+                }
+              })
+            }
+          />
+          <p className="text-sm text-text-2">
+            Their comments show on the timeline<span className="sm:hidden"> in a wider window</span>
+            . They are deleted when you stop sharing.
+          </p>
+        </>
+      )}
       {status}
     </>
   );

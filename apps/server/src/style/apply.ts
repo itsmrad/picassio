@@ -220,8 +220,11 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
     );
   const zooms = (doc: ProjectDoc) =>
     shots(doc).flatMap((c) => {
-      const moves = c.transform.keyframes.scale;
-      return moves?.length ? [`${c.id} ${JSON.stringify(moves)}`] : [];
+      // Against the size of the shot: the same zoom in a wider framing is not another zoom.
+      const moves = c.transform.keyframes.scale?.map(
+        (k) => `${k.atMs}=${round(k.value / c.transform.scale, 2)}${k.ease}`,
+      );
+      return moves?.length ? [`${c.id} ${moves}`] : [];
     });
   const clips = (type: Clip["type"]) => (doc: ProjectDoc) =>
     doc.tracks.flatMap((t) => t.clips.filter((c) => c.type === type).map((c) => JSON.stringify(c)));
@@ -398,7 +401,7 @@ function cutPauses(edit: Edit) {
       `${many(busy.count, "pause")} stayed, because a title, picture, or sound begins or ends there.`,
     );
   }
-  if (fillers) edit.did.push(`${many(fillers, "filler word")} such as "um" went too.`);
+  if (fillers) edit.did.push(`${many(fillers, "filler word")} such as "uh" went too.`);
   // From the end, so that the times of the others stay right.
   edit.do(
     ...cuts.reverse().map(({ startMs, endMs }): Op => ({ type: "range.delete", startMs, endMs })),
@@ -464,10 +467,15 @@ const FEWEST_SPLITS = 2;
 function dropFramings(edit: Edit) {
   if (splitsPerMinute(edit.style) >= FEWEST_SPLITS) return;
   const wide = edit.shots().flatMap((clip) => {
+    const { scale: near, keyframes } = clip.transform;
     const scale = sizeBefore(edit.made, clip);
-    return scale === clip.transform.scale ? [] : [update(clip, { transform: { scale } })];
+    if (scale === near || edit.keeps(clip, "zoom")) return [];
+    // A slow zoom decides what shows, so it moves out as far as the shot does.
+    const zoom = keyframes.scale?.map((k) => ({ ...k, value: round((k.value * scale) / near, 4) }));
+    const patch = { scale, ...(zoom?.length && { keyframes: { scale: zoom } }) };
+    return [update(clip, { transform: patch })];
   });
-  if (wide.length) edit.do(...wide);
+  edit.set("zoom", wide);
 }
 
 /**

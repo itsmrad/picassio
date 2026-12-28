@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Plus } from "lucide-react";
 import { useEditorStore } from "../editor/store.ts";
-import { api, auth, read } from "../lib/api.ts";
+import { api, auth, needsNewKey, read } from "../lib/api.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
@@ -20,6 +20,24 @@ import {
 } from "./draft.ts";
 import { useAddToTimeline } from "./library.tsx";
 import { type Job, soundRole, useMaking } from "./use-generated.ts";
+
+/** Keys of presses that have no answer yet. Pressing again sends the same one, and pays once. */
+const unanswered = new Map<string, string>();
+async function payOnce<T>(
+  press: string,
+  send: (options: { headers: Record<string, string> }) => Promise<T>,
+): Promise<T> {
+  const key = unanswered.get(press) ?? crypto.randomUUID();
+  unanswered.set(press, key);
+  try {
+    const answer = await send({ headers: { "idempotency-key": key } });
+    unanswered.delete(press);
+    return answer;
+  } catch (error) {
+    if (needsNewKey(error)) unanswered.delete(press);
+    throw error;
+  }
+}
 
 /** Everything made in this project, newest first, with the settings and the price. */
 export function GenerateHistory({
@@ -71,12 +89,23 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
   const isMine = auth.useSession().data?.user.id === asset.ownerId;
   const again = () =>
     attempt(async () =>
-      show(await read(api.generate[":assetId"].retry.$post({ param: { assetId: asset.id } }))),
+      show(
+        await payOnce(`retry ${asset.id}`, (options) =>
+          read(api.generate[":assetId"].retry.$post({ param: { assetId: asset.id } }, options)),
+        ),
+      ),
     );
   const another = () =>
     attempt(async () =>
       show(
-        await read(api.generate[":assetId"].vary.$post({ param: { assetId: asset.id }, json: {} })),
+        await payOnce(`another ${asset.id}`, (options) =>
+          read(
+            api.generate[":assetId"].vary.$post(
+              { param: { assetId: asset.id }, json: {} },
+              options,
+            ),
+          ),
+        ),
       ),
     );
   const remove = () =>

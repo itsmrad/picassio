@@ -23,7 +23,7 @@ const Content = z
     suffix: z.string().max(8).optional(),
   })
   .refine((c) => c.full === undefined || c.levels.every((l) => l.value <= c.full!), {
-    error: "`full` must be at least as large as every value",
+    error: "the full amount must be at least as large as every value",
     path: ["full"],
   })
   .refine((c) => c.levels.some((l) => l.value > 0), {

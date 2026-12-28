@@ -51,9 +51,9 @@ export function shownComment(
   comment: typeof comments.$inferSelect,
   { userId, role }: { userId: string; role: Role },
 ) {
-  const { id, atMs, text, done, createdAt } = comment;
+  const { id, name, atMs, text, done, createdAt } = comment;
   const mayDelete = role === "owner" || (role === "editor" && comment.userId === userId);
-  return { id, atMs, text, done, createdAt, mayDelete };
+  return { id, name, atMs, text, done, createdAt, mayDelete };
 }
 
 export function shownJob(job: typeof jobs.$inferSelect) {

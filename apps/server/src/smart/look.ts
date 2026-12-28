@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { Asset } from "../assets/service.ts";
+import { PlainError } from "../errors.ts";
 import { CUT_SCORES, readCuts } from "../media/cuts.ts";
 import { seconds } from "../media/ffmpeg.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 import { type Box, type Face, findFaces, findThings, type Picture, type Thing } from "./detect.ts";
 import { lookKey, PART_MS } from "./stored.ts";
 
@@ -40,9 +42,14 @@ export async function lookAt(
   services: Services,
   asset: Asset,
   range: { startMs: number; endMs: number },
-  options: { signal: AbortSignal; progress?: (fraction: number) => void },
+  options: {
+    /** Whose work it is, and in which project. */
+    place: { ownerId: string; projectId?: string };
+    signal: AbortSignal;
+    progress?: (fraction: number) => void;
+  },
 ): Promise<Look> {
-  const { storage, config, smartThread } = services;
+  const { storage, smartThread } = services;
   const first = Math.floor(range.startMs / PART_MS);
   const last = Math.max(first, Math.ceil(range.endMs / PART_MS) - 1);
   const parts: Look[] = [];
@@ -53,8 +60,7 @@ export async function lookAt(
       const key = lookKey(asset, n);
       const stored = await storage.size(key);
       if (!work) {
-        await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-        work = await mkdtemp(join(config.DATA_DIR, "work", "look-"));
+        work = await newWork(services, "look", options.place);
       }
       const file = join(work, "look.json");
       if (stored) {
@@ -66,7 +72,7 @@ export async function lookAt(
           // The preview copy shows the same frames at the same times, and is quicker to read.
           const source = asset.files.proxy ?? asset.files.original;
           if (!source)
-            throw new Error("This video is still being prepared. Try again in a moment.");
+            throw new PlainError("This video is still being prepared. Try again in a moment.");
           await storage.getFile(source, video, options.signal);
         }
         const input = { path: video, startMs: n * PART_MS, durationMs: PART_MS };
@@ -94,7 +100,7 @@ export async function examine(
   // Before FFmpeg starts, or a failed download would look like a problem with the video.
   await Promise.all([models.session("faces", signal), models.session("things", signal)]);
   const { video } = await ffmpeg.probe(path, { signal });
-  if (!video) throw new Error("This file has no picture to look at.");
+  if (!video) throw new PlainError("This file has no picture to look at.");
   const size = Math.min(1, 1280 / Math.max(video.width, video.height));
   const width = 2 * Math.round((video.width * size) / 2);
   const height = 2 * Math.round((video.height * size) / 2);

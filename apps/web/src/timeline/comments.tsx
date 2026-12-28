@@ -153,6 +153,12 @@ export function Comments() {
                     {ago(comment.createdAt)}
                     {comment.done && ", done"}
                   </p>
+                  {comment.name && (
+                    <p className="wrap-anywhere mt-1 font-medium">
+                      <bdi>{comment.name}</bdi>{" "}
+                      <span className="font-normal text-text-2">through the public link</span>
+                    </p>
+                  )}
                   <p className="wrap-anywhere mt-1 whitespace-pre-wrap">{comment.text}</p>
                   {!isViewer && (
                     <div className="mt-2 flex items-center gap-1">

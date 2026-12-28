@@ -38,6 +38,8 @@ export const user = pgTable("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
+  /** From the moment they delete their account until the last file is gone. See access/accounts.ts. */
+  deletedAt: time("deleted_at"),
   createdAt,
   updatedAt,
 });
@@ -227,6 +229,8 @@ export interface AssetFiles {
   original?: string;
   /** Small H.264 or AAC copy with frequent keyframes, for smooth scrubbing. */
   proxy?: string;
+  /** Only until there is a `proxy`: the parts of it that are finished, see `Assets.partsPath`. */
+  parts?: string;
   thumb?: string;
   /** Row of evenly spaced frames for the timeline, see `stripLayout`. */
   strip?: string;
@@ -415,6 +419,7 @@ export const styleUses = pgTable(
   (t) => [
     primaryKey({ columns: [t.projectId, t.styleId] }),
     index("style_uses_style").on(t.styleId),
+    index("style_uses_owner").on(t.ownerId),
   ],
 );
 
@@ -429,6 +434,8 @@ export const shares = pgTable(
       .notNull()
       .references(() => assets.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
+    /** Whether whoever watches may leave a comment. */
+    comments: boolean("comments").notNull().default(false),
     createdAt,
   },
   (t) => [uniqueIndex("shares_asset").on(t.assetId)],
@@ -442,6 +449,10 @@ export const comments = pgTable(
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
+    /** The public link it came through. It goes when the link does. */
+    shareId: text("share_id").references(() => shares.id, { onDelete: "cascade" }),
+    /** What somebody without an account calls themselves. Null: the owner wrote it. */
+    name: text("name"),
     atMs: integer("at_ms").notNull(),
     text: text("text").notNull(),
     done: boolean("done").notNull().default(false),
@@ -449,7 +460,11 @@ export const comments = pgTable(
     userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt,
   },
-  (t) => [index("comments_project").on(t.projectId, t.atMs), index("comments_user").on(t.userId)],
+  (t) => [
+    index("comments_project").on(t.projectId, t.atMs),
+    index("comments_share").on(t.shareId),
+    index("comments_user").on(t.userId),
+  ],
 );
 
 // Chat ----------------------------------------------------------------------------------------
@@ -466,7 +481,7 @@ export const chats = pgTable(
     createdAt,
     updatedAt,
   },
-  (t) => [index("chats_project").on(t.projectId, t.updatedAt)],
+  (t) => [index("chats_project").on(t.projectId, t.updatedAt), index("chats_owner").on(t.ownerId)],
 );
 
 /** What the user pointed at when they wrote a message. */
@@ -669,7 +684,8 @@ export const usage = pgTable(
   "usage",
   {
     id: text("id").primaryKey(),
-    ownerId,
+    /** null once the account is deleted: the server's own limit still counts what it spent. */
+    ownerId: text("owner_id").references(() => user.id, { onDelete: "set null" }),
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** Creative run, agent turn, or other unit with its own budget. */
     runId: text("run_id"),
@@ -693,6 +709,7 @@ export const usage = pgTable(
   (t) => [
     index("usage_owner").on(t.ownerId, t.createdAt),
     index("usage_run").on(t.runId),
+    index("usage_project").on(t.projectId).where(sql`${t.projectId} is not null`),
     index("usage_open").on(t.jobId).where(sql`${t.status} in ('reserved', 'sent')`),
     index("usage_key").on(t.keyId, t.createdAt),
     index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
@@ -746,5 +763,5 @@ export const events = pgTable(
     data: jsonb("data").$type<Record<string, unknown>>().notNull(),
     createdAt,
   },
-  (t) => [index("events_owner").on(t.ownerId, t.id)],
+  (t) => [index("events_owner").on(t.ownerId, t.id), index("events_project").on(t.projectId, t.id)],
 );

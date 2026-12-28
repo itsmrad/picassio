@@ -152,12 +152,12 @@ export class People {
   }
 
   /** After a password reset: whoever had the account may have invited themselves. */
-  async dropInvites(ownerId: string) {
-    const theirs = this.db
+  async dropInvites(ownerId: string, tx: Database["db"] | Tx = this.db) {
+    const theirs = tx
       .select({ id: projects.id })
       .from(projects)
       .where(eq(projects.ownerId, ownerId));
-    await this.db.delete(projectInvites).where(inArray(projectInvites.projectId, theirs));
+    await tx.delete(projectInvites).where(inArray(projectInvites.projectId, theirs));
   }
 
   private async find(token: string, tx: Database["db"] | Tx = this.db) {
@@ -252,10 +252,49 @@ export class People {
    */
   async remove(projectId: string, askerId: string, userId: string) {
     await this.right(projectId, askerId, askerId === userId ? "read" : "own");
+    if (!(await this.takeOut(projectId, userId))) throw notFound("Person");
+  }
+
+  /** Takes a person out of every project of somebody else, also of one in the bin. */
+  async leaveAll(userId: string) {
+    const theirs = eq(projectMembers.userId, userId);
+    for (const { projectId } of await this.db.select().from(projectMembers).where(theirs))
+      await this.takeOut(projectId, userId);
+  }
+
+  /** Closes a person's projects to everyone else in them, whose work there stops. */
+  async closeAll(ownerId: string, tx: Tx) {
+    await this.dropInvites(ownerId, tx);
+    await tx
+      .update(projects)
+      .set({ deletedAt: sql`coalesce(${projects.deletedAt}, now())` })
+      .where(eq(projects.ownerId, ownerId));
+    for (const { projectId, userId } of await this.membersOf(ownerId, tx)) {
+      await this.deps.jobs.markCancelled(projectId, userId, tx);
+      await this.deps.events.accessChanged(userId, projectId, tx);
+    }
+  }
+
+  /** Stops what others still do in the projects of a person. */
+  async stopOthers(ownerId: string) {
+    for (const { projectId, userId } of await this.membersOf(ownerId))
+      await this.stopWork(projectId, userId);
+  }
+
+  private membersOf(ownerId: string, tx: Database["db"] | Tx = this.db) {
+    return tx
+      .select({ projectId: projectMembers.projectId, userId: projectMembers.userId })
+      .from(projectMembers)
+      .innerJoin(projects, eq(projects.id, projectMembers.projectId))
+      .where(eq(projects.ownerId, ownerId));
+  }
+
+  /** False when they are not in it. */
+  private async takeOut(projectId: string, userId: string) {
     const owner = sql`(select p.owner_id from projects p where p.id = ${projectId})`;
-    await this.db.transaction(async (tx) => {
+    const wasHere = await this.db.transaction(async (tx) => {
       const [gone] = await tx.delete(projectMembers).where(isMember(projectId, userId)).returning();
-      if (!gone) throw notFound("Person");
+      if (!gone) return false;
       await this.deps.jobs.markCancelled(projectId, userId, tx);
       // An import goes on for the owner, who gets the file.
       await tx
@@ -271,7 +310,9 @@ export class People {
         );
       await keepOwnUploads(tx, projectId, userId);
       await this.deps.events.accessChanged(userId, projectId, tx);
+      return true;
     });
+    if (!wasHere) return false;
     await this.stopWork(projectId, userId);
     // Apart from the above, which must not wait for a file that someone is working on.
     // If the server stops here, `assets.rehome` does it later.
@@ -279,6 +320,7 @@ export class People {
       .update(assets)
       .set(HANDED_OVER)
       .where(and(eq(assets.projectId, projectId), eq(assets.ownerId, userId)));
+    return true;
   }
 
   private async stopWork(projectId: string, userId: string) {

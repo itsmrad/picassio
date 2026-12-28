@@ -14,6 +14,7 @@ import type { Job } from "../src/jobs/queue.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { stream } from "./fake-claude.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
+import { findsNobody } from "./provider.ts";
 
 // Draws real pictures, which takes a while on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
@@ -78,6 +79,8 @@ beforeAll(async () => {
   const file = "https://v3.fal.media/a.png";
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const url = String(input).split("?")[0]!;
+    const checked = findsNobody(url, init);
+    if (checked) return checked;
     if (url.startsWith("https://api.anthropic.com/")) {
       const request = JSON.parse(String(init?.body)) as (typeof asked)[number];
       asked.push(request);
@@ -339,8 +342,10 @@ test("media is made with the person's own key, and a refused key is said plainly
     expect(falKeys).toEqual(Array(2).fill("Key anas-own-fal-key-0123456789"));
     const run = mediaRun(session.options.groupId);
     const calls = await database.db.select().from(usage).where(eq(usage.runId, run));
-    // A refused request costs nothing, so only the first is booked.
-    expect(calls.map((c) => c.paidBy)).toEqual(["user"]);
+    // A refused request costs nothing, so only the first is booked. Both were checked before.
+    const made = calls.filter((c) => c.purpose !== "check");
+    expect(made.map((c) => c.paidBy)).toEqual(["user"]);
+    expect(calls).toHaveLength(3);
     expect(await server.services.spending.runTotal(run)).toBeCloseTo(0.006);
   } finally {
     falRefuses = undefined;

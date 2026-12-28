@@ -10,6 +10,7 @@ import {
   emptyProject,
   findClip,
   graphicLengthMs,
+  MAX_OPS,
   Op,
   OpError,
   type OpInput,
@@ -397,6 +398,21 @@ describe("other operations", () => {
         run(base(), { type: "clip.update", clipId: "a", patch: { transform: { scale: 999 } } }),
       ),
     ).toBe("invalid");
+  });
+
+  it("removes a colour with the usual settings, changes one of them, and puts it back", () => {
+    const before = base();
+    const set = (doc: ProjectDoc, removeColor: object | null) =>
+      run(doc, { type: "clip.update", clipId: "a", patch: { removeColor } });
+    const removed = (doc: ProjectDoc) => (findClip(doc, "a")!.clip as ClipOf<"video">).removeColor;
+    expect(removed(before)).toBeNull();
+    const on = set(before, { color: "#1020ff" });
+    expect(removed(on)).toEqual({ color: "#1020ff", amount: 0.4, softness: 0.5, spill: 1 });
+    const softer = set(on, { softness: 0.9 });
+    expect(removed(softer)).toEqual({ color: "#1020ff", amount: 0.4, softness: 0.9, spill: 1 });
+    expect(() => set(on, { amount: 2 })).toThrow(OpError);
+    expect(removed(set(softer, null))).toBeNull();
+    expect(revertEffects(on, diffDocs(before, on)).doc).toEqual(before);
   });
 
   it("accepts keyframes on a clip that had none", () => {
@@ -1205,6 +1221,14 @@ describe("a project that can always be read again", () => {
     const long: OpInput = { type: "captions.set", trackId: "t", clips: [{ ...cue!, words }] };
     expect(() => readOps([long])).toThrow("One of the values is not possible");
     expect(() => readOps([title("a", -1, 1000)])).toThrow("One of the values is not possible");
+  });
+
+  it("says when one edit has too many operations", () => {
+    const cuts = (count: number): OpInput[] =>
+      Array(count).fill({ type: "range.delete", startMs: 0, endMs: 100 });
+    expect(readOps(cuts(MAX_OPS))).toHaveLength(MAX_OPS);
+    expect(() => readOps(cuts(MAX_OPS + 1))).toThrow("Do it in smaller parts.");
+    expect(code(() => readOps(cuts(MAX_OPS + 1)))).toBe("invalid");
   });
 });
 
