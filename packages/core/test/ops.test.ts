@@ -15,6 +15,7 @@ import {
   type OpInput,
   type ProjectDoc,
   projectDurationMs,
+  readOps,
   revertEffects,
   SAFE,
   safeCaptionY,
@@ -1120,6 +1121,25 @@ describe("a project that can always be read again", () => {
     };
     expect(restore(title("a", 0, 1000), title("b", 500, 1000))).toBe("overlap");
     expect(restore(title("a", 0, 1000), title("a", 1000, 1000))).toBe("duplicate_id");
+  });
+
+  it("says in plain words why it cannot read an edit", () => {
+    const clips = Array.from({ length: 5001 }, (_, i) => ({
+      ...{ type: "caption" as const, id: `c${i}`, startMs: i * 10, durationMs: 10 },
+      words: [{ text: "so", startMs: 0, endMs: 10 }],
+    }));
+    const captions = (count: number): OpInput[] => [
+      { type: "captions.set", trackId: "trk_captions", clips: clips.slice(0, count) },
+    ];
+    expect(readOps(captions(5000))).toHaveLength(1);
+    expect(() => readOps(captions(5001))).toThrow("One edit can hold 5000 parts");
+    expect(code(() => readOps(captions(5001)))).toBe("invalid");
+
+    const [cue] = clips;
+    const words = Array.from({ length: 1000 }, () => cue!.words[0]!);
+    const long: OpInput = { type: "captions.set", trackId: "t", clips: [{ ...cue!, words }] };
+    expect(() => readOps([long])).toThrow("One of the values is not possible");
+    expect(() => readOps([title("a", -1, 1000)])).toThrow("One of the values is not possible");
   });
 });
 
