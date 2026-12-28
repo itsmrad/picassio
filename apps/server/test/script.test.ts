@@ -10,7 +10,7 @@ const check = (
 
 test("each kind says how it opens and ends with a last test", () => {
   for (const kind of KIND_NAMES) {
-    expect(guideText(kind)).toContain("Then call script again");
+    expect(guideText(kind)).toContain("belongs to a picture in which something already happens");
     expect(GUIDES[kind].text.split("LAST TEST: ")).toHaveLength(2);
   }
 });
@@ -20,7 +20,7 @@ test("videos of one kind do not all begin alike", () => {
   expect(guideText("explainer", 0)).toContain(openings![0]);
   expect(guideText("explainer", 0.999)).toContain(openings!.at(-1));
   expect(guideText("explainer", 0)).not.toContain(openings![1]);
-  expect(guideText("talk")).not.toContain("THE OPENING");
+  expect(guideText("talk")).not.toContain("This time");
 });
 
 test("an opening before anything has happened is refused", () => {

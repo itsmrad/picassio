@@ -5,9 +5,7 @@ export const explainer: Guide = {
   limits: { pace: [140, 180], sentence: 18, opening: 14, shown: 6, numbers: "known" },
   openings: [
     "the moment in which the viewer has met it, with a thing and a deed: you cut the onion, and nothing happens yet",
-    "the strange result, bare, as if it were normal",
-    "the question itself, in six words or fewer, as a child would ask it",
-    "the wrong answer that most people really give, and that it is wrong",
+    "the strange result, while one sees it happen",
     "something the viewer can do right now, which shows it",
   ],
   text: `EXPLAINER: one question, answered so well that the viewer can tell it to somebody at dinner. 30 to 60 seconds, as short as the answer allows.
@@ -24,7 +22,7 @@ SENTENCES: 4 to 16 words, one thought each, short and long in turn. In each, som
 
 TRUE: what is well known in the field. Where researchers argue, say "probably" once. A number, year, or study only if you are sure of it.
 
-ON THE PICTURE two to four labels: the question, the technical word, a number. Not the sentences.
+ON THE PICTURE two to four labels beside the thing they name: the technical word, a number. Not the sentences.
 
 Bad end: "So next time you chop an onion, you'll know!" Good end: "It isn't mean. It thinks you're a worm."
 

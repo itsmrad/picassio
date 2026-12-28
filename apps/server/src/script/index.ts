@@ -50,10 +50,7 @@ export function guideText(kind: Kind, by = Math.random()): string {
   const opening = openings?.[Math.floor(by * openings.length)];
   return [
     text,
-    opening &&
-      `THE OPENING this time, unless another suits the request much better: ${opening}. Something happens in it. No greeting, no title, no "have you ever".`,
+    `THE FIRST LINE belongs to a picture in which something already happens, and says what the picture does not. If it could only be shown as words on a background, write another.${opening ? ` This time, unless another suits much better: ${opening}.` : ""}`,
     ALWAYS,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  ].join("\n\n");
 }

@@ -4,7 +4,7 @@ export const story: Guide = {
   about: "a story told by a voice while the picture shows something else, such as an endless run",
   limits: { pace: [145, 185], sentence: 20, opening: 18, shown: 8, numbers: "told" },
   openings: [
-    "the whole odd fact in one sentence, as the headline of a post",
+    "the whole odd fact in one sentence, as one blurts it out to a friend",
     "the oddest moment, in the middle of it, and then back to when all was normal",
     "a line that somebody said, which makes no sense yet",
   ],
