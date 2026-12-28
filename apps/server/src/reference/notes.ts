@@ -83,7 +83,9 @@ const Asset = z.strictObject({
   kind: z.enum(["video", "image", "audio"]),
   name: z.string(),
   status: z.enum(["uploading", "processing", "ready", "failed"]),
-  error: nullableText,
+  error: nullableText.describe(
+    "Why it failed. On a file that is ready: what is missing, such as its preview or its sound.",
+  ),
   source: z
     .enum(["upload", "generated", "stock", "export", "edited", "reference"])
     .describe("reference is a video to learn a style from. Projects cannot use it."),

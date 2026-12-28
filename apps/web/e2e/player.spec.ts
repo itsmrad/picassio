@@ -173,11 +173,10 @@ test("a file that will never have a preview says why", async ({ project }) => {
   const { page, assets, open } = project;
   const { id } = assets.counter;
   const asset = await (await page.request.get(`/api/assets/${id}`)).json();
+  let error: string | null = null;
   await page.route(/\/api\/assets\?projectId=/, (route) =>
-    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
+    route.fulfill({ json: [{ ...asset, error, files: ["original", "thumb"] }] }),
   );
-  let job = { assetId: id, status: "running", error: null as string | null };
-  await page.route(/\/jobs\?type=asset\.ingest$/, (route) => route.fulfill({ json: [job] }));
   // Each of these streams ends at once, so the page connects again and hears what is new.
   const stream = { contentType: "text/event-stream" };
   await page.route("**/api/events?*", (route) =>
@@ -185,8 +184,7 @@ test("a file that will never have a preview says why", async ({ project }) => {
   );
   await open([video(project)]);
   await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
-  const error = "The previews took too long to make. You can still use the file.";
-  job = { ...job, status: "failed", error };
+  error = "The previews took too long to make. You can still use the file.";
   await expect(notes(project)).toContainText(`"counter.mp4" has no preview. ${error}`);
 });
 

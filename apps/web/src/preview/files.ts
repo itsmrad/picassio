@@ -1,7 +1,6 @@
 import { type Asset, fileUrl, type Known, madeFile } from "../dock/assets.ts";
 import { ApiError, api, read } from "../lib/api.ts";
 import { openFile, type Picture, type SourceFile, UnplayableError } from "./media.ts";
-import { lacksPreview, type Stopped } from "./stopped.ts";
 
 /** The files a project uses: opened when they are first needed, closed when there are too many. */
 
@@ -93,7 +92,7 @@ class Shelf<T> {
 
 export class Files {
   /** Set this again whenever it changes: files are opened once they are made. */
-  known: Known & { stopped?: Stopped } = { isPending: true };
+  known: Known = { isPending: true };
   private readonly problems = new Map<string, string>();
   /** Video and sound. */
   readonly media: Shelf<SourceFile>;
@@ -154,8 +153,7 @@ export class Files {
   /** Why a file cannot be shown or heard, for people. */
   problemOf(assetId: string): string | null {
     const asset = this.known.data?.find((a) => a.id === assetId);
-    const stopped = this.known.stopped?.[assetId];
-    return (asset && unfinished(asset, stopped)) ?? this.problems.get(assetId) ?? null;
+    return (asset && unfinished(asset)) ?? this.problems.get(assetId) ?? null;
   }
 
   close() {
@@ -168,11 +166,11 @@ export class Files {
 class PartError extends Error {}
 
 /** What to say about a file that the server has not made, or cannot make. */
-function unfinished(asset: Asset, stopped?: string): string | null {
-  const { name, status, error } = asset;
+function unfinished({ name, kind, status, error, files }: Asset): string | null {
   if (status === "failed") return `"${name}" cannot be used. ${error ?? "Upload it again."}`;
-  if (!lacksPreview(asset)) return null;
-  if (status === "ready" && stopped) return `"${name}" has no preview. ${stopped}`;
+  if (files.includes(kind === "image" ? "original" : "proxy")) return null;
+  // The server gives a file without a preview an error only when none will come.
+  if (status === "ready" && error) return `"${name}" has no preview. ${error}`;
   return `"${name}" is getting ready. It plays here as soon as it is.`;
 }
 
