@@ -463,27 +463,6 @@ describe("when something goes wrong with a call", () => {
     expect(calls.map((c) => new URL(c.url).host)).toEqual(["api.anthropic.com", "api.openai.com"]);
   });
 
-  test("a list that does not come is not waited for again at once", async () => {
-    const list = "https://openrouter.ai/api/v1/models";
-    answers["https://openrouter.ai/api/v1/key"] = () => json({ data: {} });
-    answers[list] = () => json({}, 400);
-    await save(ana, { key: "or-made-up-0123456789" }, "openrouter");
-    const names = async () =>
-      (await ana("GET", "/api/providers/models")).body.map((m: { id: string }) => m.id);
-    const asked = () => calls.filter((c) => c.url === list).length;
-    expect(await names()).not.toContain("openrouter/a/b");
-    await names();
-    expect(asked()).toBe(1);
-
-    const pricing = { prompt: "0.000001", completion: "0.000002" };
-    const one = { id: "a/b", name: "B", context_length: 1000, pricing };
-    answers[list] = () => json({ data: [{ ...one, supported_parameters: ["tools"] }] });
-    // Somebody who chose such a model is not told of the earlier trouble.
-    await server.services.ai.describe(ana.userId, "openrouter/a/b");
-    expect(await names()).toContain("openrouter/a/b");
-    expect(asked()).toBe(2);
-  });
-
   test("a model that somebody's own service does not list is pointed out", async () => {
     server.services.config.ALLOW_LOCAL_MODELS = true;
     answers[`${OWN}/models`] = () => json({ data: [{ id: "org/local" }] });

@@ -72,7 +72,6 @@ export class Ai {
   private readonly database: Database;
   private readonly spending: Spending;
   private openrouter?: { at: number; models: LanguageModelInfo[] };
-  private openrouterFailedAt = 0;
 
   constructor(database: Database, config: Config, spending: Spending) {
     this.database = database;
@@ -99,7 +98,7 @@ export class Ai {
     const providers = await this.keys.list(ownerId);
     const available = new Set(providers.filter((p) => p.saved || p.shared).map((p) => p.id));
     // Their list is long and theirs to change, so it is only fetched for people who use it.
-    const more = available.has("openrouter") ? await this.openrouterModelsOrNone() : [];
+    const more = available.has("openrouter") ? await this.openrouterModels().catch(() => []) : [];
     // A key that cannot be read any more is reported when it is used, and must not hide the rest.
     const own = await this.keys.find(ownerId, "custom").then(customModels, () => []);
     return [...LANGUAGE_MODELS, ...own, ...more].map((model) => ({
@@ -260,15 +259,6 @@ export class Ai {
     }
   }
 
-  /** For lists, which must not wait for OpenRouter each time while it is down. */
-  private async openrouterModelsOrNone(): Promise<LanguageModelInfo[]> {
-    if (Date.now() - this.openrouterFailedAt < 60_000) return [];
-    return this.openrouterModels().catch(() => {
-      this.openrouterFailedAt = Date.now();
-      return [];
-    });
-  }
-
   /** OpenRouter's own list, with its prices. Kept for an hour. */
   private async openrouterModels(): Promise<LanguageModelInfo[]> {
     if (this.openrouter && Date.now() - this.openrouter.at < 3600_000) {
@@ -292,7 +282,6 @@ export class Ai {
         };
       });
     this.openrouter = { at: Date.now(), models };
-    this.openrouterFailedAt = 0;
     return models;
   }
 }
