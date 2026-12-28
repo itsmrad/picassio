@@ -12,6 +12,7 @@ import { captionStyleOf } from "@picassio/render";
 import { useQueries } from "@tanstack/react-query";
 import { AudioLines, Ellipsis } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
@@ -62,6 +63,7 @@ export function CaptionsPanel() {
   const [view, setView] = useState<"words" | "style" | "clean" | "found">("words");
   const [find, setFind] = useState("");
   const file = useRef<HTMLInputElement>(null);
+  const findField = useRef<HTMLInputElement>(null);
 
   const track = captionsOf(doc);
   const cues = (track?.clips ?? []) as ClipOf<"caption">[];
@@ -120,11 +122,15 @@ export function CaptionsPanel() {
     saveFile("captions.srt", new Blob([writeSrt(cues)], { type: "application/x-subrip" }));
   const importButton = <Button onClick={() => file.current?.click()}>Import subtitles</Button>;
 
+  const backToFind = () => {
+    flushSync(() => setView("words"));
+    findField.current?.focus();
+  };
+
   if (view === "clean")
     return <CleanUp doc={doc} words={spoken} back="Transcript" onBack={() => setView("words")} />;
 
-  if (view === "found")
-    return <CutFound doc={doc} words={words} text={find} onBack={() => setView("words")} />;
+  if (view === "found") return <CutFound doc={doc} words={words} text={find} onBack={backToFind} />;
 
   return (
     <div className="flex min-h-full flex-col">
@@ -215,6 +221,7 @@ export function CaptionsPanel() {
               onBringBack={(cut) => bringBack(editor, cut, said.transcripts)}
               find={find}
               onFind={setFind}
+              findField={findField}
               matches={matches}
               onCutMatches={() => setView("found")}
               captioned={cues.length > 0}

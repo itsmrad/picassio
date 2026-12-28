@@ -5,6 +5,7 @@ import {
   type KeyboardEvent,
   memo,
   type PointerEvent,
+  type RefObject,
   useEffect,
   useMemo,
   useRef,
@@ -40,6 +41,7 @@ interface Props {
   matches: SpokenWord[][];
   /** Opens the list of matches, to cut them. */
   onCutMatches(): void;
+  findField: RefObject<HTMLInputElement | null>;
 }
 
 /** The words of the video as text. Click one to go there; choose some and delete them to cut. */
@@ -150,6 +152,7 @@ export function TranscriptText(props: Props) {
     <>
       <div className="sticky top-0 z-1 -mt-1 flex items-center gap-1 bg-bg-1 px-4 pt-1 pb-2">
         <Input
+          ref={props.findField}
           type="search"
           size="sm"
           className="flex-1"
@@ -230,7 +233,8 @@ export function TranscriptText(props: Props) {
               captioned={captioned}
               first={inside ? first : -1}
               last={inside ? last : -1}
-              cuts={cutsIn(cutsAt, start, index)}
+              // The last phrase also knows what was cut after it.
+              cuts={cutsIn(cutsAt, start, index === words.length ? index + 1 : index)}
               onBringBack={bringBack}
               found={found.size ? phrase.words.map((w) => (found.has(w) ? 1 : 0)).join("") : ""}
               fix={fix && fix.at >= start && fix.at < index ? fix : null}
@@ -320,6 +324,15 @@ function cutsIn(places: Map<number, CutWords[]>, start: number, end: number) {
 /** More cut words than this in one place start folded, such as the rest of a long recording. */
 const MOST_CUT = 30;
 
+/** Tells a screen reader about cut words, which are hidden from it in the text. */
+const aboutCut = (where: string, cuts?: CutWords[]) =>
+  cuts
+    ? `${where}: ${cuts
+        .map((cut) => cut.text)
+        .join(" ")
+        .slice(0, 200)}`
+    : "";
+
 /** Words that are no longer in the video. The bar below does the same for the keyboard. */
 function Cuts({ cuts, onBringBack }: { cuts: CutWords[]; onBringBack(cut: CutWords): void }) {
   const count = cuts.reduce((sum, cut) => sum + cut.count, 0);
@@ -407,6 +420,11 @@ const Phrase = memo(
                 <WordInput text={word.text} typed={fix.typed} onType={onType} onDone={onFixed} />
               </Fragment>
             );
+          const after = n === words.length - 1 && cuts.find(([at]) => at === i + 1)?.[1];
+          const about = [
+            aboutCut("Cut before this", cut),
+            aboutCut("Cut after this", after || undefined),
+          ];
           const opens = captioned && n > 0 && word.clipId !== words[n - 1]!.clipId;
           return (
             <Fragment key={i}>
@@ -417,6 +435,7 @@ const Phrase = memo(
                 role="option"
                 tabIndex={-1}
                 aria-selected={i >= first && i <= last}
+                aria-description={about.filter(Boolean).join(". ") || undefined}
                 data-opens={opens || undefined}
                 data-found={found[n] === "1" || undefined}
                 className="scroll-mt-12 scroll-mb-24 rounded-clip py-0.5 not-aria-selected:data-found:bg-mark-fill not-aria-selected:data-found:text-on-mark data-opens:ml-0.5 data-opens:border-line-control data-opens:border-l data-opens:pl-1.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"

@@ -59,9 +59,13 @@ test("a word is found, all its repeats are cut after a look, and cut words come 
   await page.getByRole("button", { name: "Cut 2 parts" }).click();
   await expect.poll(text).toBe("today we make coffee. Water goes in slowly.");
   await expect(page.getByText("Not said")).toBeVisible();
+  await expect(find).toBeFocused();
   await find.press("Escape");
 
   // Cut words stay in the text, crossed out. A press brings one back.
+  await expect(page.getByRole("option", { name: "goes", exact: true })).toHaveAccessibleDescription(
+    "Cut before this: um",
+  );
   await page.getByTitle("Bring back").nth(1).click();
   await expect.poll(text).toBe("today we make coffee. Water um goes in slowly.");
   // The same from the keyboard, beside the chosen word.
