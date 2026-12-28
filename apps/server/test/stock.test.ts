@@ -341,7 +341,7 @@ test("a file is never left waiting for a job that was not made", async () => {
 });
 
 test("a second try does not touch a file that is being imported", async () => {
-  const { assets, database, jobs } = server.services;
+  const { assets, database } = server.services;
   let goOn = () => {};
   importsWait(
     new Promise((resolve) => {
