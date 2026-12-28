@@ -81,8 +81,9 @@ cloud account.
 - **A style from videos you like.** Picassio measures how they are edited and edits your project that way.
   It works well for some styles and hardly for others: [what we measured](docs/benchmarks/style.md).
   [Guide](docs/styles.md)
-- **Pictures, video, voices, music, and sounds with AI.** The price is shown first. Requests to show or
-  speak as a real person are refused. [Guide](docs/generate.md) ·
+- **Pictures, video, voices, music, and sounds with AI.** Each needs a key of
+  its provider, who charges for it, and the price is shown first. Requests to show or speak as a real
+  person are refused. [Guide](docs/generate.md) ·
   [models](apps/server/src/generate/catalog.ts)
 - **Free stock.** Search Pexels, Pixabay, and Openverse, with the author and licence of each file.
   [Guide](docs/stock-media.md)
@@ -93,8 +94,8 @@ cloud account.
 - **Export.** MP4, WebM, GIF, MP3, WAV, or a picture. The export window also writes a title, a
   description, tags, and chapters, and makes a cover. It posts nothing.
   [Guide](docs/first-video.md#5-export-and-download) · [code](apps/server/src/smart/publish.ts)
-- **Public links.** Anyone with the link can watch, and comment if you allow it. A style can be shared
-  too. [Videos](docs/sharing.md) · [styles](docs/styles.md#share-a-style)
+- **Public links.** Anyone with the link can watch, and comment if you allow it.
+  [Guide](docs/sharing.md)
 - **Take it with you.** A project leaves as a zip with its media, captions, and timeline files for other
   editors. [Guide](docs/getting-started.md#4-make-a-project)
 
@@ -237,26 +238,25 @@ agent has to read it again before it edits. The code is in
 ### A whole video from a topic
 
 ```mermaid
-flowchart TB
-  brief["Brief, length, and spending limit"] --> long{"Longer than<br/>about 5 minutes?"}
-  long -- "no" --> plan["The lead model writes the script"]
-  long -- "yes" --> outline["The lead writes an outline"]
-  outline --> chapters["Chapters, one after another,<br/>each by a writer who has read the ones before"]
-  chapters --> script["Code joins them into one script"]
-  plan --> person{"You read it and change it"}
-  script --> person
-  person --> cast["Code hands out the scenes"]
-  cast --> voice["A voice for each scene<br/>or none"]
-  voice --> draw["Models fill in the graphics<br/>a team: 3 scenes at a time, side by side"]
-  draw --> picture["Generated pictures or clips<br/>if you asked for them"]
-  draw --> assemble["Code sets the times and puts it<br/>on the timeline, in one commit"]
-  picture --> assemble
-  assemble --> team{"Made by a team?"}
-  team -- "no" --> ready["Your project"]
-  team -- "yes" --> review["Another model watches it"]
-  review -- "nothing to change" --> ready
-  review -- "names scenes" --> again["Those scenes are drawn again"]
-  again --> ready
+flowchart LR
+  subgraph write["Write"]
+    lead["The lead writes the script.<br/>Over about 5 minutes: an outline,<br/>then a writer for each chapter,<br/>one after another"]
+    person{"You read it<br/>and change it"}
+    lead --> person
+  end
+  subgraph make["Make each scene"]
+    voice["Voice,<br/>if you want one"]
+    draw["Models fill in<br/>the graphics"]
+    picture["AI pictures or clips,<br/>if you asked for them"]
+    voice --> draw --> picture
+  end
+  subgraph finish["Finish"]
+    assemble["Code sets the times and<br/>puts it on the timeline"]
+    review["With a team, another<br/>model watches it"]
+    again["Scenes it named<br/>are drawn again"]
+    assemble --> review --> again
+  end
+  write --> make --> finish
 ```
 
 A short video is made by one strong model. From about nine scenes, a team makes it: a strong model writes,
@@ -285,13 +285,13 @@ is in [`export.ts`](apps/server/src/media/export.ts).
 ## Engineering facts
 
 <!-- facts -->
-Counted at commit `2ddd9928a` of 2026-12-28.
+Counted at commit `e8f92d22e` of 2026-12-28.
 
 | What | How many |
 |---|--:|
-| Lines of TypeScript in the app | 95,611 |
-| Lines of tests | 50,786 |
-| Unit and server tests | 1552 in 138 files |
+| Lines of TypeScript in the app | 94,496 |
+| Lines of tests | 50,001 |
+| Unit and server tests | 1523 in 136 files |
 | Browser tests | 303 in 46 files |
 | Kinds of edit (`Op`) | 20 |
 | Tools of the chat agent | 25 |
@@ -299,7 +299,7 @@ Counted at commit `2ddd9928a` of 2026-12-28.
 | Music and effects that come with it | 26 |
 | Things a style can hold, and ready-made styles | 68 and 7 |
 | Languages for translated captions | 31 |
-| Language models and media models offered | 9 and 20 |
+| Language models and media models offered | 9 and 17 |
 | Database tables | 25 |
 | Agreed size of the start page, compressed | 150 kB |
 | Agreed size of the editor, compressed | 276 kB |
