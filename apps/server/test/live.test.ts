@@ -152,6 +152,13 @@ describe.runIf(LIVE_AI && FAL_KEY)("fal", { timeout: 900_000, concurrent: true }
 });
 
 describe.runIf(LIVE_AI && ELEVENLABS_API_KEY)("ElevenLabs", { timeout: 120_000 }, () => {
+  test("the sample of a voice, which is free", async () => {
+    const [model] = (await ana("GET", "/api/generate/models?kind=voice")).body;
+    const voice = model.voices.find((v: { sample: boolean }) => v.sample);
+    const sound = await server.services.speech.sample(ana.userId, voice.id);
+    expect(sound.length).toBeGreaterThan(10_000);
+    expect(Buffer.from(sound.subarray(0, 3)).toString("latin1")).toMatch(/^(ID3|\xff[\xe0-\xff])/);
+  });
   test("voice with word times, and its transcript", async () => {
     const asset = await make("hello.mp3", {
       kind: "voice",

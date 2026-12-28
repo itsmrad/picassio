@@ -209,6 +209,11 @@ test("real answers match what the reference says", async () => {
   await server.services.assets.update(made.id, { status: "failed" });
   await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
   await server.services.assets.update(asset.id, { hasAudio: true });
+  await matches(
+    "POST /generate/:assetId/transcript/estimate",
+    `/generate/${asset.id}/transcript/estimate`,
+    {},
+  );
   await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);

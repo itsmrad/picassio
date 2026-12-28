@@ -291,6 +291,9 @@ file must have the checksum in `speech/whisper.ts`. It runs in its own process, 
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
 
+`speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
+before anything is paid for.
+
 `services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, and Openverse. Only what
 may be changed and sold is shown. Title, author, and licence in `assets.attribution` come from the
 source and never from a browser. Show them wherever results are listed. One person gets so many
