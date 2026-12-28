@@ -1,37 +1,59 @@
 # Your first video
 
-The steps in order, from an empty project to a finished edit. This page grows as the app does.
+From a new account to a video file on your computer. [Install and start Picassio](getting-started.md) first.
 
-## 1. Start a project and add your files
+## 1. Make your account and a project
 
-[Make your account and a project](getting-started.md#3-make-your-account), then upload your media in
-the **Library** and drag a file to the timeline.
+Choose **Create an account**, enter your email and a password of 10 characters or more, then choose
+**Create account**.
 
-## 2. Ask for changes in the chat
+![The form that creates your account](images/first-video/account.jpg)
 
-The chat is on the left. **Ctrl+J** (**⌘J** on a Mac) shows or hides it. Asking **costs money**: the
-server needs a [key for Anthropic](keys-and-limits.md#keys-for-ai-providers). Without one the answer
-fails, and the person who runs the server has to add it.
+Choose **New project** and a shape, such as **Wide, 16:9**. Click the name at the top to change it.
 
-![The chat after one request: the steps it took, its answer, the list of changes, and Undo this turn](images/chat.png)
+## 2. Add your files
 
-1. Write what you want, such as "Cut every pause longer than half a second". Press **Enter**.
-   **Shift+Enter** makes a new line, and **/** puts the cursor in the message box.
-2. Read the answer. Under it are the changes, and what it cost.
-3. Not what you wanted? Choose **Undo this turn**. All its changes go back together.
+In **Library** on the right, choose **Upload**. When the picture of a file appears, double-click it to
+put it on the timeline. **Space** plays and stops.
 
-Under the message box you can choose:
+![The editor: chat on the left, the video in the middle, your files on the right, the timeline below](images/first-video/editor.jpg)
 
-- **Edit** changes the project at once. **Suggest** shows the changes first: choose **Apply** or
-  **Dismiss**.
-- The model. Each shows its usual cost.
-- The paperclip adds a file or a part of the timeline, so the request is about that. Clips you have
-  selected are added by themselves.
+For music, choose **Music** in the Library, then **Add** beside a piece. It starts at the playhead (the
+line that shows where you are) and plays until the video ends. **Effects** has short sounds. All are free
+to use in any video.
 
-**Stop** (or **Ctrl+.**) ends an answer. A message you send while one is running starts next.
-**Past chats** at the top brings back earlier ones.
+## 3. Make a picture with AI (you can skip this)
 
-## 3. Finish the edit
+This **costs money**, and the server needs a [provider key](keys-and-limits.md#keys-for-ai-providers).
+Open **Generate**, choose **Picture**, and describe it. The button shows the price. When the picture is
+ready, choose **Add to timeline**. **Video**, **Voice**, **Music**, and **Sound** work the same way.
 
-Change anything by hand on the [timeline](timeline.md), and add [captions and text](captions-and-text.md).
-The app cannot export a video file yet. With a program you [can](export-and-agent.md).
+## 4. Ask for changes in the chat (you can skip this)
+
+This **costs money** too, and needs a key for Anthropic. Write what you want, such as "Cut the first two
+seconds", and press **Enter**. Under the answer are the changes and what they cost. **Undo this turn**
+takes them all back.
+
+![A picture made under Generate, on the right, and a change made in the chat, on the left](images/first-video/generate-and-chat.jpg)
+
+- **Shift+Enter** makes a new line. **Stop** (or **Ctrl+.**) ends an answer.
+- **Edit** under the box changes the project at once. **Suggest** shows the changes first: choose
+  **Apply** or **Dismiss**.
+- The paperclip adds a file or a part of the timeline, so the request is about that.
+- **Ctrl+J** (**⌘J** on a Mac) shows or hides the chat. **Past chats** brings back earlier ones.
+
+You can change anything by hand on the [timeline](timeline.md), and add
+[captions and text](captions-and-text.md). **History** at the top lists every change, and can save a
+version to come back to.
+
+## 5. Export and download
+
+Choose **Export** at the top right. **For** fills in good settings for where the video will go. Choose
+**Export**, wait, then **Download**. This is free: your server does the work.
+
+![The export window after an export: Download, and the public link](images/first-video/export.jpg)
+
+**Create a public link** makes a page where anyone with the link can watch. **Stop sharing** removes it.
+See [sharing](sharing.md).
+
+Next: [let your own program edit for you](connect.md).
