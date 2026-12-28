@@ -91,7 +91,11 @@ export function Dialog({
           )}
         >
           <header className={bare ? "sr-only" : "flex shrink-0 items-start gap-2 px-4 pt-4 pb-3"}>
-            <div className="grid min-w-0 flex-1 gap-1 wrap-anywhere">
+            {/* A dialog that turns into its result keeps the focus, so the new title is read out. */}
+            <div
+              aria-live={open ? "polite" : "off"}
+              className="grid min-w-0 flex-1 gap-1 wrap-anywhere"
+            >
               <Radix.Title className="font-semibold text-lg">{title}</Radix.Title>
               {description && (
                 <Radix.Description className="text-text-2">{description}</Radix.Description>
