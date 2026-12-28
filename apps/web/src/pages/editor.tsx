@@ -3,7 +3,7 @@ import { type CSSProperties, lazy, type ReactNode, Suspense, useEffect, useState
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
-import { useDock } from "../dock/open.ts";
+import { startDock, useDock } from "../dock/open.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -44,6 +44,7 @@ export default function EditorPage({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (!project.data) return;
     const opened = createEditor(project.data);
+    startDock(!project.data.doc.tracks.some((track) => track.clips.length));
     playback.getState().pause();
     playback.getState().seek(0);
     const { catchUp, setName } = opened.getState();
