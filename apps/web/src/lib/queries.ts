@@ -12,3 +12,8 @@ export async function readAgain(queries: QueryClient, queryKey: QueryKey) {
   await queries.cancelQueries({ queryKey });
   await queries.invalidateQueries({ queryKey });
 }
+
+/** Call after putting news into a list: an answer still on its way can be from before the news. */
+export function dropOldAnswer(queries: QueryClient, queryKey: QueryKey) {
+  if (queries.isFetching({ queryKey })) void readAgain(queries, queryKey);
+}
