@@ -1,3 +1,4 @@
+import type { Region } from "@picassio/render/east";
 import { contrast, mix } from "./color.ts";
 import { clamp01, EASE, hash, random } from "./ease.ts";
 import { type Enter, type Ground, type Palette, paletteFor, type Theme } from "./theme.ts";
@@ -56,6 +57,7 @@ export interface StageInput {
   variant: string;
   captions: boolean;
   rtl: boolean;
+  region?: Region;
   beats?: number[];
   speech?: Speech;
   image?: (id: string) => Picture | null;
@@ -94,6 +96,7 @@ export class Stage {
   readonly captions: boolean;
   /** The words are read from right to left, so what runs along with them is mirrored. */
   readonly rtl: boolean;
+  readonly region;
   /** 1 until the clip's last moments, then down to 0. */
   readonly staying: number;
   private readonly leavesInMs;
@@ -125,6 +128,7 @@ export class Stage {
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
     this.captions = input.captions;
     this.rtl = input.rtl;
+    this.region = input.region;
     this.leavesInMs = input.leavesAtMs - input.localMs;
     this.staying = clamp01(this.leavesInMs / Math.min(EXIT_MS, this.durationMs / 6));
     this.safe = this.safeBox(input.captions);
