@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { AssetKind } from "@picassio/core";
 import { callProvider } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
@@ -447,6 +448,10 @@ const ARTICLES = 4;
 const MOST_NAMES = 50;
 /** How long to leave the search alone after it said that it is too busy. */
 const REST_MS = 60_000;
+/** The least they ask to wait before the same question is asked again. */
+const BUSY_MS = 5000;
+const noAnswer = () =>
+  new AppError(502, "unavailable", "Wikimedia Commons did not answer. Try again in a minute.");
 
 const plainText = (html: unknown) =>
   String(html ?? "")
@@ -515,8 +520,7 @@ function commons(config: Config): Source {
       }).catch(() => undefined);
       if (response?.ok) return (await response.json()) as T;
       await response?.body?.cancel();
-      const text = "Wikimedia Commons did not answer. Try again in a minute.";
-      throw new AppError(502, "unavailable", text);
+      throw noAnswer();
     });
     last = next.catch(() => {});
     return next;
@@ -550,10 +554,17 @@ function commons(config: Config): Source {
 
   /** What people chose to show in the articles about it. */
   const inArticles = async (query: string, kind: AssetKind): Promise<StockFile[]> => {
-    const found = await call<{ query?: { pages?: Article[] } }>("en.wikipedia.org", {
-      ...{ generator: "search", gsrnamespace: 0, gsrlimit: ARTICLES, gsrsearch: plainWords(query) },
-      ...{ prop: "images", imlimit: "max" },
-    });
+    const find = () =>
+      call<{ error?: object; query?: { pages?: Article[] } }>("en.wikipedia.org", {
+        ...{ generator: "search", gsrnamespace: 0, gsrlimit: ARTICLES },
+        ...{ gsrsearch: plainWords(query), prop: "images", imlimit: "max" },
+      });
+    let found = await find();
+    if (found.error) {
+      await sleep(BUSY_MS);
+      found = await find();
+    }
+    if (found.error) throw noAnswer();
     const ending = kind === "video" ? /\.(webm|ogv)$/i : /\.(jpe?g|png|webp)$/i;
     const articles = (found.query?.pages ?? []).sort((a, b) => a.index - b.index);
     const all = articles.flatMap(({ images = [] }) => images.map(({ title }) => title));

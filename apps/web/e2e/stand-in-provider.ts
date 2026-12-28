@@ -42,17 +42,25 @@ const stockItem = (name: string, more: object) => ({
   },
   ...more,
 });
-const HILLS = Array.from({ length: 21 }, (_, i) =>
-  stockItem(`Hill-${i + 1}`, {
-    ...{ url: `${STOCK_FILES}/hill.png`, filetype: "png", width: 640, height: 360 },
-    thumbnail: `https://api.openverse.org/thumb/${i + 1}`,
-  }),
-);
+/** As Wikimedia Commons writes them. */
+const commonsPage = (name: string, pageid: number, about = name) => ({
+  ...{ pageid, index: pageid, title: `File:${name}.png` },
+  videoinfo: [
+    {
+      ...{ url: `${STOCK_FILES}/hill.png`, mime: "image/png", width: 640, height: 360 },
+      descriptionurl: `${STOCK_FILES}/about/${about}`,
+      thumburl: `${STOCK_FILES}/thumb/${pageid}`,
+      extmetadata: {
+        LicenseShortName: { value: "CC BY 4.0" },
+        LicenseUrl: { value: "https://creativecommons.org/licenses/by/4.0/" },
+        Artist: { value: "<b>Asha</b>" },
+      },
+    },
+  ],
+});
+const HILLS = Array.from({ length: 21 }, (_, i) => commonsPage(`Hill-${i + 1}`, i + 1));
 /** Two pictures of one thing, on one page. */
-const COIN = ["Front", "Back"].map((side) => ({
-  ...stockItem(side, { url: `${STOCK_FILES}/hill.png`, filetype: "png" }),
-  foreign_landing_url: `${STOCK_FILES}/about/coin`,
-}));
+const COIN = [commonsPage("Front", 101, "coin"), commonsPage("Back", 102, "coin")];
 const RAIN = stockItem("Rain", { url: `${STOCK_FILES}/rain.wav`, filetype: "wav", duration: 2000 });
 const PEXELS_CLIP = {
   ...{ id: 7, width: 640, height: 360, duration: 2, user: { name: "Joey" } },
@@ -71,12 +79,20 @@ function stockAnswer({ hostname, pathname, searchParams }: URL): unknown {
   if (hostname === "api.pexels.com") {
     return pathname.includes("/videos") ? { videos: [PEXELS_CLIP] } : { photos: [PEXELS_PHOTO] };
   }
-  if (hostname !== "api.openverse.org") return;
-  if (pathname.startsWith("/v1/audio")) return { page_count: 1, results: [RAIN] };
-  if (searchParams.get("q") === "coin") return { page_count: 1, results: COIN };
-  if (searchParams.get("q") !== "hill") return { page_count: 0, results: [] };
-  const page = Number(searchParams.get("page"));
-  return { page_count: 2, results: HILLS.slice(page * 20 - 20, page * 20) };
+  if (hostname === "api.openverse.org") {
+    return pathname.startsWith("/v1/audio") ? { page_count: 1, results: [RAIN] } : undefined;
+  }
+  if (hostname === "en.wikipedia.org") return { batchcomplete: true };
+  if (hostname !== "commons.wikimedia.org") return;
+  const id = Number(searchParams.get("pageids"));
+  if (id) return { query: { pages: [...HILLS, ...COIN].filter((page) => page.pageid === id) } };
+  const words = searchParams.get("gsrsearch") ?? "";
+  if (words.startsWith("coin ")) return { query: { pages: COIN } };
+  if (!words.startsWith("hill ")) return { batchcomplete: true };
+  const from = Number(searchParams.get("gsroffset"));
+  const next = from + 20;
+  const pages = HILLS.slice(from, next);
+  return { query: { pages }, ...(HILLS.length > next && { continue: { gsroffset: next } }) };
 }
 // Their files are not fetched with `fetch`, because they can be anywhere.
 const files = new MockAgent();
