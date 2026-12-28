@@ -7,7 +7,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Assets } from "../src/assets/service.ts";
 import { assets as assetTable, jobs } from "../src/db/schema.ts";
-import type { Job } from "../src/jobs/queue.ts";
+import { type Job, PermanentError } from "../src/jobs/queue.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { planSmartEdit, registerSmartJobs, SMART_EDITS } from "../src/smart/index.ts";
@@ -466,6 +466,8 @@ it("finds clips in a long video and makes each one its own vertical project", as
     // A line that does not exist, so it is sent back once.
     says(JSON.stringify({ clips: [{ ...clip, firstLine: 9 }] })),
     says(JSON.stringify({ clips: [clip] })),
+    // Read again as a clip of its own.
+    says(JSON.stringify({ clips: [{ ...clip, unclear: "" }] })),
   ];
   const model = new MockLanguageModelV4({ doStream: async () => answers.shift()! });
   vi.spyOn(ai, "model").mockResolvedValue(model);
@@ -529,6 +531,105 @@ it("finds clips in a long video and makes each one its own vertical project", as
   const theirs = { assetId: asset.id, clips: [highlight] };
   expect((await ben("POST", "/api/smart/highlights/projects", theirs)).status).toBe(404);
 }, 90_000);
+
+describe("making clips with one press", () => {
+  const scores = { hook: 80, flow: 80, value: 80, share: 80 };
+  const pick = { firstWords: "", reason: "It surprises.", scores };
+  /** Two lines that are far enough apart and long enough. */
+  const talk = [0, 30].flatMap((at) =>
+    Array.from({ length: 24 }, (_, i) => ({
+      text: i === 23 ? "end." : `word${at + i}`,
+      startMs: (at + i) * 1000 + 500,
+      endMs: (at + i) * 1000 + 900,
+    })),
+  );
+  const found = [
+    { ...pick, firstLine: 0, lastLine: 0, title: "Good one" },
+    { ...pick, firstLine: 1, lastLine: 1, title: "Broken", scores: { ...scores, hook: 60 } },
+  ];
+  async function start() {
+    const { ai, config, speech, storage } = server.services;
+    const asset = await imported(
+      "video",
+      "video/mp4",
+      `press-${crypto.randomUUID()}.mp4`,
+      ...["-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=65"],
+      ...["-f", "lavfi", "-i", "sine=d=65", "-shortest"],
+    );
+    const seen = join(config.DATA_DIR, "seen.json");
+    await writeFile(seen, JSON.stringify({ sights: [], cuts: [] }));
+    await storage.putFile(lookKey(asset, 0), seen, "application/json");
+    const listen = vi.fn(async () => ({ language: "en", words: talk }));
+    speech.local = { model: "here", usdPerMinute: 0, listen };
+    vi.spyOn(ai, "hasKey").mockResolvedValue(false);
+    vi.spyOn(ai, "keyFor").mockResolvedValue({ key: "test", paidBy: "platform" });
+    const doStream = vi.fn(async () => says(JSON.stringify({ clips: found })));
+    vi.spyOn(ai, "model").mockResolvedValue(new MockLanguageModelV4({ doStream }));
+    const request = { assetId: asset.id, language: "en" };
+    return { asset, listen, doStream, request };
+  }
+
+  it("writes down what is said, picks, and makes projects, and nothing twice", async () => {
+    const { projects, database } = server.services;
+    const { asset, listen, doStream, request } = await start();
+    const create = projects.create.bind(projects);
+    vi.spyOn(projects, "create").mockImplementation((ownerId, name, ...rest) => {
+      if (name === "Broken") throw new PermanentError("This one cannot be made.");
+      return create(ownerId, name, ...rest);
+    });
+    const price = await ana("POST", "/api/smart/clips/estimate", request);
+    expect(price.body).toEqual({ usd: expect.any(Number), seconds: expect.any(Number) });
+    const wishes = { ...request, aspect: "1:1", captionStyle: "clean" };
+    const press = () => ana("POST", "/api/smart/clips", wishes);
+    const [first, second] = await Promise.all([press(), press()]);
+    expect(first).toMatchObject({ status: 202, body: { type: "clips.make", assetId: asset.id } });
+    expect(second.body.id).toBe(first.body.id);
+
+    const { status, result } = await finished(first.body.id);
+    expect(status).toBe("succeeded");
+    expect(result).toMatchObject({
+      ...{ aspect: "1:1", captionStyle: "clean" },
+      clips: [
+        { title: "Good one", score: 80, scores, projectId: expect.any(String) },
+        { title: "Broken", problem: "This one cannot be made." },
+      ],
+    });
+    expect(result.clips[1].projectId).toBeUndefined();
+    const { doc } = (await ana("GET", `/api/projects/${result.clips[0].projectId}`)).body;
+    expect(doc.canvas.width).toBe(doc.canvas.height);
+
+    // A worker that stopped at the very end.
+    const { length } = (await ana("GET", "/api/projects")).body;
+    await database.db
+      .update(jobs)
+      .set({ status: "queued", finishedAt: null })
+      .where(eq(jobs.id, first.body.id));
+    expect((await finished(first.body.id)).result).toEqual(result);
+    expect((await ana("GET", "/api/projects")).body).toHaveLength(length);
+    expect(listen).toHaveBeenCalledTimes(1);
+    expect(doStream).toHaveBeenCalledTimes(2);
+
+    const ben = await server.signUp("ben");
+    expect((await ben("POST", "/api/smart/clips", request)).status).toBe(404);
+    expect((await ben("GET", "/api/smart/clips")).body).toEqual([]);
+    expect((await ana("GET", "/api/smart/clips")).body[0].id).toBe(first.body.id);
+  }, 90_000);
+
+  it("stops the transcript with it, and starts afresh when it is tried again", async () => {
+    const { listen, request } = await start();
+    listen.mockImplementationOnce(() => new Promise(() => {}));
+    const { id } = (await ana("POST", "/api/smart/clips", request)).body;
+    await until(async () => listen.mock.calls.length === 1);
+    await ana("POST", `/api/jobs/${id}/cancel`);
+    expect((await finished(id)).status).toBe("cancelled");
+    const { jobs: queue } = server.services;
+    const theirs = { ownerId: ana.userId, payload: { assetId: request.assetId } };
+    expect(await queue.unfinished({ ...theirs, type: "asset.transcribe" })).toBeUndefined();
+    await ana("POST", `/api/jobs/${id}/retry`);
+    const again = await finished(id);
+    expect(again.result.clips).toHaveLength(2);
+  }, 90_000);
+});
 
 describe("looking for clips", () => {
   /** A talk without files, which is all that finding clips needs, and a model that answers this. */

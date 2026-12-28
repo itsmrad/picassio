@@ -1,5 +1,6 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { fetchLink, LINK_JOB, linkStopped } from "../assets/from-link.ts";
 import type { Services } from "../services.ts";
 import { exportStopped, forgetSnapshots, runExport } from "./export.ts";
 import { ingest, ingestStopped } from "./ingest.ts";
@@ -11,6 +12,10 @@ export function registerMediaJobs(services: Services) {
     // A long film takes many minutes, and other people's files wait in the same queue.
     perPerson: 2,
     stopped: (job) => ingestStopped(services, job),
+  });
+  jobs.handle(LINK_JOB, (context) => fetchLink(services, context), {
+    ...{ waits: true, perPerson: 2 },
+    stopped: (job) => linkStopped(services, job),
   });
   jobs.handle("export", (context) => runExport(services, context), {
     // Each uses many cores, and imports wait in the same queue.

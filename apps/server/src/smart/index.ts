@@ -1,12 +1,19 @@
-import { type AssetRef, findClip, isSourced, type Op, type ProjectDoc } from "@picassio/core";
-import { sql } from "drizzle-orm";
+import {
+  type AssetRef,
+  type CaptionLook,
+  findClip,
+  isSourced,
+  type Op,
+  type ProjectDoc,
+} from "@picassio/core";
 import { z } from "zod";
 import type { ProviderId } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
-import { type EnqueueInput, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
+import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
+import { CLIPS_JOB, clipsStopped, makeClips, Shape } from "./clips.ts";
 import {
   Cut,
   checkTalk,
@@ -20,6 +27,7 @@ import {
 import { lookAt } from "./look.ts";
 import { publishEstimate, writePublishText } from "./publish.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
+import { MAKE, startOnce } from "./start.ts";
 import {
   CLEAN_FILE,
   cleanFileJob,
@@ -28,6 +36,8 @@ import {
   clipsToClean,
   useCopies,
 } from "./voice.ts";
+
+export { CLIPS_JOB, ClipsRequest, estimateClips, newestClips, startClips } from "./clips.ts";
 
 /** What an edit is given to work with. */
 export interface SmartContext {
@@ -194,8 +204,6 @@ export type SmartEditName = keyof typeof SMART_EDITS;
 
 const FIND = "highlights.find";
 const PUBLISH = "publish.write";
-/** Changes nothing but projects, so it takes the same permission as an edit. */
-const MAKE = "smart.highlight";
 const jobType = (name: string) => `smart.${name}`;
 
 function find(name: string): SmartEdit {
@@ -239,7 +247,7 @@ export async function startSmartEdit(
 
 export const HighlightProjects = z.object({
   assetId: z.string().max(64),
-  aspect: reframe.input.shape.aspect,
+  ...Shape.shape,
   clips: z.array(Cut).min(1).max(20),
 });
 
@@ -255,16 +263,6 @@ export async function estimateHighlights(
   const asset = await services.assets.get(assetId, ownerId);
   await checkTalk(services, asset);
   return highlightsEstimate(services, asset, wishes);
-}
-
-/** Starts a job, or answers with the one that is already doing the same, so a double click is free. */
-function startOnce({ database, jobs }: Services, input: EnqueueInput) {
-  const same = JSON.stringify([input.type, input.ownerId, input.payload]);
-  return database.db.transaction(async (tx) => {
-    // The same requests wait for each other here.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${same}, 0))`);
-    return (await jobs.unfinished(input, tx)) ?? jobs.enqueue(input, tx);
-  });
 }
 
 /** Finds the best short clips in a long video. The job's result is `{ highlights }`. */
@@ -315,7 +313,7 @@ export async function startPublishText(
 export async function startHighlightProjects(
   services: Services,
   ownerId: string,
-  { assetId, aspect, clips }: z.output<typeof HighlightProjects>,
+  { assetId, aspect, captionStyle, clips }: z.output<typeof HighlightProjects>,
 ): Promise<Job[]> {
   const asset = await services.assets.get(assetId, ownerId);
   mustBeVideo(asset);
@@ -324,7 +322,11 @@ export async function startHighlightProjects(
   }
   return Promise.all(
     clips.map((clip) =>
-      startOnce(services, { type: MAKE, ownerId, payload: { assetId, aspect, clip } }),
+      startOnce(services, {
+        type: MAKE,
+        ownerId,
+        payload: { assetId, aspect, captionStyle, clip },
+      }),
     ),
   );
 }
@@ -370,16 +372,17 @@ export function registerSmartJobs(services: Services) {
 
   const makeProject = async ({ job, signal, progress }: JobContext) => {
     const { ownerId } = job;
-    const { assetId, aspect, clip } = job.payload as {
+    const { assetId, aspect, captionStyle, clip } = job.payload as {
       assetId: string;
       aspect: Aspect;
+      /** Missing in a job from before it could be chosen. */
+      captionStyle?: CaptionLook;
       clip: Cut;
     };
     const asset = await services.assets.get(assetId, ownerId);
     let note: string | undefined;
     const project = await makeHighlightProject(services, asset, clip, {
-      job,
-      signal,
+      ...{ job, signal, captionStyle },
       reframe: async (doc) => {
         const context = { ownerId, project: { doc }, signal, progress };
         const plan = await reframe.plan(services, context, reframe.input.parse({ aspect }));
@@ -390,6 +393,10 @@ export function registerSmartJobs(services: Services) {
     return { projectId: project.id, note };
   };
   jobs.handle(MAKE, makeProject, { perPerson: 1 });
+  jobs.handle(CLIPS_JOB, (context) => makeClips(services, context), {
+    ...{ waitsForJobs: true, perPerson: 2 },
+    stopped: (job) => clipsStopped(services, job),
+  });
 }
 
 const TRIES = 5;

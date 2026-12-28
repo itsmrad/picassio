@@ -4,11 +4,15 @@ import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
 import { shownJob } from "../shown.ts";
 import {
+  ClipsRequest,
+  estimateClips,
   estimateHighlights,
   estimatePublishText,
   HighlightProjects,
   HighlightsRequest,
+  newestClips,
   SMART_EDITS,
+  startClips,
   startHighlightProjects,
   startHighlights,
   startPublishText,
@@ -36,6 +40,16 @@ export const smartRoutes = (services: Services) =>
           })),
         ),
     )
+    .get("/clips", requireScope("read"), async (c) =>
+      c.json((await newestClips(services, c.get("userId"))).map(shownJob)),
+    )
+    .post("/clips/estimate", requireScope("read"), valid("json", ClipsRequest), async (c) =>
+      c.json(await estimateClips(services, c.get("userId"), c.req.valid("json"))),
+    )
+    .post("/clips", requireScope(["edit", "generate"]), valid("json", ClipsRequest), async (c) => {
+      const job = await startClips(services, c.get("userId"), c.req.valid("json"));
+      return c.json(shownJob(job), 202);
+    })
     .post(
       "/highlights/estimate",
       requireScope("read", { body: "assetId" }),

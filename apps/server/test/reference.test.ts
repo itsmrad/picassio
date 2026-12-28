@@ -235,6 +235,13 @@ test("real answers match what the reference says", async () => {
   await server.services.assets.update(asset.id, {
     ...{ durationMs: 90_000, transcript: { language: "en", words } },
   });
+  const clips = { assetId: asset.id };
+  await matches("POST /smart/clips/estimate", "/smart/clips/estimate", clips);
+  await matches("POST /smart/clips", "/smart/clips", clips);
+  await matches("GET /smart/clips", "/smart/clips");
+  await matches("POST /assets/from-link", "/assets/from-link", {
+    url: "https://youtu.be/dQw4w9WgXcQ",
+  });
   await matches("POST /smart/highlights/estimate", "/smart/highlights/estimate", {
     assetId: asset.id,
   });
