@@ -432,8 +432,12 @@ export const Score = z.strictObject({
 });
 export type Score = z.infer<typeof Score>;
 
+/** Ways to tell a story. `ways` says what each of them is. */
+export const WAY_NAMES = ["town", "quiet"] as const;
+
 export const Film = z.strictObject({
   title: z.string().min(1).max(80),
+  way: z.enum(WAY_NAMES).optional(),
   /** Small at the top of the picture, such as PART 1. */
   label: z.string().max(40).optional(),
   shape: z.enum(["9:16", "16:9", "1:1", "4:5"]).default("9:16"),

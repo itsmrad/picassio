@@ -26,7 +26,7 @@ export interface Story {
 }
 
 /** Words that a lively voice says in a second. */
-const PACE = 3.6;
+const PACE = 3.8;
 /** Between two sentences, in seconds. */
 const BREATH = 0.12;
 

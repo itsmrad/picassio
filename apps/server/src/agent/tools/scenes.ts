@@ -3,9 +3,10 @@ import { rm } from "node:fs/promises";
 import { cpus } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findSound } from "@picassio/core";
-import type { FilmInput } from "@picassio/scenes";
+import { type FilmInput, WAY_NAMES } from "@picassio/scenes";
 import { kitText } from "@picassio/scenes/kit";
 import { MADE } from "@picassio/scenes/score";
+import { WAYS } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -48,8 +49,9 @@ export const sceneKit = defineTool({
   name: "scene_kit",
   title: "Looking at what scenes are made of",
   description:
-    "How to write a scene: the people, animals, places, props, actions, cameras, and music there are, how to hold viewers, and who and what this project knows already. Read it once before scene. With a scene it answers with that scene as it is now instead.",
+    "How to write a scene: the people, animals, places, props, actions, cameras, and music there are, the ways to tell a story, and who and what this project knows already. Read it once before scene, then again with the way you chose. With a scene it answers with that scene as it is now instead.",
   input: z.object({
+    way: z.enum(WAY_NAMES).optional().describe("To read how a story is told that way"),
     scene: z.string().max(31).optional().describe("To read one that is there"),
     shots: z.array(z.string()).max(20).optional().describe("Only these shots of it"),
   }),
@@ -57,6 +59,7 @@ export const sceneKit = defineTool({
   async run(session, input, signal = NEVER) {
     const { config, scenes } = session.services;
     const { ownerId, projectId } = session.options;
+    if (input.way) return { text: WAYS[input.way].text };
     if (input.scene) {
       const { film } = await sceneCalled(session, input.scene);
       const shown = input.shots

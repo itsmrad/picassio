@@ -150,7 +150,7 @@ export const nine = tell(
       "narrator",
       "Once a whole wedding stopped, | one inch before the kiss.",
       [
-        see("street", "bride groom", "wide", {
+        see("street", "bride groom", "full", {
           ...blue,
           angle: 25,
           move: "right",
@@ -192,7 +192,7 @@ export const nine = tell(
     ],
     [
       "sam",
-      "Sixty seconds. All mine.",
+      "Sixty seconds. | All mine.",
       [
         see("street", "sam", "close", {
           ...blue,
@@ -200,6 +200,13 @@ export const nine = tell(
           word: "60",
           people: { sam: { feeling: "happy" } },
           does: [act("sam", "nod")],
+        }),
+        see("street", "sam gran lio", "wide", {
+          ...blue,
+          on: "sam",
+          angle: 0,
+          people: { sam: { feeling: "happy" } },
+          does: [act("sam", "dance"), ...stops("gran", "lio")],
         }),
       ],
     ],
@@ -314,12 +321,19 @@ export const nine = tell(
     ],
     [
       "sam",
-      "Sixty seconds. All mine.",
+      "Sixty seconds. | All mine.",
       [
         see("street", "sam", "medium", {
           ...blue,
           angle: 0,
           height: "high",
+          people: { sam: { feeling: "sad" } },
+          does: [act("sam", "sit")],
+        }),
+        see("street", "sam gran baker", "wide", {
+          on: "sam",
+          ...blue,
+          angle: 20,
           people: { sam: { feeling: "sad" } },
           does: [act("sam", "sit")],
         }),
@@ -361,7 +375,7 @@ export const nine = tell(
           does: [act("lio", "wave", { for: 3 })],
         }),
       ],
-      0.7,
+      0.4,
     ],
     [
       "sam",

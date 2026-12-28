@@ -48,6 +48,15 @@ export const coins = tell(
         outfit: "robe",
         top: "#4a5f8f",
       },
+      bea: { kind: "person", size: 0.8, hair: "braids", outfit: "dress", top: "#5aa0d8" },
+      tom: {
+        kind: "person",
+        size: 0.95,
+        hair: "curls",
+        outfit: "shirt",
+        top: "#4fae6a",
+        skin: "#8d5a3b",
+      },
       dog: { kind: "animal", animal: "dog", size: 0.9, collar: "#d8344a" },
     },
     places: {
@@ -91,6 +100,8 @@ export const coins = tell(
           oz: { at: [1.8, 1.4], facing: -15 },
           mayor: { at: [-1.9, 1.2], facing: 15 },
           dog: { at: [-3.4, 1.4], facing: 30 },
+          bea: { at: [-1.7, -0.4], facing: 15 },
+          tom: { at: [1.9, -0.6], facing: -15 },
         },
       },
       behind: {
@@ -132,7 +143,8 @@ export const coins = tell(
       "narrator",
       "In Penny Bay, | the sun takes coins.",
       [
-        see("bay", "mayor", "medium", {
+        see("bay", "mayor bea", "medium", {
+          on: "mayor",
           angle: 0,
           does: [act("mayor", "reach", { to: "machine" })],
         }),
@@ -206,7 +218,8 @@ export const coins = tell(
       "tilda",
       "Click.",
       [
-        see("bay", "tilda", "full", {
+        see("bay", "tilda bea", "full", {
+          on: "tilda",
           ...night,
           angle: 10,
           height: "low",

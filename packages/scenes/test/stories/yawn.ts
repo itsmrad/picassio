@@ -135,7 +135,8 @@ export const yawn = tell(
           on: "dot",
           does: [act("dot", "look", { to: "ann" })],
         }),
-        see("class", "ann", "close", {
+        see("class", "ann ben", "close", {
+          on: "ann",
           angle: 0,
           people: { ann: { feeling: "sleepy" } },
           does: [act("ann", "raise-arms")],
@@ -272,7 +273,8 @@ export const yawn = tell(
           hit: true,
           people: { dot: { feeling: "scared" } },
         }),
-        see("class", "dot", "full", {
+        see("class", "dot ben ann", "full", {
+          on: "dot",
           angle: -20,
           people: { dot: { facing: "lamp" } },
           does: [act("lamp", "appear"), act("dot", "feel", { feeling: "sad", at: 0.2 })],
@@ -294,12 +296,14 @@ export const yawn = tell(
           word: "...",
           does: [act("lamp", "shake")],
         }),
-        see("hall", "dot", "close", {
+        see("hall", "dot ben ann cook", "close", {
+          on: "dot",
           angle: -10,
           people: { dot: { feeling: "happy" } },
           does: [act("dot", "clap")],
         }),
-        see("hall", "dot", "full", {
+        see("hall", "dot ben", "full", {
+          on: "dot",
           angle: 10,
           word: "...",
           does: [act("dot", "feel", { feeling: "sad" })],
@@ -316,7 +320,8 @@ export const yawn = tell(
           word: "RIIING",
           does: [act("dot", "wave")],
         }),
-        see("class", "dot", "wide", {
+        see("class", "dot ben", "wide", {
+          on: "dot",
           angle: 0,
           height: "high",
           does: [act("stool", "tip"), act("dot", "jump")],
@@ -328,7 +333,8 @@ export const yawn = tell(
       "dot",
       "Wide awake.",
       [
-        see("hall", "dot", "medium", {
+        see("hall", "dot ben ann cook", "medium", {
+          on: "dot",
           angle: 0,
           height: "high",
           mood: "moonlight",
@@ -341,7 +347,8 @@ export const yawn = tell(
       "narrator",
       "Then, at midnight, | the lamp blinked.",
       [
-        see("hall", "dot", "full", {
+        see("hall", "dot ben ann cook", "full", {
+          on: "dot",
           angle: -15,
           mood: "moonlight",
           move: "push",
@@ -360,7 +367,8 @@ export const yawn = tell(
       "narrator",
       "Twice.",
       [
-        see("hall", "dot", "close", {
+        see("hall", "dot ben ann cook", "close", {
+          on: "dot",
           angle: 15,
           mood: "moonlight",
           move: "push",
@@ -393,13 +401,15 @@ export const yawn = tell(
       "narrator",
       "I laughed so hard | that the sofa laughed too.",
       [
-        see("hall", "dot", "close", {
+        see("hall", "dot ben ann cook", "close", {
+          on: "dot",
           angle: 10,
           word: "HA!",
           people: { dot: { feeling: "happy" } },
           does: [act("dot", "laugh")],
         }),
-        see("hall", "dot", "wide", {
+        see("hall", "dot cook", "wide", {
+          on: "dot",
           angle: 0,
           word: "HA HA HA",
           people: { dot: { feeling: "happy", at: [2, 1.4] } },

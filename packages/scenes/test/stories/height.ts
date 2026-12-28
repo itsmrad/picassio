@@ -145,7 +145,8 @@ export const height = tell(
           angle: 0,
           does: [act("mayor", "raise-arms")],
         }),
-        see("square", "mayor", "wide", {
+        see("square", "mayor baker gran nilo", "wide", {
+          on: "mayor",
           height: "low",
           angle: 0,
           does: [act("mayor", "point", { to: "castle" })],
@@ -269,13 +270,19 @@ export const height = tell(
       "narrator",
       "I put her in the sun | like a tomato. | Nothing.",
       [
-        see("square", "pia-tiny", "wide", { angle: 0, height: "high", mood: "golden" }),
+        see("square", "pia-tiny baker gran nilo", "wide", {
+          on: "pia-tiny",
+          angle: 0,
+          height: "high",
+          mood: "golden",
+        }),
         see("square", "nilo pia-tiny", "full", {
           angle: 20,
           mood: "golden",
           does: [act("nilo", "look", { to: "pia-tiny" }), act("nilo", "shrug")],
         }),
-        see("square", "pia-tiny", "close", {
+        see("square", "pia-tiny baker gran nilo", "close", {
+          on: "pia-tiny",
           angle: 15,
           mood: "golden",
           word: "0",

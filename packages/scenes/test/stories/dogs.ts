@@ -122,7 +122,11 @@ export const dogs = tell(
           angle: 0,
           does: [act("queen", "nod"), act("gran", "wave")],
         }),
-        see("road", "queen", "close", { angle: 10, does: [act("queen", "nod")] }),
+        see("road", "queen gran post", "close", {
+          on: "queen",
+          angle: 10,
+          does: [act("queen", "nod")],
+        }),
         see("park", "queen gran baker", "full", {
           angle: 0,
           does: [act("gran", "sit"), act("baker", "sit", { at: 0.1 })],
@@ -193,7 +197,8 @@ export const dogs = tell(
       "narrator",
       "Nobody owns me.",
       [
-        see("road", "ada", "medium", {
+        see("road", "ada gran post", "medium", {
+          on: "ada",
           angle: 0,
           height: "low",
           people: { ada: { feeling: "suspicious" } },
@@ -239,14 +244,16 @@ export const dogs = tell(
       "narrator",
       "Then it was winter, | and strays | must find a home.",
       [
-        see("road", "ada", "full", {
+        see("road", "ada gran post", "full", {
+          on: "ada",
           ...snow,
           angle: 10,
           sound: "whoosh-soft",
           people: { ada: { feeling: "scared" } },
           does: [act("ada", "shiver")],
         }),
-        see("road", "ada", "close", {
+        see("road", "ada gran post", "close", {
+          on: "ada",
           ...snow,
           angle: -10,
           people: { ada: { feeling: "sad" } },
@@ -306,7 +313,8 @@ export const dogs = tell(
       "narrator",
       "The horse | wanted a ride. | On me.",
       [
-        see("park", "horse", "medium", {
+        see("park", "horse gran baker", "medium", {
+          on: "horse",
           ...snow,
           angle: 0,
           people: { horse: { feeling: "happy" } },
@@ -331,7 +339,8 @@ export const dogs = tell(
       "ada",
       "I do not sit.",
       [
-        see("road", "ada", "medium", {
+        see("road", "ada gran post", "medium", {
+          on: "ada",
           ...snow,
           angle: -10,
           height: "high",
@@ -351,7 +360,8 @@ export const dogs = tell(
           does: [act("rex", "walk", { to: [0.9, 2.2] })],
         }),
         see("road", "ada rex", "full", { ...snow, angle: 0, on: "rex", does: [act("rex", "nod")] }),
-        see("road", "ada", "close", {
+        see("road", "ada gran post", "close", {
+          on: "ada",
           ...snow,
           angle: 10,
           word: "1/2",
@@ -373,7 +383,8 @@ export const dogs = tell(
           sound: "chime",
           does: [act("rex", "sit")],
         }),
-        see("road", "ada", "close", {
+        see("road", "ada gran post", "close", {
+          on: "ada",
           ...snow,
           angle: -10,
           people: { ada: { feeling: "sad" } },

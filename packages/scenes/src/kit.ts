@@ -6,6 +6,7 @@ import {
   DEEDS,
   EXTRAS,
   FEELINGS,
+  Film,
   GROUNDS,
   HAIR,
   HATS,
@@ -18,6 +19,12 @@ import {
   WEATHER,
 } from "./schema.ts";
 import { MADE } from "./score.ts";
+import { WAYS } from "./ways/index.ts";
+
+/** shortcut: only while films may lack a narration that shots hang on. Once all have it, keep the text alone. */
+const NARRATED = "narration" in Film.shape;
+const NARRATION = `narration, of the film: [{"who":"narrator","text":"At my school, if you yawn, you turn into furniture."},{"who":"dot","text":"Wide *awake*!"}], one part for each change of speaker, in whole sentences. *This* is stressed. It is spoken over all shots, and a shot then has no says and no seconds, but "on", the exact words it begins with, in their order: "on":"if you yawn". A deed or a sound may have "on" too, to happen on a word of its shot. pause: silence before a part. pace, of the film: words a minute.
+`;
 
 /** What a scene can be made of, for a model that writes one. Kept short, because it is read each time. */
 export function kitText(): string {
@@ -49,8 +56,8 @@ people: at [x,z], facing (degrees, 0 is to the viewer and 90 to the right, or a 
 
 SHOTS, in order
 {"id":"crash","place":"bakery","seconds":1.8,"only":["ivy"],"people":{"ivy":{"feeling":"surprised"}},"camera":{"on":"ivy","size":"close","angle":25,"move":"push"},"does":[{"who":"ivy","do":"look","to":"counter","at":0.4}],"says":[{"who":"ivy","text":"Not the cake.","at":0.6}],"sounds":[{"sound":"hit-deep","at":0.2,"word":"CRASH","hit":true}]}
-people, mood, weather, brightness here change only this shot. "only" names who is there; without it all of the place are. Leave seconds out where somebody speaks: the shot gets as long as their voice.
-camera: on (a name, names, or a prop's id; without it everybody), size (${list(SIZES)}; close is head and chest, full is head to foot), angle (0 before the face as they stand when the shot begins, 90 at its left side, 180 behind; for somebody who turns round to us, let them face "away" and use 180), height (low, eye, high, top, or degrees), move (${list(MOVES)}), much (1 is usual), lens (24 to 85), lean, shake, blur. It finds a free view by itself.
+people, mood, weather, brightness here change only this shot. "only" names who is there; without it all of the place are. Leave seconds out where somebody speaks: the shot gets as long as their voice. With shorter seconds the line runs on over the cuts, into the next shots.
+${NARRATED ? NARRATION : ""}camera: on (a name, names, or a prop's id; without it everybody), size (${list(SIZES)}; close is head and chest, full is head to foot), angle (0 before the face as they stand when the shot begins, 90 at its left side, 180 behind; for somebody who turns round to us, let them face "away" and use 180), height (low, eye, high, top, or degrees), move (${list(MOVES)}), much (1 is usual), lens (24 to 85), lean, shake, blur. It finds a free view by itself.
 does: do is ${list(DEEDS)}. walk and run need "to": [x,z] or a name. point, reach, look, turn take "to". feel takes "feeling". Doors: try-handle, open ("times":0.15 is a crack; "colour" is what is seen behind it, such as "#05060a" for darkness, so put nothing there yourself), close. Lamps: light, dark, flicker.
 says: who is one of the cast or narrator. unseen: true when they are heard but not there.
 sounds, one for each thing that touches or hits something: ${about(MADE).replaceAll("\n", "; ")}; whoosh-soft, whoosh-fast, riser, pop, click, tick, thud-soft, hit-deep, bell, chime, page-turn, paper; or a file. word is drawn large. hit makes the picture shake and everybody jump, and the music is silent before it: use it for the one or two big moments.
@@ -60,15 +67,7 @@ SCORE, music that is played exactly to the pictures
 {"tempo":97,"parts":[{"shot":"start","play":["box","pluck"],"chords":"Dm Bb Gm A","tune":"D5 A5 F5 A5 E5 A5 F5 D5"},{"shot":"crash"},{"shot":"search","play":["strings","heart"],"chords":"Dm Bb","rise":true}]}
 A part begins with its shot and goes on until the next. One without chords and tune is silence, which is strong before and after the big moment. chords: one a bar of 4 beats; tune: two notes a beat, - is a rest; both repeat. play: ${list(INSTRUMENTS)}. box (a music box), piano, or marimba (funny) play the tune; pluck, bass, strings, and heart play the chords. loud: 1 is usual. rise grows and breaks off. Write a small tune of your own that fits the story, thin it out while people speak, and bring it back at the end, changed or unfinished.
 
-HOLDING PEOPLE
-- Before any shot, decide: one strange rule or fact that is true here; one person, what they want, and what they are bad at; a thing we can see that means something else at the end; the turn that makes the first belief wrong; the last picture.
-- The first picture shows a face or somebody in action, near and clear, never a back or an empty room.
-- The first line is a claim or an action, never a greeting: "This cake has eaten three bakers." Something is moving in the first picture. By second 4 the viewer asks a question.
-- 30 seconds are 9 to 13 shots and 35 to 60 spoken words, 3 to 9 in a line. Lengths differ: most 1.5 to 3.5 seconds, one held longer in near silence before the turn.
-- At each cut change the size and the angle. Mix the camera: mostly still, sometimes a slow pan or a crash zoom, and close-ups of things, such as a handle, a lamp, or a bowl. A push only when somebody understands something.
-- Each shot shows one thing, and somebody does something in it: first the eyes go there (look), then the body (point, reach, step back), and then another person reacts. Feelings change within a shot (feel).
-- When somebody hears or sees something, do not hold on the thing: show it for a second, then the one who notices. The last picture is close enough to read a face.
-- After something happens, show the face that reacts, and cut before nothing moves. Each answer brings a new problem.
-- The turn in the last third answers the first question. End on a picture that changes what we saw, with one new question.
-- Write a new story with people of your own. From a video that the user attached take the pace, sizes, light, colours, and captions, never its people, words, or story.`;
+WAYS OF TELLING. Choose one first, and read it with scene_kit and "way" before you write a word. It decides how many words and shots there are.
+${about(WAYS)}
+Write a new story with people of your own. From a video that the user attached take the pace, sizes, light, colours, and captions, never its people, words, or story.`;
 }

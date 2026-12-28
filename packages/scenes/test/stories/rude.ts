@@ -117,7 +117,8 @@ export const rude = tell(
           people: { mayor: { feeling: "surprised" } },
           does: [act("mayor", "raise-arms")],
         }),
-        see("green", "baker", "medium", {
+        see("green", "baker gran mayor", "medium", {
+          on: "baker",
           ...wet,
           angle: -10,
           word: "SPLASH",
@@ -136,7 +137,8 @@ export const rude = tell(
           word: "PIG!",
           does: [act("gran", "point", { to: "camera" })],
         }),
-        see("green", "gran", "wide", {
+        see("green", "gran baker mayor", "wide", {
+          on: "gran",
           ...wet,
           angle: -25,
           word: "1 min",
@@ -221,7 +223,8 @@ export const rude = tell(
       "narrator",
       "Only my friend Olga | still kept an umbrella.",
       [
-        see("green", "olga", "medium", {
+        see("green", "olga gran baker mayor", "medium", {
+          on: "olga",
           angle: 0,
           people: { olga: { feeling: "happy" } },
           does: [act("olga", "wave")],
@@ -282,7 +285,8 @@ export const rude = tell(
           does: [act("baker", "dance"), act("gran", "dance")],
         }),
         see("field", "gran", "medium", { angle: -10, word: "nope", does: [act("gran", "shrug")] }),
-        see("field", "mayor", "medium", {
+        see("field", "mayor baker", "medium", {
+          on: "mayor",
           angle: 10,
           height: "low",
           people: { mayor: { feeling: "happy" } },
@@ -294,7 +298,8 @@ export const rude = tell(
           people: { mayor: { holds: "key" } },
           does: [act("mayor", "raise-arms")],
         }),
-        see("field", "cow", "medium", {
+        see("field", "cow gran baker", "medium", {
+          on: "cow",
           angle: 20,
           word: "nope",
           does: [act("cow", "shake-head")],
@@ -305,7 +310,8 @@ export const rude = tell(
       "narrator",
       "Olga looked at me | and gave me her umbrella.",
       [
-        see("field", "olga", "close", {
+        see("field", "olga cow gran baker", "close", {
+          on: "olga",
           angle: 0,
           people: { olga: { feeling: "suspicious", facing: -40 } },
           does: [act("olga", "nod")],
@@ -322,7 +328,8 @@ export const rude = tell(
       "olga",
       "You will need it.",
       [
-        see("field", "olga", "medium", {
+        see("field", "olga cow gran baker", "medium", {
+          on: "olga",
           angle: -10,
           people: { olga: { feeling: "evil" } },
           does: [act("olga", "point", { to: "camera" })],
