@@ -55,7 +55,7 @@ beforeAll(async () => {
   const buzz =
     "aevalsrc='0.25*(sin(2*PI*140*t)+0.7*sin(2*PI*560*t)+0.5*sin(2*PI*1400*t))*pow(sin(PI*3.2*t),2)':d=3:s=48000";
   await ffmpeg.run(["-f", "lavfi", "-i", buzz, "-ac", "1", join(out, "v1.wav")]);
-  made = await mixScene(FILM, out, out);
+  made = await mixScene(ffmpeg, FILM, out, out);
 }, 60_000);
 afterAll(() => rmSync(out, { recursive: true, force: true }));
 
