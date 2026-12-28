@@ -1,7 +1,7 @@
 import type { ClipOf, TextAnimation, TextStyle } from "@picassio/core";
 import { clamp01, ease } from "./animate.ts";
 import type { Region } from "./east.ts";
-import { type Ctx, newCanvas, onLayer, stamp } from "./layers.ts";
+import { type Ctx, newCanvas, onLayer, onSmallLayer, stamp } from "./layers.ts";
 import { type Layout, layoutText, type PlacedWord } from "./layout.ts";
 import { characters } from "./lines.ts";
 import { textCache } from "./text-cache.ts";
@@ -57,14 +57,38 @@ export function drawBlock(
   drawWords(ctx, solid, layout, style, scale);
   for (const fading of words) {
     if (solid.includes(fading)) continue;
-    drawFaded(ctx, fading.look.alpha!, (target) => {
-      target.save();
-      setFont(target, layout);
-      drawWords(target, [fading], layout, style, scale);
-      target.restore();
-    });
+    // A layer as large as the picture for every word takes too long on a slow machine.
+    onSmallLayer(
+      ctx,
+      roomOf(fading, layout, style),
+      (target) => {
+        target.save();
+        setFont(target, layout);
+        drawWords(target, [fading], layout, style, scale);
+        target.restore();
+      },
+      (layer, x, y) => stamp(ctx, layer, fading.look.alpha!, "source-over", x, y),
+    );
   }
   ctx.restore();
+}
+
+/** More than a word takes with its outline, shadow, box, and slant, and with marks above and below. */
+function roomOf(
+  { word, look }: { word: PlacedWord; look: WordLook },
+  { size, lineHeight }: Layout,
+  style: TextStyle,
+) {
+  const grown = Math.max(1, look.scale ?? 1);
+  const margin =
+    size * (1.5 + 2 * (style.stroke?.width ?? 0)) * grown +
+    ((grown - 1) * Math.max(word.width, lineHeight)) / 2;
+  return {
+    x: word.x - margin,
+    y: word.top + (look.rise ?? 0) - margin,
+    width: word.width + 2 * margin,
+    height: lineHeight + 2 * margin,
+  };
 }
 
 /** Draws at full strength on a layer first, so nothing shows through half-visible letters. */

@@ -3,6 +3,7 @@ import { type QueryClient, useQuery } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { api, read } from "../lib/api.ts";
 import type { ServerEvent } from "../lib/events.ts";
+import { dropOldAnswer } from "../lib/queries.ts";
 
 type Listed = InferResponseType<typeof api.assets.$get>[number];
 export type PreviewFile = Listed["files"][number];
@@ -68,6 +69,7 @@ export function applyAsset(queries: QueryClient, asset: Asset) {
           : list;
     queries.setQueryData(key, next);
   }
+  dropOldAnswer(queries, ["assets"]);
 }
 
 /**
