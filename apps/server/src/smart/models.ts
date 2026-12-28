@@ -33,6 +33,7 @@ const FILES = {
   denoiser: denoiser(),
 };
 export type ModelName = keyof typeof FILES;
+export const MODEL_NAMES = Object.keys(FILES) as ModelName[];
 
 function denoiser() {
   const builds: Record<string, [string, string]> = {

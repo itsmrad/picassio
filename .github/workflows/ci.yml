@@ -27,6 +27,11 @@ jobs:
           path: ~/.cache/picassio/bin
           key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/models
+          key: models-${{ hashFiles('apps/server/src/smart/models.ts') }}
+      - run: cd apps/server && npx tsx scripts/fetch-models.ts
       - run: npm run check
       - run: npm run build
       - run: npm run size --workspace @picassio/web
@@ -57,6 +62,11 @@ jobs:
           path: ~/.cache/picassio/bin
           key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/models
+          key: models-${{ hashFiles('apps/server/src/smart/models.ts') }}
+      - run: cd apps/server && npx tsx scripts/fetch-models.ts
       - run: cd apps/web && npx playwright install --with-deps chromium-headless-shell
       - run: npm run e2e
       # Opens with `npx playwright show-trace`. Anyone can download it: this job must never have a secret.
