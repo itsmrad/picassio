@@ -115,3 +115,16 @@ For each shot, at 8 moments, answer yes or repair it:
 4. Is it the real thing, and is each number right, also in a picture taken while it counts?
 5. Is the subject in the middle of the free space, facing into it, and is no half of the picture empty?
 6. Do the last picture of a shot and the first of the next differ at a glance?
+
+## Where the time goes
+
+The film in `examples/ocean`, 888 pictures of 1080 by 1920, took 5.8 minutes in three browsers on a
+server with 16 very busy processors and no graphics card. Your code takes 2 to 30 milliseconds for a
+picture. Painting it takes 70 to 180 on a calmer server, and several times that on a busy one. So what
+counts is how much is painted:
+
+- `<Paint>` over the whole picture with several `clouds`, and `<Canvas>` with a thousand strokes, are the
+  dearest. The waterfall, which has both, was the slowest shot in nearly every measurement.
+- Leave `sharp` of `<Paint>` at 0.4 for water, sky, and light. Only fire and sharp lines need 0.6.
+- Look at a quarter of the size, 8 pictures for each shot, and film the whole once.
+- 24 pictures a second instead of 30 save a fifth.
