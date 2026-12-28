@@ -390,7 +390,13 @@ const ChatModels = z.strictObject({
       typicalUsd: z
         .number()
         .nullable()
-        .describe("What an ordinary answer costs. null when you gave no price for your own model."),
+        .describe(
+          "What an ordinary answer costs. null for a subscription, and when you gave no price for your own model.",
+        ),
+      paidBy: z
+        .enum(["key", "subscription"])
+        .describe("subscription: a program on your own computer, with your own sign-in."),
+      unavailable: nullableText.describe("Why it cannot answer now."),
     }),
   ),
 });

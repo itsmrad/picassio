@@ -35,6 +35,9 @@ account, and choose **Open the sample**. Next: [your first video](docs/first-vid
 To add AI, copy `.env.example` to `.env.local`, fill in what you have, and start again.
 [Which keys do what](CREDENTIALS_REQUIRED.md).
 
+On your own computer, the chat can also answer with Claude Code or Codex on your own subscription.
+This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's terms allow it.
+
 ## Guides
 
 - **[Your first video](docs/first-video.md)**: from sign-up to the downloaded file
