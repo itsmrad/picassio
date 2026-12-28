@@ -36,8 +36,14 @@ export const serverChat = (projectId: string): ChatRemote => ({
   create: () => read(api.chats.$post({ json: { projectId } })),
   remove: (id) => read(chat.$delete({ param: { id } })),
   messages: async (id) => (await read(chat.$get({ param: { id } }))).messages,
-  async send(id, { text, attachments, mode, model }, playheadMs) {
-    const json = { text, model, mode: toServer[mode], context: toContext(attachments, playheadMs) };
+  async send(id, { id: messageId, text, attachments, mode, model }, playheadMs) {
+    const json = {
+      id: messageId,
+      text,
+      model,
+      mode: toServer[mode],
+      context: toContext(attachments, playheadMs),
+    };
     const { question, answer } = await read(chat.messages.$post({ param: { id }, json }));
     return [question, answer];
   },
@@ -81,30 +87,39 @@ function fromContext(context: Context): Attachment[] {
   ];
 }
 
+/** Turns already made, by their answer. One that did not change is not drawn again. */
+const made = new WeakMap<Message, { question: Message; turn: Turn }>();
+
 /** Questions and answers as they are shown: together. */
 export function toTurns(messages: Message[]): Turn[] {
   return messages.flatMap((answer, i) => {
     const question = messages[i - 1];
     if (answer.role !== "assistant" || question?.role !== "user") return [];
-    return [
-      {
-        id: answer.id,
-        prompt: question.parts.map((p) => (p.type === "text" ? p.text : "")).join(""),
-        attachments: fromContext(question.context),
-        mode: answer.mode === "propose" ? "propose" : "edit",
-        status: answer.status,
-        parts: answer.parts.map(toPart),
-        error: answer.error,
-        errorCode: answer.errorCode,
-        groupId: answer.groupId ?? "",
-        proposal: answer.proposal as Turn["proposal"],
-        costUsd: answer.costUsd,
-        startedAt: answer.createdAt,
-        durationMs: answer.durationMs,
-      } satisfies Turn,
-    ];
+    const before = made.get(answer);
+    if (before?.question === question) return [before.turn];
+    const turn = toTurn(question, answer);
+    made.set(answer, { question, turn });
+    return [turn];
   });
 }
+
+const toTurn = (question: Message, answer: Message): Turn => ({
+  id: answer.id,
+  prompt: question.parts.map((p) => (p.type === "text" ? p.text : "")).join(""),
+  attachments: fromContext(question.context),
+  mode: answer.mode === "propose" ? "propose" : "edit",
+  status: answer.status,
+  parts: answer.parts.map(toPart),
+  error: answer.error,
+  errorCode: answer.errorCode,
+  groupId: answer.groupId ?? "",
+  proposal: answer.proposal as Turn["proposal"],
+  costUsd: answer.costUsd,
+  // Both start with one time, and a new try gives the answer its own.
+  retried: answer.createdAt !== question.createdAt,
+  startedAt: answer.createdAt,
+  durationMs: answer.durationMs,
+});
 
 function toPart(part: Message["parts"][number]): Part {
   if (part.type === "text") return part;

@@ -1,25 +1,26 @@
 import { ArrowUp, X } from "lucide-react";
 import { type RefObject, useState } from "react";
+import { useStore } from "zustand";
 import { useEditor } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
+import { matches } from "../ui/shortcuts.ts";
 import { AttachMenu, useAttachmentName } from "./attach.tsx";
 import { Picker } from "./picker.tsx";
 import type { Engine } from "./server.ts";
-import type { Attachment, Mode, NewTurn } from "./types.ts";
-import { dollars } from "./words.ts";
+import type { ChatStore } from "./store.ts";
+import type { Attachment, Mode } from "./types.ts";
+import { dollars, tooLong } from "./words.ts";
 
 interface Props {
+  chat: ChatStore;
   field: RefObject<HTMLTextAreaElement | null>;
-  text: string;
-  onText(text: string): void;
   busy: boolean;
+  onStop(): void;
   engines: Engine[];
   model: string | undefined;
   onModel(id: string): void;
   mode: Mode;
   onMode(mode: Mode): void;
-  /** Resolves to false when it could not be sent. */
-  onSend(input: NewTurn): Promise<boolean>;
 }
 
 const NOTES: Record<Engine["tier"], string> = {
@@ -32,26 +33,25 @@ const usualCost = (usd: number) => (usd < 0.001 ? dollars(usd) : `about ${dollar
 
 /** Where a request is written. The clips selected on the timeline go with it unless removed. */
 export function Composer(props: Props) {
-  const { field, text, onText, busy, engines, model, mode, onSend } = props;
+  const { chat, field, busy, engines, model, mode } = props;
+  const { text, added } = useStore(chat, (s) => s.draft);
+  const { write, sendDraft } = chat.getState();
   const nameOf = useAttachmentName();
   const selection = useEditor((s) => s.selection);
-  const [added, setAdded] = useState<Attachment[]>([]);
   const [ignored, setIgnored] = useState<string[] | null>(null);
   const [sending, setSending] = useState(false);
 
   const selected: Attachment[] =
     selection.length && selection !== ignored ? [{ type: "clips", clipIds: selection }] : [];
   const attachments = [...selected, ...added];
+  const problem = tooLong(text);
 
   const send = async () => {
-    if (!text.trim() || sending) return;
+    if (!text.trim() || problem || sending) return;
     setSending(true);
-    const sent = await onSend({ text: text.trim(), attachments, mode, model });
+    const sent = await sendDraft({ text: text.trim(), attachments, mode, model });
     setSending(false);
-    if (!sent) return;
-    onText("");
-    setAdded([]);
-    field.current?.focus();
+    if (sent) field.current?.focus();
   };
 
   return (
@@ -79,7 +79,7 @@ export function Composer(props: Props) {
                   onClick={() =>
                     a.type === "clips"
                       ? setIgnored(selection)
-                      : setAdded(added.filter((other) => other !== a))
+                      : write({ added: added.filter((other) => other !== a) })
                   }
                 >
                   <X size={12} aria-hidden />
@@ -96,13 +96,22 @@ export function Composer(props: Props) {
         rows={2}
         className="field-sizing-content block max-h-40 w-full resize-none bg-transparent px-0.5 outline-none placeholder:text-text-3"
         value={text}
-        onChange={(e) => onText(e.target.value)}
+        onChange={(e) => write({ text: e.target.value })}
         onKeyDown={(e) => {
+          if (busy && matches("mod+.", e.nativeEvent)) {
+            e.preventDefault();
+            return props.onStop();
+          }
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
           e.preventDefault();
           void send();
         }}
       />
+      {problem && (
+        <p role="status" className="px-0.5 text-danger text-sm">
+          {problem}
+        </p>
+      )}
       <div className="flex items-center gap-0.5">
         <Picker
           label="How to work"
@@ -125,12 +134,12 @@ export function Composer(props: Props) {
           }))}
         />
         <span className="flex-1" />
-        <AttachMenu onAdd={(a) => setAdded((was) => [...was, a])} />
+        <AttachMenu onAdd={(a) => write({ added: [...chat.getState().draft.added, a] })} />
         <Button
           type="submit"
           look="primary"
           aria-label={busy ? "Send, starts next" : "Send"}
-          disabled={!text.trim() || sending}
+          disabled={!text.trim() || !!problem || sending}
           className="w-7 px-0"
         >
           <ArrowUp aria-hidden />

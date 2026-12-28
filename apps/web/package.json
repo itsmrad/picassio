@@ -6,16 +6,20 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "size": "node scripts/check-size.ts",
     "e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
     "@picassio/core": "workspace:*",
+    "@picassio/graphics": "workspace:*",
     "@picassio/render": "workspace:*",
     "@tanstack/react-query": "^5.108.11",
     "better-auth": "^1.7.32",
     "hono": "^5.0.6",
+    "idb-keyval": "^6.3.0",
     "lucide-react": "^1.96.0",
+    "mediabunny": "1.66.8",
     "radix-ui": "^1.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -23,11 +27,13 @@
     "react-resizable-panels": "^4.28.1",
     "remark-gfm": "^4.0.1",
     "wouter": "^3.13.0",
+    "zod": "^4.6.0",
     "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",
     "@hono/node-server": "^2.2.0",
+    "@napi-rs/canvas": "^1.2.1",
     "@picassio/server": "workspace:*",
     "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "^4.3.5",

@@ -1,9 +1,7 @@
 import {
-  APICallError,
-  InvalidToolInputError,
   isStepCount,
+  type LanguageModel,
   type ModelMessage,
-  NoSuchToolError,
   streamText,
   type ToolSet,
   tool,
@@ -13,6 +11,7 @@ import { AppError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
+import { causeOf, forLog } from "./errors.ts";
 import { INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession } from "./session.ts";
 import { type AgentTool, agentTools, type ToolResult } from "./tools/index.ts";
@@ -41,11 +40,13 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     durationMs: Date.now() - started,
   });
 
+  let session: EditSession | undefined;
+  const results: Results = new Map();
   try {
     const [request, ...older] = (await chats.before(message, HISTORY)).reverse();
     // A worker that died left this answer half done. What it did is in the project's history.
     const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
-    const session = await EditSession.open(services, {
+    session = await EditSession.open(services, {
       ownerId: job.ownerId,
       projectId: chat.projectId,
       groupId: message.groupId!,
@@ -61,7 +62,18 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       request!,
       done.map((r) => r.label),
     );
-    const stopped = await converse(services, session, answer, message, messages, signal);
+    const model = await services.ai.model(
+      {
+        ownerId: job.ownerId,
+        projectId: chat.projectId,
+        jobId: job.id,
+        purpose: "chat",
+        runId: message.groupId!,
+        runLimitUsd: TURN_LIMIT_USD,
+      },
+      message.model!,
+    );
+    const stopped = await converse(model, session, answer, messages, results, signal);
     if (stopped === "steps") {
       answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
     }
@@ -76,10 +88,15 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     await answer.finish({ status: "done", proposal, ...(await cost()) });
     return {};
   } catch (error) {
+    await session?.settled();
     // Another worker will go on with it, or already has.
     if (signal.reason === "shutdown" || signal.reason === "lost") {
       await answer.drop();
       throw error;
+    }
+    for (const [id, { tool, result }] of results) {
+      await answer.toolStarted(id, tool.name, tool.title);
+      await answer.toolEnded(id, "done", result);
     }
     if (signal.aborted) {
       await answer.finish({ status: "stopped", ...(await cost()) });
@@ -95,26 +112,24 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
 const textOf = (message: ChatMessage) =>
   message.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ");
 
+/** What tools did, by call. A stopped stream no longer tells. */
+type Results = Map<string, { tool: AgentTool; result: ToolResult }>;
+
 /** Lets the model answer and use tools until it is finished. */
 async function converse(
-  services: Services,
+  model: LanguageModel,
   session: EditSession,
   answer: Answer,
-  message: ChatMessage,
   messages: ModelMessage[],
+  results: Results,
   signal: AbortSignal,
 ): Promise<"steps" | undefined> {
-  const { ownerId, projectId, groupId } = session.options;
-  const model = await services.ai.model(
-    { ownerId, projectId, purpose: "chat", runId: groupId, runLimitUsd: TURN_LIMIT_USD },
-    message.model!,
-  );
-  const list = agentTools(services);
+  const list = agentTools(session.services);
   const result = streamText({
     model,
     instructions: { role: "system", content: INSTRUCTIONS, providerOptions: CACHED },
     messages,
-    tools: Object.fromEntries(list.map((t) => [t.name, asSdkTool(t, session)])) as ToolSet,
+    tools: Object.fromEntries(list.map((t) => [t.name, asSdkTool(t, session, results)])) as ToolSet,
     stopWhen: isStepCount(MAX_STEPS),
     reasoning: "medium",
     maxOutputTokens: MAX_OUTPUT_TOKENS,
@@ -166,11 +181,12 @@ async function converse(
   return finish === "tool-calls" && steps >= MAX_STEPS ? "steps" : undefined;
 }
 
-function asSdkTool({ description, input, does, run }: AgentTool, session: EditSession) {
+function asSdkTool(agentTool: AgentTool, session: EditSession, results: Results) {
+  const { description, input, does, run } = agentTool;
   return tool({
     description,
     inputSchema: input,
-    execute: (args, { abortSignal }) =>
+    execute: (args, { abortSignal, toolCallId }) =>
       session.inTurn(async () => {
         abortSignal?.throwIfAborted();
         try {
@@ -178,7 +194,9 @@ function asSdkTool({ description, input, does, run }: AgentTool, session: EditSe
           const before = session.made.length;
           const result = await run(session, args, abortSignal);
           const made = session.made.slice(before).join("; ");
-          return { ...result, said: result.said ?? (made || undefined) };
+          const told = { ...result, said: result.said ?? (made || undefined) };
+          results.set(toolCallId, { tool: agentTool, result: told });
+          return told;
         } catch (error) {
           // Errors meant for people are useful to a model too. Others stay in our log.
           if (error instanceof AppError || abortSignal?.aborted) throw error;
@@ -220,51 +238,18 @@ const markLast = (messages: ModelMessage[]): ModelMessage[] =>
     ) as ModelMessage;
   });
 
-/** What went wrong, in words for the person in the chat. */
+/** What went wrong, in words for the person in the chat. `ai/` has already done so for providers. */
 function explain(error: unknown): { code: string; message: string } {
-  if (error instanceof AppError) return error;
-  if (InvalidToolInputError.isInstance(error) || NoSuchToolError.isInstance(error)) {
-    return { code: "bad_call", message: error.message.slice(0, 600) };
-  }
   const cause = causeOf(error);
-  if (!APICallError.isInstance(cause)) {
-    return { code: "internal", message: "Something went wrong while answering. Try again." };
+  if (cause instanceof AppError) return cause;
+  // The SDK tells the model what was wrong with a call, and gives us only that text.
+  if (typeof error === "string") {
+    return {
+      code: "bad_call",
+      message: "This step was asked for in a way that does not work, so it changed nothing.",
+    };
   }
-  switch (cause.statusCode) {
-    case 401:
-    case 403:
-      return {
-        code: "bad_key",
-        message: "The model's provider refused the key. Check it in Settings.",
-      };
-    case 429:
-    case 529:
-      return {
-        code: "busy_provider",
-        message: "The model is very busy right now. Try again in a minute.",
-      };
-    default:
-      return {
-        code: "provider_error",
-        message: "The model could not answer. Try again, or pick another model.",
-      };
-  }
-}
-
-/** After several tries, the error says only that, and holds the real one. */
-const causeOf = (error: unknown) =>
-  error instanceof Error && "lastError" in error ? error.lastError : error;
-
-/** Errors carry whole requests and database rows, so only what cannot hold a user's words is kept. */
-function forLog(error: unknown) {
-  const cause = causeOf(error);
-  if (!(cause instanceof Error)) return { name: typeof cause };
-  return {
-    name: cause.name,
-    ...(APICallError.isInstance(cause) && { status: cause.statusCode }),
-    ...(cause instanceof AppError && { code: cause.code }),
-    at: cause.stack?.match(/^\s+at .*$/gm)?.slice(0, 8),
-  };
+  return { code: "internal", message: "Something went wrong while answering. Try again." };
 }
 
 /** The answer as it grows: saved at every step, and typed out live in between. */
@@ -343,6 +328,7 @@ class Answer {
   }
 
   async toolStarted(id: string, name: string, title = name) {
+    if (this.parts.some((p) => p.type === "tool" && p.id === id)) return;
     this.newText();
     this.parts.push({ type: "tool", id, name, title, status: "running" });
     await this.save();
@@ -350,7 +336,7 @@ class Answer {
 
   async toolEnded(id: string, status: "done" | "failed", { text, said }: ToolResult) {
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
-    if (part?.type !== "tool") return;
+    if (part?.type !== "tool" || part.status !== "running") return;
     Object.assign(part, { status, summary: text.slice(0, 4000), ...(said && { said }) });
     await this.save();
   }

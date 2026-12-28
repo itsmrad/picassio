@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Logger } from "pino";
 import { createApp } from "../src/app.ts";
 import { openDatabase } from "../src/db/client.ts";
 import { loadConfig } from "../src/env.ts";
@@ -8,8 +9,22 @@ import { createServices } from "../src/services.ts";
 
 const ORIGIN = "http://localhost:5173";
 
+/** A run that is killed leaves its folder, and on some machines /tmp is in memory. */
+for (const name of readdirSync(tmpdir())) {
+  if (!/^picassio-(test|e2e|browser)-/.test(name)) continue;
+  const folder = join(tmpdir(), name);
+  try {
+    if (Date.now() - statSync(folder).mtimeMs > 2 * 3600_000) rmSync(folder, { recursive: true });
+  } catch {
+    // Another run was faster, or it belongs to someone else.
+  }
+}
+
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
-export async function testServer(settings: Record<string, string> = {}) {
+export async function testServer(
+  settings: Record<string, string> = {},
+  options: { log?: Logger } = {},
+) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
     NODE_ENV: "test",
@@ -17,29 +32,35 @@ export async function testServer(settings: Record<string, string> = {}) {
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
     ...settings,
   });
-  const services = await createServices(config, { database: await openDatabase({ url }) });
+  const services = await createServices(config, {
+    database: await openDatabase({ url }),
+    ...options,
+  });
   const app = createApp(services);
 
-  const request = (cookie: string) => async (method: string, path: string, body?: unknown) => {
-    const raw = body instanceof Uint8Array;
-    const response = await app.request(path, {
-      method,
-      headers: {
-        cookie,
-        origin: ORIGIN,
-        ...(body !== undefined && !raw && { "content-type": "application/json" }),
-      },
-      ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    const json = response.headers.get("content-type")?.includes("json");
-    return {
-      status: response.status,
-      headers: response.headers,
-      // biome-ignore lint/suspicious/noExplicitAny: each test checks the shape it needs
-      body: (json ? JSON.parse(text) : text) as any,
+  const request =
+    (cookie: string) =>
+    async (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) => {
+      const raw = body instanceof Uint8Array;
+      const response = await app.request(path, {
+        method,
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          ...extra,
+          ...(body !== undefined && !raw && { "content-type": "application/json" }),
+        },
+        ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
+      });
+      const text = await response.text();
+      const json = response.headers.get("content-type")?.includes("json");
+      return {
+        status: response.status,
+        headers: response.headers,
+        // biome-ignore lint/suspicious/noExplicitAny: each test checks the shape it needs
+        body: (json ? JSON.parse(text) : text) as any,
+      };
     };
-  };
 
   /** Creates an account and returns a function that sends requests as that person. */
   const signUp = async (name: string) => {
@@ -67,14 +88,14 @@ export async function testServer(settings: Record<string, string> = {}) {
     signUp,
     anonymous: request(""),
     close: async () => {
-      await services.jobs.stop();
+      await Promise.all([services.jobs.stop(), services.webhooks.stop()]);
       await services.database.close();
       rmSync(config.DATA_DIR, { recursive: true, force: true });
     },
   };
 }
 
-export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 5000) {
+export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 10_000) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const value = await check();

@@ -4,8 +4,12 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
+// The program that runs our models sends usage data to its maker, unless this is set before it is
+// loaded. Threads and child processes inherit it from here.
+process.env.ORT_DISABLE_TELEMETRY = "1";
+
 /** What `scripts/install-ffmpeg` installed, or else whatever this system has. */
-const installed = (program: string) => {
+export const installed = (program: string) => {
   const path = join(homedir(), ".cache/picassio/bin", program);
   return existsSync(path) ? path : program;
 };
@@ -36,20 +40,45 @@ const Env = z.object({
   SHARE_URL: z.string().optional(),
   AUTH_SECRET: z.string().min(32).optional(),
   /** 32 bytes, base64. Encrypts the API keys users save. */
-  ENCRYPTION_KEY: z.string().optional(),
+  ENCRYPTION_KEY: z
+    .string()
+    .refine((key) => Buffer.from(key, "base64").length === 32, "must be 32 bytes, base64")
+    .optional(),
   /** Used when a user has not saved a key of their own. */
   ANTHROPIC_API_KEY: z.string().optional(),
+  FAL_KEY: z.string().optional(),
+  ELEVENLABS_API_KEY: z.string().optional(),
+  SARVAM_API_KEY: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  OPENROUTER_API_KEY: z.string().optional(),
+  /** Lets users connect models on this machine or network. Only for a server you use alone. */
+  ALLOW_LOCAL_MODELS: z.stringbool().default(false),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
   PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
+  /** Mail server, such as smtps://user:password@mail.example.com. Empty: this server sends no email. */
+  SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
+  /** Who email comes from, such as Picassio <hello@example.com>. */
+  MAIL_FROM: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default(installed("ffmpeg")),
   FFPROBE_PATH: z.string().default(installed("ffprobe")),
+  /** Fetches videos from pasted links. Use its Python build, not the larger ready-made programs. */
+  YTDLP_PATH: z.string().default("yt-dlp"),
+  /** Cookies of a signed-in account, for when YouTube or Instagram refuse this server. */
+  IMPORT_COOKIES_FILE: z.string().optional(),
+  /** Models that run on this machine. Downloaded when first needed. */
+  MODELS_DIR: z.string().default(join(homedir(), ".cache/picassio/models")),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()
     .default(4 * 1024 ** 3),
+  /** Lets webhooks call addresses in your own network. Leave it off where strangers can sign up. */
+  WEBHOOK_ALLOW_PRIVATE: z.stringbool().default(false),
+  /** Media one person may keep. 0: no limit. */
+  STORAGE_LIMIT_GB: z.coerce.number().min(0).default(100),
   LOG_LEVEL: z.string().default("info"),
 });
 
@@ -60,6 +89,12 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   const set = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
   const env = Env.parse(set);
   env.DATA_DIR = resolve(env.DATA_DIR);
+  if (env.ROLE !== "all" && !env.DATABASE_URL) {
+    throw new Error(
+      "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",
+    );
+  }
+  if (env.SMTP_URL && !env.MAIL_FROM) throw new Error("SMTP_URL needs MAIL_FROM.");
   if (env.AUTH_SECRET && env.ENCRYPTION_KEY) return env as Config;
   if (env.NODE_ENV === "production") {
     throw new Error("AUTH_SECRET and ENCRYPTION_KEY must be set in production.");

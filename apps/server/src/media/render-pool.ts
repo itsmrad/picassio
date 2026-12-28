@@ -1,0 +1,102 @@
+import { readFileSync } from "node:fs";
+import { availableParallelism, freemem } from "node:os";
+import { Worker } from "node:worker_threads";
+import { isHuge } from "./export-settings.ts";
+import { FfmpegError } from "./ffmpeg.ts";
+import type { Size } from "./picture.ts";
+import type { FromWorker, Part, RenderWork } from "./render-worker.ts";
+
+/** Each thread also keeps a decoder and an encoder busy, so there are fewer threads than cores. */
+export const mostThreads = () => Math.min(6, Math.max(1, Math.floor(availableParallelism() / 3)));
+
+/** Measured, with its decoder and encoder: 0.7 GB for a thread at 1080p, 2.3 GB at 4K, 5.1 GB at 8K. */
+const THREAD_BYTES = 200_000_000;
+const pixelBytes = (size: Size) => (isHuge(size) ? 150 : 250);
+
+export class NoMemory extends Error {
+  override message =
+    "The server has too little free memory for a video this large. Try again later, or choose a smaller size.";
+}
+
+/** Large frames get fewer threads, so that an export takes at most half of the free memory. */
+export function renderThreads(size: Size, free = freeMemory()): number {
+  const each = THREAD_BYTES + pixelBytes(size) * size.width * size.height;
+  if (free < each) throw new NoMemory();
+  return Math.max(1, Math.min(mostThreads(), Math.floor(free / 2 / each)));
+}
+
+/** What this machine, or the container with a limit of its own, can still give. */
+function freeMemory(): number {
+  const read = (name: string) => readFileSync(`/sys/fs/cgroup/${name}`, "utf8");
+  try {
+    // Files that were only read count as used, but are dropped when the room is needed.
+    const cached = Number(/^inactive_file (\d+)/m.exec(read("memory.stat"))?.[1] ?? 0);
+    const left = Number(read("memory.max")) - Number(read("memory.current")) + cached;
+    return Math.min(freemem(), Number.isNaN(left) ? Number.POSITIVE_INFINITY : left);
+  } catch {
+    return freemem();
+  }
+}
+
+/** A thread that has not stopped by now is ended by force. */
+const STOP_MS = 500;
+
+/** Renders parts in parallel threads. When one fails, or on `signal`, everything stops. */
+export async function renderParts(
+  work: RenderWork,
+  parts: Part[],
+  options: { signal: AbortSignal; threads: number; onFrames: (count: number) => void },
+): Promise<void> {
+  const { signal, threads, onFrames } = options;
+  signal.throwIfAborted();
+  const queue = [...parts];
+  const workers = Array.from(
+    { length: Math.min(threads, parts.length) },
+    () =>
+      new Worker(new URL("./render-worker.ts", import.meta.url), {
+        workerData: work,
+        env: { PATH: process.env.PATH },
+      }),
+  );
+  const running = workers.map(
+    (worker) =>
+      new Promise<void>((resolve, reject) => {
+        const next = () => {
+          const part = queue.shift();
+          if (part) worker.postMessage(part);
+          else resolve();
+        };
+        worker.on("message", (message: FromWorker) => {
+          if (message.type === "frames") onFrames(message.count);
+          else if (message.type === "done") next();
+          else if (message.type === "failed") reject(new FfmpegError(message.message));
+        });
+        worker.on("error", reject);
+        worker.on("exit", () => reject(new FfmpegError("A render thread ended early.")));
+        next();
+      }),
+  );
+  let cancel = () => {};
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason);
+  });
+  signal.addEventListener("abort", cancel);
+  try {
+    await Promise.race([Promise.all(running), cancelled]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    for (const promise of running) promise.catch(() => {});
+    await Promise.all(workers.map(end));
+  }
+}
+
+async function end(worker: Worker) {
+  const stopped = new Promise<void>((resolve) => {
+    worker.on("message", (message: FromWorker) => message.type === "stopped" && resolve());
+    worker.on("exit", () => resolve());
+    setTimeout(resolve, STOP_MS);
+  });
+  worker.postMessage("stop");
+  await stopped;
+  await worker.terminate();
+}

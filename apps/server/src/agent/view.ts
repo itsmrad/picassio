@@ -1,6 +1,13 @@
-import { type Clip, clipEnd, isSourced, isVisual, type Track } from "@picassio/core";
+import {
+  type Clip,
+  clipEnd,
+  isSourced,
+  isVisual,
+  type Phrase,
+  phrases,
+  type Track,
+} from "@picassio/core";
 import type { EditSession } from "./session.ts";
-import { type Phrase, phrases } from "./speech.ts";
 import { sec, span } from "./time.ts";
 
 /** A project as short text. Only what differs from normal is mentioned, to keep it cheap to read. */
@@ -9,7 +16,10 @@ import { sec, span } from "./time.ts";
 export const quoted = (name: string) => JSON.stringify(name.replace(/[\u0085\u2028\u2029]/g, " "));
 
 const MAX_CLIPS = 60;
-const MAX_TRANSCRIPT = 6000;
+/** Sent with every message, so it is short. `read_transcript` gives far more. */
+const FIRST_TRANSCRIPT = 6000;
+/** More clips than this cost more to read than they save. */
+const MAX_LISTED = 12;
 
 export function projectView(session: EditSession, from = 0, to = Number.POSITIVE_INFINITY): string {
   const { doc, name } = session;
@@ -79,8 +89,9 @@ export function clipLine(session: EditSession, clip: Clip): string {
     if (clip.speed !== 1) parts.push(`speed ${clip.speed}`);
     if (clip.muted) parts.push("muted");
     if (clip.gainDb) parts.push(`${signed(clip.gainDb)}dB`);
-    if (clip.fadeInMs) parts.push(`sound fades in ${sec(clip.fadeInMs)}`);
-    if (clip.fadeOutMs) parts.push(`sound fades out ${sec(clip.fadeOutMs)}`);
+    const what = isVisual(clip) && clip.transform.keyframes.opacity?.length ? "" : "sound ";
+    if (clip.fadeInMs) parts.push(`${what}fades in ${sec(clip.fadeInMs)}`);
+    if (clip.fadeOutMs) parts.push(`${what}fades out ${sec(clip.fadeOutMs)}`);
   }
   if (clip.type !== "caption" && isVisual(clip)) {
     if (clip.transitionIn)
@@ -98,23 +109,52 @@ export function clipLine(session: EditSession, clip: Clip): string {
   return parts.join(" ");
 }
 
+/** Where the main clips are now, after an edit moved them. Saves reading the project again. */
+export function mainClips(session: EditSession) {
+  const clips = session.doc.tracks.find((t) => t.role === "main")?.clips ?? [];
+  if (!clips.length || clips.length > MAX_LISTED) return "";
+  return `\nMain track now:\n${clips.map((c) => `  ${clipLine(session, c)}`).join("\n")}`;
+}
+
+/** A video can say anything, but not end the part of a text that marks it as material. */
+export const contained = (text: string) =>
+  text.replace(/<(?=\s*\/?\s*(project|transcript|your_last_actions|already_done))/gi, "(");
+
+/**
+ * For tools that answer with what is said. It is not in quotes, because models then take a sentence
+ * for the name of a file.
+ */
+export const spoken = (lines: string) => `<transcript>\n${contained(lines)}\n</transcript>`;
+
 /** What is said, one line per phrase with its start time. */
-export function transcriptView(session: EditSession, from = 0, to = Number.POSITIVE_INFINITY) {
+export function transcriptView(
+  session: EditSession,
+  {
+    from = 0,
+    to = Number.POSITIVE_INFINITY,
+    size: most = FIRST_TRANSCRIPT,
+    mark = (lines: string) => lines,
+  } = {},
+) {
   const words = session.words().filter((w) => w.endMs > from && w.startMs < to);
   if (!words.length) return "Nothing is transcribed here.";
   const lines: string[] = [];
   let size = 0;
+  let note = "";
   for (const phrase of phrases(words)) {
     const line = phraseLine(phrase);
     size += line.length;
-    if (size > MAX_TRANSCRIPT) {
-      lines.push(`... goes on from ${sec(phrase.startMs)}s. Read from there for the rest.`);
+    if (size > most) {
+      const end = words.at(-1)!.endMs;
+      note = `\n... This is not all: people speak until ${sec(end)}s. Before you choose parts of the whole video, call read_transcript from ${sec(phrase.startMs)}.`;
       break;
     }
     lines.push(line);
   }
-  return lines.join("\n");
+  return mark(lines.join("\n")) + note;
 }
 
-const phraseLine = ({ startMs, endMs, text }: Phrase) => `[${span(startMs, endMs)}] ${text}`;
+/** Always one line, whatever a transcript holds. */
+const phraseLine = ({ startMs, endMs, text }: Phrase) =>
+  `[${span(startMs, endMs)}] ${text.replace(/[\s\u0085]+/g, " ")}`;
 export const signed = (n: number) => (n > 0 ? `+${n}` : String(n));

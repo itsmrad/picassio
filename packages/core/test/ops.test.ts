@@ -6,6 +6,7 @@ import {
   diffDocs,
   emptyProject,
   findClip,
+  graphicLengthMs,
   Op,
   OpError,
   type OpInput,
@@ -160,6 +161,22 @@ describe("trim and split", () => {
     expect(projectDurationMs(doc)).toBe(16_000);
   });
 
+  it("keeps how a clip begins when its start is trimmed", () => {
+    const transitionIn = { type: "crossfade" as const, durationMs: 500 };
+    for (const ripple of ["none", "track", "all"] as const) {
+      const doc = run(
+        base(),
+        { type: "clip.update", clipId: "b", patch: { transitionIn, fadeInMs: 400 } },
+        { type: "clip.trim", clipId: "b", edge: "start", toMs: 12_000, ripple },
+      );
+      expect(findClip(doc, "b")!.clip).toMatchObject({
+        durationMs: 8000,
+        transitionIn,
+        fadeInMs: 400,
+      });
+    }
+  });
+
   it("ripples a start trim on one track without moving the clip", () => {
     const doc = run(base(), {
       type: "clip.trim",
@@ -221,6 +238,32 @@ describe("other operations", () => {
       ["t", 2000, 3000],
       ["a_2", 3000, 10_000],
     ]);
+  });
+
+  it("cuts a long clip around several that land on it at once", () => {
+    const title = (id: string, startMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id, text: id, startMs, durationMs: 1000 },
+    });
+    const doc = run(base(), title("x", 0), title("y", 2000), {
+      type: "clip.move",
+      moves: [
+        { clipId: "y", trackId: "trk_main", startMs: 6000 },
+        { clipId: "x", trackId: "trk_main", startMs: 2000 },
+      ],
+      overwrite: true,
+    });
+    expect(spans(doc, "trk_overlay")).toEqual([]);
+    expect(spans(doc, "trk_main")).toEqual([
+      ["a", 0, 2000],
+      ["x", 2000, 3000],
+      ["a_3", 3000, 6000],
+      ["y", 6000, 7000],
+      ["a_2", 7000, 10_000],
+      ["b", 10_000, 20_000],
+    ]);
+    expect(findClip(doc, "a_2")!.clip).toMatchObject({ inMs: 7000 });
   });
 
   it("gives every cut piece its own id, however often a clip is cut", () => {
@@ -330,6 +373,124 @@ describe("other operations", () => {
     ).toBe("locked");
   });
 
+  it("closes one gap when clips that play together are removed", () => {
+    const sound = (id: string, startMs: number, durationMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_voice",
+      clip: { type: "audio", id, assetId: "ast_v", startMs, durationMs },
+    });
+    const doc = run(base(), sound("a2", 0, 10_000), sound("b2", 10_000, 10_000));
+    const pair = run(doc, { type: "clip.remove", clipIds: ["a", "a2"], ripple: "all" });
+    expect(spans(pair, "trk_main")).toEqual([["b", 0, 10_000]]);
+    expect(spans(pair, "trk_voice")).toEqual([["b2", 0, 10_000]]);
+    // The short clip must not cut the long one in two and leave its second half behind.
+    const inside = run(base(), sound("s", 2000, 1000), {
+      type: "clip.remove",
+      clipIds: ["a", "s"],
+      ripple: "all",
+    });
+    expect(spans(inside, "trk_main")).toEqual([["b", 0, 10_000]]);
+  });
+
+  it("removes only what was asked for when a clip is named twice", () => {
+    const doc = run(base(), { type: "clip.remove", clipIds: ["a", "a"] });
+    expect(spans(doc, "trk_main")).toEqual([["b", 10_000, 20_000]]);
+  });
+
+  it("cuts the beginning of music when its start is trimmed with ripple", () => {
+    const doc = run(base(), {
+      type: "clip.trim",
+      clipId: "m",
+      edge: "start",
+      toMs: 2000,
+      ripple: "all",
+    });
+    expect(findClip(doc, "m")!.clip).toMatchObject({ startMs: 0, durationMs: 18_000, inMs: 2000 });
+  });
+
+  it("does not let a patch reach the prototype of every object", () => {
+    const patch = JSON.parse('{"transform":{"keyframes":{"__proto__":{"toString":"x"}}}}');
+    const original = Object.prototype.toString;
+    const result = code(() => run(base(), { type: "clip.update", clipId: "a", patch }));
+    const now = Object.prototype.toString;
+    Object.prototype.toString = original;
+    expect(now).toBe(original);
+    expect(result).toBe("invalid");
+  });
+
+  it("refuses captions on a track of clips, and ids used twice", () => {
+    const captions: OpInput = { type: "captions.set", trackId: "trk_main", clips: [] };
+    expect(code(() => run(base(), captions))).toBe("wrong_track");
+    const marker = { id: "m", name: "Intro", atMs: 0 };
+    const markers = [marker, { ...marker, atMs: 5000 }];
+    expect(code(() => run(base(), { type: "markers.set", markers }))).toBe("duplicate_id");
+    const title = { type: "text" as const, id: "t", text: "Hi", durationMs: 1000 };
+    const clips = [
+      { ...title, startMs: 0 },
+      { ...title, startMs: 2000 },
+    ];
+    const track = { id: "new", kind: "visual" as const, role: "overlay" as const, name: "New" };
+    expect(code(() => run(base(), { type: "track.add", track: { ...track, clips } }))).toBe(
+      "duplicate_id",
+    );
+  });
+
+  it("lets new captions reuse the ids they replace, but no other id in the project", () => {
+    const set = (...ids: string[]) =>
+      run(base(), {
+        type: "captions.set",
+        trackId: "trk_captions",
+        clips: ids.map((id, i) => ({
+          type: "caption",
+          id,
+          startMs: i * 1000,
+          durationMs: 1000,
+          words: [{ text: "word", startMs: 0, endMs: 900 }],
+        })),
+      });
+    expect(spans(set("cap", "new"), "trk_captions")).toEqual([
+      ["cap", 0, 1000],
+      ["new", 1000, 2000],
+    ]);
+    expect(code(() => set("new", "a"))).toBe("duplicate_id");
+    expect(code(() => set("new", "new"))).toBe("duplicate_id");
+    const text = { type: "text" as const, id: "a", text: "Hi", startMs: 0, durationMs: 1000 };
+    const extra = { id: "extra", kind: "visual" as const, role: "overlay" as const, name: "Extra" };
+    const add: OpInput = { type: "track.add", track: { ...extra, clips: [text] } };
+    expect(code(() => run(base(), add))).toBe("duplicate_id");
+  });
+
+  it("remembers that nobody chose the shape, until someone does", () => {
+    const doc = emptyProject({ auto: true });
+    const update = (canvas: Partial<ProjectDoc["canvas"]>) =>
+      run(doc, { type: "project.update", canvas });
+    expect(update({ background: "#ffffff" }).canvas.auto).toBe(true);
+    expect(update({ width: 1080, height: 1920, auto: true }).canvas.auto).toBe(true);
+    const chosen = update({ width: 1080, height: 1920 });
+    expect(chosen.canvas.auto).toBe(false);
+    expect(revertEffects(chosen, diffDocs(doc, chosen)).doc.canvas).toEqual(doc.canvas);
+  });
+
+  it("never lets an automatic shape replace a chosen one", () => {
+    const fits: OpInput = {
+      type: "project.update",
+      canvas: { width: 1080, height: 1920, auto: true, background: "#ffffff" },
+    };
+    const chosen = run(emptyProject({ auto: true }), {
+      type: "project.update",
+      canvas: { width: 1080, height: 1080 },
+    });
+    for (const doc of [chosen, emptyProject()]) {
+      expect(run(doc, fits).canvas).toEqual({ ...doc.canvas, background: "#ffffff" });
+    }
+    const undecided = emptyProject({ auto: true });
+    const fitted = run(undecided, fits);
+    expect(fitted.canvas).toMatchObject({ width: 1080, height: 1920, auto: true });
+    const undone = revertEffects(fitted, diffDocs(undecided, fitted)).doc;
+    expect(undone.canvas).toEqual(undecided.canvas);
+    expect(revertEffects(undone, diffDocs(fitted, undone)).doc.canvas).toEqual(fitted.canvas);
+  });
+
   it("applies all operations or none", () => {
     const doc = base();
     const before = JSON.stringify(doc);
@@ -373,6 +534,85 @@ describe("undoing one change after later edits", () => {
     expect(findClip(untouched.doc, "title")).toBeNull();
     const edited = run(agent.next, { type: "clip.update", clipId: "title", patch: { text: "Hi" } });
     expect(findClip(revertEffects(edited, agent.effects).doc, "title")).not.toBeNull();
+  });
+
+  it("keeps the media and the track that kept clips need", () => {
+    const agent = change(
+      base(),
+      {
+        type: "asset.add",
+        asset: {
+          id: "ast_new",
+          kind: "image",
+          name: "logo.png",
+          durationMs: null,
+          width: 10,
+          height: 10,
+          hasAudio: false,
+        },
+      },
+      {
+        type: "track.add",
+        track: { id: "trk_new", kind: "visual", role: "overlay", name: "Logo" },
+      },
+      {
+        type: "clip.add",
+        trackId: "trk_new",
+        clip: { type: "image", id: "logo", assetId: "ast_new", startMs: 0, durationMs: 3000 },
+      },
+    );
+    const moved = run(agent.next, {
+      type: "clip.move",
+      moves: [{ clipId: "logo", trackId: "trk_new", startMs: 1000 }],
+    });
+    const { doc, kept } = revertEffects(moved, agent.effects);
+    expect(spans(doc, "trk_new")).toEqual([["logo", 1000, 4000]]);
+    expect(doc.assets.ast_new).toBeDefined();
+    expect(kept).toBeGreaterThan(0);
+  });
+
+  it("keeps a value for all of a group, once a person has set it", () => {
+    const scale = (doc: ProjectDoc, value: number) =>
+      change(doc, { type: "clip.update", clipId: "a", patch: { transform: { scale: value } } });
+    const first = scale(base(), 1.5);
+    const second = scale(first.next, 2);
+    // By hand, back to the value between the two steps of the agent.
+    let doc = scale(second.next, 1.5).next;
+    const held = new Set<string>();
+    let kept = 0;
+    for (const { effects } of [second, first]) {
+      const result = revertEffects(doc, effects, held);
+      doc = result.doc;
+      kept += result.kept;
+    }
+    expect(findClip(doc, "a")!.clip).toMatchObject({ transform: { scale: 1.5 } });
+    expect(kept).toBe(1);
+  });
+
+  it("does not put a clip on a track that is now for something else", () => {
+    const text: OpInput = {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id: "title", text: "Hello", startMs: 0, durationMs: 3000 },
+    };
+    const removed = change(run(base(), text), { type: "clip.remove", clipIds: ["title"] });
+    const now = run(removed.next, {
+      type: "track.update",
+      trackId: "trk_overlay",
+      patch: { role: "captions" },
+    });
+    expect(() => revertEffects(now, removed.effects)).toThrow("only captions");
+  });
+
+  it("refuses when a clip would run past the end of its source", () => {
+    const doc = run(base(), { type: "clip.remove", clipIds: ["a"] }, video("c", 0, 5000, 55_000));
+    const agent = change(doc, { type: "clip.update", clipId: "c", patch: { inMs: 0 } });
+    const user = run(agent.next, {
+      type: "clip.update",
+      clipId: "c",
+      patch: { durationMs: 9000 },
+    });
+    expect(code(() => revertEffects(user, agent.effects))).toBe("out_of_source");
   });
 
   it("refuses when a later edit took the space", () => {
@@ -463,6 +703,21 @@ describe("invariants", () => {
       }
     }
     expect(accepted).toBeGreaterThan(500);
+    // Thousands of edits: about 2 seconds, and more on a busy machine.
+  }, 20_000);
+});
+
+it("undo is refused when it would show another part of a clip that was cut by hand since", () => {
+  const before = base();
+  const after = run(before, { type: "range.delete", startMs: 0, endMs: 1000 });
+  const effects = diffDocs(before, after);
+  const [clip] = track(after, "trk_main").clips;
+  const split = run(after, { type: "clip.split", clipId: clip!.id, atMs: 500, newClipId: "new" });
+  expect(() => revertEffects(split, effects)).toThrow("are in the way");
+  const louder = run(after, { type: "clip.update", clipId: clip!.id, patch: { gainDb: 3 } });
+  expect(track(revertEffects(louder, effects).doc, "trk_main").clips[0]).toMatchObject({
+    ...track(before, "trk_main").clips[0],
+    gainDb: 3,
   });
 });
 
@@ -494,5 +749,229 @@ describe("a title cut in two plays its exit once, at the end of the second piece
     const doc = run(base(), title, op);
     expect(findClip(doc, "t")!.clip).toMatchObject({ animateOut: "none" });
     expect(findClip(doc, "t_2")!.clip).toMatchObject({ animateOut: "fade", offsetMs: 2000 });
+  });
+});
+
+describe("long lists of operations", () => {
+  const text = (id: string, startMs: number, durationMs: number) => ({
+    type: "text" as const,
+    id,
+    text: id,
+    startMs,
+    durationMs,
+  });
+  const many = (count: number, everyMs: number, durationMs: number) =>
+    run(emptyProject(), {
+      type: "track.add",
+      track: {
+        id: "many",
+        kind: "visual",
+        role: "overlay",
+        name: "Many",
+        clips: Array.from({ length: count }, (_, i) => text(`t${i}`, i * everyMs, durationMs)),
+      },
+    });
+  const moveAll = (doc: ProjectDoc, trackId: string, byMs: number, overwrite: boolean): Op => ({
+    type: "clip.move",
+    moves: track(doc, "many").clips.map((c) => ({
+      clipId: c.id,
+      trackId,
+      startMs: c.startMs + byMs,
+    })),
+    overwrite,
+  });
+  /** Far above what it takes, and far below what one slow step per clip would take. */
+  const quickly = (doc: ProjectDoc, ops: Op[]) => {
+    const from = performance.now();
+    const next = applyOps(doc, ops);
+    expect(performance.now() - from).toBeLessThan(2000);
+    return next;
+  };
+
+  const HOUR = 3_600_000;
+  /** An hour of speech in clips of the same length, with 2,250 captions over it. */
+  const talk = (clips: number) => {
+    const durationMs = HOUR / clips;
+    const asset = { id: "talk", name: "talk.mp4", kind: "video" as const, durationMs: HOUR };
+    return run(
+      emptyProject(),
+      { type: "asset.add", asset: { ...asset, width: 1920, height: 1080, hasAudio: true } },
+      {
+        type: "captions.set",
+        trackId: "trk_captions",
+        clips: Array.from({ length: 2250 }, (_, i) => ({
+          type: "caption",
+          id: `c${i}`,
+          startMs: i * 1600,
+          durationMs: 1600,
+          words: [{ text: "word", startMs: 0, endMs: 1500 }],
+        })),
+      },
+      ...Array.from({ length: clips }, (_, i): OpInput => {
+        const at = i * durationMs;
+        const clip = { id: `v${i}`, assetId: "talk", startMs: at, inMs: at, durationMs };
+        return { type: "clip.add", trackId: "trk_main", clip: { type: "video", ...clip } };
+      }),
+    );
+  };
+
+  it("cuts a thousand fillers out of an hour, in any order", () => {
+    const cuts = Array.from({ length: 1000 }, (_, i) =>
+      Op.parse({ type: "range.delete", startMs: i * 3000 + 700, endMs: i * 3000 + 1000 }),
+    );
+    for (const ops of [cuts, cuts.toReversed()]) {
+      const next = quickly(talk(1), ops);
+      const { clips } = track(next, "trk_main");
+      expect(projectDurationMs(next)).toBe(HOUR - 1000 * 300);
+      expect(new Set(clips.map((c) => c.id)).size).toBe(clips.length);
+      expect(clips.length).toBeGreaterThan(900);
+    }
+  });
+
+  it("gives every cut in an hour a transition", () => {
+    const transitionIn = { type: "crossfade", durationMs: 500 };
+    const ops = Array.from({ length: 1199 }, (_, i) =>
+      Op.parse({ type: "clip.update", clipId: `v${i + 1}`, patch: { transitionIn } }),
+    );
+    const { clips } = track(quickly(talk(1200), ops), "trk_main");
+    expect(clips.filter((c) => "transitionIn" in c && c.transitionIn)).toHaveLength(1199);
+  });
+
+  it("moves 5,000 clips at once, with and without cutting what is in the way", () => {
+    const doc = many(5000, 100, 100);
+    for (const overwrite of [false, true]) {
+      const next = quickly(doc, [moveAll(doc, "trk_overlay", 50, overwrite)]);
+      expect(track(next, "trk_overlay").clips).toHaveLength(5000);
+      expect(track(next, "many").clips).toEqual([]);
+    }
+  });
+
+  it("cuts one clip into thousands of pieces, each with its own id", () => {
+    const doc = run(many(3000, 20, 5), {
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: text("long", 0, 60_000),
+    });
+    const next = quickly(doc, [moveAll(doc, "trk_main", 5, true)]);
+    expect(new Set(track(next, "trk_main").clips.map((c) => c.id)).size).toBe(6001);
+  });
+
+  it("takes 5,000 captions beside 5,000 clips, in a new track too", () => {
+    const clips = Array.from({ length: 5000 }, (_, i) => ({
+      type: "caption" as const,
+      id: `c${i}`,
+      startMs: i * 100,
+      durationMs: 100,
+      words: [{ text: "word", startMs: 0, endMs: 90 }],
+    }));
+    const extra = { id: "more", kind: "visual", role: "captions", name: "More", clips };
+    for (const op of [
+      { type: "captions.set", trackId: "trk_captions", clips },
+      { type: "track.add", track: extra },
+    ]) {
+      const next = quickly(many(5000, 100, 100), [Op.parse(op)]);
+      expect(next.tracks.flatMap((t) => t.clips)).toHaveLength(10_000);
+    }
+  });
+
+  it("gives the same result as one operation at a time", () => {
+    const ops: OpInput[] = [
+      { type: "range.delete", startMs: 6000, endMs: 6500 },
+      { type: "clip.split", clipId: "a", atMs: 2000, newClipId: "a_3" },
+      { type: "range.delete", startMs: 1000, endMs: 1200 },
+      { type: "clip.remove", clipIds: ["a_2"], ripple: "all" },
+      { type: "range.delete", startMs: 4000, endMs: 4100 },
+      { type: "clip.add", trackId: "trk_main", clip: text("t", 500, 300), overwrite: true },
+      { type: "clip.trim", clipId: "b", edge: "end", toMs: 9000, ripple: "all" },
+      { type: "clip.update", clipId: "b", patch: { name: "End" } },
+    ];
+    expect(run(base(), ...ops)).toEqual(ops.reduce((doc, op) => run(doc, op), base()));
+  });
+
+  it("hands back the same object for everything it left alone, and freezes the rest", () => {
+    const doc = base();
+    const rename = (name: string): OpInput => ({
+      type: "clip.update",
+      clipId: "a",
+      patch: { name },
+    });
+    const next = run(doc, rename("1"), rename("2"), rename("3"), rename("4"));
+    expect(findClip(next, "a")!.clip).toMatchObject({ name: "4" });
+    expect(findClip(next, "b")!.clip).toBe(findClip(doc, "b")!.clip);
+    expect(track(next, "trk_music")).toBe(track(doc, "trk_music"));
+    expect(next.assets).toBe(doc.assets);
+    expect(next.audio).toBe(doc.audio);
+    expect(Object.isFrozen(findClip(next, "a")!.clip)).toBe(true);
+    expect(findClip(doc, "a")!.clip).not.toMatchObject({ name: "4" });
+  });
+
+  it("hands back the same project when a move over other clips changes nothing", () => {
+    const doc = base();
+    const { startMs } = findClip(doc, "b")!.clip;
+    const moves = [{ clipId: "b", trackId: "trk_main", startMs }];
+    expect(run(doc, { type: "clip.move", moves, overwrite: true })).toBe(doc);
+  });
+
+  it("puts clips in order when a project is restored, so that cuts find them", () => {
+    const doc = many(3, 1000, 1000);
+    const saved = structuredClone(doc);
+    track(saved, "many").clips.reverse();
+    const cut: OpInput = { type: "range.delete", startMs: 2200, endMs: 2500 };
+    const restored = run(emptyProject(), { type: "doc.restore", doc: saved });
+    expect(run(restored, cut).tracks).toEqual(run(doc, cut).tracks);
+  });
+
+  it("can apply the same operations again after markers moved", () => {
+    const ops = [
+      { type: "markers.set" as const, markers: [{ id: "m", atMs: 5000, name: "Here" }] },
+      { type: "range.delete" as const, startMs: 1000, endMs: 2000 },
+    ].map((op) => Op.parse(op));
+    const once = applyOps(base(), ops);
+    expect(once.markers).toMatchObject([{ atMs: 4000 }]);
+    expect(applyOps(base(), ops)).toEqual(once);
+  });
+});
+
+describe("graphics", () => {
+  const graphic = { type: "graphic", id: "g", startMs: 0, durationMs: 6000, graphic: {} } as const;
+  const doc = run(emptyProject(), { type: "clip.add", trackId: "trk_overlay", clip: graphic });
+  const timing = (d: ProjectDoc) =>
+    track(d, "trk_overlay").clips.map((c) =>
+      c.type === "graphic" ? [c.offsetMs, c.durationMs, graphicLengthMs(c)] : [],
+    );
+
+  it("keep their timing when they are split or trimmed", () => {
+    const split = run(doc, { type: "clip.split", clipId: "g", atMs: 3000, newClipId: "h" });
+    expect(timing(split)).toEqual([
+      [0, 3000, 6000],
+      [3000, 3000, 6000],
+    ]);
+    const cut = run(doc, { type: "clip.trim", clipId: "g", edge: "end", toMs: 2000 });
+    expect(timing(cut)).toEqual([[0, 2000, 6000]]);
+    const back = run(cut, { type: "clip.trim", clipId: "g", edge: "end", toMs: 6000 });
+    expect(timing(back)).toEqual([[0, 6000, 6000]]);
+  });
+
+  it("hold a cut-off end when it is pulled longer, whatever made the cut", () => {
+    const over = { type: "graphic", id: "over", startMs: 2000, durationMs: 1000, graphic: {} };
+    const pull = (d: ProjectDoc) => {
+      const last = track(d, "trk_overlay").clips.at(-1)!;
+      const toMs = clipEnd(last) + 3000;
+      return timing(run(d, { type: "clip.trim", clipId: last.id, edge: "end", toMs })).at(-1);
+    };
+    const cuts = [
+      { type: "range.delete", startMs: 2000, endMs: 3000 },
+      { type: "clip.add", trackId: "trk_overlay", overwrite: true, clip: over },
+      { type: "clip.trim", clipId: "g", edge: "start", toMs: 3000 },
+    ];
+    for (const cut of cuts)
+      expect(pull(run(doc, cut as never)), cut.type).toEqual([3000, 6000, 6000]);
+  });
+
+  it("get a new length when their duration is set or they are pulled longer", () => {
+    const set = run(doc, { type: "clip.update", clipId: "g", patch: { durationMs: 4000 } });
+    expect(timing(set)).toEqual([[0, 4000, 4000]]);
+    const longer = run(doc, { type: "clip.trim", clipId: "g", edge: "end", toMs: 8000 });
+    expect(timing(longer)).toEqual([[0, 8000, 8000]]);
   });
 });

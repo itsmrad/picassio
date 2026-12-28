@@ -113,6 +113,67 @@ test("an event stream ends without the revoke message, and stops listening", asy
   }
 });
 
+/** The same person on another device. */
+async function secondDevice() {
+  const email = `two-${crypto.randomUUID()}@example.com`;
+  const password = "correct horse battery";
+  const enter = async (path: string) => {
+    const response = await server.app.request(`/api/auth/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:5173" },
+      body: JSON.stringify({ name: "Two", email, password }),
+    });
+    expect(response.status).toBe(200);
+    return response.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+  };
+  const [here, there] = [await enter("sign-up/email"), await enter("sign-in/email")];
+  const ask = (cookie: string) => async (method: string, path: string, body?: object) => {
+    const headers = { cookie, origin: "http://localhost:5173", "content-type": "application/json" };
+    const init = { method, headers, ...(body && { body: JSON.stringify(body) }) };
+    return server.app.request(path, init);
+  };
+  const changePassword = async () => {
+    const change = {
+      currentPassword: password,
+      newPassword: "another good password",
+      revokeOtherSessions: true,
+    };
+    expect((await ask(here)("POST", "/api/auth/change-password", change)).status).toBe(200);
+  };
+  return { there, askHere: ask(here), askThere: ask(there), changePassword };
+}
+
+test("a new password signs other devices out at once", async () => {
+  const { askHere, askThere, changePassword } = await secondDevice();
+  const { id } = await (await askHere("POST", "/api/projects", { name: "Mine" })).json();
+  expect((await askThere("GET", "/api/projects")).status).toBe(200);
+  await changePassword();
+  expect((await askThere("GET", "/api/projects")).status).toBe(401);
+  expect((await askThere("DELETE", `/api/projects/${id}`)).status).toBe(401);
+});
+
+test("an open event stream ends when its session does", async () => {
+  const { there, changePassword } = await secondDevice();
+  const listeners = (server.services.events as unknown as { listeners: Set<unknown> }).listeners;
+  const before = listeners.size;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const stream = await server.app.request("/api/events", { headers: { cookie: there } });
+    const text = stream.text();
+    await vi.waitUntil(() => listeners.size > before);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(listeners.size, "it goes on while the session lasts").toBeGreaterThan(before);
+    await changePassword();
+    await vi.advanceTimersByTimeAsync(16_000);
+    await text;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a busy event stream ends when its key expires", async () => {
   const { events } = server.services;
   const { key } = await makeKey({
@@ -170,7 +231,11 @@ test("empty ids and parts of a cent are refused, not failed on or rounded", asyn
 test("a made-up forwarded address does not dodge the sign-in limit", async () => {
   const tries = async (options: Record<string, string>) => {
     const guarded = await testServer({
-      ...{ NODE_ENV: "production", AUTH_SECRET: "x".repeat(32), ENCRYPTION_KEY: "y".repeat(44) },
+      ...{
+        NODE_ENV: "production",
+        AUTH_SECRET: "x".repeat(32),
+        ENCRYPTION_KEY: `${"y".repeat(43)}=`,
+      },
       ...options,
     });
     const http = serve({ fetch: guarded.app.fetch, port: 0, hostname: "127.0.0.1" });

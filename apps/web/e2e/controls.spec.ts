@@ -61,6 +61,35 @@ test("a number field: Escape cancels, and a limit is not a change", async ({ pag
   await expect(calls(page)).toHaveText("size 60");
 });
 
+test("a mixed number field changes only when someone types a number", async ({ page }) => {
+  const scale = page.getByRole("spinbutton", { name: "Scale" });
+  const box = (await scale.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 5, { steps: 4 });
+  await page.mouse.up();
+  await expect(scale).toBeFocused();
+  await scale.press("ArrowUp");
+  await expect(calls(page)).toHaveText("");
+  await scale.fill("80");
+  await scale.press("Enter");
+  await expect(calls(page)).toHaveText("scale 80");
+});
+
+test("a color field stops choosing when the color is back where it began", async ({ page }) => {
+  const choose = (color: string) =>
+    page.getByLabel("Color, choose").evaluate((input: HTMLInputElement, value) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, color);
+  await choose("#112233");
+  await choose("#00aaff");
+  await expect(calls(page)).toHaveText("color drag #112233, color drag null");
+  await page.getByRole("button", { name: "Color to red" }).click();
+  await expect(page.getByLabel("Color", { exact: true })).toHaveValue("FF0000");
+});
+
 test("closing a dialog gives the focus back to what opened it", async ({ page }) => {
   const button = page.getByRole("button", { name: "Open dialog" });
   await button.click();
@@ -88,11 +117,14 @@ test("in a popover, Delete is left alone and undo still works", async ({ page })
 test("fields can be seen in a popover, and a wrong field shows the focus", async ({ page }) => {
   const look = (label: string, name: "backgroundColor" | "outlineWidth" | "outlineColor") =>
     page.getByLabel(label).evaluate((e, key) => getComputedStyle(e)[key], name);
-  await page.getByRole("button", { name: "Open popover" }).click();
+  const button = page.getByRole("button", { name: "Open popover" });
+  await button.click();
   expect(await look("In popover", "backgroundColor")).not.toBe(
     await look("A popover", "backgroundColor"),
   );
   await page.keyboard.press("Escape");
+  // Closing gives the focus back, which would take it from the field below.
+  await expect(button).toBeFocused();
   const before = await look("Wrong", "outlineColor");
   await page.getByLabel("Wrong").focus();
   expect(await look("Wrong", "outlineWidth")).toBe("2px");

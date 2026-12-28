@@ -44,6 +44,8 @@ export interface Turn {
   groupId: string;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
   costUsd: number | null;
+  /** Tried again: the cost and time are of the last try only. */
+  retried: boolean;
   startedAt: string;
   durationMs: number | null;
 }
@@ -55,6 +57,8 @@ export interface Chat {
 }
 
 export interface NewTurn {
+  /** Made here, so that a message sent twice after a lost reply is still one message. */
+  id: string;
   text: string;
   attachments: Attachment[];
   mode: Mode;

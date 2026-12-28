@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { EditSession } from "../session.ts";
+import { mainClips } from "../view.ts";
 
 export interface ToolResult {
   /** What changed, or what was asked for. Written for the model. */
@@ -15,11 +16,29 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   /** Shown to the person while it runs. */
   title: string;
   description: string;
+  /** Said instead to programs connected from outside, which have no chat messages. */
+  outside?: string;
   input: Input;
   does: "read" | "edit";
   run(session: EditSession, input: z.output<Input>, signal?: AbortSignal): Promise<ToolResult>;
 }
 
-/** Keeps the input's type while writing a tool, then forgets it so tools fit in one list. */
-export const defineTool = <Input extends z.ZodObject>(tool: AgentTool<Input>) =>
-  tool as unknown as AgentTool;
+const mainTimes = ({ doc }: EditSession) =>
+  doc.tracks
+    .find((t) => t.role === "main")
+    ?.clips.map((c) => `${c.id} ${c.startMs} ${c.durationMs}`)
+    .join();
+
+/**
+ * Keeps the input's type while writing a tool, then forgets it so tools fit in one list. An edit
+ * that moves main clips also answers with where they are now.
+ */
+export function defineTool<Input extends z.ZodObject>(tool: AgentTool<Input>): AgentTool {
+  const run: typeof tool.run = async (session, input, signal) => {
+    const before = mainTimes(session);
+    const result = await tool.run(session, input, signal);
+    if (tool.does === "read" || mainTimes(session) === before) return result;
+    return { ...result, text: result.text + mainClips(session) };
+  };
+  return { ...tool, run } as unknown as AgentTool;
+}

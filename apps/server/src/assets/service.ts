@@ -1,19 +1,34 @@
-import { createWriteStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, open, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { type AssetKind, type AssetRef, newId } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
-import type { Database } from "../db/client.ts";
-import { type AssetFiles, assets } from "../db/schema.ts";
+import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@picassio/core";
+import { and, desc, eq, ilike, inArray, isNull, lt, ne, not, or, sql } from "drizzle-orm";
+import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
+import { olderThan, PAGE } from "../db/page.ts";
+import { type AssetFiles, assets, projects } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import type { Jobs } from "../jobs/queue.ts";
+import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
+import { shownAsset } from "../shown.ts";
+import { lookKeys } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
 
+export async function hashOf(content: Readable): Promise<string> {
+  const hash = createHash("sha256");
+  await pipeline(content, hash);
+  return hash.digest("hex");
+}
+
 export type Asset = typeof assets.$inferSelect;
+
+/** A library sound has one asset for each project it was added in, or for none. */
+export const soundAssetId = (ownerId: string, soundId: string, projectId: string | null = null) =>
+  `ast_${createHash("sha256").update(`${ownerId}/${projectId}/${soundId}`).digest("hex").slice(0, 24)}`;
 
 /** Formats we accept. FFmpeg would open far more, including playlists that point elsewhere. */
 const TYPES: Record<string, AssetKind> = {
@@ -38,6 +53,15 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
+const ABANDONED_MS = 3 * 24 * 3600_000;
+
+export const SOUND_MIME = "audio/webm";
+/** Where the storage keeps a sound of the library. */
+export const soundFiles = ({ id }: Sound) => ({
+  original: `library/${id}.webm`,
+  proxy: `library/${id}.webm`,
+  peaks: `library/${id}.peaks`,
+});
 
 export class Assets {
   private readonly database: Database;
@@ -70,8 +94,18 @@ export class Assets {
     return { id, kind, name, durationMs, width, height, hasAudio };
   }
 
-  async list(ownerId: string, filter: { projectId?: string; kind?: AssetKind; search?: string }) {
+  /** With a project: what was added in it, and what it uses from elsewhere. */
+  async list(
+    ownerId: string,
+    filter: { projectId?: string; kind?: AssetKind; search?: string; before?: string },
+  ) {
     const pattern = filter.search && `%${filter.search.replace(/[\\%_]/g, "\\$&")}%`;
+    const { projectId } = filter;
+    // Read once for the whole list, because a project can be large.
+    const used = this.db
+      .select({ id: sql<string>`jsonb_object_keys(${projects.doc}->'assets')` })
+      .from(projects)
+      .where(and(eq(projects.id, projectId ?? ""), eq(projects.ownerId, ownerId)));
     return this.db
       .select()
       .from(assets)
@@ -79,20 +113,26 @@ export class Assets {
         and(
           eq(assets.ownerId, ownerId),
           isNull(assets.deletedAt),
-          filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
+          ne(assets.source, "reference"),
+          projectId ? or(eq(assets.projectId, projectId), inArray(assets.id, used)) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
+          await olderThan(this.db, assets, ownerId, filter.before),
         ),
       )
-      .orderBy(desc(assets.createdAt))
-      .limit(500);
+      .orderBy(desc(assets.createdAt), desc(assets.id))
+      .limit(PAGE.assets);
   }
 
   async get(assetId: string, ownerId: string): Promise<Asset> {
-    const [asset] = await this.db
-      .select()
-      .from(assets)
-      .where(and(eq(assets.id, assetId), eq(assets.ownerId, ownerId), isNull(assets.deletedAt)));
+    const asset = await this.getKept(assetId, ownerId);
+    if (asset.deletedAt) throw notFound("Asset");
+    return asset;
+  }
+
+  /** Also finds a deleted asset: clips that were made with it still play. */
+  async getKept(assetId: string, ownerId: string): Promise<Asset> {
+    const [asset] = await this.getMany([assetId], ownerId);
     if (!asset) throw notFound("Asset");
     return asset;
   }
@@ -105,20 +145,39 @@ export class Assets {
       .where(and(inArray(assets.id, assetIds), eq(assets.ownerId, ownerId)));
   }
 
-  async usedBytes(ownerId: string): Promise<number> {
-    const [row] = await this.db
+  async usedBytes(ownerId: string, tx: Db | Tx = this.db): Promise<number> {
+    const [row] = await tx
       .select({ total: sql<number>`coalesce(sum(${assets.sizeBytes}), 0)`.mapWith(Number) })
       .from(assets)
       .where(eq(assets.ownerId, ownerId));
     return row!.total;
   }
 
+  /** Refuses a file that would go over the person's storage limit. */
+  async checkRoom(ownerId: string, sizeBytes: number, tx: Db | Tx = this.db) {
+    const allowed = this.config.STORAGE_LIMIT_GB * 1024 ** 3;
+    if (allowed && (await this.usedBytes(ownerId, tx)) + sizeBytes > allowed) {
+      throw new AppError(
+        413,
+        "storage_full",
+        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
+      );
+    }
+  }
+
   uploadPath = (assetId: string) => join(this.config.DATA_DIR, "uploads", assetId);
 
   async startUpload(
     ownerId: string,
-    input: { name: string; mime: string; sizeBytes: number; projectId?: string | null },
+    input: {
+      name: string;
+      mime: string;
+      sizeBytes: number;
+      projectId?: string | null;
+      reference?: boolean;
+    },
   ): Promise<Asset> {
+    const { reference, ...file } = input;
     const kind = TYPES[input.mime];
     if (!kind) {
       throw new AppError(
@@ -132,13 +191,48 @@ export class Assets {
       throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
     }
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
-    return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" });
+    const source = reference ? "reference" : "upload";
+    return this.createIfItFits({ ...file, ownerId, kind, status: "uploading", source });
   }
 
-  async create(values: Omit<typeof assets.$inferInsert, "id">): Promise<Asset> {
-    const [asset] = await this.db
+  /** Refuses a file for which the person has no space left. */
+  async createIfItFits(values: Omit<typeof assets.$inferInsert, "id"> & { sizeBytes: number }) {
+    return this.db.transaction(async (tx) => {
+      await lockOwner(tx, values.ownerId);
+      await this.checkRoom(values.ownerId, values.sizeBytes, tx);
+      return this.create(values, tx);
+    });
+  }
+
+  async create(
+    values: Omit<typeof assets.$inferInsert, "id"> & { id?: string },
+    tx: Db | Tx = this.db,
+  ): Promise<Asset> {
+    const [asset] = await tx
       .insert(assets)
       .values({ id: newId("ast"), ...values })
+      .returning();
+    await this.announce(asset!, tx);
+    return asset!;
+  }
+
+  /**
+   * Gives a project a sound from the library, ready to use. It takes none of the owner's storage,
+   * and asking again returns the same asset.
+   */
+  async addSound(ownerId: string, soundId: string, projectId: string | null = null) {
+    const sound = findSound(soundId);
+    if (!sound) throw notFound("Sound");
+    const { name, group, durationMs } = sound;
+    const [asset] = await this.db
+      .insert(assets)
+      .values({
+        ...{ id: soundAssetId(ownerId, soundId, projectId), ownerId, projectId, name, durationMs },
+        ...{ kind: "audio", status: "ready", source: "stock", mime: SOUND_MIME, hasAudio: true },
+        files: soundFiles(sound),
+        tags: [group],
+      })
+      .onConflictDoUpdate({ target: assets.id, set: { deletedAt: null } })
       .returning();
     await this.announce(asset!);
     return asset!;
@@ -154,12 +248,30 @@ export class Assets {
     );
   }
 
+  /** A fingerprint of each part received, to tell whether a file chosen again is the same one. */
+  async receivedHashes(asset: Asset) {
+    const have = await this.received(asset);
+    const hashes: string[] = [];
+    for (let start = 0; start < have; start += MAX_PART_BYTES) {
+      const end = Math.min(have, start + MAX_PART_BYTES) - 1;
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(this.uploadPath(asset.id), { start, end })) {
+        hash.update(chunk);
+      }
+      hashes.push(hash.digest("hex"));
+    }
+    return { received: have, hashes };
+  }
+
   /** Appends one part. `offset` must be where the last one ended, so a repeated part is harmless. */
   async appendPart(asset: Asset, offset: number, body: Readable): Promise<number> {
     if (asset.status !== "uploading")
       throw new AppError(409, "not_uploading", "This upload has already finished.");
     const have = await this.received(asset);
     if (offset > have) throw new AppError(409, "gap", `Expected offset ${have}.`);
+    const path = this.uploadPath(asset.id);
+    // Never emptied, because a repeated first part may arrive while later ones are being written.
+    await (await open(path, "a")).close();
     let room = asset.sizeBytes - offset;
     await pipeline(
       body,
@@ -171,7 +283,7 @@ export class Assets {
           yield chunk;
         }
       },
-      createWriteStream(this.uploadPath(asset.id), { flags: have ? "r+" : "w", start: offset }),
+      createWriteStream(path, { flags: "r+", start: offset }),
     );
     return this.received(asset);
   }
@@ -182,38 +294,169 @@ export class Assets {
     if (have !== asset.sizeBytes) {
       throw new AppError(409, "incomplete", `Received ${have} of ${asset.sizeBytes} bytes.`);
     }
-    return this.ingest(asset, this.uploadPath(asset.id));
+    // The style job reads references straight from the upload; they need no previews.
+    const reference = asset.source === "reference";
+    // Only one of two requests at once may start the work.
+    const started = await this.db.transaction(async (tx) => {
+      const [mine] = await tx
+        .update(assets)
+        .set({ status: reference ? "ready" : "processing" })
+        .where(
+          and(eq(assets.id, asset.id), eq(assets.status, "uploading"), isNull(assets.deletedAt)),
+        )
+        .returning();
+      return reference || !mine ? mine : this.ingest(mine, this.uploadPath(asset.id), tx);
+    });
+    return started ?? this.get(asset.id, asset.ownerId);
   }
 
-  /** Hands a local file to the media worker, which stores it and makes previews. */
-  async ingest(asset: Asset, path: string): Promise<Asset> {
-    const processing = await this.update(asset.id, { status: "processing", error: null });
-    await this.jobs.enqueue({
-      type: "asset.ingest",
-      ownerId: asset.ownerId,
-      projectId: asset.projectId,
-      payload: { assetId: asset.id, path },
-      priority: 10,
-    });
+  /** Uploads nobody finished, and the disk space they hold. */
+  async removeAbandoned() {
+    // In one step, because an upload can be finished at this very moment.
+    const old = await this.db
+      .delete(assets)
+      .where(
+        and(
+          eq(assets.status, "uploading"),
+          lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
+        ),
+      )
+      .returning();
+    for (const asset of old) {
+      await rm(this.uploadPath(asset.id), { force: true });
+      await this.announce({ ...asset, deletedAt: new Date() });
+    }
+  }
+
+  /**
+   * Hands a local file to the media worker, which stores it and makes previews. In one transaction,
+   * because an asset that is "processing" without a job would stay so for ever.
+   */
+  async ingest(asset: Asset, path: string, tx?: Tx): Promise<Asset> {
+    if (!tx) return this.db.transaction((tx) => this.ingest(asset, path, tx));
+    const processing = await this.update(asset.id, { status: "processing", error: null }, tx);
+    await this.jobs.enqueue(
+      {
+        type: "asset.ingest",
+        ownerId: asset.ownerId,
+        projectId: asset.projectId,
+        payload: { assetId: asset.id, path },
+        priority: 10,
+      },
+      tx,
+    );
     return processing;
   }
 
-  async update(assetId: string, change: Partial<Asset>): Promise<Asset> {
-    const [asset] = await this.db
-      .update(assets)
-      .set(change)
-      .where(eq(assets.id, assetId))
-      .returning();
+  async update(assetId: string, change: Partial<Asset>, db: Db | Tx = this.db): Promise<Asset> {
+    const [asset] = await db.update(assets).set(change).where(eq(assets.id, assetId)).returning();
     if (!asset) throw notFound("Asset");
-    await this.announce(asset);
+    await this.announce(asset, db);
     return asset;
   }
 
-  /** Hides the asset. Files stay, because projects and older versions may still use them. */
+  /**
+   * Hides the asset. Files stay, because projects and older versions may still use them. An upload
+   * that never finished is in no project, so it goes at once.
+   */
   async remove(assetId: string, ownerId: string) {
     const asset = await this.get(assetId, ownerId);
-    if (asset.status === "uploading") await rm(this.uploadPath(asset.id), { force: true });
-    await this.update(assetId, { deletedAt: new Date() });
+    // No project can use a reference, so nothing needs its files.
+    if (asset.source === "reference") return this.discardReference(asset);
+    const [unfinished] = await this.db
+      .delete(assets)
+      .where(and(eq(assets.id, assetId), eq(assets.status, "uploading")))
+      .returning();
+    if (!unfinished) {
+      await this.update(assetId, { deletedAt: new Date() });
+      return;
+    }
+    await rm(this.uploadPath(assetId), { force: true });
+    await this.announce({ ...asset, deletedAt: new Date() });
+  }
+
+  /** Deletes media removed a while ago that no project or saved version uses. */
+  async purge() {
+    const now = Date.now();
+    // An hour longer than people can restore a project, so that the two never meet.
+    const projectsSince = new Date(keptSince(now).getTime() - 3600_000);
+    const used = sql`exists (select 1 from projects p
+      where p.owner_id = ${assets.ownerId}
+        and (p.deleted_at is null or p.deleted_at > ${projectsSince.toISOString()})
+        and (jsonb_exists(p.doc->'assets', ${assets.id}) or exists (
+          select 1 from versions v
+          where v.project_id = p.id and jsonb_exists(v.doc->'assets', ${assets.id}))))`;
+    const old = await this.db
+      .select()
+      .from(assets)
+      .where(and(lt(assets.deletedAt, keptSince(now)), not(used)));
+    const problems: unknown[] = [];
+    for (const { id, files, durationMs } of old) {
+      try {
+        // Files first: while the row is there, they still count and the next round tries again.
+        await rm(this.uploadPath(id), { force: true });
+        await this.storage.remove([...Object.values(files), ...lookKeys({ id, durationMs })]);
+        await this.db.delete(assets).where(eq(assets.id, id));
+      } catch (error) {
+        problems.push(error);
+      }
+    }
+    if (problems.length) throw new AggregateError(problems, "Some removed media could not go yet.");
+    return old.length;
+  }
+
+  /** SHA-256 of the original, by which an imported project finds its media. */
+  async contentHash(asset: Asset): Promise<string> {
+    if (asset.sha256) return asset.sha256;
+    // shortcut: a file stored before hashes were kept is read while the person waits, hash them all
+    // in a job when there are many.
+    const sha256 = await hashOf(this.storage.read(this.fileKey(asset, "original")));
+    await this.db.update(assets).set({ sha256 }).where(eq(assets.id, asset.id));
+    return sha256;
+  }
+
+  /** The owner's ready media with one of these contents, by SHA-256. */
+  async findByContent(ownerId: string, wanted: { sha256: string; sizeBytes: number }[]) {
+    const found = new Map<string, Asset[]>();
+    if (!wanted.length) return found;
+    const hashes = new Set(wanted.map((file) => file.sha256));
+    const sizes = [...new Set(wanted.map((file) => file.sizeBytes))];
+    const rows = await this.db
+      .select()
+      .from(assets)
+      .where(
+        and(
+          eq(assets.ownerId, ownerId),
+          eq(assets.status, "ready"),
+          ne(assets.source, "reference"),
+          or(
+            inArray(assets.sha256, [...hashes]),
+            and(
+              isNull(assets.sha256),
+              ne(assets.source, "stock"),
+              inArray(assets.sizeBytes, sizes),
+            ),
+          ),
+        ),
+      )
+      // Media that was not removed comes first.
+      .orderBy(sql`${assets.deletedAt} desc nulls first`, assets.createdAt);
+    for (const asset of rows) {
+      const { sha256, files } = asset;
+      // One lost file must not stop the search for others.
+      if (!sha256 && !(files.original && (await this.storage.size(files.original)))) continue;
+      const hash = await this.contentHash(asset);
+      if (hashes.has(hash)) found.set(hash, [...(found.get(hash) ?? []), asset]);
+    }
+    return found;
+  }
+
+  /** Deletes a reference and its files for good. */
+  async discardReference(asset: Asset) {
+    if (asset.source !== "reference") throw new Error("Only references can be discarded.");
+    await rm(this.uploadPath(asset.id), { force: true });
+    await this.storage.remove(Object.values(asset.files));
+    await this.db.delete(assets).where(eq(assets.id, asset.id));
   }
 
   fileKey(asset: Asset, file: keyof AssetFiles): string {
@@ -226,13 +469,15 @@ export class Assets {
     return this.storage.read(key, range);
   }
 
-  private announce(asset: Asset) {
-    const { transcript, files, ...rest } = asset;
-    return this.events.publish({
-      ownerId: asset.ownerId,
-      projectId: asset.projectId,
-      type: "asset",
-      data: { ...rest, files: Object.keys(files), hasTranscript: transcript !== null },
-    });
+  private announce(asset: Asset, tx?: Db | Tx) {
+    return this.events.publish(
+      {
+        ownerId: asset.ownerId,
+        projectId: asset.projectId,
+        type: "asset",
+        data: { ...shownAsset(asset), deletedAt: asset.deletedAt },
+      },
+      tx,
+    );
   }
 }

@@ -17,7 +17,7 @@ export function readClock(text: string): number | null {
 }
 
 export function lasted(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
+  const s = Math.max(0, Math.ceil(ms / 1000));
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
@@ -27,6 +27,14 @@ export function dollars(usd: number): string {
   if (usd < 0.001) return "under $0.001";
   if (usd < 0.1) return `$${usd.toFixed(3)}`;
   return `$${usd.toFixed(2)}`;
+}
+
+const MOST_LETTERS = 8000;
+/** What to say about a message the server would refuse for its length, or null. */
+export function tooLong(text: string): string | null {
+  const over = text.trim().length - MOST_LETTERS;
+  if (over <= 0) return null;
+  return `This is ${over.toLocaleString("en")} letters too long. Shorten it, or send it in parts.`;
 }
 
 const KIND = {

@@ -1,9 +1,11 @@
+import { findWords, phrases } from "@picassio/core";
 import { z } from "zod";
-import { findWords, phrases } from "../speech.ts";
 import { span, Time } from "../time.ts";
-import { projectView, transcriptView } from "../view.ts";
+import { projectView, spoken, transcriptView } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
+/** An hour of quick speech takes two calls. */
+const LONG_TRANSCRIPT = 40_000;
 const part = { from: Time.optional(), to: Time.optional() };
 
 export const readProject = defineTool({
@@ -11,6 +13,8 @@ export const readProject = defineTool({
   title: "Looking at the timeline",
   description:
     "The project as it is now: tracks, clips with their short names and times, sound, markers, and files that can be added. You get this at the start of each message, so call it only after edits or to see one time range.",
+  outside:
+    "The project as it is now: tracks, clips with their short names and times, sound, markers, and files that can be added. Call it before the first edit, and again when an edit is refused because the project has changed.",
   input: z.object(part),
   does: "read",
   async run(session, { from, to }) {
@@ -35,25 +39,23 @@ export const readTranscript = defineTool({
   async run(session, { from, to, find }) {
     if (!find) {
       return {
-        text: transcriptView(
-          session,
-          from === undefined ? undefined : session.at(from),
-          to === undefined ? undefined : session.at(to),
-        ),
+        text: transcriptView(session, {
+          from: from === undefined ? undefined : session.at(from),
+          to: to === undefined ? undefined : session.at(to),
+          size: LONG_TRANSCRIPT,
+          mark: spoken,
+        }),
       };
     }
     const words = session.needWords();
     const matches = findWords(words, find).slice(0, 30);
     if (!matches.length) return { text: `Nobody says "${find}" in this video.` };
     const lines = phrases(words);
-    return {
-      text: matches
-        .map((m) => {
-          const [first, last] = [m[0]!, m.at(-1)!];
-          const line = lines.find((l) => l.words.includes(first));
-          return `[${span(first.startMs, last.endMs)}] in: ${line?.text ?? ""}`;
-        })
-        .join("\n"),
-    };
+    const found = matches.map((m) => {
+      const [first, last] = [m[0]!, m.at(-1)!];
+      const line = lines.find((l) => l.words.includes(first));
+      return `[${span(first.startMs, last.endMs)}] in: ${line?.text.replace(/\s+/g, " ") ?? ""}`;
+    });
+    return { text: spoken(found.join("\n")) };
   },
 });

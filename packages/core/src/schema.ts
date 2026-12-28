@@ -219,6 +219,11 @@ export const GraphicClip = z.object({
   ...clipBase,
   ...visual,
   graphic: z.record(z.string(), z.unknown()),
+  /**
+   * How long the whole animation lasts, once a trim or split has cut its end off. null while the
+   * clip shows all of it: then a new `durationMs` makes the animation itself longer or shorter.
+   */
+  lengthMs: durationMs.nullable().default(null),
 });
 
 export const Clip = z.discriminatedUnion("type", [
@@ -276,6 +281,8 @@ export const Canvas = z.object({
   height: z.number().int().min(16).max(7680).multipleOf(2),
   fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]),
   background: Color,
+  /** Nobody has chosen the shape yet, so the first picture may. Choosing a size turns it off. */
+  auto: z.boolean().optional(),
 });
 export type Canvas = z.infer<typeof Canvas>;
 

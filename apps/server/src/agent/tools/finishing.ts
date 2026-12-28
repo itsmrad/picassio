@@ -1,25 +1,24 @@
 import {
+  CaptionLook,
   CaptionStyle,
   Color,
+  captionCues,
+  captionLook,
+  captionWords,
+  insideX,
   isSourced,
+  isTall,
   isVisual,
   newId,
   type OpInput,
   type ProjectDoc,
+  plain,
+  SAFE,
+  tallCaptions,
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../../errors.ts";
-import {
-  CaptionLook,
-  captionCues,
-  captionLook,
-  captionWords,
-  isTall,
-  SAFE,
-  tallCaptions,
-} from "../captions.ts";
 import { Draft } from "../draft.ts";
-import { plain } from "../speech.ts";
 import { sec, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
@@ -303,13 +302,15 @@ function reshape(draft: Draft, width: number, height: number, fit: "cover" | "co
     }
     for (const clip of track.clips) {
       if (clip.type === "text") {
-        const { x, y } = clip.transform;
+        const { y } = clip.transform;
         const size = Math.max(0.02, Math.round(clip.style.size * textScale * 1000) / 1000);
+        const x = insideX(draft.doc.canvas, clip.transform.x, clip.text, size);
         const patch = {
           style: { size, ...(tall && { maxWidth: Math.min(clip.style.maxWidth, 0.64) }) },
-          ...(tall && {
-            transform: { x, y: Math.min(SAFE.bottom - 0.05, Math.max(SAFE.top + 0.03, y)) },
-          }),
+          transform: {
+            x,
+            y: tall ? Math.min(SAFE.bottom - 0.05, Math.max(SAFE.top + 0.03, y)) : y,
+          },
         };
         draft.do({ type: "clip.update", clipId: clip.id, patch });
       } else if (clip.type !== "caption" && isVisual(clip) && clip.transform.scale === 1) {
@@ -323,7 +324,7 @@ export const markers = defineTool({
   name: "markers",
   title: "Setting markers",
   description:
-    "Name points on the timeline, such as chapters. This replaces all markers, so repeat the ones to keep.",
+    "Name points on the timeline, such as chapters. For a point where something is said, get the time from read_transcript with find. This replaces all markers, so repeat the ones to keep.",
   input: z.object({
     markers: z.array(z.object({ at: Time, name: z.string().min(1).max(200) })).max(200),
   }),
@@ -336,12 +337,14 @@ export const markers = defineTool({
       name: m.name,
     }));
     draft.do({ type: "markers.set", markers: list });
-    await session.edit(`Set ${list.length} marker${list.length === 1 ? "" : "s"}`, draft.ops);
-    return {
-      text: list.length
-        ? `Set ${list.length}: ${list.map((m) => `${sec(m.atMs)} ${quoted(m.name)}`).join(", ")}.`
-        : "Removed all markers.",
-    };
+    const change = await session.edit(
+      `Set ${list.length} marker${list.length === 1 ? "" : "s"}`,
+      draft.ops,
+    );
+    const now = list.length
+      ? `Set ${list.length}: ${list.map((m) => `${sec(m.atMs)} ${quoted(m.name)}`).join(", ")}.`
+      : "Removed all markers.";
+    return { text: `${now} ${change}` };
   },
 });
 
@@ -350,14 +353,17 @@ export const undo = defineTool({
   title: "Undoing",
   description:
     "Take back the newest change from before this message, whoever made it, or what you did yourself for this message. Everything done for one chat message counts as one change. Call it once per change.",
+  outside:
+    "Take back the newest edit you made that is not undone yet. Call it once per edit. The user's own changes stay: they can undo those in the editor.",
   input: z.object({}),
   does: "edit",
   async run(session) {
     if (session.options.propose)
       throw new AppError(422, "not_now", "Undo cannot be proposed. Ask the user to do it.");
     const before = summary(session.doc);
-    await session.undo();
-    return { text: `Undone. The video had ${before}; now it has ${summary(session.doc)}.` };
+    const kept = await session.undo();
+    const but = kept ? " Parts that were changed later were kept as they are. Tell the user." : "";
+    return { text: `Undone. The video had ${before}; now it has ${summary(session.doc)}.${but}` };
   },
 });
 

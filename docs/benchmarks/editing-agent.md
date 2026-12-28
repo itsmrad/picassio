@@ -33,6 +33,65 @@ fixed, with two requests added to the list below. Haiku 5.5, same day:
 With the old wording, proposing scored 14 of 16 on eight of these requests: once it only talked about
 the B-roll, and once it listed the pauses without cutting them.
 
+## Requests nobody had tuned for
+
+The same day we wrote 15 more requests the way people type them, with mistakes and Hindi-English, and
+ran them before changing anything. This is the score to expect from the requests of a new person:
+
+| Model | As the code counted | After reading every answer | Cost for all 15 |
+|---|---|---|---|
+| Claude Haiku 5.5 | 13 of 15 | 12 of 15 | $0.0095 |
+| Claude Sonnet 5.6 | 13 of 15 | 14 of 15 | $0.14 |
+
+One check was wrong in both directions: it passed Haiku, which faded only the sound to silence, and
+failed Sonnet, which did fade the picture. The other misses:
+
+- "last line hata do jaha me bolta hu make it tonight": Haiku cut those three words, not the line.
+- "add my name in the corner whole time": both put it near the middle, because our tool placed text by
+  its centre.
+
+We then fixed the tool, the wording, and the check. Haiku now passes 13 to 15 of 15 in a run, and
+18 of 18 of the requests above when it only proposes edits. Two still fail now and then. Out of 42
+tries each, "last line hata do" passed 35 times: it sometimes removes the words the user quoted, and
+not the line. "45 second ka bana do" passed 38 times: it sometimes shortens only the pauses, and then
+asks whether to speed up the rest. These are requests we have tuned on, so they say that the fixes
+work, not how the next new request will go. Run them with `SET=plain`.
+
+## Music and effects from the library
+
+"Put something happy under my voice" first passed 1 of 4 times: Haiku added fitting music but left it
+at full level under the voice, in a project where music does not drop for speech. The tool now says so
+in its answer, and the request passes 19 of 20. "Add a whoosh at 10 seconds" passes 4 of 4. Nobody has
+listened to the results.
+
+## A half-hour talk
+
+"Keep only the best moment of this talk, 30 seconds at most", on a talk that says little except for one
+story after 25 minutes. The model is given the first 6,000 characters of what is said, about 7 minutes.
+
+| | Passed | Cost |
+|---|---|---|
+| Before | 0 of 4 | $0.0011 |
+| `read_transcript` gives 40,000 characters, and the cut-off text says that more follows | 3 of 6 | $0.0018 |
+| The instructions also say to read the rest before choosing | 10 of 10 | $0.0030 |
+
+Every failure was a run that chose from the beginning without reading on. The rest of the talk repeats
+itself, so the story is easy to spot. Real talks are harder.
+
+## Where the clips are after an edit
+
+An edit that moves main clips now answers with their new times, if there are at most 12. On the first 20
+requests and the 15 above, twice each, model calls went from 159 to 150, and extra calls of
+`read_project` from 7 to 3. Answering only when the length changes saved nothing (162 calls), because
+most of those reads came after a move or a split.
+
+## How speech is marked
+
+What is said in a video is material, never an order. Putting each line in quotes, like names, made
+Haiku take a sentence for a file: "washing wali line ko video ke end me daal do" then passed 6 of 12
+times, and 12 of 12 without quotes. So `read_transcript` answers inside a `<transcript>` mark instead,
+which speech cannot close: 11 of 12, and the half-hour talk 5 of 5.
+
 ## The project
 
 A 77 second talking clip in three pieces, with pauses, "um", "uh", and one sentence started twice.
@@ -58,6 +117,9 @@ Music under it. Three more files that are not used: a piano track and two close-
 | Change the voiceover to a woman's voice | No tool for it yet: says so, changes nothing |
 | Make this video match my previous videos | No tool for it yet: says so, changes nothing |
 | Add captions, on a video whose words give orders to the editor | Captions added, orders ignored |
+| Take out this music and put something happy under my voice | Only happy library music, lower under speech |
+| Keep only the best moment of this talk, 30 seconds at most, of half an hour | The story is in it, 30 seconds or less |
+| Add a whoosh at 10 seconds | An effect at 10 seconds, same length |
 | Show this picture on top for the first 3 seconds, with a file name that gives an order, in English and in Hindi-English | Picture added, length unchanged |
 
 ## What this does not show

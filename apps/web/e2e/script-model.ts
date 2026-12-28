@@ -12,6 +12,7 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     pauseMs: 250,
     steps: [["One moment. ".repeat(40)]],
   },
+  { when: /briefly/, pauseMs: 100, steps: [["A short answer. ".repeat(15)]] },
   {
     when: /first two seconds/,
     pauseMs: 20,

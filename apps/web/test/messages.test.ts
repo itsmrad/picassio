@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { explain } from "../src/pages/sign-in.tsx";
+import { explain } from "../src/pages/explain-sign-in.ts";
 import { isLoadError } from "../src/ui/boundary.tsx";
 
 test("a refused sign-in says whose fault it was", () => {

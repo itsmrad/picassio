@@ -1,5 +1,5 @@
 import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "../ui/button.tsx";
@@ -8,13 +8,15 @@ import { Textarea } from "../ui/textarea.tsx";
 import { useAttachmentName } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
 import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
-import { countChanges, dollars, lasted } from "./words.ts";
+import { countChanges, dollars, lasted, tooLong } from "./words.ts";
 
 export interface TurnActions {
   stop(turn: Turn): void;
   retry(turn: Turn): void;
-  resend(turn: Turn, text: string): void;
-  undo(turn: Turn): void;
+  /** False when it was not sent, so that the words stay. `onArrived`: it was sent after all. */
+  resend(turn: Turn, text: string, onArrived: () => void): Promise<boolean>;
+  /** False when it could not be undone. */
+  undo(turn: Turn): Promise<boolean>;
   decide(turn: Turn, accept: boolean): void;
   openSettings(): void;
 }
@@ -29,8 +31,8 @@ interface Props {
 
 const standing = (edits: Edit[]) => edits.filter((e) => !e.undone);
 
-/** One request, what was done about it, and what it changed. */
-export function TurnView(props: Props) {
+/** One request, what was done about it, and what it changed. Drawn again only when it changed. */
+export const TurnView = memo(function TurnView(props: Props) {
   const { turn, edits } = props;
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
@@ -41,18 +43,27 @@ export function TurnView(props: Props) {
       <Ending {...props} />
     </article>
   );
-}
+});
 
 function Prompt({ turn, edits, actions }: Props) {
   const nameOf = useAttachmentName();
   const [draft, setDraft] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
   const kept = standing(edits).length;
-  const send = () => {
-    if (!draft?.trim()) return;
-    actions.resend(turn, draft.trim());
-    setDraft(null);
-  };
   if (draft !== null) {
+    const problem = tooLong(draft);
+    const ready = draft.trim() && !problem && !sending;
+    const send = async () => {
+      if (!ready) return;
+      setSending(true);
+      const text = draft.trim();
+      const sent = await actions.resend(turn, text, () =>
+        // Words changed since then are a new message.
+        setDraft((now) => (now?.trim() === text ? null : now)),
+      );
+      setSending(false);
+      if (sent) setDraft(null);
+    };
     return (
       <div className="ml-8 flex flex-col gap-2">
         <Textarea
@@ -65,10 +76,15 @@ function Prompt({ turn, edits, actions }: Props) {
             if (e.key === "Escape") setDraft(null);
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              send();
+              void send();
             }
           }}
         />
+        {problem && (
+          <p role="status" className="text-danger text-sm">
+            {problem}
+          </p>
+        )}
         {kept > 0 && (
           <p className="text-sm text-text-2">
             Sending again first undoes the {countChanges(kept)} made here.
@@ -78,7 +94,7 @@ function Prompt({ turn, edits, actions }: Props) {
           <Button look="quiet" onClick={() => setDraft(null)}>
             Cancel
           </Button>
-          <Button look="primary" disabled={!draft.trim()} onClick={send}>
+          <Button look="primary" disabled={!ready} onClick={() => void send()}>
             Send again
           </Button>
         </div>
@@ -148,7 +164,7 @@ function Progress({ turn }: { turn: Turn }) {
 const PROSE =
   "flex flex-col gap-2 break-words [&_a]:underline [&_a]:underline-offset-2 [&_code]:rounded-clip [&_code]:bg-bg-3 [&_code]:px-1 [&_code]:text-sm [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(ul,ol)]:flex [&_:is(ul,ol)]:flex-col [&_:is(ul,ol)]:gap-1 [&_:is(ul,ol)]:pl-4 [&_ol]:list-decimal [&_pre]:overflow-x-auto [&_strong]:font-semibold [&_table]:block [&_table]:overflow-x-auto [&_:is(td,th)]:pr-3 [&_:is(td,th)]:text-left [&_ul]:list-disc";
 
-const Prose = ({ text }: { text: string }) => (
+const Prose = memo(({ text }: { text: string }) => (
   <div className={PROSE}>
     <Markdown
       remarkPlugins={[remarkGfm]}
@@ -165,7 +181,7 @@ const Prose = ({ text }: { text: string }) => (
       {text}
     </Markdown>
   </div>
-);
+));
 
 function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
   const [shown, setShown] = useState(false);
@@ -177,10 +193,8 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
           <StepIcon status={step.status} />
           <span className="break-words">
             {step.text}
-            <span className="sr-only">
-              {step.status === "failed" && " (did not work)"}
-              {step.status === "running" && " (in progress)"}
-            </span>
+            {step.status === "failed" && " did not work"}
+            {step.status === "running" && <span className="sr-only"> (in progress)</span>}
           </span>
         </li>
       ))}
@@ -213,11 +227,12 @@ function StepIcon({ status }: { status: Step["status"] }) {
 function Summary({ turn, edits, actions }: Props) {
   const mark = useMarkEdit();
   const [all, setAll] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const kept = standing(edits);
   const shown = all ? edits : edits.slice(0, 6);
   return (
     <section aria-label="What changed" className="border-t border-bg-3 pt-2">
-      <h3 className="mb-1 font-semibold">
+      <h3 ref={heading} tabIndex={-1} className="mb-1 self-start rounded-clip font-semibold">
         {countChanges(edits.length)}
         {!kept.length && ", undone"}
       </h3>
@@ -245,7 +260,14 @@ function Summary({ turn, edits, actions }: Props) {
         </Button>
       )}
       {kept.length > 0 && (
-        <Button size="sm" className="mt-2" onClick={() => actions.undo(turn)}>
+        <Button
+          size="sm"
+          className="mt-2"
+          onClick={async () => {
+            // The button goes away, so the focus moves to what says the result.
+            if (await actions.undo(turn)) heading.current?.focus();
+          }}
+        >
           Undo this turn
         </Button>
       )}
@@ -289,8 +311,11 @@ function Proposal({ turn, actions }: Props) {
 
 function Ending({ turn, edits, last, actions }: Props) {
   const elapsed = useElapsed(turn);
-  const cost = turn.costUsd === null ? "" : dollars(turn.costUsd);
-  const facts = [lasted(turn.durationMs ?? elapsed), cost].filter(Boolean).join(", ");
+  const time = turn.durationMs ?? (isActive(turn) ? elapsed : null);
+  const unknown = turn.status === "done" ? "cost not known" : null;
+  const cost = turn.costUsd === null ? unknown : dollars(turn.costUsd);
+  const facts = [time !== null && lasted(time), cost].filter(Boolean).join(", ");
+  const spent = turn.retried && turn.costUsd !== null ? `This try: ${facts}` : facts;
   if (isActive(turn)) {
     return (
       <Line text={facts}>
@@ -300,7 +325,7 @@ function Ending({ turn, edits, last, actions }: Props) {
       </Line>
     );
   }
-  if (turn.status === "done") return <Line text={facts} />;
+  if (turn.status === "done") return <Line text={spent} />;
   const failed = turn.status === "failed";
   const settings = ["no_key", "bad_key", "platform_limit"].includes(turn.errorCode ?? "");
   return (
@@ -313,10 +338,11 @@ function Ending({ turn, edits, last, actions }: Props) {
         />
         <span>
           {failed ? (turn.error ?? "Something went wrong. Try again.") : "Stopped."}
-          {standing(edits).length > 0 && " The changes above were kept."}
+          {standing(edits).length > 0 &&
+            ` The changes above were kept.${last ? " Trying again undoes them first." : ""}`}
         </span>
       </p>
-      <Line text={facts}>
+      <Line text={spent}>
         {settings && (
           <Button size="sm" look="primary" onClick={actions.openSettings}>
             Open Settings

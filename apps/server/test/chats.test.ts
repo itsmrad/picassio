@@ -1,6 +1,7 @@
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { PER_MINUTE } from "../src/access/limits.ts";
 import { TURN_JOB } from "../src/agent/chats.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { runTurn } from "../src/agent/turn.ts";
@@ -20,6 +21,8 @@ beforeAll(async () => {
   server = await testServer();
   server.services.config.ANTHROPIC_API_KEY = "test";
   server.services.config.PLATFORM_LIMIT_USD = 1000;
+  // One person asks more in this file than anyone would in a minute.
+  Object.assign(PER_MINUTE, { generate: 1000 });
   claude = fakeClaude();
   ana = await server.signUp("ana");
   server.services.events.subscribe((e) => seen.push(e));
@@ -111,8 +114,9 @@ function outsideMaterial(request: (typeof claude.requests)[number]) {
 
 /** The server is told to stop in the middle of an answer, and another worker takes it over. */
 async function shutDown(jobId: string) {
-  const { running } = server.services.jobs as unknown as { running: Map<string, AbortController> };
-  (await until(async () => running.get(jobId))).abort("shutdown");
+  const { running } = server.services.jobs as unknown as { running: Map<AbortController, string> };
+  const find = async () => [...running].find(([, id]) => id === jobId)?.[0];
+  (await until(find)).abort("shutdown");
 }
 const cut = (from: number, to: number) => ({
   tool: "cut",
@@ -180,7 +184,12 @@ test("the next answer knows what was said and done before, and sees the project 
 
 test("a tool that fails tells the model why, and the answer goes on", async () => {
   const { ask, answered, seconds } = await newChat();
-  claude.will([cut(5, 50)], [{ tool: "cut", input: { nonsense: 1 } }], [cut(5, 10)], ["Done."]);
+  claude.will(
+    [cut(5, 50)],
+    [{ tool: "cut", input: { ranges: "nonsense" } }],
+    [cut(5, 10)],
+    ["Done."],
+  );
   await ask("Cut the second half");
   const answer = await answered();
   expect(answer.parts.map((p: { status?: string }) => p.status)).toEqual([
@@ -190,6 +199,8 @@ test("a tool that fails tells the model why, and the answer goes on", async () =
     undefined,
   ]);
   expect(answer.parts[0].summary).toContain("10s long");
+  expect(answer.parts[1].summary).toMatch(/^This step was asked for in a way/);
+  expect(claude.lastRequest()).toContain("nonsense");
   expect(await seconds()).toBe(5);
 });
 
@@ -247,7 +258,7 @@ test("a change by the user in the middle of an answer is not overwritten", async
   await ask("Make it louder");
   const answer = await answered();
   expect(answer.parts[0]).toMatchObject({ status: "failed" });
-  expect(answer.parts[0].summary).toContain("changed the same part just now");
+  expect(answer.parts[0].summary).toContain("changed the project just now");
   const clip = (await doc()).tracks.find((t) => t.role === "main")!.clips[0]!;
   expect(clip).toMatchObject({ gainDb: -6 });
 });
@@ -274,6 +285,110 @@ test("another worker continues an interrupted answer without repeating its edits
   await runTurn(services, context);
   expect(claude.requests).toHaveLength(0);
   expect(chat.id).toBe(done.chatId);
+});
+
+test("a question sent again with its id is asked and paid for once", async () => {
+  const { chat, ask, answered, seconds } = await newChat();
+  const id = "sent_0123456789abcdef";
+  const count = async () => (await ana("GET", `/api/chats/${chat.id}`)).body.messages.length;
+  claude.will([cut(0, 3)], ["Trimmed."]);
+  // The reply was lost, so the browser sends it again, here even at the same moment.
+  const both = await Promise.all([ask("Trim it", { id }), ask(" Trim it ", { id })]);
+  expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+  const [one, two] = both.map((r) => r.body);
+  expect(one.question).toEqual(two.question);
+  expect(one.question.sentId).toBe(id);
+  expect(one.answer.id).toBe(two.answer.id);
+  expect(one.answer.jobId).toMatch(/^tsk_/);
+  expect(two.answer.jobId).toBe(one.answer.jobId);
+  const done = await answered();
+
+  const later = await ask("Trim it", { id });
+  expect(later.status).toBe(200);
+  expect(later.body.answer).toEqual(done);
+  expect(await count()).toBe(2);
+  expect(await seconds()).toBe(7);
+  expect(claude.requests).toHaveLength(2);
+
+  expect(await ask("Trim it more", { id })).toMatchObject({
+    status: 409,
+    body: { error: { code: "id_reused" } },
+  });
+  const other = await newChat();
+  expect((await other.ask("Trim it", { id })).status).toBe(409);
+  expect((await ask("Trim it", { id: "short" })).status).toBe(400);
+  expect(await count()).toBe(2);
+});
+
+test("an edit asked for together with reading again is not made on what changed meanwhile", async () => {
+  const { project, ask, answered, seconds } = await newChat();
+  const byHand = () =>
+    server.services.projects.commit({
+      projectId: project.id,
+      ownerId: ana.userId,
+      author: "user",
+      label: "Cut",
+      ops: [Op.parse({ type: "range.delete", startMs: 0, endMs: 3000 })],
+    });
+  claude.will({ blocks: [readIt, cut(0, 3)], before: byHand }, ["It is already gone."]);
+  await ask("Remove the first three seconds");
+  const { parts } = await answered();
+  expect(parts.map((p: { status?: string }) => p.status)).toEqual(["done", "failed", undefined]);
+  expect(await seconds()).toBe(7);
+});
+
+test("stopping while an edit is being saved shows the edit", async () => {
+  const { ask, answered, seconds, url } = await newChat();
+  const { projects } = server.services;
+  const commit = projects.commit.bind(projects);
+  let answerId = "";
+  const slow = vi.spyOn(projects, "commit").mockImplementationOnce(async (input) => {
+    await ana("POST", url(answerId, "stop"), {});
+    await new Promise((r) => setTimeout(r, 300));
+    return commit(input);
+  });
+  claude.will({
+    blocks: [cut(0, 3)],
+    before: () => until(async () => answerId),
+  });
+  answerId = (await ask("Trim it")).body.answer.id;
+  const answer = await answered();
+  slow.mockRestore();
+  expect(await seconds()).toBe(7);
+  expect(answer).toMatchObject({ status: "stopped", parts: [{ name: "cut", status: "done" }] });
+});
+
+test("the cost of an answer belongs to its job", async () => {
+  const { ask, answered } = await newChat();
+  claude.will(["Hello."]);
+  await ask("Hi");
+  const { groupId, jobId } = await answered();
+  const { db } = server.services.database;
+  const rows = await db.select().from(usage).where(eq(usage.runId, groupId));
+  expect(rows.map((r) => r.jobId)).toEqual([jobId]);
+});
+
+test("half an emoji in a message is no reason to fail", async () => {
+  const { ask, answered } = await newChat();
+  claude.will(["Hello \ud83d"]);
+  const sent = await ask("Hi \ud83d", { id: "sent_with_half_an_emoji" });
+  expect(sent.status).toBe(201);
+  expect(await answered()).toMatchObject({ status: "done" });
+  expect((await ask("Hi \ud83d", { id: "sent_with_half_an_emoji" })).status).toBe(200);
+});
+
+test("two people can use the same message id", async () => {
+  const id = "sent_same_for_two_people";
+  const { ask, answered } = await newChat();
+  claude.will(["Hello."]);
+  expect((await ask("Hi", { id })).status).toBe(201);
+  await answered();
+  const ben = await server.signUp("ben-same-id");
+  const project = (await ben("POST", "/api/projects", { name: "Ben" })).body;
+  const chat = (await ben("POST", "/api/chats", { projectId: project.id })).body;
+  claude.will(["Hello."]);
+  const sent = await ben("POST", `/api/chats/${chat.id}/messages`, { text: "Hi", id });
+  expect(sent.status).toBe(201);
 });
 
 test("an answer whose worker is gone for good does not block the chat", async () => {
@@ -331,12 +446,12 @@ test("a provider error is explained without its details", async () => {
   const logged = vi.spyOn(server.services.log, "warn");
   await ask("Greet me");
   const answer = await answered();
-  expect(answer.error).toBe("The model's provider refused the key. Check it in Settings.");
+  expect(answer.error).toBe("Anthropic did not accept the key. Check it in Settings.");
   expect(answer.errorCode).toBe("bad_key");
   expect(JSON.stringify(answer)).not.toContain("secret detail");
   // The error holds the whole request. What people say in their videos must not reach the log.
   const line = JSON.stringify(logged.mock.calls);
-  expect(line).toContain(`"status":401`);
+  expect(line).toContain(`"code":"bad_key"`);
   expect(line).not.toMatch(/welcome|Greet me|secret detail/);
 });
 
@@ -509,6 +624,90 @@ test("after a clash, nothing planned on the old project is done", async () => {
   expect(await seconds()).toBe(7);
 });
 
+test("a change by the user is noticed even when the first edit has nothing to do with it", async () => {
+  const { project, ask, answered, seconds, quieter } = await newChat();
+  const name = { tool: "markers", input: { markers: [{ at: 1, name: "Start" }] } };
+  claude.will(
+    { blocks: [name, cut(5, 6)], before: quieter },
+    [readIt],
+    [cut(5, 6)],
+    ["One second is gone."],
+  );
+  await ask("Name the start and cut the sixth second");
+  const { parts } = await answered();
+  expect(parts.map((p: { status?: string }) => p.status)).toEqual([
+    "done",
+    "failed",
+    "done",
+    "done",
+    undefined,
+  ]);
+  expect(JSON.stringify(claude.requests[1])).toContain("Call read_project before the next edit");
+  expect(await seconds()).toBe(9);
+  const history = await server.services.projects.history(project.id, ana.userId);
+  expect(history.filter((r) => r.label.startsWith("Cut"))).toHaveLength(1);
+});
+
+test("a proposal is refused when the user has cut the video since", async () => {
+  const { project, ask, answered, seconds, url } = await newChat();
+  claude.will([{ tool: "captions", input: { action: "create" } }], ["I suggest captions."]);
+  await ask("Add captions", { mode: "propose" });
+  const { id } = await answered();
+  await server.services.projects.commit({
+    projectId: project.id,
+    ownerId: ana.userId,
+    author: "user",
+    label: "Cut",
+    ops: [{ type: "range.delete", startMs: 0, endMs: 1000 }],
+  });
+  const accepted = await ana("POST", url(id, "proposal"), { accept: true });
+  expect(accepted.body.error.code).toBe("outdated");
+  expect(await seconds()).toBe(9);
+});
+
+test("a change the user has just undone is not followed by an older one", async () => {
+  const { project, ask, answered, seconds, gain, quieter } = await newChat();
+  await quieter();
+  claude.will([cut(0, 3)], ["Cut."]);
+  await ask("Trim it");
+  await answered();
+  const byHand = () => ana("POST", `/api/projects/${project.id}/undo`, {});
+  claude.will({ blocks: [undoIt, undoIt], before: byHand }, [undoIt], ["It was undone already."]);
+  await ask("Undo that");
+  const { parts } = await answered();
+  expect(parts[0]).toMatchObject({ status: "failed" });
+  expect(parts[0].summary).toContain("already undone");
+  expect(await seconds()).toBe(10);
+  expect(await gain()).toBe(-9);
+});
+
+test("an undo that later edits are in the way of does not undo an older change", async () => {
+  const { project, asset, ask, answered, doc, quieter } = await newChat();
+  const byHand = (op: OpInput) =>
+    server.services.projects.commit({
+      projectId: project.id,
+      ownerId: ana.userId,
+      author: "user",
+      label: "By hand",
+      ops: [Op.parse(op)],
+    });
+  await quieter();
+  await byHand({ type: "clip.remove", clipIds: ["clip_aaa111"] });
+  const clip = { type: "video" as const, id: "clip_new", assetId: asset.id, startMs: 0 };
+  const inItsPlace = () =>
+    byHand({ type: "clip.add", trackId: "trk_main", clip: { ...clip, durationMs: 5000 } });
+  claude.will({ blocks: [undoIt], before: inItsPlace }, [undoIt], ["Your new clip is there."]);
+  await ask("Undo that");
+  const { parts } = await answered();
+  expect(parts[0]).toMatchObject({ status: "failed" });
+  expect(parts[0].summary).toContain("Later edits are in the way");
+  expect(parts[1]).toMatchObject({ status: "failed" });
+  expect((await doc()).tracks.flatMap((t) => t.clips.map((c) => c.id))).toEqual(["clip_new"]);
+  const { projects } = server.services;
+  const changes = await projects.changesSince(project.id, ana.userId, 0);
+  expect(changes.filter((c) => c.kind === "undo")).toEqual([]);
+});
+
 test("a long history is cut off before it gets expensive", async () => {
   const { chat, ask, answered } = await newChat();
   const { db } = server.services.database;
@@ -608,6 +807,13 @@ test("an API key needs both scopes to ask for edits, and stays in its project", 
   const full = await key(["read", "edit", "generate"]);
   expect(await full("POST", send, { text: "Hi" })).toBe(201);
   await mine.answered();
+  const { jobId } = await mine.last();
+  for (const action of ["cancel", "retry"]) {
+    const path = `/api/jobs/${jobId}/${action}`;
+    expect(await (await key(["read", "generate"]))("POST", path)).toBe(403);
+    expect(await (await key(["read", "edit"]))("POST", path)).toBe(403);
+    expect(await full("POST", path)).toBe(409);
+  }
   expect(await full("GET", `/api/chats/${mine.chat.id}`)).toBe(200);
   expect(await full("GET", `/api/chats/${other.chat.id}`)).toBe(404);
   expect(await full("POST", `/api/chats/${other.chat.id}/messages`, { text: "Hi" })).toBe(404);

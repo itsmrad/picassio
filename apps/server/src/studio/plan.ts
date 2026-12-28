@@ -1,6 +1,10 @@
+import { SOUNDS } from "@picassio/core";
 import { z } from "zod";
 
-/** Enough for a video of this length. The person sees it before the start and can change it. */
+/** Moods of the music that comes with the app. */
+export const MOODS = [...new Set(SOUNDS.filter((s) => s.kind === "music").map((s) => s.group))];
+
+/** Enough for a video of this length without paid pictures. A run can set another limit. */
 export const defaultBudgetUsd = (durationMs: number) =>
   2 + 0.2 * Math.max(0, Math.ceil(durationMs / 60_000) - 10);
 
@@ -13,7 +17,7 @@ const Asked = z.strictObject({
     .min(10_000)
     .max(30 * 60_000)
     .default(60_000),
-  /** `auto` picks one from the length, the number of scenes, and the budget. */
+  /** `auto` picks one from the length and from how strong the lead is. */
   mode: z.enum(["auto", "single", "team"]).default("auto"),
   /** False stops after the script, so the person can read and change it. */
   justMakeIt: z.boolean().default(false),
@@ -29,7 +33,7 @@ const Asked = z.strictObject({
     ])
     .optional(),
   captions: z.boolean().default(true),
-  music: z.boolean().default(false),
+  music: z.boolean().default(true),
   /** Generated pictures and clips cost money, so they are used only when allowed here. */
   media: z.enum(["none", "images", "video"]).default("none"),
   /** Replace the models that the mode would choose. */
@@ -48,55 +52,77 @@ export const StudioRequest = Asked.transform((asked) => ({
 export type StudioRequest = z.infer<typeof StudioRequest>;
 
 const line = (max: number) => z.string().trim().min(1).max(max);
+/** For models: a line that is a few letters too long is not worth writing the script again. */
+export const cut = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .transform((text) =>
+      text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, "")}…` : text,
+    );
+const upTo = <T extends z.ZodType>(count: number, item: T) =>
+  z.array(item).transform((items) => items.slice(0, count));
 
-/** Decisions that hold for the whole video. Every scene is made from the same one. */
+/**
+ * Decisions that hold for the whole video. Every scene is made from the same one. Only models read
+ * most of it, so the limits are wide: a long description is not worth writing the script again.
+ */
 export const Bible = z.object({
   /** The one thing a viewer should remember. */
-  message: line(300),
-  audience: line(200),
+  message: line(600),
+  audience: line(600),
   tone: z.array(line(40)).min(1).max(5),
   /** How the story moves from the first scene to the last. */
-  arc: line(500),
+  arc: line(1500),
   theme: line(40),
   /** People, things, and places that return, described once so that they stay the same. */
-  cast: z.array(z.object({ name: line(40), look: line(240) })).max(8),
+  cast: z.array(z.object({ name: line(40), look: line(800) })).max(8),
+  /** One thing from the story that returns through the video and changes as the story does. */
+  motif: z.string().trim().max(600).default(""),
   /** Claims a person should check. `given` ones come from the brief. */
-  facts: z.array(z.object({ text: line(300), given: z.boolean() })).max(60),
+  facts: z.array(z.object({ text: line(600), given: z.boolean() })).max(60),
   /** Words and claims to keep out. */
-  avoid: z.array(line(80)).max(20),
+  avoid: z.array(line(300)).max(30),
   /** Names the narrator could get wrong, with a spelling that sounds right. */
   say: z.array(z.object({ word: line(40), as: line(80) })).max(20),
   pace: z.enum(["calm", "steady", "fast"]),
-  /** What the music should feel like. */
-  music: line(200),
+  /** The mood of the music. */
+  music: z.enum(MOODS).catch("calm"),
 });
 export type Bible = z.infer<typeof Bible>;
 
-/** What the lead writes for a scene. */
-export const SceneDraft = z.object({
+export const Scene = z.object({
+  /** `s01`. Keeps its name when scenes around it are added or removed. */
+  id: z.string().regex(/^s\d{2,4}$/),
+  chapter: z.number().int().min(0),
   /** Exactly what the narrator says. */
   narration: line(700),
   /** The point, short enough to stand on screen by itself. */
   headline: line(60),
   /** What the picture shows. */
-  show: line(400),
+  show: line(1000),
   /** Templates that would suit it, best first. */
   templates: z.array(line(40)).min(1).max(3),
   /** Names, numbers, or labels that must be on screen. */
-  mustShow: z.array(line(80)).max(6).default([]),
+  mustShow: z.array(line(200)).max(6).default([]),
   /** Who makes the picture: our own graphics, or a model that makes pictures or clips. */
   picture: z.enum(["graphic", "image", "video"]).default("graphic"),
   /** The picture grows out of the one before, such as the next step of one diagram. */
   continues: z.boolean().default(false),
 });
-export type SceneDraft = z.infer<typeof SceneDraft>;
-
-export const Scene = SceneDraft.extend({
-  /** `s01`. Keeps its name when scenes around it are added or removed. */
-  id: z.string().regex(/^s\d{2,4}$/),
-  chapter: z.number().int().min(0),
-});
 export type Scene = z.infer<typeof Scene>;
+
+/** What the lead writes for a scene. */
+export const SceneDraft = Scene.omit({ id: true, chapter: true }).extend({
+  headline: cut(60),
+  templates: z
+    .array(line(40))
+    .min(1)
+    .transform((ids) => ids.slice(0, 3)),
+  mustShow: upTo(6, line(200)).default([]),
+});
+export type SceneDraft = z.infer<typeof SceneDraft>;
 
 export const Chapter = z.object({ title: line(60), goal: line(300) });
 export type Chapter = z.infer<typeof Chapter>;
@@ -120,17 +146,53 @@ const SCENE_MS = 8000;
 
 export const estimateScenes = (durationMs: number) => Math.max(2, Math.ceil(durationMs / SCENE_MS));
 
-/** Words that fill a duration, leaving room for the pauses between scenes. */
-export const wordsFor = (durationMs: number, wordsPerMinute = WORDS_PER_MINUTE) =>
+/**
+ * Words that fill a duration, leaving room for the pauses between scenes.
+ * shortcut: one speed for every language, use the voice's own once it has been measured.
+ */
+export const wordsFor = (durationMs: number) =>
   Math.round(
-    ((durationMs - estimateScenes(durationMs) * (HEAD_MS + TAIL_MS)) / 60_000) * wordsPerMinute,
+    ((durationMs - estimateScenes(durationMs) * (HEAD_MS + TAIL_MS)) / 60_000) * WORDS_PER_MINUTE,
   );
 
-export const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+/** Also finds the words of languages that put no spaces between them. */
+const wordsIn = (text: string) =>
+  [...segmenter.segment(text.toLowerCase())].filter((s) => s.isWordLike).map((s) => s.segment);
+export const countWords = (text: string) => wordsIn(text).length;
+const totalWords = (scenes: Pick<SceneDraft, "narration">[]) =>
+  scenes.reduce((sum, s) => sum + countWords(s.narration), 0);
+/** Compares whole words, so that "AI" is not found in "said". */
+const says = (text: string, phrase: string) =>
+  ` ${wordsIn(text).join(" ")} `.includes(` ${wordsIn(phrase).join(" ")} `);
 
 export const sceneId = (index: number) => `s${String(index + 1).padStart(2, "0")}`;
 
+/** Scenes that may use the same template before a video looks like a slide show. */
+export const mostOfOne = (scenes: number) => Math.max(2, Math.ceil(scenes / 5));
+
+/** Templates that draw a thing in a place. The others draw words, figures, and boxes. */
+export const DRAWN = ["travel", "fill", "crowd"];
+/** From this many scenes on, a video needs something to look at besides words. */
+const DRAWN_FROM = 8;
+
 const MAX_SCENE_WORDS = 45;
+/** Good scenes have 12 to 30 words. */
+const mostScenes = (words: number) => Math.ceil(words / 6) + 2;
+
+/**
+ * Why a person must read a script before anything is made from it, even if they did not ask to.
+ * Models do not always write what was asked for, and every scene costs money.
+ */
+export function doubtsAbout(scenes: SceneDraft[], durationMs: number): string | null {
+  const wanted = wordsFor(durationMs);
+  const total = totalWords(scenes);
+  if (Math.abs(total - wanted) > Math.max(15, wanted * 0.3))
+    return `The script has ${total} words, and a video of this length needs about ${wanted}. Change it, or continue with this one.`;
+  if (scenes.length > mostScenes(wanted))
+    return `The script has ${scenes.length} scenes, which is a lot for this length. Change it, or continue with this one.`;
+  return null;
+}
 
 /** Problems with a script that a program can find. */
 export function checkScenes(
@@ -143,13 +205,15 @@ export function checkScenes(
   },
 ): string[] {
   const problems: string[] = [];
-  const total = scenes.reduce((sum, s) => sum + countWords(s.narration), 0);
+  const total = totalWords(scenes);
   if (Math.abs(total - options.words) > options.words * 0.12) {
     problems.push(
       `The narration has ${total} words in total. Write between ${Math.round(options.words * 0.92)} and ${Math.round(options.words * 1.08)}.`,
     );
   }
-  const most = Math.max(3, Math.ceil(scenes.length * 0.35));
+  if (scenes.length > mostScenes(options.words))
+    problems.push(`There are ${scenes.length} scenes. Give most of them 12 to 30 words.`);
+  const most = mostOfOne(scenes.length);
   for (const template of options.templates) {
     const used = scenes.filter((s) => s.templates[0] === template && !s.continues).length;
     if (used > most)
@@ -157,6 +221,13 @@ export function checkScenes(
         `${used} scenes have the template "${template}" first. Give at most ${most} of them that one, and choose what suits the others best.`,
       );
   }
+  const drawn = scenes.filter((s) => s.picture !== "graphic" || DRAWN.includes(s.templates[0]!));
+  const wanted = Math.floor(scenes.length / DRAWN_FROM);
+  const canDraw = DRAWN.filter((t) => options.templates.has(t));
+  if (canDraw.length && drawn.length < wanted)
+    problems.push(
+      `Only ${drawn.length} scenes show a thing or a place. Give at least ${wanted} of them ${canDraw.map((t) => `"${t}"`).join(" or ")} first, where the motif or something else moves, grows, or falls.`,
+    );
   const seen = new Map<string, number>();
   for (const [index, scene] of scenes.entries()) {
     const name = `Scene ${index + 1}`;
@@ -166,22 +237,17 @@ export function checkScenes(
     const unknown = scene.templates.filter((t) => !options.templates.has(t));
     if (unknown.length)
       problems.push(`${name} uses a template that does not exist: ${unknown.join(", ")}.`);
-    if (scene.picture !== "graphic" && !allowed(options.media, scene.picture))
+    if (!mayUse(options.media, scene.picture))
       problems.push(`${name} asks for "${scene.picture}", which is not allowed. Use "graphic".`);
     for (const word of options.avoid)
-      if (scene.narration.toLowerCase().includes(word.toLowerCase()))
+      if (says(scene.narration, word))
         problems.push(`${name} says "${word}", which must be avoided.`);
     const same = seen.get(scene.narration.toLowerCase());
     if (same !== undefined) problems.push(`${name} repeats scene ${same + 1}.`);
     seen.set(scene.narration.toLowerCase(), index);
-    const run = scenes.slice(Math.max(0, index - 2), index + 1);
-    if (run.length === 3 && !scene.continues && new Set(run.map((s) => s.templates[0])).size === 1)
-      problems.push(
-        `${name} is the third in a row with the template "${scene.templates[0]}". Use another.`,
-      );
   }
   return problems;
 }
 
-const allowed = (media: StudioRequest["media"], picture: SceneDraft["picture"]) =>
-  media === "video" || (media === "images" && picture === "image");
+export const mayUse = (media: StudioRequest["media"], picture: SceneDraft["picture"]) =>
+  picture === "graphic" || media === "video" || (media === "images" && picture === "image");

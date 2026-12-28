@@ -1,7 +1,7 @@
 import { applyOps, Op, OpError, type OpInput, type ProjectDoc } from "@picassio/core";
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
-import { api, read } from "../lib/api.ts";
+import { ApiError, api, auth, read } from "../lib/api.ts";
 import { ProjectSync, type Remote, type SyncStatus } from "./sync.ts";
 
 export interface EditorState {
@@ -9,6 +9,8 @@ export interface EditorState {
   name: string;
   /** What to draw: saved edits, edits on their way, and any drag in progress. */
   doc: ProjectDoc;
+  /** The same without the drag in progress. Changes under a drag when someone else edits. */
+  settled: ProjectDoc;
   revision: number;
   status: SyncStatus;
   /** Selected clips, in the order they were picked. */
@@ -23,30 +25,34 @@ export interface EditorState {
    * it was before the drag. `null` ends the drag; call `commit` after it to keep the result.
    */
   preview(ops: OpInput[] | null): boolean;
-  undo(groupId?: string): Promise<void>;
-  redo(): Promise<void>;
+  /** False, and says why, when it could not be undone. */
+  undo(groupId?: string): Promise<boolean>;
+  redo(): Promise<boolean>;
   select(ids: string[], mode?: "replace" | "toggle"): void;
   say(text: string, kind?: "info" | "error"): void;
   dismiss(): void;
   setName(name: string): void;
   /** Call when an event says the project has a newer revision. */
   catchUp(revision?: number): Promise<void>;
-  close(): void;
+  /** Saves waiting edits now, such as after signing in again. */
+  retry(): void;
+  close(): Promise<unknown>;
 }
 
 export function createEditor(
-  project: { id: string; name: string; doc: ProjectDoc; revision: number },
-  remote: Remote = serverRemote(project.id),
+  project: { id: string; ownerId: string; name: string; doc: ProjectDoc; revision: number },
+  remote: Remote = serverRemote(project),
 ) {
   return createStore<EditorState>()((set, get) => {
-    let settled = project.doc;
     let dragging = false;
+    /** Set when an undo was refused, so that the next one passes over that edit. */
+    let skip = false;
     const sync = new ProjectSync(project, remote, {
       onDoc(doc, revision) {
-        settled = doc;
         const clips = new Set(doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
         set((s) => ({
           revision,
+          settled: doc,
           ...(!dragging && { doc }),
           selection: s.selection.every((id) => clips.has(id))
             ? s.selection
@@ -61,8 +67,10 @@ export function createEditor(
       try {
         const { kept } = await run();
         if (kept) get().say("Undone. Parts you changed later were kept.");
+        return true;
       } catch (error) {
         get().say((error as Error).message);
+        return false;
       }
     };
 
@@ -70,32 +78,36 @@ export function createEditor(
       projectId: project.id,
       name: project.name,
       doc: project.doc,
+      settled: project.doc,
       revision: project.revision,
       status: "saved",
       selection: [],
       notice: null,
       commit(label, ops) {
         dragging = false;
+        skip = false;
         try {
-          sync.commit(settled, label, ops);
+          sync.commit(get().settled, label, ops);
           return true;
         } catch (error) {
-          set({ doc: settled });
+          set((s) => ({ doc: s.settled }));
           if (!(error instanceof OpError)) throw error;
-          get().say(error.message, "error");
+          // Most likely someone else, or an agent, deleted it a moment ago.
+          const gone = error.code === "not_found";
+          get().say(gone ? "This clip or track was just deleted." : error.message, "error");
           return false;
         }
       },
       preview(ops) {
         dragging = ops !== null;
         if (!ops) {
-          set({ doc: settled });
+          set((s) => ({ doc: s.settled }));
           return true;
         }
         try {
           set({
             doc: applyOps(
-              settled,
+              get().settled,
               ops.map((op) => Op.parse(op)),
             ),
           });
@@ -106,7 +118,18 @@ export function createEditor(
           throw error;
         }
       },
-      undo: (groupId) => step(() => sync.undo(groupId)),
+      undo: (groupId) =>
+        step(async () => {
+          try {
+            return await sync.undo(groupId, !groupId && skip);
+          } catch (error) {
+            const { code, message } = error as { code?: string; message: string };
+            if (code !== "undo_blocked") throw error;
+            if (groupId) throw new Error(`${message} Undo those first.`);
+            skip = true;
+            throw new Error(`${message} Undo again to skip it.`);
+          }
+        }),
       redo: () => step(sync.redo),
       select: (ids, mode = "replace") =>
         set((s) => {
@@ -118,6 +141,7 @@ export function createEditor(
       dismiss: () => set({ notice: null }),
       setName: (name) => set({ name }),
       catchUp: (revision) => sync.catchUp(revision),
+      retry: sync.retry,
       close: () => sync.close(),
     };
   });
@@ -135,11 +159,25 @@ export function useEditorStore(): Editor {
 export const useEditor = <T>(select: (state: EditorState) => T): T =>
   useStore(useEditorStore(), select);
 
-function serverRemote(id: string): Remote {
+function serverRemote({ id, ownerId }: { id: string; ownerId: string }): Remote {
   const project = api.projects[":id"];
   const param = { id };
   return {
-    commit: (json) => read(project.commits.$post({ param, json })),
+    commit: async (json) => {
+      const send = () => read(project.commits.$post({ param, json }));
+      try {
+        return await send();
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+        // Another tab may have signed in as someone else, who cannot see this project.
+        const session = await auth.getSession().catch(() => ({ data: null, error: true }));
+        if (session.error) throw new ApiError(0, "offline", error.message);
+        // The owner may have come back since the refusal, so only a second one counts.
+        if (session.data?.user.id === ownerId) return send();
+        auth.$store.notify("$sessionSignal");
+        throw new ApiError(401, "signed_out", "Sign in again to save this.");
+      }
+    },
     undo: (json) => read(project.undo.$post({ param, json })),
     redo: (json) => read(project.redo.$post({ param, json })),
     changes: (after) => read(project.changes.$get({ param, query: { after: String(after) } })),

@@ -1,4 +1,4 @@
-import type { Effect, Op, ProjectDoc } from "@picassio/core";
+import type { Effect, Op, ProjectDoc, TranscriptWord } from "@picassio/core";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -15,6 +15,9 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { Scope } from "../access/service.ts";
+import type { Analysis } from "../style/analyse.ts";
+import type { Measures, StyleValues } from "../style/fields.ts";
+import type { WebhookEvent } from "../webhooks/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = time("created_at").notNull().defaultNow();
@@ -128,6 +131,8 @@ export const revisions = pgTable(
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */
     clientId: text("client_id"),
+    /** Chosen by the browser, so that an edit sent again after a lost answer is saved once. */
+    commitId: text("commit_id"),
     /** What was asked for. Kept for display; `effects` is what happened. */
     ops: jsonb("ops").$type<Op[]>().notNull(),
     effects: jsonb("effects").$type<Effect[]>().notNull(),
@@ -137,7 +142,10 @@ export const revisions = pgTable(
     targets: jsonb("targets").$type<number[]>(),
     createdAt,
   },
-  (t) => [primaryKey({ columns: [t.projectId, t.revision] })],
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.revision] }),
+    uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+  ],
 );
 
 /** Full copies of a project at a point in time: named by the user, or taken before agent turns. */
@@ -179,10 +187,28 @@ export const apiKeys = pgTable(
   (t) => [index("api_keys_owner").on(t.ownerId, t.createdAt)],
 );
 
+/** A person's own server that wants to hear when slow work has finished. */
+export const webhooks = pgTable(
+  "webhooks",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    url: text("url").notNull(),
+    events: jsonb("events").$type<WebhookEvent[]>().notNull(),
+    paused: boolean("paused").notNull().default(false),
+    lastSentAt: time("last_sent_at"),
+    /** Why the last attempt failed, or null if it worked. */
+    lastError: text("last_error"),
+    createdAt,
+  },
+  (t) => [index("webhooks_owner").on(t.ownerId, t.createdAt)],
+);
+
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
-export type AssetSource = "upload" | "generated" | "stock" | "export";
+/** `reference`: a video to learn a style from. It never appears in the library or in a project. */
+export type AssetSource = "upload" | "generated" | "stock" | "export" | "reference";
 /** Files derived from the original. Values are storage keys. */
 export interface AssetFiles {
   original?: string;
@@ -193,11 +219,6 @@ export interface AssetFiles {
   strip?: string;
   /** Waveform: one byte per bucket, see `PEAKS_PER_SECOND`. */
   peaks?: string;
-}
-export interface TranscriptWord {
-  text: string;
-  startMs: number;
-  endMs: number;
 }
 
 export const assets = pgTable(
@@ -220,6 +241,8 @@ export const assets = pgTable(
     fps: real("fps"),
     hasAudio: boolean("has_audio").notNull().default(false),
     files: jsonb("files").$type<AssetFiles>().notNull().default({}),
+    /** Of the original. null for older files until someone asks, see `Assets.contentHash`. */
+    sha256: text("sha256"),
     transcript: jsonb("transcript").$type<{ language: string; words: TranscriptWord[] }>(),
     /** For generated media: what made it, so it can be repeated or varied. */
     generation: jsonb("generation").$type<Record<string, unknown>>(),
@@ -237,6 +260,55 @@ export const assets = pgTable(
   (t) => [
     index("assets_owner").on(t.ownerId, t.createdAt),
     index("assets_project").on(t.projectId, t.createdAt),
+  ],
+);
+
+// Styles --------------------------------------------------------------------------------------
+
+export const styles = pgTable(
+  "styles",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    name: text("name").notNull(),
+    /** Combined from the examples. Made again whenever they change. */
+    measured: jsonb("measured").$type<Measures>().notNull().default({}),
+    /** Set or locked by the user. These always win over `measured`. */
+    chosen: jsonb("chosen").$type<StyleValues>().notNull().default({}),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [index("styles_owner").on(t.ownerId, t.updatedAt)],
+);
+
+export type ExampleStatus = "waiting" | "analysing" | "ready" | "failed";
+
+/** A video a style was learned from. The video itself is deleted unless the user keeps it. */
+export const styleExamples = pgTable(
+  "style_examples",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    styleId: text("style_id")
+      .notNull()
+      .references(() => styles.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    sourceUrl: text("source_url"),
+    /** The uploaded file, until it is deleted. */
+    assetId: text("asset_id").references(() => assets.id, { onDelete: "set null" }),
+    keep: boolean("keep").notNull(),
+    status: text("status").$type<ExampleStatus>().notNull(),
+    error: text("error"),
+    jobId: text("job_id"),
+    /** SHA-256 of the file, so the same video is measured only once. */
+    fileHash: text("file_hash"),
+    analysis: jsonb("analysis").$type<Analysis>(),
+    createdAt,
+  },
+  (t) => [
+    index("style_examples_style").on(t.styleId, t.createdAt),
+    index("style_examples_file").on(t.ownerId, t.fileHash),
+    index("style_examples_asset").on(t.assetId),
   ],
 );
 
@@ -322,6 +394,8 @@ export const chatMessages = pgTable(
     /** Says what kind of problem it was, so that the chat can offer the fix. */
     errorCode: text("error_code"),
     context: jsonb("context").$type<ChatContext>(),
+    /** For questions: the id their sender gave them, so that sending twice asks once. */
+    sentId: text("sent_id"),
     /** For answers: the model, and whether edits are made or only proposed. */
     model: text("model"),
     mode: text("mode").$type<"apply" | "propose">(),
@@ -335,6 +409,7 @@ export const chatMessages = pgTable(
   },
   (t) => [
     index("chat_messages_chat").on(t.chatId, t.seq),
+    uniqueIndex("chat_messages_sent").on(t.chatId, t.sentId),
     // One answer at a time, whatever the browser does.
     uniqueIndex("chat_messages_busy").on(t.chatId).where(sql`${t.status} in ('queued', 'running')`),
   ],
@@ -381,6 +456,12 @@ export const jobs = pgTable(
   ],
 );
 
+/** Processes that run jobs, so that a web server can tell whether any is alive. */
+export const workers = pgTable("workers", {
+  id: text("id").primaryKey(),
+  seenAt: time("seen_at").notNull(),
+});
+
 /** `review` waits for the person. `paused` stopped at a spending limit. Both can continue. */
 export type RunStatus = "active" | "review" | "paused" | "succeeded" | "failed" | "cancelled";
 
@@ -401,6 +482,10 @@ export const runs = pgTable(
     plan: jsonb("plan").$type<Record<string, unknown>>(),
     budgetUsd: numeric("budget_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
     maxParallel: integer("max_parallel").notNull(),
+    /** API key that started or last continued it. New steps count against that key's limit. */
+    keyId: text("key_id"),
+    /** Steps whose results the person has not read yet, while the status is `review`. */
+    reviewSteps: jsonb("review_steps").$type<string[]>().notNull().default([]),
     /** Asking twice with the same key returns the first run. */
     idempotencyKey: text("idempotency_key"),
     createdAt,
@@ -489,6 +574,42 @@ export const usage = pgTable(
     index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
   ],
 );
+
+/** Keys people saved for AI providers. Only `lastFour` is ever shown. */
+export const providerKeys = pgTable(
+  "provider_keys",
+  {
+    ownerId,
+    provider: text("provider").notNull(),
+    /** Encrypted, and only readable for this owner and provider. See ai/seal.ts. */
+    sealedKey: text("sealed_key").notNull(),
+    lastFour: text("last_four").notNull(),
+    /** For a service of the user's own choice: where it is and what it offers. */
+    baseUrl: text("base_url"),
+    models: jsonb("models").$type<CustomModel[]>(),
+    /** When the provider last accepted the key. */
+    checkedAt: time("checked_at"),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.provider] })],
+);
+export interface CustomModel {
+  name: string;
+  contextTokens?: number;
+  /** Dollars per million tokens. Missing: counted as free. */
+  inputUsd?: number;
+  outputUsd?: number;
+}
+
+export const aiSettings = pgTable("ai_settings", {
+  // Its own column: `primaryKey()` on the shared one would change every table that uses it.
+  ownerId: text("owner_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  /** Language models to try, in this order, when the chosen one cannot answer. */
+  fallbacks: jsonb("fallbacks").$type<string[]>().notNull().default([]),
+});
 
 /** What browsers are told. Kept for a day so a reconnecting browser can catch up. */
 export const events = pgTable(
