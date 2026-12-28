@@ -391,3 +391,33 @@ test("a link in a message becomes a video on the timeline", async ({ page }) => 
   });
   expect(await seconds(page)).toBe(86);
 });
+
+test("a film that failed says why in the chat and the library, and one click films it again", async ({
+  page,
+}) => {
+  const why = "The scene could not be filmed. Only the small draft is there. Film it again.";
+  let failed: string | null = why;
+  // Filming takes minutes, so only what the server says of the file is changed here.
+  const asFilm = (asset: { name: string }) =>
+    asset.name === "Intro.mp4" ? { ...asset, film: { draft: true }, error: failed } : asset;
+  let intro: { name: string; id: string } | undefined;
+  await page.route(/\/api\/assets\?/, async (route) => {
+    const response = await route.fetch();
+    const files: { name: string; id: string }[] = await response.json();
+    intro = files.find(({ name }) => name === "Intro.mp4");
+    await route.fulfill({ response, json: files.map(asFilm) });
+  });
+  const asked: string[] = [];
+  await page.route("**/film-again", async (route) => {
+    asked.push(route.request().url());
+    failed = null;
+    await route.fulfill({ status: 202, json: asFilm(intro!) });
+  });
+  await page.reload();
+  const notice = page.getByRole("alert").filter({ hasText: '"Intro.mp4" is not finished.' });
+  await expect(notice).toContainText(why);
+  await expect(page.getByRole("button", { name: "Film it again" })).toHaveCount(2);
+  await notice.getByRole("button", { name: "Film it again" }).click();
+  await expect(page.getByText(why)).toHaveCount(0);
+  expect(asked).toEqual([expect.stringContaining(`/api/assets/${intro!.id}/film-again`)]);
+});

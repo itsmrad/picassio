@@ -14,7 +14,7 @@ import { whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest } from "../../generate/request.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
-import { FILM_JOB, isFilmed, sceneOf, startFilming } from "../../scenes/film.ts";
+import { FILM_JOB, isFilmed, otherFilms, sceneOf, startFilming } from "../../scenes/film.ts";
 import { hear, repeatMusic } from "../../scenes/hear.ts";
 import { arrange } from "../../scenes/place.ts";
 import {
@@ -462,6 +462,10 @@ export const filmScene = defineTool({
     });
     await scenes.filmed(projectId, name, asset.id, placed);
     const file = session.assets.of(asset.id);
+    const others = isSame ? 0 : await otherFilms(services, ownerId, asset.id);
+    const waits = others
+      ? ` It waits until ${others === 1 ? "another film" : `${others} other films`} of the user is done, so it takes longer: tell them.`
+      : "";
     const silent = mute ? " Some lines have no voice, only captions." : "";
     const text = isSame
       ? `Its pictures are the same as before, so only sound and words were changed.`
@@ -476,7 +480,7 @@ export const filmScene = defineTool({
         ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
         : " The server listened to it: there is sound from start to end, and each line is whole.";
     return {
-      text: `${text}${silent}${sound}${honest}${pace} ${change}`,
+      text: `${text}${waits}${silent}${sound}${honest}${pace} ${change}`,
       said: `Filming ${quoted(film.title)}`,
     };
   },
@@ -504,6 +508,29 @@ function minutes({ services }: EditSession, seconds: number) {
   return `${all} minutes`;
 }
 
+/** The newest stories of the project, for the start of an answer, so that none is written twice. */
+export async function storiesOf({ services, options, library }: EditSession, since: Date) {
+  const { ownerId, projectId } = options;
+  const all = await services.scenes.list(ownerId, projectId);
+  return all.slice(0, MOST_TOLD).map((story) => {
+    const { name, film, seen, updatedAt } = story;
+    const judged = film.shots.filter(({ id }) => seen[id]?.tells).length;
+    const spoken = linesOf(film);
+    const silent = silentLines(film).length;
+    const video = library.find((a) => a.id === story.assetId);
+    const line = [
+      `scene ${name}, ${quoted(film.title)}`,
+      `people: ${Object.keys(film.cast).join(", ") || "none"}`,
+      `places: ${Object.keys(film.places).join(", ") || "none"}`,
+      `${film.shots.length} shots: ${film.shots.map(({ id }) => id).join(", ") || "none"}`,
+      `${judged} of them judged in saw`,
+      `${spoken.length} spoken lines, ${spoken.length - silent} with a voice`,
+      video ? `filmed as ${quoted(video.name)}` : "not filmed yet",
+    ].join("; ");
+    return { line, isForThis: updatedAt >= since };
+  });
+}
+
 /** How a film that is being made stands, for `progress`. */
 export async function filmingState({ services, options }: EditSession, asset: Asset) {
   const scene = sceneOf(asset);
@@ -516,11 +543,15 @@ export async function filmingState({ services, options }: EditSession, asset: As
       ? `. A viewer would see this:\n${lines(scene.broken)}\nRepair these shots with scene and film again, once`
       : ". The server watched every frame: nothing is black, frozen, or cut in the wrong place";
   if (!job) {
-    if (asset.status !== "ready" || asset.error) return;
+    if (asset.error) return `failed. ${asset.error} For that, call film_scene again`;
+    if (asset.status !== "ready") return;
     return `ready in full size, ${sec(asset.durationMs ?? 0)}s long${seen}`;
   }
   const done = `${Math.round(job.progress * 100)}% done`;
-  if (job.status === "queued") return "waiting to be filmed";
+  if (job.status === "queued") {
+    const others = await otherFilms(services, options.ownerId, asset.id);
+    return others ? "waiting until another film of the user is done" : "waiting to be filmed";
+  }
   return asset.status === "ready"
     ? `the small draft is ready to watch, and the full size goes on by itself, ${done}${seen}`
     : `being filmed, ${done}`;

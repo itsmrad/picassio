@@ -162,6 +162,12 @@ const Asset = z.strictObject({
     })
     .nullable()
     .describe("How it was made here, or null."),
+  film: z
+    .strictObject({
+      draft: z.boolean().describe("Only a small draft is there. With an error, no more will come."),
+    })
+    .nullable()
+    .describe("For a scene that this server films, or null."),
   copyOf: z
     .strictObject({ assetId: z.string(), edit: z.enum(["cleanVoice", "cutOut"]) })
     .nullable()
@@ -827,6 +833,11 @@ export const NOTES: Record<string, Note> = {
   "POST /assets/:id/upload/finish": { title: "Finish an upload", answer: Asset },
   "PATCH /assets/:id": { title: "Rename or tag media", answer: Asset },
   "DELETE /assets/:id": { title: "Remove media", answer: Ok },
+  "POST /assets/:id/film-again": {
+    title: "Film a scene again after a failure",
+    about: "Only for a film with an error. It keeps its place on the timeline.",
+    answer: Asset,
+  },
   "GET /assets/:id/download": {
     title: "Download the original file",
     about:

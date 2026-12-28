@@ -70,9 +70,15 @@ export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
   const upload = useUploads((s) => s.uploads[asset.id]);
   const stuck = useStuckFiles((s) => s.text);
   // First, because it can have been uploaded elsewhere after it stopped here.
-  if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
+  const filmFailed = asset.film && asset.error;
+  if (asset.status === "ready" && !filmFailed) return <ReadyCard asset={asset} uses={uses} />;
   if (isPreparing(asset) && stuck) return <Problem asset={asset} />;
-  if (asset.status === "failed" || upload?.state === "failed" || upload?.state === "lost")
+  if (
+    asset.status === "failed" ||
+    filmFailed ||
+    upload?.state === "failed" ||
+    upload?.state === "lost"
+  )
     return <Problem asset={asset} upload={upload} />;
   return <ArrivingCard asset={asset} upload={upload} />;
 }
@@ -393,6 +399,30 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
   );
 }
 
+/** For a film that failed. It keeps its place on the timeline. */
+export function FilmAgain({ asset }: { asset: Asset }) {
+  const queries = useQueryClient();
+  const editor = useEditorStore();
+  const { mayChange } = useRights(asset);
+  const [asking, setAsking] = useState(false);
+  if (!mayChange) return null;
+  const film = async () => {
+    setAsking(true);
+    try {
+      const param = { id: asset.id };
+      applyAsset(queries, await read(api.assets[":id"]["film-again"].$post({ param })));
+    } catch (error) {
+      editor.getState().say((error as Error).message, "error");
+    }
+    setAsking(false);
+  };
+  return (
+    <Button size="sm" busy={asking} onClick={() => void film()}>
+      Film it again
+    </Button>
+  );
+}
+
 /** Says what went wrong and what to do. Takes a full row, so the text has room. */
 function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const { remove } = useAssetActions(asset);
@@ -453,6 +483,7 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
             Try again
           </Button>
         )}
+        {asset.film && <FilmAgain asset={asset} />}
         {(waits || canPrepareAgain) && (
           <Button size="sm" busy={checking} onClick={again}>
             Try again

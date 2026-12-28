@@ -287,6 +287,9 @@ answers with everything that is wrong at once.
   is ended by its process group. Every file it asks for is answered from this repository.
 - `scenes/film.ts` is the job. A small draft comes first, then the full size, one film at a time per person.
   Shots that did not change are cut out of the older film.
+  Up to four films of a person wait their turn. One that fails keeps its `error`, and `draft` if only the small one
+  is there: exports refuse it, chat and library say why, and `filmAgain` films the same video once more.
+- `storiesOf` tells each answer which scenes exist. Those written since the user's message are to be finished, not begun again.
 - `score.ts` plays the music note by note, so it needs no service and is silent before a big moment.
 - `foley/contacts.ts` finds each moment at which something touches something, from the poses of `Acting`, so a
   step is heard when the drawn foot lands. A new deed needs a line there, or a `contact` second of its own.

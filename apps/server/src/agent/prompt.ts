@@ -100,12 +100,15 @@ export function turnMessages(
   request: Message,
   {
     alreadyDone,
+    stories,
     clipsMade,
     exportedBefore,
     ready,
     work,
   }: {
     alreadyDone: string[];
+    /** `isForThis`: worked on since this message was sent. */
+    stories: { line: string; isForThis: boolean }[];
     clipsMade: string[];
     exportedBefore: string[];
     ready: Record<MediaKind, Ready>;
@@ -127,7 +130,8 @@ export function turnMessages(
     } else {
       edits = message.parts.flatMap((p) =>
         p.type === "tool" && p.status === "done" && p.summary && !reads.has(p.name)
-          ? [p.summary.split("\n")[0]!.slice(0, 300)]
+          ? // What a story answers with begins with its faults.
+            [((p.name === "scene" && p.said) || p.summary.split("\n")[0]!).slice(0, 300)]
           : [],
       );
       // Only of the last answer: older reasons are out of date.
@@ -149,6 +153,7 @@ export function turnMessages(
   const parts = [
     editsNote(edits),
     `<project>\n${contained(`${projectView(session)}\n\nWhat is said:\n${words}${pointed.details}`)}\n</project>`,
+    stories.length ? storiesText(stories) : "",
     canMake(ready),
     work ? planOf(work) : "",
     pointed.refs,
@@ -168,6 +173,25 @@ export function turnMessages(
   ];
   messages.push({ role: "user", content: parts.filter(Boolean).join("\n\n") });
   return messages;
+}
+
+function storiesText(stories: { line: string; isForThis: boolean }[]) {
+  const mine = stories.filter((story) => story.isForThis);
+  const rest = stories.filter((story) => !story.isForThis);
+  return [
+    rest.length &&
+      material(
+        "stories",
+        rest.map(({ line }) => line),
+      ),
+    mine.length &&
+      `${material(
+        "already_written",
+        mine.map(({ line }) => line),
+      )}\nYou wrote what is in <already_written> for this message, before you were interrupted or in an earlier try. It is saved. Go on from there: read it with scene_kit and "scene", add only what is missing, then scene_look, the voices, and film_scene. Never write another story in its place, and never use start_over.`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 const reasonOf = (part: ChatPart) =>

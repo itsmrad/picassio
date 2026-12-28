@@ -237,6 +237,12 @@ test("real answers match what the reference says", async () => {
   await matches("POST /generate/:assetId/vary", `/generate/${made.id}/vary`, { prompt: "Two" });
   await server.services.assets.update(made.id, { status: "failed" });
   await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
+  const toy = await server.services.assets.create({
+    ...{ ownerId: ana.userId, projectId: id, kind: "video", name: "Film", status: "failed" },
+    ...{ source: "generated", mime: "video/mp4", error: "Filming was stopped." },
+    generation: { scene: { name: "film", shots: [] } },
+  });
+  await matches("POST /assets/:id/film-again", `/assets/${toy.id}/film-again`);
   await server.services.assets.update(asset.id, { hasAudio: true });
   await matches(
     "POST /generate/:assetId/transcript/estimate",

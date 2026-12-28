@@ -3,6 +3,7 @@ import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import { canRetry } from "./jobs/queue.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
+import type { FilmedScene } from "./scenes/film.ts";
 import { copyOf } from "./smart/stored.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
 import { partsOf } from "./style/parts.ts";
@@ -31,6 +32,7 @@ export function shownAsset(asset: typeof assets.$inferSelect, userId: string | n
   const { id, ownerId, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } =
     asset;
   const { width, height, fps, hasAudio, files, transcript, tags, createdAt, generation } = asset;
+  const scene = generation?.scene as FilmedScene | undefined;
   return {
     ...{ id, ownerId, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
     ...{ width, height, fps, hasAudio, tags, createdAt },
@@ -43,6 +45,8 @@ export function shownAsset(asset: typeof assets.$inferSelect, userId: string | n
           costUsd: asset.ownerId === userId ? (generation.costUsd as number) : null,
         }
       : null,
+    /** Only of a scene that this server films. */
+    film: scene ? { draft: !!scene.draft } : null,
     copyOf: copyOf(asset),
     /** Who made it, for stock media. */
     attribution: asset.attribution,

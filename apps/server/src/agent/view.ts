@@ -8,6 +8,8 @@ import {
   type Track,
 } from "@picassio/core";
 import { readGraphic, TEMPLATES } from "@picassio/graphics";
+import type { Asset } from "../assets/service.ts";
+import { sceneOf } from "../scenes/film.ts";
 import type { EditSession } from "./session.ts";
 import { sec, span } from "./time.ts";
 
@@ -70,7 +72,7 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
     lines.push("Files:");
     for (const a of files) {
       lines.push(
-        `  ${session.assets.of(a.id)} ${a.kind} ${quoted(a.name)}${a.durationMs ? ` ${sec(a.durationMs)}s` : ""}${a.width ? ` ${a.width}x${a.height}` : ""}${used.has(a.id) ? "" : " (not used)"}${a.status === "ready" ? "" : ` (${a.status})`}${a.kind !== "image" && a.hasAudio && !a.transcript ? " (no transcript)" : ""}`,
+        `  ${session.assets.of(a.id)} ${a.kind} ${quoted(a.name)}${a.durationMs ? ` ${sec(a.durationMs)}s` : ""}${a.width ? ` ${a.width}x${a.height}` : ""}${used.has(a.id) ? "" : " (not used)"}${a.status === "ready" ? draftNote(a) : ` (${a.status})`}${a.kind !== "image" && a.hasAudio && !a.transcript ? " (no transcript)" : ""}`,
       );
     }
   }
@@ -79,6 +81,13 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
   const whole = text.slice(0, text.lastIndexOf("\n", MAX_PROJECT));
   return `${whole}\n... This is not all. Read a time range to see the rest.`;
 }
+
+const draftNote = (asset: Asset) =>
+  !sceneOf(asset)?.draft
+    ? ""
+    : asset.error
+      ? " (only a small draft, because filming failed: film_scene films it again)"
+      : " (a small draft, the full size is being filmed)";
 
 function trackLine(session: EditSession, track: Track, count: number) {
   const notes = [

@@ -12,11 +12,12 @@ import {
   SHAPES,
   type Voices,
 } from "@picassio/scenes";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
+import { lockOwner } from "../db/client.ts";
 import { jobs as jobTable } from "../db/schema.ts";
 import { AppError, PlainError } from "../errors.ts";
-import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
+import { type EnqueueInput, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { seconds } from "../media/ffmpeg.ts";
 import { DISK_FULL, ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
@@ -32,6 +33,10 @@ const DRAFT_HIGH = 640;
 const PIECE_FRAMES = 36;
 const LONGEST_MS = 45 * 60_000;
 const BYTES_A_SECOND = 1_200_000;
+/** Films of one person that wait or are made at the same time. */
+const MOST_FILMS = 4;
+/** After the first, one more. */
+const TRIES = 2;
 /** Of the time, what the draft takes. */
 const DRAFT_PART = 0.2;
 
@@ -71,30 +76,24 @@ export const isFilmed = (asset: Asset, { shots, shape }: FilmPlan) => {
   return JSON.stringify(now) === JSON.stringify(about.shots.map((shot) => shot.hash));
 };
 
+interface Place {
+  ownerId: string;
+  projectId: string;
+}
 /** Puts the filming of a scene in the queue. Its video is in the project at once, not yet ready. */
 export async function startFilming(
   services: Services,
-  place: { ownerId: string; projectId: string },
+  place: Place,
   scene: { name: string; film: FilmInput; voices: Voices; before?: Asset },
 ): Promise<Asset> {
-  const { assets, config, database, jobs } = services;
+  const { assets, database, jobs } = services;
   const { ownerId, projectId } = place;
   const { plan } = planFilm(Film.parse(scene.film), scene.voices);
-  const going = await jobs.unfinished({ type: FILM_JOB, ownerId, payload: {} });
-  if (going) {
-    const isSame = going.projectId === projectId && going.payload.name === scene.name;
-    if (!isSame) {
-      const text = "Another scene is being filmed for you. Wait for it with progress, or stop it.";
-      throw new AppError(429, "one_at_a_time", text);
-    }
-    // What it is filming has changed.
-    await jobs.cancel(going.id, ownerId).catch(() => {});
-  }
-  const used = await minutesToday(services, ownerId);
-  if (used >= config.SCENES_MINUTES_A_DAY) {
-    const text = `This server films ${config.SCENES_MINUTES_A_DAY} minutes a day for each person, and today's are used up. Try again tomorrow.`;
-    throw new AppError(429, "enough_today", text);
-  }
+  const what = { name: scene.name, projectId };
+  const same = await jobs.unfinished({ type: FILM_JOB, ownerId, payload: what });
+  // What it is filming has changed.
+  if (same) await jobs.cancel(same.id, ownerId).catch(() => {});
+  await checkMayFilm(services, ownerId);
   const before = scene.before && sceneOf(scene.before);
   const about: FilmedScene = {
     ...{ name: scene.name, film: scene.film, voices: scene.voices },
@@ -111,12 +110,61 @@ export async function startFilming(
     durationMs: Math.round(plan.seconds * 1000),
     generation: { scene: about },
   });
-  const payload = { assetId: asset.id, name: scene.name };
-  await database.db.transaction((tx) =>
-    jobs.enqueue({ type: FILM_JOB, ownerId, projectId, payload, maxAttempts: 2 }, tx),
-  );
+  await database.db.transaction((tx) => jobs.enqueue(filmJob(place, asset.id, scene.name), tx));
   return asset;
 }
+
+const filmJob = ({ ownerId, projectId }: Place, assetId: string, name: string): EnqueueInput => ({
+  ...{ type: FILM_JOB, ownerId, projectId, maxAttempts: TRIES },
+  payload: { assetId, name, projectId },
+});
+
+/** Films once more what failed or was stopped. The video keeps its place on the timeline. */
+export async function filmAgain(
+  services: Services,
+  assetId: string,
+  ownerId: string,
+): Promise<Asset> {
+  const { assets, database, jobs } = services;
+  const asset = await assets.getToEdit(assetId, ownerId);
+  const { projectId, status, error } = asset;
+  const about = sceneOf(asset);
+  if (!about || !projectId || !error) {
+    throw new AppError(409, "not_failed", "Only a film that failed can be filmed again.");
+  }
+  await checkMayFilm(services, ownerId);
+  return database.db.transaction(async (tx) => {
+    // Pressed twice, it is filmed once.
+    await lockOwner(tx, ownerId);
+    const isGoing = await jobs.unfinished({ type: FILM_JOB, ownerId, payload: { assetId } }, tx);
+    if (isGoing) return asset;
+    await jobs.enqueue(filmJob({ ownerId, projectId }, assetId, about.name), tx);
+    const change = { error: null, ...(status === "failed" && { status: "processing" as const }) };
+    return assets.update(assetId, change, tx);
+  });
+}
+
+async function checkMayFilm(services: Services, ownerId: string) {
+  if ((await otherFilms(services, ownerId)) >= MOST_FILMS) {
+    const text = `${MOST_FILMS} films are being made or wait for you already. Wait for one of them, or stop it.`;
+    throw new AppError(429, "too_many_films", text);
+  }
+  const most = services.config.SCENES_MINUTES_A_DAY;
+  if ((await minutesToday(services, ownerId)) < most) return;
+  const text = `This server films ${most} minutes a day for each person, and today's are used up. Try again tomorrow.`;
+  throw new AppError(429, "enough_today", text);
+}
+
+/** How many films this person has that are not finished, besides the one of this video. */
+export const otherFilms = ({ database }: Services, ownerId: string, assetId = "") =>
+  database.db.$count(
+    jobTable,
+    and(
+      ...[eq(jobTable.ownerId, ownerId), eq(jobTable.type, FILM_JOB)],
+      ...[inArray(jobTable.status, ["queued", "running"]), eq(jobTable.cancelRequested, false)],
+      ne(sql`${jobTable.payload}->>'assetId'`, assetId),
+    ),
+  );
 
 /** How long this server has filmed for a person in the last day. */
 async function minutesToday({ database }: Services, ownerId: string) {
@@ -214,7 +262,7 @@ export async function filmScene(
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (error instanceof PlainError) throw error;
     services.log.warn({ err: error, asset: assetId }, "filming a scene failed");
-    throw new PlainError("The scene could not be filmed. Please try again.");
+    throw new PlainError("The scene could not be filmed.");
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -232,15 +280,20 @@ export async function filmStopped({ assets }: Services, job: Job) {
   const asset = await assets.forCleanUp(assetId);
   const about = asset && sceneOf(asset);
   if (!about) return;
-  const why =
-    job.status === "cancelled" ? "Filming was stopped." : (job.error ?? "Filming failed.");
+  const failed =
+    job.attempts > job.maxAttempts
+      ? "The server stopped again and again while it was filming."
+      : (job.error ?? "Filming failed.");
+  const why = job.status === "cancelled" ? "Filming was stopped." : failed;
   if (asset.status !== "ready") {
-    await assets.update(assetId, { status: "failed", error: why, files: {}, sizeBytes: 0 });
+    await assets.update(assetId, {
+      ...{ status: "failed", error: `${why} Film it again.`, files: {}, sizeBytes: 0 },
+    });
     await assets.removeImported(assetId);
     return;
   }
   if (!about.draft) return;
-  const error = `${why} Only the small draft is there. Film the scene again for the full size.`;
+  const error = `${why} Only the small draft is there. Film it again for the full size.`;
   // It stays a draft, so that the next film takes no small pictures from it.
   await assets.update(assetId, { error });
 }

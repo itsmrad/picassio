@@ -24,6 +24,7 @@ import { type AgentTool, agentTools, type ToolResult, withRevision } from "./too
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
 import { LimitReached } from "./tools/plan.ts";
+import { storiesOf } from "./tools/scenes.ts";
 
 const MAX_STEPS = 16;
 /**
@@ -94,6 +95,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
         ...(await clipsPaidIn(session, [message.groupId!])).map((c) => `Started making ${c}`),
         ...exportsOf(await session.startedExports()).map((e) => `Started the export: ${e}`),
       ],
+      // What was written stays, also when an edit is taken back for another try.
+      stories: await storiesOf(session, request!.createdAt),
       clipsMade: await clipsPaidIn(session, session.options.earlierTries ?? []),
       exportedBefore: exportsOf(await session.exportsOfEarlierTries()),
       ready: await whatIsReady(services, job.ownerId),
@@ -133,6 +136,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     await session?.settled();
     // Another worker will go on with it, or already has.
     if (signal.reason === "shutdown" || signal.reason === "lost") {
+      services.log.warn({ job: job.id, why: signal.reason }, "an answer was interrupted");
       await answer.drop();
       throw error;
     }
