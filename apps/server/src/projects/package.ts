@@ -36,12 +36,11 @@ export const ProjectFile = z
   .transform(storable);
 export type ProjectFile = z.infer<typeof ProjectFile>;
 
-/** The project with everything it uses, as a zip that is made while it is sent. */
-export async function projectPackage(
-  { assets, storage }: Services,
-  project: Project,
-): Promise<{ body: ReadableStream<Uint8Array<ArrayBuffer>>; size: string }> {
-  const { name, doc, ownerId } = project;
+/** The files that can also be downloaded without the media. */
+export const TextFile = z.enum(["project.json", "timeline.otio", "timeline.fcpxml"]);
+
+/** What is written about a project, and the media that goes with it. */
+export async function projectFiles({ assets, storage }: Services, { name, doc, ownerId }: Project) {
   const taken = new Set<string>();
   const media: { asset: Asset; key: string; file: string; size: number }[] = [];
   const held = await assets.getMany(Object.keys(doc.assets), ownerId);
@@ -74,6 +73,15 @@ export async function projectPackage(
     ...(captions && { "captions.srt": captions }),
     "notes.txt": notes(leftOut(doc, beside)),
   };
+  return { texts, media };
+}
+
+/** The project with everything it uses, as a zip that is made while it is sent. */
+export async function projectPackage(
+  services: Services,
+  project: Project,
+): Promise<{ body: ReadableStream<Uint8Array<ArrayBuffer>>; size: string }> {
+  const { texts, media } = await projectFiles(services, project);
   const written = Object.entries(texts).map(([name, input]) => ({
     name,
     input,
@@ -85,7 +93,7 @@ export async function projectPackage(
     yield* written;
     for (const { key, file, size } of media) {
       // Opened when its turn comes: a store closes a connection that waits for long.
-      reading = storage.read(key);
+      reading = services.storage.read(key);
       yield { name: file, input: reading, size };
     }
   }
@@ -189,6 +197,7 @@ export async function importProject(
       422,
       "missing_media",
       `Upload these files, wait until they are ready, and try again: ${missing.slice(0, 10).join(", ")}${more}.`,
+      { files: missing },
     );
   }
   const sounds = new Set<string>();
