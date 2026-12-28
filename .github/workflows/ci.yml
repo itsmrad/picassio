@@ -60,8 +60,13 @@ jobs:
           key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
       - run: cd apps/web && npx playwright install --with-deps --only-shell ${{ matrix.browser }}
-      # Firefox plays sound only when there is a sound device. This one goes nowhere.
+      # Firefox plays sound only when there is a sound device. This one goes nowhere. Without
+      # norewinds it takes two seconds to start, which no real device does.
       - if: matrix.browser == 'firefox'
-        run: sudo apt-get install -y pulseaudio && pulseaudio --start --exit-idle-time=-1
+        run: |
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=quick norewinds=1
+          pactl set-default-sink quick
       - run: npm run e2e
         env: { E2E_BROWSER: "${{ matrix.browser }}" }

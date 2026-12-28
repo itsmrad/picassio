@@ -308,10 +308,9 @@ test("sound comes in when the device was slower than the files", { tag: "@realti
   await page.keyboard.press("Space");
   await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
   slow = false;
-  // One beep a second, after a device that may take a moment more to start.
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as { heard: number[] }).heard.length))
-    .toBeGreaterThanOrEqual(3);
+  await page.waitForTimeout(3500);
+  const beeps = await page.evaluate(() => (window as unknown as { heard: number[] }).heard);
+  expect(beeps.length).toBeGreaterThanOrEqual(3);
 });
 
 test("an edit while playing is seen and heard at once", { tag: "@realtime" }, async ({
