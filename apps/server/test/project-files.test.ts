@@ -102,7 +102,17 @@ test("random projects survive the way out and back, in this account and in anoth
   const refused = await ben("POST", "/api/projects/import", json);
   expect([refused.status, refused.body.error.code]).toEqual([422, "missing_media"]);
   for (const { name } of FILES) expect(refused.body.error.message).toContain(name);
+  expect(refused.body.error.files.sort()).toEqual(FILES.map(({ name }) => name).sort());
   expect((await ben("GET", "/api/projects")).body).toEqual([]);
+
+  // One file alone is the same as in the zip.
+  for (const file of ["project.json", "timeline.otio", "timeline.fcpxml"]) {
+    const path = `/api/projects/${first.id}/package/${file}`;
+    const alone = await server.app.request(path, { headers: { cookie: ana.cookie } });
+    expect(await alone.text()).toBe(read(file).toString());
+    expect((await ben("GET", path)).status).toBe(404);
+  }
+  expect((await ana("GET", `/api/projects/${first.id}/package/notes.txt`)).status).toBe(400);
 
   // Under other names, because only the content counts.
   const theirs = new Map<string, string>();

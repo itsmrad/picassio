@@ -61,7 +61,7 @@ const right: Row[] = [
   ["Forty years later it was $262,000.", big(262_000, "", "$")],
   ["You paid in 12,000. Now it is $17,300.", big(12_000, "", "$")],
   ["Light needs 11 kilometers per second.", big(11, " km/s")],
-  ["40% of it was hers.", text("60% was not")],
+  ["40% of it was hers.", text("40% hers, 60% his")],
   ["40% of it was hers.", share({ Hers: 40, His: 60 })],
   ["Half of it was hers.", big(50, "%")],
   ["One in four trees fell.", big(25, "%")],
@@ -111,6 +111,9 @@ const wrong: Row[] = [
   ["27 people came.", text("73 stayed at home")],
   ["40% of it was hers.", share({ Hers: 40, His: 50 })],
   ["One in four trees fell.", big(40, "%")],
+  ["40% of it was hers.", text("60% was not")],
+  ["Inflation hit nine point one percent.", text("90.9%")],
+  ["Inflation hit nine point one percent.", big(90.9, "%")],
   ["It lost 7%, and 40 trees fell.", big(40, "%")],
   ["Needs take 50 percent, wants 30.", share({ Needs: 50, Wants: 35 })],
   [
@@ -153,6 +156,9 @@ test("a name is misspelled only when the script writes a name like it", () => {
   expect(names("Marie Curei")).toEqual([{ wrong: "Curei", right: "Curie", sure: true }]);
   expect(names("Nobel Price")).toEqual([{ wrong: "Price", right: "Prize", sure: true }]);
   expect(names("Bekkerel")).toEqual([{ wrong: "Bekkerel", right: "Beckerel", sure: true }]);
+  expect(misspelledNames({ title: "The Horse" }, "They sat in the House all day.")).toEqual([
+    { wrong: "Horse", right: "House", sure: false },
+  ]);
   // It may be about money.
   expect(names("Fair Price")).toEqual([{ wrong: "Price", right: "Prize", sure: false }]);
   expect(misspelledNames({ title: "Fair Price" }, "Prize money was paid.")).toEqual([]);

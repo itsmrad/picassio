@@ -30,6 +30,7 @@ import { rank } from "./templates/rank.ts";
 import { share } from "./templates/share.ts";
 import { timeline } from "./templates/timeline.ts";
 import { title } from "./templates/title.ts";
+import { travel } from "./templates/travel.ts";
 import { trend } from "./templates/trend.ts";
 import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
@@ -47,6 +48,7 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     number,
     bars,
     trend,
+    travel,
     share,
     rank,
     map,

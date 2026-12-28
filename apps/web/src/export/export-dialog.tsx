@@ -1,7 +1,6 @@
 import { clipEnd, findClip, frameMs, projectDurationMs } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { type MouseEvent, useState } from "react";
-import { flushSync } from "react-dom";
+import { useState } from "react";
 import { clock } from "../dock/clock.ts";
 import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
 import { MissingLetters } from "../dock/missing-letters.tsx";
@@ -11,8 +10,10 @@ import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { Dialog } from "../ui/dialog.tsx";
+import { Menu } from "../ui/menu.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { ExportList } from "./export-list.tsx";
+import { projectDownloads } from "./project-downloads.ts";
 import { saveFile } from "./save-file.ts";
 import {
   type Choice,
@@ -83,7 +84,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const captions = doc.tracks.some((t) => t.role === "captions" && !t.hidden && t.clips.length > 0);
   const chosen = selection.flatMap((id) => findClip(doc, id)?.clip ?? []);
 
-  const start = async ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
+  const start = async () => {
     setBusy(true);
     try {
       // After playing, the playhead rests at the very end, where there is no picture.
@@ -107,9 +108,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     } catch (error) {
       setProblem((error as Error).message);
     }
-    flushSync(() => setBusy(false));
-    // A busy button cannot hold the focus.
-    if (document.activeElement === document.body) button.focus();
+    setBusy(false);
   };
 
   const saveCaptions = async (kind: "srt" | "vtt") => {
@@ -277,6 +276,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               {problem}
             </p>
           )}
+          <div className="mt-2 border-line border-t pt-3">
+            <Menu items={projectDownloads({ id: projectId, name })}>
+              <Button size="sm" disabled={status !== "saved"}>
+                Download project
+              </Button>
+            </Menu>
+          </div>
         </form>
       )}
       <ExportList projectId={projectId} />

@@ -11,6 +11,7 @@ import { Assets } from "../src/assets/service.ts";
 import { chatMessages, jobs, usage } from "../src/db/schema.ts";
 import { AppError } from "../src/errors.ts";
 import type { AppEvent } from "../src/events.ts";
+import type { Job } from "../src/jobs/queue.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -116,8 +117,8 @@ function outsideMaterial(request: (typeof claude.requests)[number]) {
 
 /** The server is told to stop in the middle of an answer, and another worker takes it over. */
 async function shutDown(jobId: string) {
-  const { running } = server.services.jobs as unknown as { running: Map<AbortController, string> };
-  const find = async () => [...running].find(([, id]) => id === jobId)?.[0];
+  const { running } = server.services.jobs as unknown as { running: Map<AbortController, Job> };
+  const find = async () => [...running].find(([, { id }]) => id === jobId)?.[0];
   (await until(find)).abort("shutdown");
 }
 const cut = (from: number, to: number) => ({

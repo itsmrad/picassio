@@ -88,6 +88,16 @@ export function tokens(line: string): { text: string; kind: Kind }[] {
   return found;
 }
 
+/**
+ * Each plain letter on its own. Fonts for code join pairs such as "fi" and "->" into one sign, which
+ * can be narrower and move the rest of the line. What is not plain, such as Hindi, stays together,
+ * and so does everything around Arabic and Hebrew, which run the other way.
+ */
+const apart = (text: string): string[] =>
+  /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(text)
+    ? [text]
+    : (text.match(/[ -~](?!\p{M})|(?:[^ -~]|[ -~](?=\p{M}))+/gu) ?? []);
+
 function draw(s: Stage, c: Content) {
   const { u, safe, ctx } = s;
   const notes = c.notes ?? [];
@@ -116,7 +126,7 @@ function draw(s: Stage, c: Content) {
     ...["0".repeat(24), ...lines].map((line) => {
       ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, 100, s.region);
       ctx.textRendering = "geometricPrecision";
-      return ctx.measureText(line).width / 100;
+      return apart(line).reduce((sum, part) => sum + ctx.measureText(part).width, 0) / 100;
     }),
   );
   ctx.restore();
@@ -243,10 +253,11 @@ function draw(s: Stage, c: Content) {
     for (const token of pieces(line)) {
       if (room <= 0) break;
       const letters = characters(token.text);
-      const part = letters.slice(0, room).join("");
       ctx.fillStyle = alpha(paint[token.kind], dim);
-      ctx.fillText(part, x, baseline);
-      x += ctx.measureText(part).width;
+      for (const part of apart(letters.slice(0, room).join(""))) {
+        ctx.fillText(part, x, baseline);
+        x += ctx.measureText(part).width;
+      }
       room -= letters.length;
     }
     const written = { x: left, y: baseline - size, w: x - left, h: size * 1.3 };

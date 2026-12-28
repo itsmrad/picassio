@@ -108,6 +108,8 @@ export function drawFrame(ctx: Ctx, doc: ProjectDoc, timeMs: number, media: Fram
   ctx.save();
   ctx.resetTransform();
   ctx.scale(scale, ctx.canvas.height / height);
+  // A see-through background would let the frame before shine through.
+  ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = doc.canvas.background;
   ctx.fillRect(0, 0, width, height);
   for (const { track, clip, transition } of showingAt(doc, timeMs)) {

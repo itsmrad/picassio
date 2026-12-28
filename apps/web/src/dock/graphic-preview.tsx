@@ -10,7 +10,9 @@ export const settledMs = (durationMs: number) => Math.max(durationMs * 0.6, dura
 
 const pictures = new Map<string, Promise<HTMLImageElement | null>>();
 
-function loadPicture(assetId: string) {
+async function loadPicture(assetId: string) {
+  // The examples in the gallery name a picture that does not exist.
+  if (!assetId.startsWith("ast_")) return null;
   let picture = pictures.get(assetId);
   if (!picture) {
     const image = new Image();

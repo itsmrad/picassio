@@ -1,9 +1,9 @@
 import { SOUNDS } from "@picassio/core";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
 import { type Scope, Scope as ScopeList } from "../src/access/service.ts";
-import { apiKeys } from "../src/db/schema.ts";
+import { apiKeys, runs } from "../src/db/schema.ts";
 import { testServer, until } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -12,6 +12,10 @@ let ana: Awaited<ReturnType<Server["signUp"]>>;
 beforeAll(async () => {
   server = await testServer();
   ana = await server.signUp("ana");
+});
+// One person can have three runs going.
+afterEach(async () => {
+  await server.services.database.db.update(runs).set({ status: "cancelled" });
 });
 afterAll(() => server.close());
 
@@ -226,6 +230,33 @@ test("a route nobody gave a scope is closed to keys", async () => {
   await other.close();
 });
 
+test("another account reaches nothing of ours through any route, signed in or with a key", async () => {
+  const project = await makeProject("private");
+  const ids = {
+    project,
+    asset: await makeAsset(project),
+    job: await makeJob(project),
+    run: await makeRun(project),
+  };
+  const bob = await server.signUp("bob");
+  const { key } = (await bob("POST", "/api/api-keys", { name: "k", scopes: everything })).body;
+  // Lists without an id show only what is theirs. These need no id of ours to answer.
+  const own =
+    /\/(sounds|providers|usage|api-keys|connections|webhooks|styles|smart|imports|models|estimate|removed)|^(GET|POST) \/api\/projects$|^GET \/api\/(assets|runs|shares)$|\/import$|\/jobs$/;
+  for (const [name, { method, path }] of routes(ids)) {
+    for (const send of [bob, withKey(key)]) {
+      const { status, body } = await send(method, path, bodyFor(method, ids));
+      expect([name, JSON.stringify(body)]).toEqual([name, expect.not.stringContaining("private")]);
+      if (!own.test(name)) expect([name, [400, 403, 404].includes(status)]).toEqual([name, true]);
+    }
+  }
+  expect((await ana("GET", `/api/projects/${project}`)).body).toMatchObject({
+    ...{ revision: 0, name: "private" },
+  });
+  expect((await ana("GET", `/api/assets/${ids.asset}`)).body.name).toBe("a.mp4");
+  expect((await ana("GET", `/api/runs/${ids.run}`)).body.status).toBe("active");
+});
+
 test("a key for one project cannot reach another through any route", async () => {
   const mine = await makeProject("mine");
   const project = await makeProject("other");
@@ -254,7 +285,7 @@ test("a key for one project cannot reach another through any route", async () =>
 test("a key for one project follows and stops the runs of that project", async () => {
   const mine = await makeProject("mine");
   const [inside, outside] = [await makeRun(mine), await makeRun(await makeProject("other"))];
-  const key = await makeKey({ scopes: ["read", "generate"], projectId: mine });
+  const key = await makeKey({ scopes: ["read", "edit", "generate"], projectId: mine });
   expect((await key("GET", `/api/runs?projectId=${mine}`)).body).toHaveLength(1);
   expect((await key("GET", `/api/runs/${inside}`)).body.id).toBe(inside);
   expect((await key("GET", `/api/runs/${inside}/tasks/a`)).status).toBe(200);

@@ -213,6 +213,17 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
 const baseline = (l: TextLayout, index: number) =>
   l.box.y + l.lineHeight * index + l.lineHeight / 2 + l.size * 0.35;
 
+/** Where the line under a figure may start. In some typefaces 3, 4, 5, 7, and 9 hang below their line. */
+export function under(s: Stage, l: TextLayout): number {
+  const { ctx } = s;
+  ctx.save();
+  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size);
+  // Lint's canvas knows widths only.
+  const tail = ctx.measureText("34579").actualBoundingBoxDescent ?? 0;
+  ctx.restore();
+  return baseline(l, l.lines.length - 1) + tail;
+}
+
 const STAGGER = { line: 110, word: 60, block: 0 };
 const LENGTH: Record<Enter, number> = {
   mask: 620,

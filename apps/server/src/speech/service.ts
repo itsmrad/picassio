@@ -2,14 +2,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TranscriptWord } from "@picassio/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
-import { jobs as jobTable } from "../db/schema.ts";
+import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
@@ -55,28 +55,33 @@ export class Speech {
     this.deps = deps;
     deps.jobs.handle("asset.transcribe", (job) => this.runJob(job), {
       waits: true,
+      perPerson: 4,
       stopped: (job) => this.jobStopped(job),
     });
   }
 
-  /** Says a text aloud. Returns once the voice is made, with the time of every word. */
+  /** Says a text aloud. Returns once the voice is made. For `id`, see `Generate.makeNow`. */
   async say(
     context: SpendContext,
     input: { text: string; voice?: string; model?: string; language?: string; name?: string },
+    id?: string,
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
     const { text, language, ...rest } = input;
     const request = { kind: "voice" as const, prompt: text, params: { language }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request);
+    const asset = await this.deps.generate.makeNow(context, request, id);
     return { asset, words: asset.transcript?.words ?? [] };
   }
 
-  /** Writes down what is said in an asset, with the time of every word. */
+  /**
+   * Writes down what is said in an asset, with the time of every word. Asked again while that is
+   * still going on, it answers with the same job, so that a double click is not paid for twice.
+   */
   async transcribe(
     assetId: string,
     ownerId: string,
     options: { language?: string; runId?: string } = {},
   ): Promise<Job> {
-    const { assets, jobs } = this.deps;
+    const { assets, database, jobs } = this.deps;
     const asset = await assets.get(assetId, ownerId);
     if (asset.status !== "ready") {
       throw new AppError(409, "not_ready", "Wait until the file is ready, then try again.");
@@ -89,14 +94,36 @@ export class Speech {
     }
     const { provider } = await this.chooseListener(ownerId, options.language);
     const { paidBy } = await this.deps.ai.keyFor(ownerId, provider);
-    return jobs.enqueue({
-      type: "asset.transcribe",
-      ownerId,
-      projectId: asset.projectId,
-      payload: { assetId, ...options, provider, paidBy },
-      priority: 5,
-      // Shown in the usage list once each, so a crash must not repeat it more than needed.
-      maxAttempts: 2,
+    return database.db.transaction(async (tx) => {
+      // Requests for one file wait for each other here.
+      await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("update");
+      const [going] = await tx
+        .select()
+        .from(jobTable)
+        .where(
+          and(
+            eq(jobTable.ownerId, ownerId),
+            eq(jobTable.type, "asset.transcribe"),
+            inArray(jobTable.status, ["queued", "running"]),
+            eq(jobTable.cancelRequested, false),
+            sql`${jobTable.payload}->>'assetId' = ${assetId}`,
+            sql`${jobTable.payload}->>'language' is not distinct from ${options.language ?? null}`,
+            sql`${jobTable.payload}->>'runId' is not distinct from ${options.runId ?? null}`,
+          ),
+        );
+      if (going) return going;
+      return jobs.enqueue(
+        {
+          type: "asset.transcribe",
+          ownerId,
+          projectId: asset.projectId,
+          payload: { assetId, ...options, provider, paidBy },
+          priority: 5,
+          // Shown in the usage list once each, so a crash must not repeat it more than needed.
+          maxAttempts: 2,
+        },
+        tx,
+      );
     });
   }
 

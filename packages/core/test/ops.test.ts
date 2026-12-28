@@ -770,6 +770,14 @@ it("undo removes a field that was not there before, also after storing as JSON",
   expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
 });
 
+it("undo takes 0 and -0 as the same, because storing as JSON loses the sign", () => {
+  const before = run(base(), { type: "clip.remove", clipIds: ["a"] });
+  const after = run(before, { type: "clip.update", clipId: "b", patch: { startMs: -0 } });
+  expect(findClip(after, "b")!.clip.startMs).toBe(-0);
+  const stored = JSON.parse(JSON.stringify(diffDocs(before, after)));
+  expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
+});
+
 describe("a title cut in two plays its exit once, at the end of the second piece", () => {
   const title: OpInput = {
     type: "clip.add",
