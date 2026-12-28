@@ -121,6 +121,10 @@ async function fill(person: Person) {
     .insert(schema.projectMembers)
     .values({ projectId, userId: guest.userId, role: "editor" });
   await db().insert(schema.projectAssets).values({ projectId, assetId: reference });
+  const film = { title: "Her story", cast: {}, places: {}, shots: [] };
+  await db()
+    .insert(schema.scenes)
+    .values({ projectId, name: "film", film, kept: { cast: {}, places: {} } });
   await made(`/api/sounds/${SOUNDS[0]!.id}`, { projectId });
   const job = await made(`/api/projects/${projectId}/exports`, { format: "mp4", resolution: 144 });
   await quiet();

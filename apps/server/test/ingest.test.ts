@@ -20,6 +20,7 @@ import { openDatabase } from "../src/db/client.ts";
 import { jobs as jobTable } from "../src/db/schema.ts";
 import { Ffmpeg, FfmpegError, guardInputs } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
+import { ingest as ingestNow } from "../src/media/ingest.ts";
 import { fillPlaces, testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -108,6 +109,31 @@ function twoPictures(jpeg: Buffer) {
   list.writeUInt32BE(first - 10, 82);
   return Buffer.concat([jpeg.subarray(0, 2), list, jpeg.subarray(2), jpeg]);
 }
+
+test("a better file takes the place of a draft, also when it is tried again", async () => {
+  const draft = await ingest(await make("draft.mp4", "V", "-t", "1"), "video/mp4");
+  const better = await make("better.mp4", "V", "-t", "1", "-vf", "scale=1280:720");
+  const { assets, config } = server.services;
+  for (const time of ["first", "second"]) {
+    const path = join(config.DATA_DIR, `better-${time}.mp4`);
+    copyFileSync(better, path);
+    await ingestNow(server.services, {
+      job: {
+        payload: { assetId: draft.id, path, again: true },
+        ownerId: ana.userId,
+        projectId: null,
+      },
+      ...{ signal: new AbortController().signal, progress: () => {} },
+    });
+    const now = await assets.get(draft.id, ana.userId);
+    expect(now).toMatchObject({ status: "ready", width: 1280, height: 720, error: null });
+    const kept = Object.values(now.files).map((key) => join(config.DATA_DIR, "files", key));
+    expect(kept).toHaveLength(4);
+    for (const file of kept) expect(existsSync(file), `${time}: ${file}`).toBe(true);
+    for (const name of ["original", "proxy", "thumb", "strip"] as const)
+      expect(existsSync(draft.stored(name)), `${time}: ${name}`).toBe(false);
+  }
+});
 
 test("an ordinary video gets every preview", async () => {
   const { ffmpeg, storage } = server.services;

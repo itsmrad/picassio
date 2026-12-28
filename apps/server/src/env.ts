@@ -45,6 +45,20 @@ const Env = z.object({
   LOCAL_PICTURES_MEMORY_GB: z.coerce.number().min(1).default(8),
   /** Free pictures that one person may make in 24 hours. */
   LOCAL_PICTURES_A_DAY: z.coerce.number().int().min(1).default(20),
+  /** The Chromium that films scenes. Empty: the one that Playwright installed, if there is one. */
+  SCENES_CHROMIUM: z.string().optional(),
+  /** Off only on a developer's own machine, where Chromium may not lock itself in. */
+  SCENES_SANDBOX: z.stringbool().default(true),
+  /** How many browsers film one scene at the same time. Each uses about two cores. */
+  SCENES_BROWSERS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(Math.max(1, Math.min(4, Math.floor(availableParallelism() / 4)))),
+  /** Memory for each of them. */
+  SCENES_MEMORY_GB: z.coerce.number().min(0.5).default(1.5),
+  /** Minutes that this server films for one person in 24 hours. */
+  SCENES_MINUTES_A_DAY: z.coerce.number().int().min(1).default(120),
   /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
   S3_BUCKET: z.string().optional(),
   /** Neon Realtime. Without it, the editor hears about jobs only through /api/events. */
@@ -139,6 +153,11 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
         `LOCAL_PICTURES has no ${missing.join(", ")}. Run scripts/install-pictures, or leave the setting empty.`,
       );
     }
+  }
+  if (env.NODE_ENV === "production" && !env.SCENES_SANDBOX) {
+    throw new Error(
+      "SCENES_SANDBOX=false is only for a developer's own machine. Leave it empty, and let Chromium lock itself in: docs/self-hosting.md says how.",
+    );
   }
   const home = isAtHome(env.APP_URL);
   if (env.LOCAL_AGENTS && (env.NODE_ENV === "production" || !home)) {

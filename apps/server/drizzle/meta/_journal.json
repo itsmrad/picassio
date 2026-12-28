@@ -169,6 +169,13 @@
       "when": 1798466335853,
       "tag": "0023_chat_budgets",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798468665340,
+      "tag": "0024_scenes",
+      "breakpoints": true
     }
   ]
 }

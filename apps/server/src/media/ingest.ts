@@ -3,7 +3,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
-import { type Asset, hashOf } from "../assets/service.ts";
+import { type Asset, BETTER, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
 import { PlainError } from "../errors.ts";
 import { canRetry, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -45,28 +45,47 @@ export const DISK_FULL = "The server has run out of disk space. Please try again
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
 type Context = Omit<JobContext, "job"> & { job: Pick<Job, "payload" | "ownerId" | "projectId"> };
+export interface IngestPayload {
+  assetId: string;
+  path: string;
+  /** It takes the place of a smaller file that the asset has now. */
+  again?: boolean;
+}
+const payloadOf = ({ payload }: Pick<Job, "payload">) => payload as unknown as IngestPayload;
+/** The new file and the one that people still play must not have the same name. */
+const nameIn = (job: Pick<Job, "payload">, name: string) =>
+  `assets/${payloadOf(job).assetId}/${name}${payloadOf(job).again ? BETTER : ""}`;
 
 /**
  * Stores an uploaded file and makes its previews. The asset becomes `ready` as soon as the original
  * and a thumbnail are stored; `proxy`, `strip`, and `peaks` appear in `files` as they are finished.
  */
 export async function ingest(services: Services, context: Context) {
+  const { assets, storage } = services;
+  const { assetId, again } = payloadOf(context.job);
+  const before = again ? await assets.forCleanUp(assetId) : undefined;
   const { kind, limitMs } = await makeReady(services, context);
   if (kind !== "image") await makePreviews(services, context, limitMs);
+  if (!before) return;
+  // After a try that broke off, some of them are the new ones already.
+  const now = Object.values((await assets.forCleanUp(assetId))?.files ?? {});
+  await storage.remove(Object.values(before.files).filter((key) => !now.includes(key)));
 }
 
 /** The first and quick part: from here on people can work with the file. */
 export const makeReady = (services: Services, context: Context) =>
   onAsset(services, context, async ({ asset, path, work, signal }) => {
     const { assets, storage, ffmpeg } = services;
+    const { again } = payloadOf(context.job);
     const info = await inspect(ffmpeg, path, signal);
     const mime = info.mimes.includes(asset.mime) ? asset.mime : info.mimes[0]!;
     // Parts from an earlier try are made again.
-    const files: AssetFiles = { ...asset.files, parts: undefined };
+    const files: AssetFiles = again ? {} : { ...asset.files, parts: undefined };
     await assets.update(asset.id, {
       ...(asset.status !== "ready" && { status: "processing" }),
       error: null,
-      files,
+      // A better file for one that people already play takes its place when it is there.
+      ...(!again && { files }),
       kind: info.kind,
       mime,
       durationMs: info.kind === "image" ? null : info.durationMs,
@@ -76,16 +95,16 @@ export const makeReady = (services: Services, context: Context) =>
       hasAudio: info.audio !== null,
     });
     const add = async (name: "original" | "thumb", file: string, type: string) => {
-      const key = `assets/${asset.id}/${name}`;
+      const key = nameIn(context.job, name);
       await storage.putFile(key, file, type, { finished: true });
       files[name] = key;
     };
     const [, , sha256] = await together([
-      asset.files.original ? undefined : add("original", path, mime),
+      files.original ? undefined : add("original", path, mime),
       makeThumb(ffmpeg, path, info, join(work, "thumb.jpg"), signal).then((thumb) =>
         thumb ? add("thumb", thumb, "image/jpeg") : undefined,
       ),
-      asset.sha256 ?? hashOf(createReadStream(path, { signal })),
+      (!again && asset.sha256) || hashOf(createReadStream(path, { signal })),
     ]);
     await assets.update(asset.id, { files, sha256, status: "ready" });
     if (info.kind === "image") await rm(uploadOf(context.job), { force: true });
@@ -103,7 +122,7 @@ export const makePreviews = (services: Services, context: Context, limitMs: numb
     // What an earlier try said, unless it comes to the same end, and its parts, which go now.
     if (asset.error || asset.files.parts) await assets.update(assetId, { error: null, files });
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
-      const key = `assets/${assetId}/${name}${ending}`;
+      const key = `${nameIn(context.job, name)}${ending}`;
       await storage.putFile(key, file, type, { finished: true });
       files = { ...files, [name]: key, ...(name === "proxy" && { parts: undefined }) };
       await assets.update(assetId, { files });
@@ -178,7 +197,7 @@ export const makePreviews = (services: Services, context: Context, limitMs: numb
     await rm(uploadOf(context.job), { force: true });
   });
 
-const uploadOf = ({ payload }: Pick<Job, "payload">) => (payload as { path: string }).path;
+const uploadOf = (job: Pick<Job, "payload">) => payloadOf(job).path;
 
 interface AssetWork {
   asset: Asset;
@@ -198,7 +217,7 @@ async function onAsset<T>(
   task: (work: AssetWork) => Promise<T>,
 ): Promise<T> {
   const { assets } = services;
-  const { assetId } = job.payload as { assetId: string };
+  const { assetId } = payloadOf(job);
   // For whoever has it now: the person who added it may have left the project meanwhile.
   const asset = await assets.forCleanUp(assetId);
   if (!asset || asset.deletedAt) throw new PermanentError("This file was deleted.");

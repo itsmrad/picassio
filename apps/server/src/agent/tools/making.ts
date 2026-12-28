@@ -15,6 +15,7 @@ import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
 import { checkLimit, refuseWhileClosed } from "./plan.ts";
+import { filmingState } from "./scenes.ts";
 import { defineTool } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
 
@@ -204,13 +205,13 @@ function modelList({ models, problem }: Ready): string {
 }
 
 /** Before anything is sent or paid. A name that is not known is refused later, with its own words. */
-function refuseWithoutKey(ready: Ready, id: string | undefined) {
+export function refuseWithoutKey(ready: Ready, id: string | undefined) {
   const model = ready.models.find((m) => m.id === id);
   if (model && !model.ready) throw new AppError(422, "no_key", noKeyFor(model, ready));
 }
 
 /** The models that may speak, the one that would be used anyway first, and the voices of that one. */
-function voicesOf({ models }: Ready, wanted: string | undefined) {
+export function voicesOf({ models }: Ready, wanted: string | undefined) {
   const able = models.filter((m) => m.voices && (!wanted || m.id === wanted));
   const voices = able[0]?.voices ?? [];
   const list = voices.map((v) => {
@@ -222,7 +223,7 @@ function voicesOf({ models }: Ready, wanted: string | undefined) {
 }
 
 /** A voice by its name or id, with the model that has it. */
-function findVoice(ready: Ready, model: string | undefined, wanted: string) {
+export function findVoice(ready: Ready, model: string | undefined, wanted: string) {
   const { able, text } = voicesOf(ready, model);
   for (const { id, voices } of able) {
     const voice = voices!.find(
@@ -326,10 +327,13 @@ export const progress = defineTool({
       actor
         ? `, download from ${services.config.APP_URL}/api/assets/${id}/download with your key`
         : "";
+    const filming = new Map(
+      await Promise.all(files.map(async (a) => [a.id, await filmingState(session, a)] as const)),
+    );
     const lines = [
       ...files.map(
         (a) =>
-          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a, writing.includes(a.id))}`,
+          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${filming.get(a.id) ?? fileState(a, writing.includes(a.id))}`,
       ),
       ...(await clips()).map((job) => clipsState(session, job)),
       ...exports.map((job) => `Export ${exportState(job, link)}`),

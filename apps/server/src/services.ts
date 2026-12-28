@@ -18,6 +18,7 @@ import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { People } from "./projects/people.ts";
 import { Projects } from "./projects/service.ts";
+import { Scenes } from "./scenes/store.ts";
 import { SeriesStore } from "./series/store.ts";
 import { Models } from "./smart/models.ts";
 import { SmartThread } from "./smart/thread.ts";
@@ -60,6 +61,7 @@ export interface Services {
   studio: Studio;
   styles: Styles;
   styleUse: StyleUse;
+  scenes: Scenes;
 }
 
 export async function createServices(
@@ -161,6 +163,7 @@ export async function createServices(
     studio,
     styles,
     styleUse,
+    scenes: new Scenes(database),
     programTokens: new ProgramTokens(database, config),
   };
   const services: Services = { ...parts, chats: new Chats(parts) };

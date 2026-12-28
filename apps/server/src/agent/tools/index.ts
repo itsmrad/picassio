@@ -9,6 +9,7 @@ import { exportVideo, generateMedia, look, progress, transcribe } from "./making
 import { makeClips } from "./many-clips.ts";
 import { showPlan } from "./plan.ts";
 import { readProject, readTranscript } from "./reading.ts";
+import { filmScene, scene, sceneKit, sceneLook, sceneVoices } from "./scenes.ts";
 import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
 import type { AgentTool } from "./tool.ts";
@@ -39,6 +40,11 @@ export function agentTools(_services: Services): AgentTool[] {
     reframe,
     markers,
     showPlan,
+    sceneKit,
+    scene,
+    sceneVoices,
+    sceneLook,
+    filmScene,
     generateMedia,
     makeClips,
     progress,
