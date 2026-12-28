@@ -611,7 +611,9 @@ export class Studio {
     const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
     const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
-    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, UNTITLED);
+    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, {
+      only: UNTITLED,
+    });
     const revision = await this.commitOnce(
       ctx,
       () => run.id,
