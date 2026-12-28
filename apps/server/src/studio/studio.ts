@@ -527,7 +527,9 @@ export class Studio {
     };
     return this.optional(ctx, () =>
       this.order(ctx, (assetId) =>
-        this.deps.generate.makeNow(ctx.spend(scene.picture), input, assetId),
+        this.deps.generate.makeNow(ctx.spend(scene.picture), input, assetId, {
+          signal: ctx.signal,
+        }),
       ),
     );
   }

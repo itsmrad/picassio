@@ -41,6 +41,8 @@ export interface MediaModel {
   price: string;
   /** How long it usually takes. */
   seconds: number;
+  /** How many are made at the same time. The rest wait. Left out: as many as are asked for. */
+  atOnce?: number;
 }
 
 interface PricedModel extends MediaModel {
@@ -224,6 +226,22 @@ export const MEDIA_MODELS: PricedModel[] = [
     // It thinks first, if only a little. The real cost is in the answer.
     cost: (r) => geminiPicture(r) + TOKEN_PRICES.google.thought * 1000,
     mostCost: (r) => geminiPicture(r) + TOKEN_PRICES.google.thought * GEMINI_LONGEST_ANSWER,
+  },
+  // Last, so that nobody with a key gets the slow one without choosing it.
+  {
+    id: "server/flux-2-klein-4b",
+    kind: "image",
+    provider: "server",
+    label: "Free pictures on this server",
+    note: "Free and slow. One picture at a time, about 900 pixels on its longer side.",
+    // It reads about 500 words.
+    maxPrompt: 2000,
+    aspects: WIDE_FIRST,
+    references: { image: { min: 0, max: 3 }, roles: 3 },
+    price: "Free, slow: about 3 minutes a picture",
+    seconds: 180,
+    atOnce: 1,
+    cost: () => 0,
   },
   // Video ----------------------------------------------------------------------------------------
   {

@@ -107,7 +107,7 @@ export class Speech {
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
     const { text, language, ...rest } = input;
     const request = { kind: "voice" as const, prompt: text, params: { language }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request, id, checked);
+    const asset = await this.deps.generate.makeNow(context, request, id, { checked });
     return { asset, words: asset.transcript?.words ?? [] };
   }
 

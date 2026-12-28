@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { availableParallelism, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { missingFiles } from "./generate/on-server.ts";
 
 // The program that runs our models sends usage data to its maker, unless this is set before it is
 // loaded. Threads and child processes inherit it from here.
@@ -33,6 +34,17 @@ const Env = z.object({
   DATA_DIR: z.string().default("./data"),
   /** Free English transcripts for people without a key. Needs about 1.5 GB of memory while it runs. */
   LOCAL_SPEECH: z.stringbool().default(true),
+  /** The folder that `scripts/install-pictures` filled. Empty: this server makes no free pictures. */
+  LOCAL_PICTURES: z.string().optional(),
+  LOCAL_PICTURES_THREADS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(Math.ceil(availableParallelism() / 2)),
+  /** Memory for one picture. Reading the model needs more that is free for others, about 5 GB. */
+  LOCAL_PICTURES_MEMORY_GB: z.coerce.number().min(1).default(8),
+  /** Free pictures that one person may make in 24 hours. */
+  LOCAL_PICTURES_A_DAY: z.coerce.number().int().min(1).default(20),
   /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
   S3_BUCKET: z.string().optional(),
   /** Neon Realtime. Without it, the editor hears about jobs only through /api/events. */
@@ -115,6 +127,16 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(
       "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",
     );
+  }
+  if (env.LOCAL_PICTURES) {
+    env.LOCAL_PICTURES = resolve(env.LOCAL_PICTURES);
+    // A web server on another machine only has to know that there are free pictures.
+    const missing = env.ROLE === "web" ? [] : missingFiles(env.LOCAL_PICTURES);
+    if (missing.length) {
+      throw new Error(
+        `LOCAL_PICTURES has no ${missing.join(", ")}. Run scripts/install-pictures, or leave the setting empty.`,
+      );
+    }
   }
   const home = isAtHome(env.APP_URL);
   if (env.LOCAL_AGENTS && (env.NODE_ENV === "production" || !home)) {

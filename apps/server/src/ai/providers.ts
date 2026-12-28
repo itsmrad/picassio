@@ -55,7 +55,14 @@ export const PROVIDERS = {
     makes: ["stock"],
     keyUrl: "https://pixabay.com/api/docs/",
   },
+  /** Free pictures, made here. In place of a key it has the folder with the program and its model. */
+  server: { label: "This server", envKey: "LOCAL_PICTURES", makes: ["image"], keyUrl: null },
 } as const;
 
 export type ProviderId = keyof typeof PROVIDERS;
-export const PROVIDER_IDS = Object.keys(PROVIDERS) as [ProviderId, ...ProviderId[]];
+/** Those that people can add a key for. */
+export type KeyProviderId = Exclude<ProviderId, "server">;
+export const PROVIDER_IDS = Object.keys(PROVIDERS).filter((id) => id !== "server") as [
+  KeyProviderId,
+  ...KeyProviderId[],
+];
