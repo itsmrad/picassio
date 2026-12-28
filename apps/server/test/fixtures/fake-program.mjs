@@ -91,7 +91,9 @@ if (!request.includes("PLAN")) {
   print({ type: "result", subtype: "success", is_error: false });
   process.exit(0);
 }
-const plan = JSON.parse(request.slice(request.lastIndexOf("PLAN") + 4));
+const plan = request.includes("Nobody has looked at this film yet")
+  ? [{ tool: "check_film" }, { say: "Now it is ready." }]
+  : JSON.parse(request.slice(request.lastIndexOf("PLAN") + 4));
 
 function toolsAt() {
   if (!isCodex) {
