@@ -124,9 +124,19 @@ const AXIS = { role: "label", max: 34, min: 20, maxLines: 1, valign: "middle" } 
 const VALUE = { role: "heading", max: 58, min: 24, maxLines: 1, valign: "bottom" } as const;
 const NAME = { role: "label", max: 30, min: 18, maxLines: 1 } as const;
 
+const fittedTo = (s: Stage) =>
+  s.fitted
+    ? {
+        axis: { ...AXIS, max: 42, min: 24 },
+        value: { ...VALUE, max: s.pick(92, 80, 80), min: 32 },
+        name: { ...NAME, max: 42, min: 24 },
+      }
+    : { axis: AXIS, value: VALUE, name: NAME };
+
 function draw(s: Stage, c: Content) {
   backdrop(s, "plain");
   const { u, colors, ctx } = s;
+  const sizes = fittedTo(s);
   const room = chartFrame(s, c.title, c.source);
   const values = c.points.flatMap((p) => (p.y2 === undefined ? [p.y] : [p.y, p.y2]));
   const [least, most] = [Math.min(...values), Math.max(...values)];
@@ -147,13 +157,13 @@ function draw(s: Stage, c: Content) {
     const space = { x: 0, y: 0, w: room.w * part, h: 100 * u };
     return longest ? layout(s, longest, space, options).box.w * 1.08 : 0;
   };
-  const left = Math.max(70 * u, widest(steps.map(axis), AXIS, s.pick(0.16, 0.22)) + 22 * u);
+  const left = Math.max(70 * u, widest(steps.map(axis), sizes.axis, s.pick(0.16, 0.22)) + 22 * u);
   // Space on the right for the values and names that travel with the pen.
   const part = s.pick(0.24, 0.32);
   const right = Math.max(
     100 * u,
-    widest(values.map(write), VALUE, part),
-    widest([c.name ?? "", c.name2 ?? ""], NAME, part),
+    widest(values.map(write), sizes.value, part),
+    widest([c.name ?? "", c.name2 ?? ""], sizes.name, part),
   );
   const plot: Box = {
     x: room.x + left,
@@ -196,7 +206,7 @@ function draw(s: Stage, c: Content) {
       s,
       axis(step),
       { x: room.x, y: y - 24 * u, w: left - 22 * u, h: 48 * u },
-      { ...AXIS, align: "right", color: colors.muted },
+      { ...sizes.axis, align: "right", color: colors.muted },
       { at: 200 + k * 70, enter: "fade", prop: true },
     );
   });
@@ -204,19 +214,19 @@ function draw(s: Stage, c: Content) {
   let last = Number.POSITIVE_INFINITY;
   const labelled = new Set<number>();
   for (let i = end; i >= 0; i--)
-    if (last - places[i]! >= span / s.pick(6.5, 3.6)) {
+    if (last - places[i]! >= span / (s.fitted ? s.pick(6, 2.9) : s.pick(6.5, 3.6))) {
       last = places[i]!;
       labelled.add(i);
     }
   c.points.forEach((point, i) => {
     const x = px(places[i]!);
     if (!labelled.has(i) || x < plot.x - 1 || x > plot.x + plot.w + 1) return;
-    const w = 150 * u;
+    const w = (s.fitted ? 190 : 150) * u;
     text(
       s,
       point.x,
       { x: x - w / 2, y: plot.y + plot.h + 18 * u, w, h: 44 * u },
-      { ...AXIS, align: "center", color: colors.muted },
+      { ...sizes.axis, align: "center", color: colors.muted },
       { at: 260, enter: "fade", prop: true },
     );
   });
@@ -269,7 +279,7 @@ function draw(s: Stage, c: Content) {
   ctx.restore();
 
   // Values ride beside the tips, one above the other when they meet.
-  const height = 96 * u;
+  const height = (s.fitted ? 134 : 96) * u;
   tips.sort((a, b) => a.y - b.y);
   const highest = room.y;
   const lowest = plot.y + plot.h - 80 * u;
@@ -279,6 +289,7 @@ function draw(s: Stage, c: Content) {
     tops[0] = Math.max(highest, Math.min(lowest - height, middle - height / 2));
     tops[1] = tops[0] + height;
   }
+  const tall = s.fitted ? 82 : 58;
   for (const [i, tip] of tips.entries()) {
     const main = tip.key === "y";
     const x = tip.x + 34 * u;
@@ -289,10 +300,10 @@ function draw(s: Stage, c: Content) {
     text(
       s,
       write(tip.value),
-      { x, y, w, h: 58 * u },
+      { x, y, w, h: tall * u },
       {
-        ...VALUE,
-        max: main ? VALUE.max : 46,
+        ...sizes.value,
+        max: main ? sizes.value.max : s.fitted ? 60 : 46,
         color: main ? readable(colors.accent, [colors.bg]) : colors.ink,
       },
       motion,
@@ -301,8 +312,8 @@ function draw(s: Stage, c: Content) {
       text(
         s,
         tip.name,
-        { x, y: y + 60 * u, w, h: 36 * u },
-        { ...NAME, color: colors.muted },
+        { x, y: y + (tall + 2) * u, w, h: (s.fitted ? 50 : 36) * u },
+        { ...sizes.name, color: colors.muted },
         motion,
       );
   }
@@ -343,24 +354,33 @@ function notes(
   all.forEach((note, k) => {
     const options = {
       role: "label",
-      max: 40,
+      max: s.fitted ? s.pick(48, 44, 44) : 40,
       min: 26,
       maxLines: 2,
       align: "center",
       valign: "middle",
       weight: 700,
     } as const;
-    const room = { x: 0, y: 0, w: Math.min(plot.w * 0.4, 330 * u), h: 100 * u };
+    // One long word may be as wide as it needs to be. Other notes wrap into two lines.
+    const longest = Math.max(...note.note!.split(/\s+/).map((word) => word.length));
+    const room = s.fitted
+      ? { x: 0, y: 0, w: Math.min(plot.w * (longest > 14 ? 0.7 : 0.46), 420 * u), h: 124 * u }
+      : { x: 0, y: 0, w: Math.min(plot.w * 0.4, 330 * u), h: 100 * u };
     const size = layout(s, note.note!, room, options).box;
     const w = size.w + 16 * u;
     const { h } = size;
     const home = { x: rest[note.i]!, y: py(note.y) };
-    const ways = [-1, 1].flatMap((up) =>
-      [-0.5, -0.12, -0.88, 0.05, -1.05].map((side) => ({
-        up,
-        x: side * w,
-        y: up < 0 ? -stem - h - 10 * u : stem + 10 * u,
-      })),
+    // Where the line is steep, a flag stands clear of it on a longer pole.
+    const stems = s.fitted ? [stem, stem * 2.4, stem * 4] : [stem];
+    const ways = stems.flatMap((stem) =>
+      [-1, 1].flatMap((up) =>
+        [-0.5, -0.12, -0.88, 0.05, -1.05].map((side) => ({
+          up,
+          stem,
+          x: side * w,
+          y: up < 0 ? -stem - h - 10 * u : stem + 10 * u,
+        })),
+      ),
     );
     const cost = (way: (typeof ways)[0]) => {
       const box = { x: home.x + way.x, y: home.y + way.y, w, h };
@@ -398,7 +418,7 @@ function notes(
       s,
       [
         { x: here.x, y: here.y + way.up * 20 * u },
-        { x: here.x, y: here.y + way.up * (stem + 8 * u) },
+        { x: here.x, y: here.y + way.up * (way.stem + 8 * u) },
       ],
       { color: colors.ink, width: 4 * u, progress: s.grow(start + 80, 260), rough: 0 },
     );
