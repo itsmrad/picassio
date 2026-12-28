@@ -300,6 +300,7 @@ const StyleExample = z.strictObject({
   error: nullableText,
   jobId: nullableText,
   durationMs: z.number().nullable(),
+  costUsd: z.number().describe("What looking at it has cost so far."),
   notes: z.array(z.string()).describe("What could not be measured."),
   createdAt: date,
 });
@@ -462,12 +463,28 @@ export const NOTES: Record<string, Note> = {
     answer: Job,
   },
   "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
+  "GET /projects/:id/package": {
+    title: "Download a project with its files",
+    about:
+      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, the original media, and notes.txt, which says what the timeline files leave out.",
+    answers: "file",
+  },
+  "POST /projects/import": {
+    title: "Make a project from a file",
+    about:
+      "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first.",
+    answer: Project,
+  },
   "GET /projects/:id/captions/:format": {
     title: "Download captions",
     about: "format is srt or vtt.",
     answers: "file",
   },
-  "GET /assets": { title: "List media", answer: z.array(Asset) },
+  "GET /assets": {
+    title: "List media",
+    about: "With projectId: what was added in that project, and what it uses from elsewhere.",
+    answer: z.array(Asset),
+  },
   "POST /assets": {
     title: "Start an upload",
     about: "Then send the file in parts of up to partBytes, and finish.",
@@ -664,6 +681,11 @@ export const NOTES: Record<string, Note> = {
     title: "Learn from a video",
     about:
       "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. This can cost money.",
+    answer: StyleExample,
+  },
+  "POST /styles/:id/examples/:exampleId/retry": {
+    title: "Try a failed video again",
+    about: "The video keeps its place. This can cost money.",
     answer: StyleExample,
   },
   "GET /styles/:id/examples/:exampleId": {
