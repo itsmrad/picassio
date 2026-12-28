@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useEffect } from "react";
 import { ApiError, api, read } from "../lib/api.ts";
@@ -134,9 +134,24 @@ type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 
 export const applyStyle = (id: string, projectId: string, parts: Part[]) =>
   read(one.apply.$post({ param: { id }, json: { projectId, parts } }));
+export const undoApply = (projectId: string, jobId: string) =>
+  read(api.projects[":id"].undo.$post({ param: { id: projectId }, json: { groupId: jobId } }));
 export const stopJob = async (id: string) => {
   await read(api.jobs[":id"].cancel.$post({ param: { id } }));
 };
+
+const applyJob = (jobId: string | undefined) =>
+  queryOptions({
+    queryKey: ["style-apply", jobId],
+    queryFn: async () => {
+      const job = await read(api.jobs[":id"].$get({ param: { id: jobId! } }));
+      return job as Omit<Job, "result"> & { result: Applied | null };
+    },
+  });
+
+/** The same work after its dialog was closed. Asks now and then, on any page. */
+export const useApplyEnd = (jobId: string) =>
+  useQuery({ ...applyJob(jobId), staleTime: 0, refetchInterval: 3000 });
 
 /** The work of `applyStyle`, kept up to date. Its news comes with the project's. */
 export function useApply(work: { jobId: string; projectId: string } | null) {
@@ -144,7 +159,7 @@ export function useApply(work: { jobId: string; projectId: string } | null) {
   const { jobId, projectId } = work ?? {};
   useEffect(() => {
     if (!jobId || !projectId) return;
-    const key = ["style-apply", jobId];
+    const key = applyJob(jobId).queryKey;
     return listen(
       projectId,
       {
@@ -153,22 +168,18 @@ export function useApply(work: { jobId: string; projectId: string } | null) {
           // An older answer still on its way would hide the end, and no more news follows it.
           if (event.status !== "queued" && event.status !== "running")
             return void readAgain(queries, key);
-          queries.setQueryData<Job>(key, (known) => known && { ...known, ...(event as object) });
+          queries.setQueryData(key, (known) => known && { ...known, ...(event as object) });
         },
       },
       () => void readAgain(queries, key),
     );
   }, [queries, jobId, projectId]);
   return useQuery({
-    queryKey: ["style-apply", jobId],
+    ...applyJob(jobId),
     enabled: !!jobId,
     // The news may be cut off too, so nothing else would say how it went.
     refetchInterval: ({ state }) =>
       (state.errorUpdateCount && !state.data) || state.error ? 5000 : false,
-    queryFn: async () => {
-      const job = await read(api.jobs[":id"].$get({ param: { id: jobId! } }));
-      return job as Omit<Job, "result"> & { result: Applied | null };
-    },
   });
 }
 

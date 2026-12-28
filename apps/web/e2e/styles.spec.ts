@@ -221,6 +221,53 @@ test("a style edits a project, says what became of each part, and one undo takes
   await expect.poll(captions).toBe(0);
 });
 
+test("after its window is closed, a message on any page says a style was applied", async ({
+  page,
+  baseURL,
+}) => {
+  const headers = { origin: baseURL! };
+  const { id } = await (await page.request.post("/test/project", { headers })).json();
+  const captions = async () => {
+    const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
+    const track = doc.tracks.find((t: { role: string }) => t.role === "captions");
+    return track.clips.length > 0 && !track.hidden;
+  };
+  const apply = async (style: RegExp) => {
+    await page.goto("/styles");
+    await page.getByRole("button", { name: style }).click();
+    await page.getByRole("button", { name: "Use on a project" }).click();
+    const dialog = page.getByRole("dialog");
+    // It ends only after the window is closed.
+    let closed = () => {};
+    const held = new Promise<void>((done) => {
+      closed = done;
+    });
+    await page.route("**/api/jobs/*", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await dialog.getByRole("button", { name: "Edit the project" }).click();
+    await expect(dialog.getByText("You can close this.")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "All styles" }).click();
+    closed();
+  };
+  const message = page.getByRole("listitem").filter({ hasText: "now has the style" });
+
+  await apply(/Fast talking head/);
+  await expect(message).toContainText('"Kitchen tour" now has the style', { timeout: 20_000 });
+  await message.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByLabel("Project name")).toHaveValue("Kitchen tour");
+  expect(await captions()).toBe(true);
+
+  await apply(/Quiet documentary/);
+  await expect(message).toContainText("Your captions are hidden", { timeout: 20_000 });
+  expect(await captions()).toBe(false);
+  await message.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText('The style is undone in "Kitchen tour".').first()).toBeVisible();
+  expect(await captions()).toBe(true);
+});
+
 test("a part the style says nothing about starts off, and a failed edit can be tried again", async ({
   page,
   baseURL,
