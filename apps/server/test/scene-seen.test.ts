@@ -52,7 +52,7 @@ test("each shot stands with the words that are said in it, also when a sentence 
 
 test("the frames are before, at, and after what is done, not a glance beside it", () => {
   const { shots } = planOf(story);
-  expect(momentsOf(shots[0]!)).toEqual([5, 14, 20]);
+  expect(momentsOf(shots[0]!)).toEqual([4, 12, 19]);
   // A deed that knows its contact is shown then.
   const deed = { ...shots[0]!.does[1]!, contact: 0.5 };
   expect(momentsOf({ ...shots[0]!, does: [deed] })[1]).toBe(12);

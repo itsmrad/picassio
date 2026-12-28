@@ -130,7 +130,7 @@ export const BEASTS: Record<Kind, Beast> = {
   },
 };
 
-const HEAD = { w: 1.12, h: 1, d: 0.92, low: -0.15 };
+export const HEAD = { w: 1.12, h: 1, d: 0.92, low: -0.15 };
 const EYES: EyePlan = { y: 0.4, apart: 0.215, rx: 0.062, ry: 0.108 };
 
 export interface BeastLooks {

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Acting } from "./act.ts";
 import { viewAt } from "./camera.ts";
+import { buildDeeds } from "./deeds/show.ts";
 import { type Body, buildFigure } from "./figure.ts";
 import { buildLens } from "./lens.ts";
 import type { FaceBox } from "./light.ts";
@@ -8,7 +9,7 @@ import { MOOD } from "./moods.ts";
 import type { PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import type { Film } from "./schema.ts";
-import { buildProp, buildSet, buildSky, buildWeather, type Lamp, type StageSet } from "./set.ts";
+import { buildSet, buildSky, buildWeather, type Lamp, type StageSet } from "./set.ts";
 import { wander } from "./sums.ts";
 import { FEET, LAMPS, light, SHADOWS } from "./toy.ts";
 
@@ -61,25 +62,12 @@ export function openStage(
     if (drops) scene.add(drops.root);
 
     const bodies = new Map<string, Body>();
-    const lamps: Lamp[] = [...set.lamps];
+    const acting = new Acting(shot);
+    const deeds = buildDeeds(acting, set.props);
+    scene.add(deeds.root);
+    const lamps: Lamp[] = [...set.lamps, ...deeds.lamps];
     for (const [id, figure] of Object.entries(shot.cast)) {
       const body = buildFigure(figure);
-      const { holds } = shot.people[id]!;
-      if (holds) {
-        const held = buildProp({ prop: holds, at: [0, 0, 0], turn: 0, size: 1 });
-        // A lantern hangs from the hand, and a torch stands in it.
-        held.show({
-          at: holds === "lantern" ? [0, -0.86, 0] : [0, -0.06, 0.1],
-          yaw: 0,
-          size: 1,
-          open: 0,
-          tip: 0,
-          light: 1,
-          handle: 0,
-        });
-        body.hand.add(held.root);
-        if (held.lamp) lamps.push(held.lamp);
-      }
       bodies.set(id, body);
       scene.add(body.root);
     }
@@ -87,7 +75,7 @@ export function openStage(
     scene.traverse((it) => {
       if (it instanceof THREE.Mesh && it.castShadow) it.layers.enable(SHADOWS);
     });
-    return { scene, set, bodies, lamps, drops, mood, acting: new Acting(shot) };
+    return { scene, set, bodies, lamps, drops, mood, acting, deeds };
   }
 
   let now: { shot: PlannedShot; built: ReturnType<typeof build> } | undefined;
@@ -100,7 +88,7 @@ export function openStage(
       });
       now = { shot, built: build(shot) };
     }
-    const { scene, set, bodies, lamps, drops, mood, acting } = now.built;
+    const { scene, set, bodies, lamps, drops, mood, acting, deeds } = now.built;
     const view = viewAt(acting, t, shape);
     const [eye, look] = [vector(view.eye), vector(view.look)];
     camera.position.copy(eye);
@@ -113,6 +101,7 @@ export function openStage(
       if (view.gone.includes(id)) body.root.visible = false;
     }
     for (const [id, prop] of set.props) prop.show(acting.prop(id, t));
+    deeds.show(t);
     drops?.show(t + shot.from / 24, eye, look);
 
     // Walls, trees, and lamps between the lens and the people step aside.

@@ -26,6 +26,10 @@ export interface Pose {
   /** Leaning forward and to the side, in radians. */
   lean: number;
   tilt: number;
+  /** Bent at the hips on top of `lean`. An animal bows down in front, or below 0 stands up. */
+  bend?: number;
+  /** Of an animal: how far each front leg goes forward, in radians. Without it they stand or walk. */
+  paws?: [number, number];
   size: number;
   /** Below 1 pressed together, above 1 stretched. */
   squash: number;

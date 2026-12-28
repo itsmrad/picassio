@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ANIMAL_SHAPES, isUpright } from "./animals.ts";
 import { classic } from "./classic.ts";
+import { bendOf, HEAD_BOWS, trunkOf } from "./deeds/limbs.ts";
 import { drawnBox, type Pen, type Side } from "./drawn.ts";
 import { type Dressed, dressed } from "./dress.ts";
 import { drawEyes, drawMouth, living } from "./faces.ts";
@@ -8,7 +9,7 @@ import { BEASTS, beastHead, beastTail, fur } from "./heads.ts";
 import { group, mesh, paint, partMesh } from "./parts.ts";
 import type { Pose, Way } from "./pose.ts";
 import type { Animal, Built, Figure, Person } from "./schema.ts";
-import { clamp, ease, mix } from "./sums.ts";
+import { clamp, mix } from "./sums.ts";
 import { toy } from "./toy.ts";
 
 /** A figure that stands on the stage. */
@@ -327,12 +328,12 @@ function person(p: Dressed): Body {
     ...{ root, head, hand: armR.hand, height: 3, reach: 0.72 },
     face: { at: new THREE.Vector3(0, 0.5, 0.58), half: [0.56, 0.45] },
     show(pose) {
-      const bend = pose.lean * (1 - ease((Math.abs(pose.lean) - 0.5) / 0.5));
-      stand(root, { ...pose, lean: pose.lean - bend }, p.size);
+      const { bend, lean } = bendOf(pose);
+      stand(root, { ...pose, lean }, p.size);
       upper.rotation.x = bend;
       legL.rotation.x = -pose.legL;
       legR.rotation.x = -pose.legR;
-      if (long) long.rotation.x = -Math.min(pose.legL, pose.legR) * 0.8 - bend;
+      if (long) long.rotation.x = -Math.max(0, Math.min(pose.legL, pose.legR)) * 0.8 - bend;
       const rest = pose.squash;
       body.scale.set(1 / Math.sqrt(rest), rest, 1 / Math.sqrt(rest));
       head.position.y = 1.76 * rest;
@@ -756,6 +757,7 @@ function animal(a: Animal): Body {
   hind.add(at(group(trunk, head, tail, ...front), 0, -legs, long / 2 - s.thick / 2));
   body.add(hind, ...back);
   root.add(body);
+  const level = new THREE.Euler();
   face.hand.position.multiplyScalar(h);
   head.add(face.hand);
   return {
@@ -766,26 +768,25 @@ function animal(a: Animal): Body {
       const both = (pose.legL + pose.legR) / 2;
       const swing = pose.legL - both;
       const sits = clamp(both / 1.35);
-      // Hands that a feeling only lifts a little stay on the ground. Those that reach are paws.
-      const [left, right] = [pose.armL, pose.armR].map((to) => {
-        const far = Math.hypot(...to) || 1;
-        return clamp((to[1] / far + 0.42) / 0.5) * clamp(1 - pose.pace * 3);
-      }) as [number, number];
-      const rears = Math.min(left, right) * (1 - sits) * 0.5;
-      hind.rotation.x = -sits * 0.42 - rears;
+      const { left, right, turn, down } = trunkOf(a, pose);
+      const [bow, { paws }] = [pose.bend ?? 0, pose];
+      hind.rotation.x = turn;
       for (const [i, leg] of front.entries()) {
         const to = i ? pose.armR : pose.armL;
         const up = i ? right : left;
         // As far as the arm of a person points, and straight down while the trunk is tilted.
         const reach = Math.atan2(to[2], -to[1]);
-        leg.rotation.x = mix((i ? -1 : 1) * swing + sits * 0.42, -Math.max(0, reach), up);
+        leg.rotation.x = mix((i ? -1 : 1) * swing + sits * 0.42, -Math.max(0, reach), up) - bow;
+        if (paws) leg.rotation.x = -paws[i]! - turn;
         leg.rotation.z = Math.sin(Math.atan2(to[0], 1.2)) * up * 0.8;
       }
       for (const [i, leg] of back.entries())
         leg.rotation.x = (i ? 1 : -1) * swing * (1 - sits) - sits * 1.25;
-      body.position.y = -sits * (legs - s.thick * 0.6);
+      body.position.y = -down;
       hind.scale.y = pose.squash;
-      head.rotation.set(pose.head[1] - hind.rotation.x, pose.head[0], pose.head[2], "YXZ");
+      // The head looks where it wants, however the trunk is tilted.
+      level.set(pose.head[1] + bow * HEAD_BOWS, pose.head[0], pose.head[2], "YXZ");
+      head.quaternion.setFromEuler(level).premultiply(hind.quaternion.clone().invert());
       const glad = pose.face.smile > 0.4;
       tail.rotation.set(
         clamp(pose.face.worry) * -0.8 - hind.rotation.x * 0.8,

@@ -330,6 +330,12 @@ export const DEEDS = [
     "flicker",
     "try-handle",
   ] as const),
+  // Those in which a body, a thing, and the place change together: `deeds/table.ts`.
+  ...([
+    ...(["dig", "bury", "pick-up", "put-down", "give", "take", "throw", "catch"] as const),
+    ...(["eat", "drink", "push", "pull", "hit", "kick", "hug", "climb"] as const),
+    ...(["pour", "write", "type", "hide", "peek", "trip", "faint", "sneak", "carry"] as const),
+  ] as const),
 ] as const;
 export const Deed = z.strictObject({
   /** A figure, or the id of a prop. */
@@ -341,6 +347,8 @@ export const Deed = z.strictObject({
   for: z.number().min(0.05).max(MAX_SECONDS).optional(),
   /** Where they go or look: a name, "camera", degrees for turn, or a point. */
   to: z.union([Spot, Point, degrees, z.string().max(31)]).optional(),
+  /** What they do it with, or to: the id of a prop, or the name of a ready prop. */
+  thing: z.string().max(31).optional(),
   feeling: z.enum(FEELINGS).optional(),
   colour: Colour.optional(),
   /** For grow: how many times as large. For open: how far, where 0.15 is a crack and 1 is wide open. */

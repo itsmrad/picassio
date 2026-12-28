@@ -192,3 +192,16 @@ test("finds words whatever their case and signs", () => {
   expect(findWords(said, "hat look")).toBe(-1);
   expect(findWords(said, "...")).toBe(-1);
 });
+
+test("somebody touches a thing on the word, and so begins before it", () => {
+  const deedOn = (on: string) => {
+    const does = [{ who: "may", do: "hit" as const, to: "gus", on }];
+    const { plan: film } = plan({ shots: [{ id: "a", place: "square", does }] });
+    return { deed: film.shots[0]!.does[0]!, said: film.sound.lines[1]!.words[0]!.from };
+  };
+  const { deed, said } = deedOn("not me");
+  expect(deed.contact).toBeCloseTo(said, 2);
+  expect(deed.at).toBeLessThan(said - 0.2);
+  // There is no time for that before the first word, so it is done faster.
+  expect(deedOn("in this").deed).toMatchObject({ at: 0, for: 0.4, contact: 0.2 });
+});

@@ -1,4 +1,5 @@
 import { Acting } from "../act.ts";
+import { thingOf } from "../deeds/table.ts";
 import type { PlannedDeed, PlannedShot, PlannedSound } from "../plan.ts";
 import type { Pose } from "../pose.ts";
 import { PROPS } from "../ready.ts";
@@ -149,7 +150,7 @@ export function contactsOf(shot: PlannedShot): Contact[] {
     const { size } = figure;
     const { x, z } = acting.stand(deed.who, deed.at, false);
     const floor = under(place, x, z);
-    const target = propOf(deed.to);
+    const target = propOf(thingOf(deed) ?? deed.to);
     /** What the hand is on. */
     const touched = (): Stuff => {
       if (typeof deed.to === "string" && shot.cast[deed.to]) return "cloth";
@@ -199,9 +200,10 @@ function ofFigure(
   add: (...touches: Touch[]) => void,
 ) {
   const long = deed.for;
-  // A deed that knows its own moment of contact says so.
-  const told = (deed as { contact?: number }).contact;
-  const moment = told ?? 0;
+  // A deed that knows its own moments of contact says so, from the start of the shot.
+  const told = (deed.contacts ?? []).map((at) => at - deed.at);
+  const moment = told[0] ?? 0;
+  const each = (touch: Omit<Touch, "at">) => add(...told.map((at) => ({ ...touch, at }) as Touch));
   const arms = (of: (pose: Pose) => number, least: number) =>
     topsOf((t) => of(acting.pose(deed.who, t)), deed.at, deed.at + long, least).map(
       (t) => t - deed.at,
@@ -271,10 +273,10 @@ function ofFigure(
       add({ at: 0, sound: "shimmer" });
       break;
     case "dig":
-      add({ at: moment, sound: "dig" });
+      each({ sound: "dig" });
       break;
     case "eat":
-      add({ at: moment, sound: "munch" });
+      each({ sound: "munch" });
       break;
     case "drink":
       add({ at: moment, sound: "gulp" });
@@ -299,9 +301,25 @@ function ofFigure(
     case "hug":
       add({ at: moment, sound: "touch", stuff: touched() }, { at: moment + 0.04, sound: "rustle" });
       break;
+    case "trip":
+    case "faint":
+      add({ at: moment, sound: "thump", stuff: floor, size });
+      break;
+    case "climb":
+      each({ sound: "step", stuff: touched(), size });
+      break;
+    case "sneak":
+      each({ sound: "step", stuff: floor, size, louder: -8 });
+      break;
+    case "type":
+      each({ sound: "switch", louder: -8 });
+      break;
+    case "pour":
+      add({ at: moment, sound: "splash", size: 0.4, louder: -8 });
+      break;
     default:
       // A deed that is new here is still heard when it touches something.
-      if (told !== undefined) add({ at: told, sound: "touch", stuff: touched() });
+      if (told.length) add({ at: moment, sound: "touch", stuff: touched() });
   }
 }
 

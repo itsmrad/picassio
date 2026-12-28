@@ -1,4 +1,8 @@
+import { isFourLegged } from "./animals.ts";
 import { cutOnWords, heardDuring, notSaid, type Said, sayAt, tell, type Voices } from "./clock.ts";
+import { carryOn } from "./deeds/after.ts";
+import { contactsOf, isHandDeed, secondsOf } from "./deeds/table.ts";
+import type { Before } from "./deeds/things.ts";
 import { onContacts } from "./foley/contacts.ts";
 import { PLACES, PROPS } from "./ready.ts";
 import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
@@ -19,6 +23,9 @@ export interface PlannedLine extends Line {
 }
 export interface PlannedDeed extends Omit<Deed, "on"> {
   for: number;
+  /** The second at which something is touched, and all of them when it happens again and again. */
+  contact?: number;
+  contacts?: number[];
 }
 /** One shot with everything that it shows, and nothing else, so that it can be drawn alone. */
 export interface PlannedShot {
@@ -41,6 +48,8 @@ export interface PlannedShot {
   key?: string;
   rim?: string;
   brightness: number;
+  /** What earlier shots have changed: who holds what, and what has been dug. */
+  before?: Before;
 }
 export interface FilmPlan {
   shape: Film["shape"];
@@ -71,6 +80,8 @@ const DEED_SECONDS: Partial<Record<Deed["do"], number>> = {
     "try-handle": 1.1,
   },
 };
+/** Of its usual length, how short a deed can be so that people still see what it is. */
+const QUICKEST = 0.5;
 /** About how long somebody takes to say it. */
 export const guessSeconds = (text: string) =>
   Math.max(
@@ -178,10 +189,20 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
       words[found]!.stress = true;
       return Math.round(Math.max(0, words[found]!.from - from / FPS + at) * 1000) / 1000;
     };
-    const does = shot.does.map(({ on, ...deed }) => ({
-      ...deed,
-      at: timeOf(`${deed.who} does ${deed.do}`, { at: deed.at, on }),
-    }));
+    const does = shot.does.map(({ on, ...deed }) => {
+      const at = timeOf(`${deed.who} does ${deed.do}`, { at: deed.at, on });
+      const usual = deed.for ?? DEED_SECONDS[deed.do] ?? secondsOf(deed.do);
+      const long = usual ?? Math.max(0.3, seconds - at);
+      const [touch] = contactsOf(
+        { do: deed.do, at: 0, for: long },
+        isFourLegged(film.cast[deed.who]),
+      );
+      if (on === undefined || !touch) return { ...deed, at, for: long };
+      // It touches on the word, and so begins before it. At the start of a shot it is quicker instead.
+      const begins = Math.round(Math.max(0, at - touch) * 1000) / 1000;
+      const quicker = Math.max(QUICKEST, Math.min(1, at / touch));
+      return { ...deed, at: begins, for: deed.for ?? Math.round(long * quicker * 1000) / 1000 };
+    });
     const sounds = shot.sounds.map(({ on, ...noise }) => ({
       ...noise,
       at: timeOf(`sound ${noise.sound}`, { at: noise.at, on }),
@@ -196,7 +217,8 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     };
     for (const deed of does) {
       target(`${deed.do} by`, deed.who);
-      target(`${deed.who} does ${deed.do} to`, deed.to);
+      // Those are about things as well, which can be in a hand: `carryOn` looks for them.
+      if (!isHandDeed(deed)) target(`${deed.who} does ${deed.do} to`, deed.to);
       const isWalk = deed.do === "walk" || deed.do === "run";
       if (isWalk && (deed.to === undefined || typeof deed.to === "number"))
         problems.push(`${where}: ${deed.who} needs "to" for ${deed.do}: a name or [x, z].`);
@@ -215,10 +237,10 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
       cast: Object.fromEntries(
         Object.keys(people).flatMap((id) => (film.cast[id] ? [[id, film.cast[id]]] : [])),
       ),
-      does: does.map((d) => ({
-        ...d,
-        for: d.for ?? DEED_SECONDS[d.do] ?? Math.max(0.3, seconds - d.at),
-      })),
+      does: does.map((d) => {
+        const contacts = contactsOf(d, isFourLegged(film.cast[d.who]));
+        return { ...d, ...(contacts.length && { contact: contacts[0]!, contacts }) };
+      }),
       says: [],
       hits: sounds.filter((s) => s.hit).map((s) => s.at),
       mood: shot.mood ?? place.mood ?? (place.inside ? "cosy" : "day"),
@@ -229,6 +251,9 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     });
     from += frames;
   }
+
+  const written = shots.map(({ id }) => film.shots.find((shot) => shot.id === id)!.people);
+  problems.push(...carryOn(shots, written));
 
   const seconds = from / FPS;
   if (seconds > MAX_SECONDS)

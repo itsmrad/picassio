@@ -125,6 +125,11 @@ const UPRIGHT: Shape = {
 export const isUpright = ({ animal }: Extract<Figure, { kind: "animal" }>) =>
   animal === "bird" || animal === "monkey" || animal === "dinosaur";
 
+/** Goes on four legs, and takes things with its mouth. All others have hands. */
+export const isFourLegged = (figure: Figure | undefined): figure is FourLegged =>
+  figure?.kind === "animal" && !isUpright(figure);
+export type FourLegged = Extract<Figure, { kind: "animal" }>;
+
 /** Of a figure at size 1. */
 export function faceOf(figure: Figure): Shape {
   if (figure.kind === "animal" && isUpright(figure)) return UPRIGHT;
