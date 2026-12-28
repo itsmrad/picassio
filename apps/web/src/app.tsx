@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Redirect, Route, Switch } from "wouter";
+import { Redirect, Route, Switch, useRoute } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { HelpDialog } from "./help/help-dialog.tsx";
 import { auth } from "./lib/api.ts";
@@ -44,6 +44,9 @@ const StylesPage = framed(async () => ({
 const StylePage = framed(async () => ({
   default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
+const SharedStylePage = lazy(async () => ({
+  default: (await import("./styles-ui/shared-style-page.tsx")).SharedStylePage,
+}));
 // Without its messages the app still works, so a failed download must not take the page away.
 const ApplyNews = lazy(() =>
   import("./styles-ui/apply-news.tsx").then(
@@ -73,6 +76,7 @@ export function App() {
 
 function Pages() {
   const session = useSession();
+  const [, shared] = useRoute("/shared-style/:id");
   const unsaved = useUnsaved((s) => s.unsaved);
   const user = useRef<{ id: string; email: string } | null>(null);
   if (!session) return null;
@@ -80,6 +84,9 @@ function Pages() {
   // Unsaved edits live in the open editor, so it stays until their owner has signed in again.
   if (!unsaved || !user.current) user.current = now ?? null;
 
+  // Opens without an account too.
+  if (shared)
+    return <SharedStyle key={`${shared.id} ${now?.id}`} id={shared.id} signedIn={!!now} />;
   if (user.current) {
     return (
       <>
@@ -105,6 +112,16 @@ function useSession() {
   const known = useRef<typeof session | null>(null);
   if (!session.isPending) known.current = session;
   return known.current;
+}
+
+/** What it reads is for one person only, as in `SignedIn`. */
+function SharedStyle(props: { id: string; signedIn: boolean }) {
+  const [queries] = useState(createQueries);
+  return (
+    <QueryClientProvider client={queries}>
+      <SharedStylePage {...props} />
+    </QueryClientProvider>
+  );
 }
 
 function SignedIn() {

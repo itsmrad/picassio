@@ -159,6 +159,8 @@ async function fill(person: Person) {
   await made("/api/webhooks", { url: "https://example.com/hook", events: ["run.finished"] });
   await saveKey(services, ownerId, "fal", "a-secret-key");
   const styleId = (await made("/api/styles", { name: "Mine" })).id;
+  const sharedStyle = (await made("/api/shares", { styleId })).id as string;
+  await made(`/api/shares/${sharedStyle}/copy`, {});
   const chatId = `cht_${ownerId}`;
   const runId = `run_${ownerId}`;
   const own = { ownerId, projectId };
@@ -218,7 +220,8 @@ async function fill(person: Person) {
         ...{ ...call, id: `use_${status}_${paidBy}_${ownerId}`, purpose: "scene" },
         ...{ status, paidBy, costUsd },
       });
-  return { projectId, assetId, key, link: new URL(link).pathname };
+  const styleLink = `/api/shared-styles/${sharedStyle}`;
+  return { projectId, assetId, key, link: new URL(link).pathname, styleLink };
 }
 
 test("everything of a person goes, and nothing of anybody else", async () => {
@@ -240,17 +243,19 @@ test("everything of a person goes, and nothing of anybody else", async () => {
 
   const summary = (await ana("GET", "/api/account")).body;
   expect(summary).toEqual({
-    ...{ projects: 2, files: 4, exports: 1, styles: 1, links: 1 },
+    ...{ projects: 2, files: 4, exports: 1, styles: 2, links: 2 },
     ...{ apiKeys: 1, webhooks: 1, providerKeys: 1, proof: "password" },
   });
-  expect((await server.anonymous("GET", hers.link)).status).toBe(200);
+  for (const link of [hers.link, hers.styleLink])
+    expect((await server.anonymous("GET", link)).status).toBe(200);
 
   expect((await remove(ana)).status).toBe(200);
   // At once, whatever is still left to delete.
   expect((await ana("GET", "/api/projects")).status).toBe(401);
   const withKey = { headers: { authorization: `Bearer ${hers.key}` } };
   expect((await server.app.request("/api/projects", withKey)).status).toBe(401);
-  expect((await server.anonymous("GET", hers.link)).status).toBe(404);
+  for (const link of [hers.link, hers.styleLink])
+    expect((await server.anonymous("GET", link)).status).toBe(404);
   // Only what came through the other person's link.
   expect(await db().$count(schema.comments, isNotNull(schema.comments.shareId))).toBe(1);
   const signIn = { email, password: PASSWORD };
@@ -278,6 +283,7 @@ test("everything of a person goes, and nothing of anybody else", async () => {
   const file = await max("GET", `/api/assets/${his.assetId}/files/original`);
   expect(file.status).toBe(200);
   expect((await server.anonymous("GET", `${his.link}/video`)).status).toBe(200);
+  expect((await server.anonymous("GET", his.styleLink)).status).toBe(200);
   expect((await max("GET", `/api/sounds/${SOUNDS[0]!.id}/file`)).status).toBe(200);
   // The address is free for a new, empty account.
   const again = { ...signIn, name: "ana" };
