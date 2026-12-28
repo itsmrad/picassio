@@ -8,13 +8,14 @@ import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useOptions } from "../preview/options.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
+import { loadEarly } from "../ui/part.tsx";
 import { useActions, useFinder } from "../ui/shortcuts.ts";
 import { timelineActions, trackActions } from "./actions.ts";
 import { clipMenu } from "./clip-menu.ts";
 import { Comments } from "./comments.tsx";
 import { cancelDrag, rowAt, rowTops, startDrag, timeAt } from "./drag.ts";
 import { useDrop } from "./drop.ts";
-import { AddTrack, TrackHeader } from "./header.tsx";
+import { AddTrack, TrackHeader, TrackSettings } from "./header.tsx";
 import { endKeyMode, gridKey, keepFocus, menuCloses, menuOpens } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
@@ -96,6 +97,7 @@ export function Timeline() {
   useZoomAndScroll(scroller);
   useFollow(scroller);
   useEffect(() => cancelDrag, []);
+  useEffect(() => loadEarly(TrackSettings), []);
 
   // The first look at a project shows all of it.
   const hasClips = duration > 0;

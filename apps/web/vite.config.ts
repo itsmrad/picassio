@@ -10,7 +10,7 @@ import { defineConfig, type Plugin } from "vite";
 const api = process.env.API_URL ?? "http://localhost:8787";
 
 export default defineConfig({
-  plugins: [react(), tailwind(), openEditorEarly(), compressOnce()],
+  plugins: [react(), tailwind(), openPagesEarly(), compressOnce()],
   build: { manifest: true },
   server: {
     port: Number(process.env.WEB_PORT ?? 5173),
@@ -18,27 +18,37 @@ export default defineConfig({
   },
 });
 
-/** At a project's address, loads the editor beside the app instead of after it. */
-function openEditorEarly(): Plugin {
+/** The page that opens at an address, which is loaded beside the app instead of after it. */
+const PAGES = {
+  "^/$": "/pages/projects.tsx",
+  "^/project/": "/pages/editor.tsx",
+  "^/(forgot-password|new-password|confirm-email)$": "/pages/account-email.tsx",
+};
+
+function openPagesEarly(): Plugin {
   return {
-    name: "open-editor-early",
+    name: "open-pages-early",
     apply: "build",
     transformIndexHtml: {
       order: "post",
       handler(_html, { bundle = {} }) {
         const chunks = Object.values(bundle).filter((file) => file.type === "chunk");
-        const editor = chunks.find((chunk) => chunk.facadeModuleId?.endsWith("/pages/editor.tsx"));
-        if (!editor) throw new Error("The build has no file of its own for the editor.");
-        const files = [
-          editor.fileName,
-          ...editor.imports.filter((name) => !chunks.some((c) => c.isEntry && c.fileName === name)),
-          ...(editor.viteMetadata?.importedCss ?? []),
-        ].map((name) => `/${name}`);
-        const script = `if (location.pathname.startsWith("/project/"))
-  for (const href of ${JSON.stringify(files)}) {
-    const kind = href.endsWith(".css") ? { rel: "preload", as: "style" } : { rel: "modulepreload" };
-    document.head.append(Object.assign(document.createElement("link"), { ...kind, crossOrigin: "", href }));
-  }`;
+        const pages = Object.entries(PAGES).map(([address, source]) => {
+          const page = chunks.find((chunk) => chunk.facadeModuleId?.endsWith(source));
+          if (!page) throw new Error(`The build has no file of its own for ${source}.`);
+          const files = [
+            page.fileName,
+            ...page.imports.filter((name) => !chunks.some((c) => c.isEntry && c.fileName === name)),
+            ...(page.viteMetadata?.importedCss ?? []),
+          ];
+          return [address, files.map((name) => `/${name}`)];
+        });
+        const script = `for (const [address, files] of ${JSON.stringify(pages)})
+  if (RegExp(address).test(location.pathname))
+    for (const href of files) {
+      const kind = href.endsWith(".css") ? { rel: "preload", as: "style" } : { rel: "modulepreload" };
+      document.head.append(Object.assign(document.createElement("link"), { ...kind, crossOrigin: "", href }));
+    }`;
         return [{ tag: "script", children: script, injectTo: "head" }];
       },
     },

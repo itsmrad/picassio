@@ -10,14 +10,13 @@ import { Listen } from "./listen.tsx";
 import {
   closeRecorder,
   discard,
-  type Kind,
   keep,
   LEAST_VIDEO_MS,
   openRecorder,
   start,
   stop,
-  useRecorder,
 } from "./recorder.ts";
+import { type Kind, useRecorder } from "./recording.ts";
 
 const TITLES: Record<Kind, string> = {
   voice: "Voice-over",

@@ -5,36 +5,38 @@ import { useUnsaved } from "./editor/unsaved.ts";
 import { HelpDialog } from "./help/help-dialog.tsx";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
-import { BinPage } from "./pages/bin.tsx";
 import { Page } from "./pages/page.tsx";
-import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
 import { CommandMenu } from "./ui/command-menu.tsx";
 import { EmptyState } from "./ui/empty-state.tsx";
 import { Loading } from "./ui/loading.tsx";
+import { loadEarly, part } from "./ui/part.tsx";
 import { Shortcuts } from "./ui/shortcut-list.tsx";
 import { Toasts } from "./ui/toast.tsx";
 import { TooltipProvider } from "./ui/tooltip.tsx";
 
 const loadEditor = () => import("./pages/editor.tsx");
 const EditorPage = lazy(loadEditor);
+const frame = (
+  <Page>
+    <Loading />
+  </Page>
+);
+const ProjectsPage = part(async () => (await import("./pages/projects.tsx")).ProjectsPage, frame);
+// Beside the session, which it waits for anyway.
+if (location.pathname === "/") loadEarly(ProjectsPage);
 /** A page that shows its frame at once, while its code is on its way. */
 function framed<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
   const Content = lazy(load) as unknown as ComponentType<P>;
   return (props: P) => (
-    <Suspense
-      fallback={
-        <Page>
-          <Loading />
-        </Page>
-      }
-    >
+    <Suspense fallback={frame}>
       <Content {...props} />
     </Suspense>
   );
 }
+const BinPage = framed(async () => ({ default: (await import("./pages/bin.tsx")).BinPage }));
 const SettingsPage = framed(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
 }));
@@ -109,8 +111,11 @@ function useSession() {
 
 function SignedIn() {
   const [queries] = useState(createQueries);
-  // From the start page, so that a project opens at once.
-  useEffect(() => void loadEditor().catch(() => {}), []);
+  // So that a project opens at once from the start page, and the start page from a project.
+  useEffect(() => {
+    loadEditor().catch(() => {});
+    loadEarly(ProjectsPage);
+  }, []);
   return (
     <QueryClientProvider client={queries}>
       <Switch>

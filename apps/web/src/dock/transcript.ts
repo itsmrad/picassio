@@ -3,7 +3,6 @@ import {
   type Cut,
   clipEnd,
   findClip,
-  isSourced,
   mergeRanges,
   newId,
   type OpInput,
@@ -14,18 +13,9 @@ import {
   Track,
 } from "@picassio/core";
 import { MOST_WORDS, rewordCue } from "./clip-edits.ts";
+import { type Found, speaks } from "./speaks.ts";
 
-export interface Found<C extends Clip = Clip> {
-  clip: C;
-  track: Track;
-}
-
-/** Whether someone may be talking in a clip. */
-export const speaks = (doc: ProjectDoc, found: Found): found is Found<SourcedClip> => {
-  const { clip, track } = found;
-  if (track.muted || track.role === "music" || track.role === "sfx") return false;
-  return isSourced(clip) && !clip.muted && doc.assets[clip.assetId]?.hasAudio !== false;
-};
+export { type Found, speaks };
 
 /** Files in the project where someone may be talking. */
 export function talkingAssets(doc: ProjectDoc): string[] {

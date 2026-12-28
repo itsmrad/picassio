@@ -1,3 +1,4 @@
+import { SENTENCE_END } from "./captions.ts";
 import type { ProjectDoc } from "./schema.ts";
 import { clipEnd, isSourced, mergeRanges } from "./timeline.ts";
 
@@ -74,9 +75,6 @@ export interface Phrase {
   text: string;
   words: SpokenWord[];
 }
-
-/** What the last word of a sentence ends with. */
-export const SENTENCE_END = /[.?!।。！？]$/;
 
 /** Splits at sentence ends and at pauses, so a line can be read, timed, and pointed at. */
 export function phrases(words: SpokenWord[], pauseMs = 500): Phrase[] {

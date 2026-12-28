@@ -5,7 +5,7 @@ import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
 import { forgetDraft } from "../dock/draft.ts";
 import { startDock, useDock } from "../dock/open.ts";
-import { useRecordings } from "../dock/recorder.ts";
+import { useRecordings } from "../dock/recording.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";

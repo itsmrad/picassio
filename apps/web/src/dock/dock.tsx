@@ -1,11 +1,21 @@
 import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Loading } from "../ui/loading.tsx";
+import { loadEarly } from "../ui/part.tsx";
 import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
-import { FilePicker, Library, RECORDINGS, record, upload, useLibrary } from "./library.tsx";
+import {
+  FilePicker,
+  Library,
+  RECORDINGS,
+  Recorder,
+  record,
+  Stock,
+  upload,
+  useLibrary,
+} from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
-import { stop, useRecorder } from "./recorder.ts";
+import { stop, useRecorder } from "./recording.ts";
 import { usePlacing } from "./use-generated.ts";
 import { useSmartNews } from "./use-smart-jobs.ts";
 
@@ -62,6 +72,7 @@ export function Dock(props: { chat?: ReactNode; timeline?: ReactNode; onShow(): 
   // Once the project is open, so that all of these also work when the connection drops later.
   useEffect(() => {
     for (const part of Object.values(load)) part().catch(() => {});
+    loadEarly(Recorder, Stock);
   }, []);
   return (
     <>

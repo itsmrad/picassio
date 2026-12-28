@@ -2,7 +2,7 @@ import { z } from "zod";
 import { newId } from "./ids.ts";
 import { same } from "./same.ts";
 import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc, type Track } from "./schema.ts";
-import { SENTENCE_END, type SpokenWord } from "./speech.ts";
+import type { SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
 const MAX_WORD = 80;
@@ -30,6 +30,9 @@ function fittingParts(word: SpokenWord): SpokenWord[] {
     return { ...word, text, startMs, endMs: now() };
   });
 }
+
+/** What the last word of a sentence ends with. */
+export const SENTENCE_END = /[.?!।。！？]$/;
 
 /** Groups words into cues that never run over a pause, a sentence end, or a cut. */
 export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {

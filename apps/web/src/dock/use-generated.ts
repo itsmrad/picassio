@@ -10,7 +10,7 @@ import { type Asset, refOf, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
 import { generationOf } from "./draft.ts";
 import { placeAsset } from "./place.ts";
-import { placeTake } from "./place-sound.ts";
+import { placeTake } from "./place-take.ts";
 
 export type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 
