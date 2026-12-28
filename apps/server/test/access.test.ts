@@ -293,7 +293,7 @@ test("a key for one project cannot make a style public, whatever else it names",
   const key = await makeKey({ scopes: ["read", "export"], projectId });
   expect((await key("POST", "/api/shares", { styleId })).status).toBe(403);
   for (const more of [{}, { title: "x" }]) {
-    expect((await key("POST", "/api/shares", { assetId, styleId, ...more })).status).toBe(400);
+    expect((await key("POST", "/api/shares", { assetId, styleId, ...more })).status).toBe(404);
   }
   expect((await ana("GET", `/api/shares?styleId=${styleId}`)).body).toBeNull();
 });

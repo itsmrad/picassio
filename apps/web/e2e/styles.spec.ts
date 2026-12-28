@@ -396,7 +396,11 @@ test("a style is shared with a link, copied by somebody else, and the link ends"
   browser,
   baseURL,
 }) => {
-  await page.getByRole("button", { name: /Vertical short/ }).click();
+  const made = await page.request.post("/api/styles", {
+    headers: { origin: baseURL! },
+    data: { name: "Vertical short", preset: "vertical-short" },
+  });
+  await page.goto(`/styles/${(await made.json()).id}`);
   await page.getByRole("button", { name: "Share", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Share this style" });
   await dialog.getByRole("button", { name: /^Create a public link/ }).click();

@@ -23,6 +23,7 @@ import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
+import { commentRoutes } from "./routes/comments.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
@@ -225,6 +226,7 @@ export function createApp(services: Services) {
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/projects", exportRoutes(services))
+    .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))

@@ -316,9 +316,14 @@ export class Player {
 
   /** The picture at the playhead as a PNG, at the size of the project. */
   async snapshot(): Promise<Blob | null> {
-    const { doc } = this;
-    if (projectDurationMs(doc) === 0) return null;
-    const { ms } = this.frameOn(playback.getState().timeMs);
+    const still = await this.stillAt(this.doc, playback.getState().timeMs);
+    return still?.convertToBlob({ type: "image/png" }) ?? null;
+  }
+
+  /** One moment of this project, or of a project made from it, such as its cover. */
+  async stillAt(doc: ProjectDoc, atMs: number): Promise<OffscreenCanvas | null> {
+    if (projectDurationMs(this.doc) === 0) return null;
+    const { ms } = this.frameOn(atMs);
     await loadFonts(projectFonts(doc));
     const pictures = picturesAt(doc, ms);
     const failed = (await this.loadStills(pictures)).find((l) => l.status === "rejected");
@@ -328,7 +333,7 @@ export class Player {
     }
     const canvas = new OffscreenCanvas(doc.canvas.width, doc.canvas.height);
     drawFrame(canvas.getContext("2d")!, doc, ms, { picture: this.stillOf });
-    return canvas.convertToBlob({ type: "image/png" });
+    return canvas;
   }
 
   /**
@@ -514,6 +519,8 @@ export class Player {
   }
 
   private tick = (pageMs: number) => {
+    // A hidden tab comes here from a timer, while an older request still waits for the screen.
+    cancelAnimationFrame(this.animation);
     this.animation = requestAnimationFrame(this.tick);
     const { doc } = this;
     const heard = this.heardAt(pageMs + SCREEN_MS);
@@ -612,5 +619,9 @@ let onScreen: Player | null = null;
  * `null` when the project is empty. Fails when a file for it cannot be opened.
  */
 export const currentFrame = async (): Promise<Blob | null> => onScreen?.snapshot() ?? null;
+
+/** The same for another moment, and for a project made from the open one. */
+export const stillAt = async (doc: ProjectDoc, atMs: number) =>
+  (await onScreen?.stillAt(doc, atMs)) ?? null;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

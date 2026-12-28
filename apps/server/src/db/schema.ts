@@ -373,6 +373,22 @@ export const shares = pgTable(
   ],
 );
 
+/** What people say about a moment of a project. */
+export const comments = pgTable(
+  "comments",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    atMs: integer("at_ms").notNull(),
+    text: text("text").notNull(),
+    done: boolean("done").notNull().default(false),
+    createdAt,
+  },
+  (t) => [index("comments_project").on(t.projectId, t.atMs)],
+);
+
 // Chat ----------------------------------------------------------------------------------------
 
 export const chats = pgTable(
