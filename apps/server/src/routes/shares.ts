@@ -76,13 +76,15 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
         return c.json(link(share!), 201);
       },
     )
-    .delete("/:id", requireScope("export"), async (c) => {
+    .delete("/:id", requireScope("export", "filtered"), async (c) => {
       const [share] = await db
         .select()
         .from(shares)
         .where(eq(shares.id, c.req.param("id")));
       const [asset] = share ? await assets.getMany([share.assetId], c.get("userId")) : [];
       if (!share || !asset) throw notFound("Link");
+      const grant = c.get("grant");
+      if (grant) await c.get("access").requireInProject(grant, [share.assetId]);
       await assets.checkMayPublish(asset, c.get("userId"));
       await db.delete(shares).where(eq(shares.id, share.id));
       return c.json({ ok: true });

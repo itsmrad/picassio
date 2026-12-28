@@ -169,7 +169,7 @@ export async function cleanFileJob(services: Services, { job, signal, progress }
     }
     // Not queued: this job already holds a worker, and waiting for another could take forever.
     await ingest(services, {
-      job: { payload: { assetId: copy.id, path } },
+      job: { ownerId: job.ownerId, projectId: job.projectId, payload: { assetId: copy.id, path } },
       signal,
       progress: (part) => progress(CLEANING + part * (1 - CLEANING)),
     });

@@ -104,6 +104,60 @@ test("pausing the video ends the take, and one that is discarded leaves nothing"
   expect(await assets.json()).toEqual([]);
 });
 
+test("jumping in the video ends the take, so that the rest is not in the wrong place", async ({
+  page,
+  project,
+}) => {
+  await project.edit(title);
+  await expect(page.locator("[data-clip=title]")).toBeVisible();
+  await startRecording(page);
+  await recordFor(page, "0:03");
+  await page.keyboard.press("Home");
+  await expect(
+    recorder(page).getByText(/^The recording stopped because the video jumped/),
+  ).toBeVisible();
+  await expect(button(page, "Keep")).toBeVisible();
+});
+
+test("the microphone is let go when the library is left before the recording", async ({
+  page,
+  project,
+}) => {
+  expect(project.id).toBeTruthy();
+  await choose(page, "Your voice");
+  await expect(button(page, "Start recording")).toBeVisible();
+  // Without a video, nothing plays, and the text does not promise it.
+  await expect(recorder(page).getByText(/^There is no video after the playhead/)).toBeVisible();
+  await page.getByRole("tab", { name: "Captions" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(button(page, "Record")).toBeVisible();
+  await expect(recorder(page)).toHaveCount(0);
+});
+
+test("a recording that the browser refuses to start can be tried again", async ({
+  page,
+  project,
+}) => {
+  await project.edit(title);
+  await expect(page.locator("[data-clip=title]")).toBeVisible();
+  await page.evaluate(() => {
+    const { start } = MediaRecorder.prototype;
+    MediaRecorder.prototype.start = () => {
+      // Only the first time.
+      MediaRecorder.prototype.start = start;
+      throw new DOMException("No", "NotSupportedError");
+    };
+  });
+  await choose(page, "Your voice");
+  await button(page, "Start recording").click();
+  await expect(page.getByText(/^The microphone did not start/)).toBeVisible();
+  await button(page, "Try again").click();
+  await button(page, "Start recording").click();
+  await recordFor(page, "0:01");
+  await button(page, "Stop").click();
+  await expect(button(page, "Keep")).toBeVisible();
+});
+
 test("a take outlives its page, and only one tab has it", async ({ page, project, context }) => {
   // Without a video there is nothing to play, and the voice is recorded all the same.
   await startRecording(page);

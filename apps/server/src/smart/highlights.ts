@@ -20,7 +20,7 @@ import { tokenCost } from "../ai/catalog.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, PermanentError } from "../jobs/queue.ts";
-import type { Project } from "../projects/service.ts";
+import { author, type Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { ask } from "../studio/ask.ts";
 import { appErrorIn } from "../studio/runs.ts";
@@ -342,7 +342,7 @@ export async function makeHighlightProject(
   await projects.commit({
     ...{ projectId, ownerId, ops, commitId },
     label: "Clip from a longer video",
-    author: "user",
+    author: author(),
   });
   return project;
 }

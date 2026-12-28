@@ -382,7 +382,7 @@ export class Styles {
   // The job -------------------------------------------------------------------------------------
 
   private async runExample({ job, signal, progress }: JobContext) {
-    const { config, log } = this.needs;
+    const { log } = this.needs;
     const { exampleId, onlyDescribe } = job.payload as {
       exampleId: string;
       onlyDescribe?: boolean;
@@ -397,7 +397,7 @@ export class Styles {
     }
     if (!example || example.status === "ready") return {};
     await this.setExample(exampleId, { status: "analysing", error: null });
-    const work = await newWork({ config, database }, "style", job);
+    const work = await newWork(this.needs, "style", job);
     try {
       // An earlier try learned all of this upload and stopped before it was ready. Its video may be
       // gone. Without the look something is missing, so then the video is needed again.

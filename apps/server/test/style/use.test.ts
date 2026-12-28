@@ -117,7 +117,16 @@ test("starts from a built-in style, edits a project in it, and undoes it in one 
   expect((await undo()).status).toBe(200);
   expect((await read()).doc).toEqual(before.doc);
   expect((await undo()).status).toBe(409);
-}, 90_000);
+
+  // A program undoes only what programs did, and a style that it asked for is one of those.
+  const { key } = (await ann("POST", "/api/api-keys", { name: "k", scopes: ["edit"] })).body;
+  const program = { authorization: `Bearer ${key}` };
+  await done((await ann("POST", `${url}/apply`, { projectId }, program)).body.id);
+  expect((await read()).doc).not.toEqual(before.doc);
+  const undone = await ann("POST", `/api/projects/${projectId}/undo`, {}, program);
+  expect(undone.status).toBe(200);
+  expect((await read()).doc).toEqual(before.doc);
+}, 120_000);
 
 test("an unreadable file does not stop the rest, and a repeated job reports what it did", async () => {
   const { styles, styleUse, assets, projects, storage } = server.services;

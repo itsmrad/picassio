@@ -466,8 +466,10 @@ export class Projects {
 
   /**
    * Reverses this person's newest edit that is not undone, with the rest of its group, or a chosen
-   * group such as one agent turn, or the change that a revision belongs to. Anything changed again
-   * since then keeps its newer value. When later edits are in the way, it is refused with
+   * group such as one agent turn, or the change that a revision belongs to. Without a choice, a
+   * program goes only through what this person's programs did, never what anyone did by hand.
+   * Anything changed again since then keeps its newer value. When later edits are in the way, it is
+   * refused with
    * `undo_blocked`, or with `skip` the edit before it is undone instead. `by` is the group that
    * asked for it.
    */
@@ -613,7 +615,7 @@ export class Projects {
 
   /**
    * Brings back what this person's last undo reversed. A new edit of theirs after an undo ends the
-   * chance to redo.
+   * chance to redo. For a program, only what programs did counts, as for `undo`.
    */
   async redo(
     projectId: string,
@@ -622,19 +624,28 @@ export class Projects {
   ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
       if (commitId && (await this.savedAs(projectId, commitId, tx))) return unchanged(project);
+      const byProgram = ofPrograms();
       const rows = await tx
         .select()
         .from(revisions)
-        .where(and(eq(revisions.projectId, projectId), isBy(ownerId, project)))
+        .where(
+          and(
+            eq(revisions.projectId, projectId),
+            isOf(ownerId, project),
+            // Undos and redos by a person still count: they decide what is undone now.
+            byProgram && or(byProgram, ne(revisions.kind, "edit")),
+          ),
+        )
         .orderBy(desc(revisions.revision))
         .limit(1000);
-      let skip = 0;
+      const settled = new Set<number>();
       let last: (typeof rows)[number] | undefined;
       for (const row of rows) {
         if (row.kind === "edit") break;
-        if (row.kind === "redo") skip++;
-        else if (skip > 0) skip--;
-        else {
+        const targets = row.targets ?? [];
+        const newest = !targets.some((target) => settled.has(target));
+        for (const target of targets) settled.add(target);
+        if (newest && row.kind === "undo" && (!byProgram || row.author === "agent")) {
           last = row;
           break;
         }
@@ -827,9 +838,16 @@ export class Projects {
   }
 }
 
-/** Undo and redo are each person's own, or one would take back what another has just done. */
-const isBy = (userId: string, project: Pick<Project, "ownerId">) =>
+/** Edits from before others could join are the owner's. */
+const isOf = (userId: string, project: Pick<Project, "ownerId">) =>
   sql`coalesce(${revisions.userId}, ${project.ownerId}) = ${userId}`;
+
+/**
+ * What undo and redo go through when nothing is chosen: each person's own, or one would take back
+ * what another has just done. For a program, only what programs did for that person.
+ */
+const isBy = (userId: string, project: Pick<Project, "ownerId">) =>
+  and(isOf(userId, project), ofPrograms());
 
 /** Takes back changes, newest first, or returns nothing when later edits are in the way. */
 const blocked = (label: string) =>
@@ -856,8 +874,14 @@ const unchanged = ({ revision, doc, updatedAt }: Project): Written => ({
   effects: [],
 });
 
-/** An API key acts for a program, not for a person at the keyboard. */
-const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+/** An API key acts for a program, not for a person at the keyboard. Jobs remember the key. */
+export const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
+/**
+ * While a program asks.
+ * shortcut: all programs and the chat count as one, tell them apart when revisions keep the key.
+ */
+const ofPrograms = () => (currentKeyId() ? eq(revisions.author, "agent") : undefined);
 
 /** The first picture or video that is seen: its thumbnail stands for the project in lists. */
 function coverOf(doc: ProjectDoc): string | null {

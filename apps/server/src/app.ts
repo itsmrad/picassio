@@ -68,7 +68,7 @@ const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/,
 /** Postgres refused a row that names a person who deleted their account just now. Who it was, if so. */
 function goneOwner(error: unknown) {
   for (let e = error; e instanceof Error; e = e.cause) {
-    const { code, constraint, detail } = e as Record<string, unknown>;
+    const { code, constraint, detail } = e as { [name: string]: unknown } & Error;
     if (code === "23503" && String(constraint).endsWith("_user_id_fk"))
       return /=\((.*?)\)/.exec(String(detail))?.[1] ?? "";
   }
