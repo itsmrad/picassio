@@ -52,6 +52,7 @@ function AccountMenu() {
   useActions([
     { label: "All projects", group: "Projects", run: () => go("/") },
     { label: "Bin", group: "Projects", run: () => go("/bin") },
+    { label: "Styles", group: "Projects", run: () => go("/styles") },
     settings,
     leave,
   ]);

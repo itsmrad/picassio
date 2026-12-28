@@ -7,8 +7,6 @@ import { createQueries } from "./lib/queries.ts";
 import { BinPage } from "./pages/bin.tsx";
 import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
-import { StylePage } from "./styles-ui/style-page.tsx";
-import { StylesPage } from "./styles-ui/styles-page.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
 import { CommandMenu } from "./ui/command-menu.tsx";
@@ -21,6 +19,12 @@ const loadEditor = () => import("./pages/editor.tsx");
 const EditorPage = lazy(loadEditor);
 const SettingsPage = lazy(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
+}));
+const StylesPage = lazy(async () => ({
+  default: (await import("./styles-ui/styles-page.tsx")).StylesPage,
+}));
+const StylePage = lazy(async () => ({
+  default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
 
 export function App() {

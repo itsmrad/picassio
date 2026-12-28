@@ -138,6 +138,8 @@ test("leaves full screen, and gives the focus back to a popover's button", async
 }) => {
   expect(project.id).toBeTruthy();
   await ready(page);
+  // The preview comes after the timeline, and its keys with it.
+  await page.getByRole("button", { name: "Full screen" }).waitFor();
   const full = () => page.evaluate(() => !!document.fullscreenElement);
   await page.keyboard.press("f");
   await expect.poll(full).toBe(true);
@@ -245,6 +247,7 @@ test("finds the actions of the pages outside the editor", async ({ page, project
   for (const [typed, heading] of [
     ["settings", "Settings"],
     ["bin", "Bin"],
+    ["styles", "Styles"],
     ["all projects", "Projects"],
   ] as const) {
     await find(page, typed);
