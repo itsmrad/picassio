@@ -100,7 +100,8 @@ volume, move it up or down, or delete it.
 
 Press **C** to write a comment at the playhead. A pin beside the markers shows where it is: click it to
 read the comment, mark it as done, or delete it. Comments that are close together share a pin until you
-zoom in. No export, copy, or saved version of a project has its comments. A comment keeps its time when
+zoom in. People who watch through a [public link](sharing.md#comments-from-viewers) can comment too, if
+you allow it. No export, copy, or saved version of a project has its comments. A comment keeps its time when
 you cut the video before it.
 
 ## One-click edits

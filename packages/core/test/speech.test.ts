@@ -8,12 +8,13 @@ import {
   phrases,
   rangeOfWords,
   spokenWords,
+  wordsOf,
 } from "../src/index.ts";
 
 /** Two people, each recorded on a track of their own. Words are [text, startMs, endMs]. */
 type Said = [text: string, startMs: number, endMs: number][];
 const usual: CleanUp = { pausesOverMs: 500, leaveMs: 200, fillers: true };
-function cuts(ana: Said, ben: Said, options = usual) {
+function cuts(ana: Said, ben: Said, options = usual, language = "en") {
   const people = { ana, ben };
   const ops = Object.keys(people).flatMap((id) => [
     {
@@ -35,7 +36,8 @@ function cuts(ana: Said, ben: Said, options = usual) {
     ops.map((op) => Op.parse(op)),
   );
   const heard = Object.entries(people).map(([id, said]) => {
-    return [id, said.map(([text, startMs, endMs]) => ({ text, startMs, endMs }))] as const;
+    const words = said.map(([text, startMs, endMs]) => ({ text, startMs, endMs }));
+    return [id, wordsOf({ language, words })] as const;
   });
   return findCleanUp(doc, spokenWords(doc, new Map(heard)), options)
     .filter((cut) => cut.endMs < 4000)
@@ -137,4 +139,15 @@ it("ends a sentence at a full-width mark", () => {
     ...{ clipId: "a", clipEndMs: 2000 },
   }));
   expect(phrases(words).map((p) => p.text)).toEqual(["你好。", "真的？", "好！", "再见"]);
+});
+
+it("leaves words that are fillers only in English", () => {
+  const german = inOneBreath("Dann sagte er um neun Uhr dass er kommt");
+  expect(cuts(german, [], usual, "de")).toEqual([]);
+  expect(cuts(inOneBreath("Eu tenho um carro e um gato"), [], usual, "pt")).toEqual([]);
+  expect(cuts(inOneBreath("Er ist uh hier"), [], usual, "de")).toEqual([["filler", 400, 600]]);
+  expect(cuts(inOneBreath("Water um goes er in"), []).map(([reason]) => reason)).toEqual([
+    "filler",
+    "filler",
+  ]);
 });

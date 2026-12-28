@@ -16,7 +16,7 @@ curl -s $PICASSIO/api/v1/shares -H "Authorization: Bearer $PICASSIO_KEY" \
 ```
 
 ```json
-{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
+{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","comments":false,"url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
 ```
 
 Open `url` in a browser. Asking again for the same video keeps the link and changes the title.
@@ -29,12 +29,27 @@ curl -s -X DELETE $PICASSIO/api/v1/shares/SHARE_ID -H "Authorization: Bearer $PI
 ```
 
 ```
-{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
+{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","comments":false,"url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
 {"ok":true}
 ```
 
 After you remove it, the page says the video was not found. It also stops working if you delete the
 video.
+
+## Comments from viewers
+
+Turn on **Viewers can comment** below the link. The page then has a field for a name and a comment about
+the moment the video stands at. You find the comments as pins on the [timeline](timeline.md#comments);
+other viewers do not see them. With the API, send `"comments": true`.
+
+- It works for videos exported from a project, and not for GIFs.
+- Names are not checked: anyone who has the link can write any name.
+- One address can send 20 comments in ten minutes, and one link keeps up to 200.
+- When you stop sharing, the comments that came through the link are deleted too. Turning the switch off
+  only stops new ones. When you delete the video, they are deleted 7 days later.
+- The link can change when you turn the switch on, if your server has a `SHARE_URL`. The app copies the
+  new one. Send that one: the old link only plays the video.
+- A comment lands where that moment was when you exported the video.
 
 Good to know:
 

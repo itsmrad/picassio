@@ -548,4 +548,8 @@ function useSpokenMark(list: { current: HTMLElement | null }, words: SpokenWord[
       marked?.removeAttribute("data-spoken");
     };
   }, [list, words]);
+  // Opens at the playhead, such as after a look at the pauses.
+  useEffect(() => {
+    list.current?.querySelector("[data-spoken]")?.scrollIntoView({ block: "center" });
+  }, [list]);
 }

@@ -54,7 +54,7 @@ In **Captions**, under **Words**:
 - **Find words** marks every place where something is said. **Enter** goes to the next one. **Cut all**
   lists them, such as every "you know": untick what should stay, then cut.
 - **Split** starts a new caption at a word. **Join** joins a caption to the one before it.
-- **Cut pauses** lists long pauses, filler words such as "um", and repeats. Tick what to remove. It
+- **Cut pauses** lists long pauses, filler words such as "uh", and repeats. Tick what to remove. It
   needs words from **Transcribe**.
 
 Under **Style**, choose how all captions look: the look, how the spoken word stands out, how many
