@@ -275,6 +275,9 @@ answers with everything that is wrong at once.
 - `foley/contacts.ts` finds each moment at which something touches something, from the poses of `Acting`, so a
   step is heard when the drawn foot lands. A new deed needs a line there, or a `contact` second of its own.
   `foley/track.ts` lays them on one file for the film, and `foley/rooms.ts` makes the quiet sound of the places.
+  Most are recordings: `apps/server/foley/takes.webm` holds several takes of each, and one file for each place.
+  What was not recorded is drawn by `foley/sounds.ts`. To add one, name the part of the recording in
+  `apps/server/scripts/recordings.ts`, write its source in `apps/server/foley/SOURCES.md`, and run `cut-sounds.ts`.
   `apps/server/scripts/mix-scene.ts` mixes a film as the export does, without its pictures, and measures it.
 - The project keeps the cast and places in `scenes`, for the next scene.
 
