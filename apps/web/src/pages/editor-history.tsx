@@ -64,7 +64,13 @@ function Changes() {
   });
   const rows = historyRows(history.data ?? []);
   if (history.error)
-    return <EmptyState title="The history did not load" hint={history.error.message} />;
+    return (
+      <EmptyState
+        title="The history did not load"
+        hint={history.error.message}
+        action={<Button onClick={() => history.refetch()}>Try again</Button>}
+      />
+    );
   if (history.data && !rows.length) {
     return (
       <EmptyState title="No changes yet" hint="Everything you or the agent edits is listed here." />
@@ -77,10 +83,11 @@ function Changes() {
           <div className={cx("min-w-0 flex-1", row.undone && "text-text-2")}>
             <p className={cx("truncate", row.undone && "line-through")}>
               {row.label}
-              {row.count > 1 && !row.byAgent && ` (${row.count} times)`}
+              {row.count > 1 &&
+                (row.byAgent ? ` and ${row.count - 1} more` : ` (${row.count} times)`)}
             </p>
             <p className="truncate text-sm text-text-2">
-              {row.byAgent && `Agent, ${row.count === 1 ? "1 change" : `${row.count} changes`}, `}
+              {row.byAgent && "Agent, "}
               {ago(row.createdAt)}
               {row.undone && ", undone"}
             </p>
@@ -154,7 +161,11 @@ function Versions() {
         </Button>
       </form>
       {versions.error && (
-        <EmptyState title="The versions did not load" hint={versions.error.message} />
+        <EmptyState
+          title="The versions did not load"
+          hint={versions.error.message}
+          action={<Button onClick={() => versions.refetch()}>Try again</Button>}
+        />
       )}
       {versions.data?.length === 0 && (
         <EmptyState

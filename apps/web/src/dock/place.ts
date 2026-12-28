@@ -10,13 +10,12 @@ import {
   Track,
   type TrackRole,
 } from "@picassio/core";
+import { withoutEnding } from "../lib/format.ts";
 import { reach } from "./clip-edits.ts";
 
 const PICTURE_MS = 4000;
 /** Sounds up to this long are usually effects; longer ones are music. */
 const EFFECT_MS = 10_000;
-
-export const withoutEnding = (name: string) => name.replace(/\.[a-z0-9]{2,4}$/i, "") || name;
 
 const TRACK_NAMES: Record<TrackRole, string> = {
   main: "Main",

@@ -2,7 +2,9 @@ import { Ellipsis, Film } from "lucide-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
+import { ACCEPT } from "../dock/uploads.ts";
 import { ago, length } from "../lib/format.ts";
+import { inkOn } from "../lib/ink.ts";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -10,6 +12,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu, type MenuEntry, menuItem } from "../ui/menu.tsx";
 import { useActions } from "../ui/shortcuts.ts";
+import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
 import {
   FORMATS,
@@ -26,22 +29,35 @@ const SEARCH_FROM = 8;
 export function ProjectsPage() {
   const projects = useProjects();
   const create = useCreateProject();
+  const picker = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const all = projects.data ?? [];
   const words = search.trim().toLowerCase();
   const found = all.filter((project) => project.name.toLowerCase().includes(words));
 
+  const startFrom = (files: File[]) => {
+    if (files.length && !create.isPending) create.mutate({ ...MATCH_FIRST, files });
+  };
   const shapes = [MATCH_FIRST, ...FORMATS];
   const formats = shapes.map((format) => ({
     label: `New project: ${format.label}`,
     group: "Projects",
     run: () => create.mutate(format),
   }));
-  useActions(formats);
+  const fromFiles = {
+    label: "New project: From my files",
+    group: "Projects",
+    run: () => picker.current?.click(),
+  };
+  useActions([...formats, fromFiles]);
   const newProject = (
     <Menu
       align="end"
-      items={formats.map((action, i) => ({ ...menuItem(action), label: shapes[i]!.label }))}
+      items={[
+        ...formats.map((action, i) => ({ ...menuItem(action), label: shapes[i]!.label })),
+        "separator",
+        { ...menuItem(fromFiles), label: "From my files" },
+      ]}
     >
       <Button look={projects.data?.length === 0 ? "secondary" : "primary"} busy={create.isPending}>
         New project
@@ -51,7 +67,20 @@ export function ProjectsPage() {
 
   return (
     <Page wide>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <DropToStart onFiles={startFrom} />
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        accept={ACCEPT}
+        aria-label="Files for a new project"
+        className="hidden"
+        onChange={({ target }) => {
+          startFrom([...(target.files ?? [])]);
+          target.value = "";
+        }}
+      />
+      <div className="mb-4 flex flex-wrap items-center gap-2 max-md:-mt-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Projects
         </h1>
@@ -67,7 +96,7 @@ export function ProjectsPage() {
         )}
         <Link
           href="/bin"
-          className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Bin
         </Link>
@@ -87,7 +116,7 @@ export function ProjectsPage() {
         <EmptyState
           className="py-24"
           title="Make your first video"
-          hint="Open the sample to see how the editor works. It takes a minute, and you can change anything in it."
+          hint="Open the sample to see how the editor works, or drop your videos, pictures, and music here."
           action={
             <Button
               look="primary"
@@ -229,7 +258,8 @@ function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) 
       ) : (
         <Film
           aria-hidden
-          className="size-5 text-[#fff]/40 mix-blend-difference"
+          className="size-5 opacity-40"
+          color={inkOn(canvas.background)}
           strokeWidth={1.5}
         />
       )}
