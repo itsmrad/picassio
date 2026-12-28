@@ -122,13 +122,13 @@ function numberIn(from: unknown, name: string): number | undefined {
 
 /** One second of the machine in deploy/modal/video.py: graphics card, memory, and processors. */
 const USD_PER_SECOND = 0.001;
-/** It starts for the first clip, and waits a little for the next one. */
-const START_AND_STOP_SECONDS = 90;
+/** It waits this long for another clip before it stops. */
+const STOP_SECONDS = 30;
 
-/** What so many seconds of work on a clip cost at Modal. */
-export const modalCost = (seconds: number) => USD_PER_SECOND * (START_AND_STOP_SECONDS + seconds);
-/** Its work grows with the length. A little more than we measured. */
-export const modalSeconds = (request: FinalRequest) => 18 * seconds(request);
+/** What it costs when it ran for so many seconds. */
+export const modalCost = (seconds: number) => USD_PER_SECOND * (seconds + STOP_SECONDS);
+/** A minute to start, which only the first of several clips needs, and the work. A little more than we measured. */
+export const modalSeconds = (request: FinalRequest) => 60 + 18 * seconds(request);
 
 /** Prices checked on 2026-12-28. */
 export const MEDIA_MODELS: PricedModel[] = [
