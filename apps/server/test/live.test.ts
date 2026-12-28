@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { usage } from "../src/db/schema.ts";
+import { openRecording } from "../src/speech/pcm.ts";
 import { testServer, until } from "./helpers.ts";
 
 /*
@@ -82,14 +84,17 @@ const types = (made: { streams: { codec_type: string }[] }) =>
   made.streams.map((s) => s.codec_type).sort();
 
 /** Free: each provider is only asked whether it knows the key. */
-describe.runIf(LIVE_AI)("saving a key", { timeout: 60_000 }, () => {
-  const keys = {
-    anthropic: ANTHROPIC_API_KEY,
-    fal: FAL_KEY,
-    elevenlabs: ELEVENLABS_API_KEY,
-    sarvam: SARVAM_API_KEY,
-  };
-  test.each(Object.entries(keys).filter(([, key]) => key))("%s", async (provider, key) => {
+const { PEXELS_API_KEY, PIXABAY_API_KEY } = process.env;
+const keys = Object.entries({
+  anthropic: ANTHROPIC_API_KEY,
+  fal: FAL_KEY,
+  elevenlabs: ELEVENLABS_API_KEY,
+  sarvam: SARVAM_API_KEY,
+  pexels: PEXELS_API_KEY,
+  pixabay: PIXABAY_API_KEY,
+}).filter(([, key]) => key);
+describe.runIf(LIVE_AI && keys.length)("saving a key", { timeout: 60_000 }, () => {
+  test.each(keys)("%s", async (provider, key) => {
     const save = (value: string) => ana("PUT", `/api/providers/${provider}/key`, { key: value });
     // The same shape, but wrong.
     const wrong = await save(`${key!.slice(0, -6)}000000`);
@@ -147,6 +152,13 @@ describe.runIf(LIVE_AI && FAL_KEY)("fal", { timeout: 900_000, concurrent: true }
 });
 
 describe.runIf(LIVE_AI && ELEVENLABS_API_KEY)("ElevenLabs", { timeout: 120_000 }, () => {
+  test("the sample of a voice, which is free", async () => {
+    const [model] = (await ana("GET", "/api/generate/models?kind=voice")).body;
+    const voice = model.voices.find((v: { sample: boolean }) => v.sample);
+    const sound = await server.services.speech.sample(ana.userId, voice.id);
+    expect(sound.length).toBeGreaterThan(10_000);
+    expect(Buffer.from(sound.subarray(0, 3)).toString("latin1")).toMatch(/^(ID3|\xff[\xe0-\xff])/);
+  });
   test("voice with word times, and its transcript", async () => {
     const asset = await make("hello.mp3", {
       kind: "voice",
@@ -178,5 +190,47 @@ describe.runIf(LIVE_AI && SARVAM_API_KEY)("Sarvam", { timeout: 120_000 }, () => 
   ])("voice with word times: %s", async (name, prompt) => {
     const { transcript } = await make(name, { kind: "voice", model, prompt });
     expect(transcript.words.length).toBeGreaterThan(5);
+  });
+});
+
+/*
+ * These cost nothing. The transcript needs `english.wav` from the test above, and downloads the
+ * speech model to MODELS_DIR, about 210 MB. Openverse gives few searches a day without an account,
+ * so this asks for one known picture. Pexels and Pixabay are not checked: there was no key.
+ */
+describe.runIf(LIVE_AI)("Free", { timeout: 300_000 }, () => {
+  test("a real picture from Openverse, with its author and licence", async () => {
+    const id = "610756ec-ae31-4d5e-8f03-8cc52f31b71d";
+    const { body } = await ana("POST", "/api/stock", { source: "openverse", kind: "image", id });
+    const asset = await until(async () => {
+      const now = (await ana("GET", `/api/assets/${body.id}`)).body;
+      return now.status !== "processing" && now;
+    }, 60_000);
+    expect(asset).toMatchObject({ status: "ready", error: null, mime: "image/jpeg" });
+    expect(asset.attribution).toMatchObject({ author: "Sean MacEntee", license: "CC BY 2.0" });
+    expect(asset.sizeBytes).toBeGreaterThan(10_000);
+  });
+  test.runIf(existsSync(`${OUT}/english.wav`))("English written down on this machine", async () => {
+    const { config, speech } = server.services;
+    const plain = join(config.DATA_DIR, "plain");
+    const format = ["-ac", "1", "-ar", "16000", "-f", "s16le", plain];
+    await server.services.ffmpeg.run(["-i", `${OUT}/english.wav`, ...format]);
+    const { words } = await speech.local!.listen("", await openRecording(plain, 16_000), {});
+    expect(words.map((w) => w.text).join(" ")).toMatch(
+      /^Good morning\. Today we cook a simple dal/i,
+    );
+    for (const [i, word] of words.entries()) {
+      expect(word.endMs).toBeGreaterThanOrEqual(word.startMs);
+      if (i) expect(word.startMs).toBeGreaterThanOrEqual(words[i - 1]!.startMs);
+    }
+
+    // Cancelled in the middle, it stops at once, and the next one works again.
+    const sound = await openRecording(plain, 16_000);
+    const stop = new AbortController();
+    const started = Date.now();
+    setTimeout(() => stop.abort(), 100);
+    await expect(speech.local!.listen("", sound, { signal: stop.signal })).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect((await speech.local!.listen("", sound, {})).words).toEqual(words);
   });
 });
