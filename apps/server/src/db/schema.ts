@@ -364,6 +364,8 @@ export const shares = pgTable(
     styleId: text("style_id").references(() => styles.id, { onDelete: "cascade" }),
     /** Of the video. A style is shown under its own name. */
     title: text("title"),
+    /** Whether whoever watches may leave a comment. */
+    comments: boolean("comments").notNull().default(false),
     createdAt,
   },
   (t) => [
@@ -381,12 +383,16 @@ export const comments = pgTable(
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
+    /** The public link it came through. It goes when the link does. */
+    shareId: text("share_id").references(() => shares.id, { onDelete: "cascade" }),
+    /** What somebody without an account calls themselves. Null: the owner wrote it. */
+    name: text("name"),
     atMs: integer("at_ms").notNull(),
     text: text("text").notNull(),
     done: boolean("done").notNull().default(false),
     createdAt,
   },
-  (t) => [index("comments_project").on(t.projectId, t.atMs)],
+  (t) => [index("comments_project").on(t.projectId, t.atMs), index("comments_share").on(t.shareId)],
 );
 
 // Chat ----------------------------------------------------------------------------------------

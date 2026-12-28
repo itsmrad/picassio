@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
+import { Switch } from "../ui/switch.tsx";
 import { toast } from "../ui/toast.tsx";
 
 export const attempt = async (task: () => Promise<unknown>) => {
@@ -21,10 +22,12 @@ interface Props {
   which: string;
   /** What anyone who has the link can do. */
   allows: string;
+  /** Only a video can have them. */
+  takesComments?: boolean;
 }
 
 /** A public link that works until the person stops sharing. */
-export function ShareLink({ shares, which, allows }: Props) {
+export function ShareLink({ shares, which, allows, takesComments }: Props) {
   const queries = useQueryClient();
   const [told, setTold] = useState("");
   const query = "styleId" in shares ? shares : { assetId: shares.assetId };
@@ -34,12 +37,12 @@ export function ShareLink({ shares, which, allows }: Props) {
     error,
     refetch,
   } = useQuery({ queryKey, queryFn: () => read(api.shares.$get({ query })) });
-  const copy = async (url: string) => {
+  const copy = async (url: string, warning = "") => {
     try {
       await navigator.clipboard.writeText(url);
-      setTold(`Link copied. Anyone who has it can ${allows}.`);
+      setTold(`Link copied. ${warning || `Anyone who has it can ${allows}.`}`);
     } catch {
-      setTold("The link could not be copied. Select it and copy it yourself.");
+      setTold(`The link could not be copied. Select it and copy it yourself. ${warning}`.trim());
     }
   };
   // Not a toast, which would take the Escape that closes the dialog.
@@ -102,6 +105,7 @@ export function ShareLink({ shares, which, allows }: Props) {
             attempt(async () => {
               await read(api.shares[":id"].$delete({ param: { id: share.id } }));
               queries.setQueryData(queryKey, null);
+              void queries.invalidateQueries({ queryKey: ["comments"] });
               setTold("Sharing stopped. The link no longer works.");
             })
           }
@@ -109,6 +113,32 @@ export function ShareLink({ shares, which, allows }: Props) {
           Stop sharing
         </Button>
       </div>
+      {takesComments && "assetId" in shares && (
+        <>
+          <Switch
+            label={
+              <>
+                Viewers can comment<span className="sr-only"> on {which}</span>
+              </>
+            }
+            checked={share.comments}
+            onChange={(comments) =>
+              attempt(async () => {
+                const json = { assetId: shares.assetId, title: share.title, comments };
+                const made = await read(api.shares.$post({ json }));
+                queries.setQueryData(queryKey, made);
+                if (comments && made.url !== share.url) {
+                  await copy(made.url, "Send this one: the old link only plays the video.");
+                }
+              })
+            }
+          />
+          <p className="text-sm text-text-2">
+            Their comments show on the timeline<span className="sm:hidden"> in a wider window</span>.
+            They are deleted when you stop sharing.
+          </p>
+        </>
+      )}
       {status}
     </>
   );

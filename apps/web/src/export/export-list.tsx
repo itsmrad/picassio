@@ -97,7 +97,12 @@ function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
       {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
       {deleted && <p className="text-sm text-text-3">Deleted</p>}
       {file && isMoving(settings.format) && (
-        <ShareLink shares={{ assetId: file, title }} which={which} allows="watch" />
+        <ShareLink
+          shares={{ assetId: file, title }}
+          which={which}
+          allows="watch"
+          takesComments={settings.format !== "gif"}
+        />
       )}
     </li>
   );

@@ -26,6 +26,10 @@ export const Problem = z.strictObject({
   error: z.object({
     code: z.string().describe("For programs. Does not change."),
     message: z.string().describe("For people. May change."),
+    files: z
+      .array(z.string())
+      .optional()
+      .describe("Importing a project: names of the files to upload first."),
   }),
 });
 const Ok = z.strictObject({ ok: z.literal(true) });
@@ -81,6 +85,9 @@ const Version = z.strictObject({
 });
 const Comment = z.strictObject({
   id: z.string(),
+  name: nullableText.describe(
+    "What somebody who watched through a public link calls themselves. null: the owner wrote it.",
+  ),
   atMs: z.int().describe("Where on the timeline."),
   text: z.string(),
   done: z.boolean(),
@@ -322,6 +329,7 @@ const Share = z.strictObject({
   assetId: nullableText.describe("The video it opens."),
   styleId: nullableText.describe("The style it opens."),
   title: z.string(),
+  comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
 });
 const StyleValues = z.strictObject(
@@ -531,10 +539,15 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/undo": {
     title: "Undo",
     about:
-      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those.",
+      "Reverses the edit whose revision you send, or the group of edits you name. Without either, it reverses the last edit made by a program or the chat, never one a person made by hand. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those. Send a new commitId, not that of the edit, and the same one again if no answer came: the undo is then done once.",
     answer: Commit,
   },
-  "POST /projects/:id/redo": { title: "Redo", answer: Commit },
+  "POST /projects/:id/redo": {
+    title: "Redo",
+    about:
+      "Brings back what a program undid last, unless a program or the chat has made an edit since. Send a new commitId, and the same one again if no answer came: the redo is then done once.",
+    answer: Commit,
+  },
   "GET /projects/:id/history": { title: "Read the history", answer: z.array(Revision) },
   "GET /projects/:id/versions": { title: "List saved versions", answer: z.array(Version) },
   "POST /projects/:id/versions": { title: "Save a version", answer: Version },
@@ -711,7 +724,7 @@ export const NOTES: Record<string, Note> = {
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
     about:
-      "This can cost money. Without a key for it, English is written down for free. The words are in the media details when the job is done.",
+      "This can cost money. Without a key for it, English is written down for free: send language en, or it is refused with choose_language. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /usage": {
@@ -840,7 +853,7 @@ export const NOTES: Record<string, Note> = {
   "POST /shares": {
     title: "Make a public link to a video or a style",
     about:
-      "Anyone with the link can watch the video, or see the style and take a copy. A style's link shows its name and values, never its videos.",
+      "Anyone with the link can watch the video, or see the style and take a copy. A style's link shows its name and values, never its videos. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change the title or comments; without comments, that stays as it is.",
     answer: Share,
   },
   "POST /shares/:id/copy": {

@@ -4,6 +4,7 @@ import {
   clipEnd,
   freeOnTop,
   isFree,
+  MAX_OPS,
   mergeRanges,
   newId,
   type Op,
@@ -15,16 +16,21 @@ import {
   type Range,
   Track,
   type TrackRole,
+  topIndex,
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
+import { cutTo, oneLine } from "./view.ts";
 
 /** Turns an edit that cannot be made into an answer that says what to do differently. */
 export function orRefuse<T>(edit: () => T): T {
   try {
     return edit();
   } catch (error) {
-    if (error instanceof OpError) throw new AppError(422, error.code, error.message);
+    if (error instanceof OpError) {
+      // It can hold the name of a file or a track.
+      throw new AppError(422, error.code, cutTo(oneLine(error.message), 600));
+    }
     if (error instanceof z.ZodError) {
       const issues = error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`);
       throw new AppError(422, "invalid", `This is not possible. ${issues.join("; ")}`);
@@ -32,9 +38,6 @@ export function orRefuse<T>(edit: () => T): T {
     throw error;
   }
 }
-
-/** One call must not keep the server busy for long. An hour with captions needs about 5000. */
-const MAX_OPS = 10_000;
 
 /**
  * Builds an edit out of several operations, where later ones depend on what earlier ones did.
@@ -99,7 +102,8 @@ export class Draft {
       name: `${NAMES[role]}${number > 1 ? ` ${number}` : ""}`,
       ...(role === "captions" && { captionStyle: {} }),
     });
-    this.do({ type: "track.add", track, ...(same >= 0 && { index: same + 1 }) });
+    const index = role === "overlay" ? topIndex(this.doc) : same >= 0 ? same + 1 : undefined;
+    this.do({ type: "track.add", track, index });
     return track;
   }
 

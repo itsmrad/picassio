@@ -8,6 +8,7 @@ import { requireScope } from "../access/scope.ts";
 import { shares } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { takesComments } from "../share/comment-form.ts";
 import { shownStyle } from "../shown.ts";
 import { effective } from "../style/service.ts";
 import type { AppEnv } from "./context.ts";
@@ -15,15 +16,18 @@ import { FIELD_LIST } from "./styles.ts";
 import { valid } from "./valid.ts";
 
 export const shareRoutes = ({ assets, styles, config, database: { db } }: Services) => {
-  const link = ({ id, assetId, styleId }: typeof shares.$inferSelect, title: string) => ({
-    ...{ id, assetId, styleId, title },
+  const link = ({ id, assetId, styleId, comments }: typeof shares.$inferSelect, title: string) => ({
+    ...{ id, assetId, styleId, title, comments },
     url: styleId
       ? `${config.APP_URL}/shared-style/${id}`
-      : `${config.SHARE_URL ?? `${config.APP_URL}/s`}/${id}`,
+      : // The pages at SHARE_URL can only be watched.
+        `${(!comments && config.SHARE_URL) || `${config.APP_URL}/s`}/${id}`,
   });
   const make = (
     asker: Asker,
-    what: { assetId: string; title: string } | { styleId: string; title?: undefined },
+    what:
+      | { assetId: string; title: string; comments?: boolean }
+      | { styleId: string; title?: undefined; comments?: undefined },
   ) =>
     db.transaction(async (tx) => {
       await lockAsker(tx, asker);
@@ -32,7 +36,7 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
         .values({ id: randomBytes(16).toString("base64url"), ownerId: asker.userId, ...what })
         .onConflictDoUpdate({
           target: "styleId" in what ? shares.styleId : shares.assetId,
-          set: { title: what.title ?? null },
+          set: { title: what.title ?? null, comments: what.comments },
         })
         .returning();
       return share!;
@@ -72,7 +76,11 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
           "json",
           // Strict, because a key for one project is checked by the asset. A style is not in a project.
           z.union([
-            z.strictObject({ assetId: z.string(), title: z.string().trim().min(1).max(200) }),
+            z.strictObject({
+              assetId: z.string(),
+              title: z.string().trim().min(1).max(200),
+              comments: z.boolean().optional(),
+            }),
             z.strictObject({ styleId: z.string() }),
           ]),
         ),
@@ -86,6 +94,13 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
           if (asset.status !== "ready" || asset.kind !== "video") {
             throw new AppError(422, "not_shareable", "Only a finished video can be shared.");
           }
+          if (what.comments && !takesComments(asset)) {
+            throw new AppError(
+              422,
+              "no_comments",
+              "Only a video exported from a project can have comments, and not a GIF.",
+            );
+          }
           return c.json(link(await make(c.get("asker"), what), what.title), 201);
         },
       )
@@ -93,12 +108,14 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
       .post("/:id/copy", requireScope("edit"), async (c) =>
         c.json(shownStyle(await styles.copyShared(c.req.param("id"), c.get("userId"))), 201),
       )
-      .delete("/:id", requireScope("export"), async (c) => {
-        const [gone] = await db
-          .delete(shares)
-          .where(and(eq(shares.id, c.req.param("id")), eq(shares.ownerId, c.get("userId"))))
-          .returning({ id: shares.id });
-        if (!gone) throw notFound("Link");
+      .delete("/:id", requireScope("export", "filtered"), async (c) => {
+        const mine = and(eq(shares.id, c.req.param("id")), eq(shares.ownerId, c.get("userId")));
+        const [share] = await db.select().from(shares).where(mine);
+        if (!share) throw notFound("Link");
+        const grant = c.get("grant");
+        // One of the two is set. A style is in no project, so a key for one project cannot end its link.
+        if (grant) await c.get("access").requireInProject(grant, [(share.assetId ?? share.styleId)!]);
+        await db.delete(shares).where(mine);
         return c.json({ ok: true });
       })
   );
