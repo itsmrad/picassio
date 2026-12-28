@@ -163,8 +163,6 @@ export class FrameRenderer {
       return pictures[0]!.pixels;
     }
     const byClip = new Map(wanted.map((w, i) => [w.clip.id, pictures[i]!]));
-    // A see-through background would let the frame before shine through.
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     drawFrame(this.ctx, doc, timeMs, {
       picture: (clip) => {
         const picture = byClip.get(clip.id) ?? null;

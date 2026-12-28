@@ -20,6 +20,14 @@ export function setTheme(theme: Theme) {
   useTheme.setState({ theme });
 }
 
+export const themeActions = THEMES.map(({ value, label }) => ({
+  label: `Theme: ${label}`,
+  short: label,
+  group: "Theme",
+  run: () => setTheme(value),
+  checked: () => useTheme.getState().theme === value,
+}));
+
 function apply() {
   const { theme } = useTheme.getState();
   const light = theme === "light" || (theme === "system" && prefersLight.matches);
