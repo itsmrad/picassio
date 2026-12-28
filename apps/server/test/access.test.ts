@@ -288,7 +288,7 @@ test("a key for one project cannot reach another through any route", async () =>
   expect((await ana("GET", `/api/projects/${project}`)).body.revision).toBe(0);
 });
 
-test("a key for one project cannot make a style public, whatever else it names", async () => {
+test("a key for one project cannot share a style or end its link, whatever else it names", async () => {
   const projectId = await makeProject("mine");
   const assetId = await makeAsset(projectId);
   const styleId = (await ana("POST", "/api/styles", { name: "private" })).body.id;
@@ -298,6 +298,10 @@ test("a key for one project cannot make a style public, whatever else it names",
     expect((await key("POST", "/api/shares", { assetId, styleId, ...more })).status).toBe(404);
   }
   expect((await ana("GET", `/api/shares?styleId=${styleId}`)).body).toBeNull();
+  // Nor end the link that its owner made.
+  const { id } = (await ana("POST", "/api/shares", { styleId })).body;
+  expect((await key("DELETE", `/api/shares/${id}`)).status).toBe(404);
+  expect((await ana("GET", `/api/shares?styleId=${styleId}`)).body.id).toBe(id);
 });
 
 test("a key for one project follows and stops the runs of that project", async () => {

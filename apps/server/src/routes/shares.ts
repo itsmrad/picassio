@@ -114,7 +114,8 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
         if (!share) throw notFound("Link");
         const grant = c.get("grant");
         // One of the two is set. A style is in no project, so a key for one project cannot end its link.
-        if (grant) await c.get("access").requireInProject(grant, [(share.assetId ?? share.styleId)!]);
+        if (grant)
+          await c.get("access").requireInProject(grant, [(share.assetId ?? share.styleId)!]);
         await db.delete(shares).where(mine);
         return c.json({ ok: true });
       })

@@ -1,9 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { shares, styleExamples, styles } from "../../src/db/schema.ts";
+import { shares, styleExamples, styles, user } from "../../src/db/schema.ts";
 import { FIELD_KEYS, isFreeText } from "../../src/style/fields.ts";
 import { usable } from "../../src/style/service.ts";
-import { testServer } from "../helpers.ts";
+import { testServer, until } from "../helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 type Person = Awaited<ReturnType<Server["signUp"]>>;
@@ -155,4 +155,21 @@ test("nobody shares another person's style, and a video's link does not open as 
   expect((await bob("POST", `/api/shares/${watch.id}/copy`)).status).toBe(404);
   const both = { id: "both", ownerId: ann.userId, assetId: video.id, styleId };
   await expect(server.services.database.db.insert(shares).values(both)).rejects.toThrow();
+});
+
+test("a copy stays when the account it came from is deleted", async () => {
+  const eve = await server.signUp("eve");
+  const styleId = (await eve("POST", "/api/styles", { name: "Eve's", preset: "vertical-short" }))
+    .body.id;
+  const { id: linkId } = (await eve("POST", "/api/shares", { styleId })).body;
+  const { id } = (await bob("POST", `/api/shares/${linkId}/copy`)).body;
+  const before = (await bob("GET", `/api/styles/${id}`)).body;
+
+  const password = "correct horse battery";
+  expect((await eve("POST", "/api/account/delete", { password })).status).toBe(200);
+  await until(async () => {
+    await server.services.accounts.finishAll();
+    return !(await server.services.database.db.$count(user, eq(user.id, eve.userId)));
+  });
+  expect((await bob("GET", `/api/styles/${id}`)).body).toEqual(before);
 });

@@ -134,8 +134,8 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
             }
           />
           <p className="text-sm text-text-2">
-            Their comments show on the timeline<span className="sm:hidden"> in a wider window</span>.
-            They are deleted when you stop sharing.
+            Their comments show on the timeline<span className="sm:hidden"> in a wider window</span>
+            . They are deleted when you stop sharing.
           </p>
         </>
       )}

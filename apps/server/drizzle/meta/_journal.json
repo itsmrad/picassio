@@ -120,6 +120,13 @@
       "when": 1798434795529,
       "tag": "0016_delete_account",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798435734722,
+      "tag": "0017_share_styles",
+      "breakpoints": true
     }
   ]
 }
