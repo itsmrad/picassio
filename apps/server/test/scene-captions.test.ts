@@ -1,4 +1,6 @@
+import { createCanvas } from "@napi-rs/canvas";
 import { applyOps, emptyProject } from "@picassio/core";
+import { clipBox } from "@picassio/render";
 import { Film, type FilmInput, planFilm, type SaidWord, type Voices } from "@picassio/scenes";
 import { expect, test } from "vitest";
 import { Draft } from "../src/agent/draft.ts";
@@ -15,8 +17,8 @@ const read = (groups: SaidWord[][]) => groups.map((g) => g.map((w) => w.text).jo
 test("captions are read in small groups that end where the sentence or the picture does", () => {
   const words = said("Everyone here wears a hat. Big hats, small ones");
   expect(read(groupWords(words, []))).toEqual([
-    "Everyone here wears",
-    "a hat.",
+    "Everyone here",
+    "wears a hat.",
     "Big hats,",
     "small ones",
   ]);
@@ -107,6 +109,20 @@ test("a voice that is played faster keeps its whole length on the timeline", () 
   const [voice] = applyOps(doc, draft.ops).tracks.find((t) => t.role === "voice")!.clips;
   // 4 words in 2 seconds are 120 a minute, and nobody is hurried by more than a quarter.
   expect(voice).toMatchObject({ speed: 1.25, durationMs: 1680, startMs: 100 });
+});
+
+test("a caption with a height of its own is drawn there", () => {
+  const draft = new Draft(emptyProject({ width: 1080, height: 1920 }));
+  const { id: trackId } = draft.trackFor("captions", 0, 1000);
+  const words = [{ text: "Hat", startMs: 0, endMs: 400 }];
+  const clip = { type: "caption" as const, startMs: 0, durationMs: 500, words };
+  draft.do({ type: "clip.add", trackId, clip: { ...clip, id: "own", y: 0.25 } });
+  draft.do({ type: "clip.add", trackId, clip: { ...clip, id: "usual", startMs: 500 } });
+  const { clips, captionStyle: style } = draft.doc.tracks.find((t) => t.id === trackId)!;
+  const ctx = createCanvas(8, 8).getContext("2d") as never;
+  const heights = clips.map((one) => clipBox(ctx, draft.doc, one, one.startMs)!.y / 1920);
+  expect(heights[0]).toBeCloseTo(0.25, 5);
+  expect(heights[1]).toBeCloseTo(style!.y, 5);
 });
 
 test("a large word is never written over a caption or the label", () => {
