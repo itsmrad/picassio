@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+// Counts what the table "Engineering facts" in README.md says. Prints it, or writes it with `--write`.
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { agentTools } from "../apps/server/src/agent/tools/index.ts";
+import { LANGUAGE_MODELS } from "../apps/server/src/ai/catalog.ts";
+import { MEDIA_MODELS } from "../apps/server/src/generate/catalog.ts";
+import { FIELD_KEYS } from "../apps/server/src/style/fields.ts";
+import { PRESETS } from "../apps/server/src/style/presets.ts";
+import { CAPTION_LANGUAGES, Op, SOUNDS } from "../packages/core/src/index.ts";
+import { TEMPLATES, THEMES } from "../packages/graphics/src/index.ts";
+
+process.chdir(new URL("..", import.meta.url).pathname);
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const files = (...paths) => git("ls-files", ...paths).split("\n").filter(Boolean);
+const read = (path) => readFileSync(path, "utf8");
+const count = (paths, what) =>
+  paths.reduce((sum, path) => sum + (read(path).match(what)?.length ?? 0), 0);
+const lines = (paths) => count(paths.filter((path) => /\.tsx?$/.test(path)), /\n/g);
+
+const unit = files("*.test.ts");
+const browser = files("*.spec.ts");
+// A test that runs once for each row of a list counts once.
+const TEST = /^\s*(it|test)(\.(each|concurrent|runIf|skipIf)\b.*)?[(`<]/gm;
+const media = MEDIA_MODELS.filter((model) => !model.old);
+const pages = JSON.parse(read("apps/web/scripts/sizes.json"));
+const kB = (bytes) => `${Math.round(bytes / 1000)} kB`;
+
+const facts = {
+  "Lines of TypeScript in the app": lines(files("apps/*/src/*", "packages/*/src/*")),
+  "Lines of tests": lines(files("apps/*/test/*", "apps/web/e2e/*", "packages/*/test/*")),
+  "Unit and server tests": `${count(unit, TEST)} in ${unit.length} files`,
+  "Browser tests": `${count(browser, TEST)} in ${browser.length} files`,
+  "Kinds of edit (`Op`)": Op.options.length,
+  "Tools of the chat agent": agentTools({}).length,
+  "Graphic templates and themes": `${Object.keys(TEMPLATES).length} and ${Object.keys(THEMES).length}`,
+  "Music and effects that come with it": SOUNDS.length,
+  "Things a style can hold, and ready-made styles": `${FIELD_KEYS.length} and ${PRESETS.length}`,
+  "Languages for translated captions": CAPTION_LANGUAGES.length,
+  "Language models and media models offered": `${LANGUAGE_MODELS.length} and ${media.length}`,
+  "Database tables": count(["apps/server/src/db/schema.ts"], /pgTable\(/g),
+  "Agreed size of the start page, compressed": kB(pages["sign-in and start"]),
+  "Agreed size of the editor, compressed": kB(pages.editor),
+};
+
+const [commit, day] = git("log", "-1", "--format=%h %cs").split(" ");
+const table = [
+  `Counted at commit \`${commit}\` of ${day}.`,
+  "",
+  "| What | How many |",
+  "|---|--:|",
+  ...Object.entries(facts).map(([what, value]) => `| ${what} | ${value.toLocaleString("en-US")} |`),
+].join("\n");
+console.log(table);
+
+if (process.argv.includes("--write")) {
+  const [START, END] = ["<!-- facts -->", "<!-- /facts -->"];
+  const [before, rest] = read("README.md").split(START);
+  const after = rest?.split(END)[1];
+  if (after === undefined) throw new Error(`README.md needs ${START} and ${END}.`);
+  writeFileSync("README.md", `${before}${START}\n${table}\n${END}${after}`);
+}
