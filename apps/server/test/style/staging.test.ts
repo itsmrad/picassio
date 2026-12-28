@@ -57,7 +57,7 @@ test("a camera that stands still comes nearer to the face, and one that goes is 
   const things = [wall, cat(1500)];
   const { from, to } = withCamera({ things, from: view, to: view }, 3000) as Record<string, object>;
   expect(from).toEqual(view);
-  expect(to).toEqual({ x: 540, y: 930, zoom: 1.1 });
+  expect(to).toEqual({ x: 540, y: 930, zoom: 1.07 });
   const going = { things, from: view, to: { ...view, zoom: 2 } };
   expect(withCamera(going, 3000)).toBe(going);
   const short = { things };

@@ -85,7 +85,12 @@ test("reads how the example is made, for free and without putting it on the time
 test("puts new shots on the times of the example, and keeps its figures for later calls", async () => {
   const { session, use, clips } = await open();
   const first = await use("make_like", {
-    ...{ file: "example.mp4", cast, face: "rounded", music: "easy-stroll" },
+    ...{
+      file: "example.mp4",
+      cast: { ...cast, moon: cast.penguin },
+      face: "rounded",
+      music: "easy-stroll",
+    },
     shots: [
       { n: 1, drawing: scene(), words: ["Oh no.", "It is Monday."], sound: "pop" },
       { n: 2, drawing: scene(), words: ["one two three four five six seven eight nine"] },
@@ -94,7 +99,11 @@ test("puts new shots on the times of the example, and keeps its figures for late
   });
   expect(first.text).toContain("Made shot 1.");
   expect(first.text).toMatch(/Shot 2 was not made.*9 words. Use 7 at most/);
-  expect(first.text).toMatch(/Shot 3 was not made. There is no "dog" in cast. There is: penguin/);
+  expect(first.text).toMatch(
+    /Shot 3 was not made. There is no "dog" in cast. There is: penguin, moon/,
+  );
+  // Two words and one more for the pause, of seven.
+  expect(first.text).toContain('one after the other: "It is Monday." at 0.43');
   expect(first.text).toContain("Still to make: 2, 3");
   expect(first.images).toHaveLength(1);
   expect(session.doc.canvas).toMatchObject({ width: 1080, height: 1920 });
@@ -112,11 +121,14 @@ test("puts new shots on the times of the example, and keeps its figures for late
   const second = await use("make_like", {
     file: "example.mp4",
     shots: [
+      // The moon came with the first call, but no shot of it was made then.
+      { n: 2, drawing: { things: [{ cast: "moon", x: 900, y: 600, size: 0.2 }] } },
       { n: 2, drawing: scene({ show: ["eyes happy"], hide: ["eyes open"] }), words: ["Better."] },
       { n: 3, graphic: { template: "title", content: TEMPLATES.title!.example } },
       { n: 1, drawing: scene(), words: ["Monday again."] },
     ],
   });
+  expect(second.text).not.toContain("one after the other");
   expect(second.text).toContain("All shots are there.");
   expect(clips("main").map((c) => [c.startMs, c.durationMs])).toEqual([
     [0, 2000],

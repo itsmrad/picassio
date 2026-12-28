@@ -43,9 +43,13 @@ const HOW_TO_DRAW = `How to draw a shot
 - Put a thing's own 0,0 where it touches the ground, and draw it upwards from there with negative y. A figure is 600 to 900 high in a medium shot. Close shots use from and to with a zoom on the face.
 - Build a figure from 8 to 14 pieces of smooth curves (C and Q in path data): body, belly, head, ears, face, eyes, mouth, arms, legs, tail. Give large shapes a shade. Name the eyes, mouth, and arms, and add spare ones for other moods ("eyes angry", "mouth shout", "arm up"), so that hide and show change the acting.
 - Every shot has a full background: sky or wall, ground, and two or three things that tell where we are. Never an empty colour, unless the example does that.
-- In every shot something happens that one can see: acts bring a thing in, knock it over, let a paw hit it. It happens in free space in front, never behind the figure. In shot 1 it begins at once. moves are only for life (breathe, blink, sway).
+- In every shot something happens that one can see: acts bring a thing in, knock it over, let a paw hit it, change a face. It happens in free space in front, never behind the figure. In shot 1 it begins at once. moves are only for life (breathe, blink, sway).
 - Words are written in the upper quarter (in a tall drawing from y 290 to 500) or between y 1040 and 1250, where they cover least. Keep one of them free. Let the main figure stand large and low, with its feet at y 1500 to 1750, and put nothing that has to be read under the words. Apps cover the part below y 1250 in part, so it has ground, feet, and large things.
 - Change how near we are from shot to shot: a face that fills the picture, a whole body, a small figure in a large place.
+- What the words say happens to a thing is seen on that thing. Give it pieces for before and after, such as "whole" and "torn" (spare), and let an act hide the one and show the other. A paw that hits is an act with piece and turn, and it ends on what it hits.
+- Everything stands on something: a clock on a table that is drawn too, not in the air. What belongs together stands near the middle, so that a camera that comes nearer loses nothing.
+- Two shots never look alike, unless the joke is that nothing has changed.
+- A word on a thing, such as a calendar or a sign, is a shape with text and box in that thing, so that it moves with it. letters are only for headlines: they stay still on the screen.
 - Rooms, places, and things that return go in the cast too, so that they stay the same. A figure that lies or runs needs its own entry: "cat asleep".
 - So much work is a good figure. This one is a penguin, only to learn from: ${FIGURE}`;
 
@@ -53,7 +57,7 @@ const HOW_TO_TELL = `How to make it your own
 - Take from the example: what each shot is for (opening, turn, surprise, end), how close the camera is, the pace, the lettering, the colours' mood. Take nothing else: not its people, animals, objects, names, jokes, or sentences.
 - Write one small story about what the user asked for, with a beginning, something that goes wrong, and an end that surprises. Each shot shows one new thing that happens, because of the one before it. A stranger must follow it without sound.
 - Shot 1 decides who stays: show the main figure large, in the middle of its problem, with words that make one curious.
-- Words are short and say what the picture does not. The last shot ends the story.`;
+- Words are short and say what the picture does not. The last shot ends the story, and its surprise comes at once with the words that tell it.`;
 
 export const readExampleTool = defineTool({
   name: "read_example",
@@ -138,7 +142,8 @@ export const makeLike = defineTool({
     const film = filmFrom(session, asset, facts, measures, input);
     const draft = new Draft(session.doc);
     setUp(draft, film);
-    const cast = { ...castIn(draft.doc, film), ...input.cast };
+    const cast = { ...castIn(draft.doc, film), ...given.get(session), ...input.cast };
+    given.set(session, cast);
     const problems: string[] = [];
     const hints: string[] = [];
     const made: number[] = [];
@@ -345,6 +350,9 @@ function wordsIn(doc: ProjectDoc, film: string): TextStyle | undefined {
 
 type Pieces = Record<string, unknown>[];
 
+/** What was given in this answer, also with a shot that was refused. */
+const given = new WeakMap<EditSession, Record<string, Pieces>>();
+
 /** Figures of earlier shots, by name. */
 function castIn(doc: ProjectDoc, film: Film): Record<string, Pieces> {
   const cast: Record<string, Pieces> = {};
@@ -449,7 +457,7 @@ async function place(
   if (sound) await playEffect(session, draft, sound, { id, startMs, durationMs });
   // An impossible one is refused here, with the number of its shot.
   void draft.doc;
-  return hints.map((hint) => `Shot ${shot.n}: ${hint}`);
+  return [...hints, ...aboutLines(film, shot, durationMs)].map((hint) => `Shot ${shot.n}: ${hint}`);
 }
 
 async function pictureOf(
@@ -522,7 +530,19 @@ interface Where {
   durationMs: number;
 }
 
-/** Each line shows for as long as its words need, in the lettering of the example. */
+/** When each line starts and ends, as parts of the shot: for as long as its words need. */
+function lineTimes(lines: string[]): { line: string; from: number; to: number }[] {
+  const weights = lines.map((line) => line.split(/\s+/).length + 1);
+  const total = weights.reduce((a, b) => a + b, 0);
+  let before = 0;
+  return lines.map((line, i) => {
+    const from = before / total;
+    before += weights[i]!;
+    return { line, from, to: before / total };
+  });
+}
+
+/** Writes the lines in the lettering of the example. */
 function write(
   draft: Draft,
   film: Film,
@@ -530,15 +550,10 @@ function write(
   where: Where & { wordsY: number; style: TextStyle },
 ) {
   const { id, startMs, durationMs, wordsY, style } = where;
-  const weights = shot.words.map((line) => line.split(/\s+/).length + 1);
-  const total = weights.reduce((a, b) => a + b, 0);
-  let at = startMs;
-  shot.words.forEach((line, i) => {
-    const end =
-      i === shot.words.length - 1
-        ? startMs + durationMs
-        : at + Math.round((durationMs * weights[i]!) / total);
-    const track = draft.trackFor("overlay", at, end - at);
+  lineTimes(shot.words).forEach(({ line, from, to }, i) => {
+    const at = startMs + Math.round(from * durationMs);
+    const length = startMs + Math.round(to * durationMs) - at;
+    const track = draft.trackFor("overlay", at, length);
     draft.do({
       type: "clip.add",
       trackId: track.id,
@@ -546,7 +561,7 @@ function write(
         type: "text",
         id: `${id}_w${i + 1}`,
         startMs: at,
-        durationMs: end - at,
+        durationMs: length,
         text: line,
         style,
         transform: { x: 0.5, y: wordsY },
@@ -555,8 +570,24 @@ function write(
       },
       ripple: "none",
     } as Parameters<Draft["do"]>[0]);
-    at = end;
   });
+}
+
+/** The last words are the joke, or the point, and need time to land. */
+const LAST_WORDS_MS = 1400;
+
+/** What to know about lines that follow each other in one shot. */
+function aboutLines(film: Film, shot: Shot, durationMs: number): string[] {
+  const times = lineTimes(shot.words);
+  const last = times.at(-1);
+  if (!last || times.length < 2) return [];
+  const starts = times.slice(1).map(({ line, from }) => `${quoted(line)} at ${from.toFixed(2)}`);
+  const isShort =
+    shot.n === film.shots.length && (last.to - last.from) * durationMs < LAST_WORDS_MS;
+  return [
+    `The words come one after the other: ${starts.join(", ")}. What they tell must not be seen before.`,
+    ...(isShort ? ["The last words stand too short. Use fewer words before them."] : []),
+  ];
 }
 
 // Sound ---------------------------------------------------------------------------------------

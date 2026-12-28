@@ -180,7 +180,7 @@ export function withCamera(drawing: Drawing, durationMs: number): Drawing {
   const end = {
     x: toward(start.x, near.x),
     y: toward(start.y, near.y),
-    zoom: Math.min(5, start.zoom * 1.1),
+    zoom: Math.min(5, start.zoom * 1.07),
   };
   return { ...drawing, from: start, to: end };
 }
