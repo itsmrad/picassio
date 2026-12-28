@@ -2,6 +2,7 @@ import { type ProjectDoc, projectDurationMs, snapToFrame } from "@picassio/core"
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { smartActions } from "../dock/smart.ts";
 import { useUploads } from "../dock/uploads.ts";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
@@ -74,6 +75,7 @@ export function Timeline() {
   const drop = useDrop(scroller);
   const { fps } = doc.canvas;
   useActions(useMemo(() => Object.values(timelineActions(editor)).flat(), [editor]));
+  useActions(useMemo(() => smartActions(editor), [editor]));
   useFinder(
     () =>
       doc.markers.map(({ name, atMs }) => ({

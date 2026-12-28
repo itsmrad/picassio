@@ -169,6 +169,34 @@ describe("text", () => {
     expect(partly).toBeGreaterThan(135);
   });
 
+  it("shows all of a word that is still fading in", () => {
+    const doc = project({
+      trk_overlay: [
+        text("Ẫjgỹ", {
+          style: {
+            size: 0.2,
+            italic: true,
+            shadow: true,
+            stroke: { color: "#ff0000", width: 0.16 },
+          },
+          transform: { rotation: 30, scale: 1.5 },
+          animateIn: "words",
+        }),
+      ],
+    });
+    // Nearly there, on its own layer, and there. Small, because it still moves by part of a pixel.
+    const [fading, solid] = [415, 1000].map((timeMs) => {
+      const small = createCanvas(120, 68);
+      const ctx = small.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(render(doc, timeMs), 0, 0, 120, 68);
+      return small.data();
+    });
+    const off = solid!.map((value, i) => Math.abs(value - fading![i]!));
+    expect(Math.max(...off)).toBeGreaterThan(0);
+    expect(Math.max(...off)).toBeLessThan(40);
+  });
+
   it("picks a text colour that can be read on a box", () => {
     expect(textOn("#ffd84d")).toBe("#000000");
     expect(textOn("#1b2a6b")).toBe("#ffffff");
@@ -302,6 +330,9 @@ describe("Chinese, Japanese, and Korean", () => {
     expect(fonts("我們學習影片")).toEqual(["Noto Sans TC"]);
     expect(fonts("編集を学ぶ")).toEqual(["Noto Sans JP"]);
     expect(fonts("영상 편집")).toEqual(["Noto Sans KR"]);
+    // The Chinese font has these letters too, but only Japan writes them every day.
+    for (const name of ["豊田", "伝説", "埼玉"]) expect(fonts(name)).toEqual(["Noto Sans JP"]);
+    for (const name of ["臺灣", "豐田", "傳說"]) expect(fonts(name)).toEqual(["Noto Sans TC"]);
     // Letters that every region writes follow the rest of the project.
     expect(fonts("中国", "これはビデオです")).toEqual(["Noto Sans JP"]);
     // One region can lack a letter that another has.
@@ -335,6 +366,37 @@ describe("Chinese, Japanese, and Korean", () => {
         }
       }
     }
+  });
+
+  it("leave a sign behind when the word it came with is too long for the line", () => {
+    const spoken = ["WordPress", "、Photoshop", "」、Illustrator", "と"];
+    const tokens = spoken.map((text, index) => ({ text, index, spaceBefore: false }));
+    for (let width = 12; width < 40; width++) {
+      const broken = wrapWords(tokens, width, measure);
+      expect(
+        broken
+          .flat()
+          .map((w) => w.text)
+          .join(""),
+      ).toBe(spoken.join(""));
+      for (const [first] of broken) expect(first!.text, `in ${width}`).not.toMatch(/^[、」]/);
+    }
+    const [first, second] = wrapWords(tokens.slice(0, 2), 12, measure);
+    expect([first, second].map((line) => line!.map((w) => [w.text, w.index]))).toEqual([
+      [
+        ["WordPress", 0],
+        ["、", 1],
+      ],
+      [["Photoshop", 1]],
+    ]);
+    // Together when there is room.
+    expect(wrapWords(tokens.slice(0, 2), 19, measure)).toHaveLength(1);
+    // In plain text too, names stay whole.
+    expect(lines("WordPress、Photoshop、Illustrator", 14)).toEqual([
+      "WordPress、",
+      "Photoshop、",
+      "Illustrator",
+    ]);
   });
 
   it("break between words, with punctuation where it belongs", () => {
@@ -729,7 +791,9 @@ describe("a picture that fills the frame", () => {
 });
 
 it.each(
-  CaptionLook.options.flatMap((look) => ["water", "गरम"].map((word) => [look, word] as const)),
+  CaptionLook.options.flatMap((look) =>
+    ["water", "गरम", "WordPress"].map((word) => [look, word] as const),
+  ),
 )("keeps two lines of %s captions clear of what phone apps show: %s", (look, word) => {
   const canvas = { width: 1080, height: 1920 };
   const style = captionStyle({ ...captionLook({ canvas }, look), wordsPerCue: 12 });

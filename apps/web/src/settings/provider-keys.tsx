@@ -14,13 +14,15 @@ import { useUsage } from "./spending.tsx";
 
 const GOOD_FOR: Record<string, string> = {
   anthropic: "Claude models for the chat.",
-  openai: "GPT models for the chat.",
-  google: "Gemini models for the chat.",
+  openai: "GPT models for the chat, and pictures.",
+  google: "Gemini models for the chat, and pictures.",
   openrouter: "Models of many companies for the chat, with one key.",
   custom: "Any service for the chat that answers in OpenAI's format.",
   fal: "Pictures, video clips, music and sound effects.",
   elevenlabs: "Voices, transcripts, music and sound effects.",
   sarvam: "Voices and transcripts in Indian languages.",
+  pexels: "Free stock pictures and video clips.",
+  pixabay: "Free stock pictures and video clips.",
 };
 
 /** The person's own keys. The address may end in a provider, such as #fal, to start with it. */

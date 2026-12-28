@@ -57,8 +57,10 @@ password, and the page says so. If an email could not be sent, the log says `ema
 
 ### Update
 
-Back up first. Then `git pull` and `docker compose up --build --detach --wait`. The database is brought
-up to date at the start. To go back to an older version, restore the backup too.
+Back up first. Then `git pull`, `docker compose build`, and `docker compose up --detach --wait`. The
+database is brought up to date at the start. Do not use `up --build` here: it can leave the old version
+running. To go back to an older version, build it again and restore the backup:
+[how](docs/updating.md#go-back).
 
 ## Is it running?
 

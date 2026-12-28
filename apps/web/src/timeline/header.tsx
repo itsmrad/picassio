@@ -46,8 +46,8 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
       <IconButton
         size="sm"
         {...asButton(action)}
-        // The row is lower than a fingertip, and the name needs the room.
-        className={cx("touch:size-6!", on ? "text-text-3!" : "text-text-1!")}
+        // As tall as the row, which is lower than a fingertip. Full size is in the track's settings.
+        className={cx("touch:h-full! touch:w-6!", on ? "text-text-3!" : "text-text-1!")}
       >
         <Icon />
       </IconButton>
@@ -63,7 +63,7 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
         trigger={
           <button
             type="button"
-            className="mr-auto h-6 min-w-0 truncate rounded-control px-1 text-text-2 hover:bg-bg-3 hover:text-text-1"
+            className="mr-auto h-6 touch:h-full min-w-0 touch:min-w-11 truncate rounded-control px-1 text-text-2 hover:bg-bg-3 hover:text-text-1"
             title={`${track.name}: name, volume, order`}
           >
             {track.name}
@@ -90,12 +90,13 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
   const rename = (name: string) => {
     if (name.trim() && name !== track.name) change("Rename track", { name: name.trim() });
   };
-  const { up, down, remove } = trackActions(editor, track);
-  const row = "h-7 rounded-control px-2 text-left hover:bg-bg-3 disabled:text-text-3";
+  const { mute, hide, lock, up, down, remove } = trackActions(editor, track);
+  const row =
+    "h-7 touch:h-11 shrink-0 truncate rounded-control px-2 text-left hover:bg-bg-3 disabled:text-text-3";
   const does = (action: Action) => ({
     disabled: !!action.blocked?.(),
     onClick: () => perform(action),
-    children: action.short,
+    children: action.short ?? action.label,
   });
 
   return (
@@ -132,6 +133,11 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
           />
         </div>
       )}
+      <div className="hidden touch:flex flex-col border-line border-t pt-2">
+        {mute && <button type="button" className={row} {...does(mute)} />}
+        {hide && <button type="button" className={row} {...does(hide)} />}
+        <button type="button" className={row} {...does(lock)} />
+      </div>
       <div className="flex flex-col border-line border-t pt-2">
         <button type="button" className={row} {...does(up)} />
         <button type="button" className={row} {...does(down)} />

@@ -1,6 +1,8 @@
 import { findClip, type ProjectDoc } from "@picassio/core";
 import type { Editor } from "../editor/store.ts";
-import type { MenuEntry } from "../ui/menu.tsx";
+import { whyLocked } from "../timeline/commands.ts";
+import { type MenuEntry, menuItem } from "../ui/menu.tsx";
+import type { Action } from "../ui/shortcuts.ts";
 import { openTab, useDock } from "./open.ts";
 import { type Found, speaks } from "./transcript.ts";
 
@@ -8,10 +10,14 @@ import { type Found, speaks } from "./transcript.ts";
 export const hasVoice = (doc: ProjectDoc, found: Found) =>
   speaks(doc, found) && (found.clip.type === "video" || found.track.role === "voice");
 
-/** Edits that take one press. `fits` says whether one is offered for what is selected. */
+/**
+ * Edits that take one press. `fits` says whether one is offered for what is selected, and `needs`
+ * what to select when it is not.
+ */
 export const SMART = {
   reframe: {
     title: "Reframe",
+    needs: "Select a video or picture on the main track.",
     fits: (_: ProjectDoc, found: Found[]) =>
       found.some(
         ({ track, clip }) =>
@@ -22,28 +28,41 @@ export const SMART = {
   },
   cleanVoice: {
     title: "Clean voice",
+    needs: "Select a clip with a voice.",
     fits: (doc: ProjectDoc, found: Found[]) => found.some((f) => hasVoice(doc, f)),
   },
   cut: {
     title: "Cut pauses and filler words",
+    needs: "Select a clip where someone talks.",
     fits: (doc: ProjectDoc, found: Found[]) => found.some((f) => speaks(doc, f)),
   },
 };
 export type SmartName = keyof typeof SMART;
 const NAMES = Object.keys(SMART) as SmartName[];
 
-/** For the clip's menu. An edit is not started from there, so that its options are seen first. */
-export function smartMenu(editor: Editor): MenuEntry {
-  const { doc, selection } = editor.getState();
-  const found = selection.flatMap((id) => findClip(doc, id) ?? []);
-  if (found.some((f) => f.track.locked)) return null;
-  const items = NAMES.filter((name) => SMART[name].fits(doc, found)).map((name) => ({
+/** An edit is not started from a menu, so that its options are seen first. */
+export const smartActions = (editor: Editor): Action[] =>
+  NAMES.map((name) => ({
     label: SMART[name].title,
-    movesFocus: true,
-    onSelect: () => {
+    group: "Smart edits",
+    run: () => {
+      // Its button only takes the focus when nothing has it. Ctrl+K has just given it back.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       openTab("inspect");
       useDock.setState({ wanted: name, cutting: null });
     },
+    blocked: () => {
+      const { doc, selection } = editor.getState();
+      const found = selection.flatMap((id) => findClip(doc, id) ?? []);
+      const locked = found.find((f) => f.track.locked);
+      return locked ? whyLocked(locked.track) : !SMART[name].fits(doc, found) && SMART[name].needs;
+    },
   }));
+
+/** For the clip's menu. */
+export function smartMenu(editor: Editor): MenuEntry {
+  const items = smartActions(editor)
+    .filter((action) => !action.blocked?.())
+    .map((action) => ({ ...menuItem(action), movesFocus: true }));
   return items.length > 0 && { label: "Smart edits", items };
 }

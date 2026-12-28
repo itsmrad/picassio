@@ -44,7 +44,8 @@ export const publicFetchVia =
   async (input, init) => {
     const url = checkPublicUrl(input instanceof Request ? input.url : String(input));
     try {
-      const options = { ...init, redirect: "error", dispatcher } as never;
+      const redirect = init?.redirect === "manual" ? "manual" : "error";
+      const options = { ...init, redirect, dispatcher } as never;
       return (await undiciFetch(url, options)) as unknown as Response;
     } catch (error) {
       const { cause } = error as { cause?: unknown };
@@ -54,3 +55,20 @@ export const publicFetchVia =
 
 /** `fetch` for addresses that users typed. Reaches only the public internet, without redirects. */
 export const publicFetch = publicFetchVia(agent);
+
+/** Follows redirects one by one, so that every address on the way is checked. */
+export async function followPublic(
+  address: string,
+  get: typeof fetch = publicFetch,
+  init: RequestInit = {},
+): Promise<Response> {
+  let url = address;
+  for (let hops = 0; hops < 5; hops++) {
+    const response = await get(url, { ...init, redirect: "manual" });
+    const next = response.headers.get("location");
+    if (response.status < 300 || response.status >= 400 || !next) return response;
+    await response.body?.cancel();
+    url = new URL(next, url).href;
+  }
+  throw new AppError(502, "redirects", "This address sends us from one place to the next.");
+}
