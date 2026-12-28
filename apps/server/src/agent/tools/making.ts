@@ -10,11 +10,11 @@ import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
 import { ExportSettings, FORMATS } from "../../media/export-settings.ts";
 import { stretchOf } from "../../smart/stored.ts";
-import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
+import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
-import { alreadyStopped, limitReached } from "./plan.ts";
+import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool } from "./tool.ts";
 import {
   ASK_EVERY_MS,
@@ -90,7 +90,7 @@ export const transcribe = defineTool({
   does: "generate",
   async run(session, { file, language }, signal) {
     const { assets, speech } = session.services;
-    const { ownerId, groupId } = session.options;
+    const { ownerId } = session.options;
     const wanted = session.assets.find(file);
     const chosen = session.library.find((a) => a.id === wanted)!;
     // A copy gets its words from the original. One that has only a part of it is written down by
@@ -112,12 +112,9 @@ export const transcribe = defineTool({
       return { text: `${name} has a transcript already.` };
     }
     const { usd, seconds } = await speech.estimate(id, ownerId, { language });
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to transcribe it in the editor.`;
-      throw new AppError(402, "too_expensive", text);
-    }
-    const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
-    const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...run });
+    const what = `Write down what is said in ${name}`;
+    await checkLimit(session, { kind: "other", count: 1, what, usd, model: "" });
+    const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...session.mediaSpend });
     const job = await waitFor(session, jobId, signal);
     await session.reloadFiles();
     const price = usd ? `It costs about ${dollars(usd)}.` : "It is free.";
@@ -166,15 +163,14 @@ export const generateMedia = defineTool({
   does: "generate",
   async run(session, input) {
     const { generate } = session.services;
-    const { ownerId, projectId, actor } = session.options;
+    const { ownerId, projectId } = session.options;
     const ready = (await whatIsReady(session.services, ownerId))[input.kind];
     if (input.model === "list") return { text: modelList(ready) };
     if (input.kind === "voice" && input.voice === "list") {
       const { text } = voicesOf(ready, input.model);
       return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
-    if (session.waitsForYes) throw new AppError(409, "waits_for_yes", WAITS_FOR_YES);
-    if (session.isOverLimit) throw alreadyStopped();
+    refuseWhileClosed(session);
     if (ready.problem) throw new AppError(422, "no_key", ready.problem);
     refuseWithoutKey(ready, input.model);
     const request = GenerateRequest.parse({
@@ -187,27 +183,17 @@ export const generateMedia = defineTool({
     if (input.kind === "voice" && input.voice) {
       Object.assign(request, findVoice(ready, input.model, input.voice));
     }
-    const { model, usd, seconds } = await generate.estimate(request, ownerId);
+    const { model, usd, mostUsd, seconds } = await generate.estimateMost(request, ownerId);
     refuseWithoutKey(ready, model);
-    if (actor && usd > MEDIA_LIMIT_USD) {
-      throw new AppError(
-        402,
-        "too_expensive",
-        `This would cost about ${dollars(usd)}. One call may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or make it in the editor.`,
-      );
-    }
-    const stop = () => {
-      session.isOverLimit = true;
-      const { kind, name } = input;
-      return limitReached(session, { kind, count: 1, what: name, usd, model });
-    };
     // Before the check for real people, which costs a little too.
-    if (!actor && (await session.mediaSpent()) + usd > session.limitUsd) throw await stop();
+    const limited = () =>
+      checkLimit(session, { kind: input.kind, count: 1, what: input.name, usd, model }, mostUsd);
+    await limited();
     const spend = { ...{ ownerId, projectId, purpose: input.kind }, ...session.mediaSpend };
     const asset = await generate.start(spend, request).catch(async (error) => {
-      const isLimit = error instanceof AppError && error.code === "run_limit";
-      // A program outside has no chat to show a button in.
-      throw isLimit && !actor ? await stop() : error;
+      // Another order at the same moment took what was left.
+      if (error instanceof AppError && error.code === "run_limit") await limited();
+      throw error;
     });
     session.library.unshift(asset);
     const name = quoted(asset.name);
@@ -217,9 +203,6 @@ export const generateMedia = defineTool({
     };
   },
 });
-
-const WAITS_FOR_YES =
-  "Nothing was made, because the plan waits for a yes.\nOnly the button under the plan agrees to its price: ask the user to press it. If they want something else, call show_plan with that.";
 
 /** Only what works now has a price. The rest is one line, so that nobody plans with it. */
 function modelList({ models, problem }: Ready): string {

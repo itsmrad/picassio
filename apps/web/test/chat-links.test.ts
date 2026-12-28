@@ -25,7 +25,14 @@ const linksIn = (text: string) => {
     ...{ waitsFor: [], goesOn: false },
     ...{ costUsd: null, retried: false, startedAt: "", durationMs: null },
   };
-  const props = { turn, edits: [], last: false, canAgree: false, actions: {} as never };
+  const props = {
+    turn,
+    edits: [],
+    last: false,
+    canAgree: false,
+    outdated: false,
+    actions: {} as never,
+  };
   const html = renderToStaticMarkup(
     createElement(Tooltip.Provider, null, createElement(TurnView, props)),
   );

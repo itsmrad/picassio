@@ -33,6 +33,8 @@ interface Props {
   last: boolean;
   /** It shows the newest price, and no answer is being written. */
   canAgree: boolean;
+  /** A newer price took the place of the one it shows. */
+  outdated: boolean;
   actions: TurnActions;
 }
 
@@ -40,7 +42,7 @@ const standing = (edits: Edit[]) => edits.filter((e) => !e.undone);
 
 /** One request, what was done about it, and what it changed. Drawn again only when it changed. */
 export const TurnView = memo(function TurnView(props: Props) {
-  const { turn, edits, actions, canAgree } = props;
+  const { turn, edits, actions, canAgree, outdated } = props;
   const priced = offerIn(turn);
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
@@ -52,6 +54,7 @@ export const TurnView = memo(function TurnView(props: Props) {
         <OfferCard
           offer={priced.offer}
           open={canAgree}
+          outdated={outdated}
           onAnswer={(accept) => actions.answerOffer(turn, priced, accept)}
         />
       )}

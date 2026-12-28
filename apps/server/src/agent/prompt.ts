@@ -195,13 +195,17 @@ function planOf({ plan: shown, limitUsd, spentUsd }: Work) {
   if (shown?.status === "open") {
     return `${plan}The user has not agreed to this yet. Only the button under the plan does that. If they say yes in words, ask them to press it.`;
   }
+  const saidNo = shown?.status === "declined" ? "The user said no to this plan. " : "";
   if (limitUsd !== undefined) {
     const used = limitUsd
-      ? `They pay up to ${dollars(limitUsd)} for what services make, and ${dollars(spentUsd)} of it is used.`
+      ? `They pay up to ${dollars(limitUsd)} for what services make, and ${spentUsd ? dollars(spentUsd) : "nothing"} of it is used.`
       : "Nothing in it costs money.";
+    // Agreed later, for work that stopped at its limit.
+    if (saidNo)
+      return `${plan}${saidNo}They agreed to go on with what they asked for since. ${used}`;
     return `${plan}The user agreed to this. ${used} Go on until the whole plan is done, and do not ask about the price again. Files that were made for it are in the project.`;
   }
-  return `${plan}Nothing is agreed, so new media for this message may cost ${dollars(MEDIA_LIMIT_USD)}. For more, call show_plan.`;
+  return `${plan}${saidNo}Nothing is agreed, so new media for this message may cost ${dollars(MEDIA_LIMIT_USD)}. For more, call show_plan.`;
 }
 
 /** Said for every message, because an earlier answer may have said something else. */
