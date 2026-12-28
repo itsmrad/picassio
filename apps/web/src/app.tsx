@@ -66,7 +66,8 @@ function Pages() {
   if (!unsaved || !user.current) user.current = now ?? null;
 
   // Opens without an account too.
-  if (shared) return <SharedStylePage key={shared.id} id={shared.id} signedIn={!!now} />;
+  if (shared)
+    return <SharedStyle key={`${shared.id} ${now?.id}`} id={shared.id} signedIn={!!now} />;
   if (user.current) {
     return (
       <>
@@ -92,6 +93,16 @@ function useSession() {
   const known = useRef<typeof session | null>(null);
   if (!session.isPending) known.current = session;
   return known.current;
+}
+
+/** What it reads is for one person only, as in `SignedIn`. */
+function SharedStyle(props: { id: string; signedIn: boolean }) {
+  const [queries] = useState(createQueries);
+  return (
+    <QueryClientProvider client={queries}>
+      <SharedStylePage {...props} />
+    </QueryClientProvider>
+  );
 }
 
 function SignedIn() {

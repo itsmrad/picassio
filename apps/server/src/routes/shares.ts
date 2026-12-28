@@ -70,9 +70,10 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
         requireScope("export", { body: "assetId" }),
         valid(
           "json",
+          // Strict, because a key for one project is checked by the asset. A style is not in a project.
           z.union([
-            z.object({ assetId: z.string(), title: z.string().trim().min(1).max(200) }),
-            z.object({ styleId: z.string() }),
+            z.strictObject({ assetId: z.string(), title: z.string().trim().min(1).max(200) }),
+            z.strictObject({ styleId: z.string() }),
           ]),
         ),
         async (c) => {
