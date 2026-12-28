@@ -1,0 +1,100 @@
+import type { ClipOf } from "@picassio/core";
+import { expect, test } from "./setup.ts";
+
+test("a graphic is added from the gallery and gets its own words", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("combobox", { name: "Theme" }).click();
+  await page.getByRole("option", { name: /^Signal/ }).click();
+  await page.getByRole("button", { name: "Add List" }).click();
+
+  const heading = page.getByRole("textbox", { name: "Heading" });
+  await heading.fill("");
+  await expect(page.getByRole("alert")).toHaveText("Write something here.");
+  await heading.fill("Three small habits");
+  await heading.blur();
+  const count = await page.getByRole("button", { name: /^Remove/ }).count();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("textbox", { name: `Text ${count + 1}` }).fill("Water before coffee");
+  await page.getByRole("button", { name: `Move ${count + 1} up` }).click();
+  await page.getByRole("button", { name: /staircase/ }).click();
+
+  await expect
+    .poll(async () => {
+      const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+      const { theme, variant, content } = clip!.graphic;
+      const { heading, items } = content as { heading: string; items: { text: string }[] };
+      return [theme, variant, heading, items.length, items[count - 1]!.text];
+    })
+    .toEqual(["signal", "steps", "Three small habits", count + 1, "Water before coffee"]);
+
+  // Room for captions follows the captions of the video, so the clip keeps no answer of its own.
+  const [added] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+  expect(added!.graphic).not.toHaveProperty("captions");
+
+  await expect(page.getByText(/can't be shown yet/)).toBeHidden();
+  await heading.fill("ひらがな");
+  await expect(page.getByRole("alert")).toContainText("letter or number that our fonts can draw");
+  await heading.fill("Tea ひらがな");
+  await expect(page.getByText("Some Japanese text can't be shown yet")).toBeVisible();
+});
+
+test("a field that is not accepted holds back no other, nor someone else's change", async ({
+  page,
+  project,
+}) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add List" }).click();
+  const graphic = async () => {
+    const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+    return { id: clip!.id, ...clip!.graphic } as {
+      id: string;
+      content: { heading: string; items: { text: string }[] };
+    };
+  };
+  const heading = page.getByRole("textbox", { name: "Heading" });
+  await heading.fill("");
+  const first = page.getByRole("textbox", { name: "Text 1" });
+  await first.fill("Mine");
+  await first.blur();
+  await expect.poll(async () => (await graphic()).content.items[0]!.text).toBe("Mine");
+
+  const { id, ...saved } = await graphic();
+  const items = saved.content.items.map((item, i) =>
+    i === 1 ? { ...item, text: "Theirs" } : item,
+  );
+  await project.edit({
+    type: "clip.update",
+    clipId: id,
+    patch: { graphic: { ...saved, content: { ...saved.content, items } } },
+  });
+  await expect(page.getByRole("textbox", { name: "Text 2" })).toHaveValue("Theirs");
+  await expect(heading).toHaveValue("");
+  await heading.fill("Ours");
+  await heading.blur();
+  await expect
+    .poll(async () => {
+      const { content } = await graphic();
+      return [content.heading, content.items[0]!.text, content.items[1]!.text];
+    })
+    .toEqual(["Ours", "Mine", "Theirs"]);
+});
+
+test("a place is added to a map", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add Map" }).click();
+  const places = page.getByRole("group", { name: /^Places \d$/ });
+  await expect(places.first()).toBeVisible();
+  const before = await places.count();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(places).toHaveCount(before + 1);
+  await places.last().getByRole("textbox", { name: "Label" }).fill("Cairo");
+  await places.last().getByRole("spinbutton", { name: "Latitude" }).fill("30");
+  await places.last().getByRole("spinbutton", { name: "Longitude" }).fill("31.2");
+  await places.last().getByRole("spinbutton", { name: "Longitude" }).blur();
+  await expect
+    .poll(async () => {
+      const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+      return (clip!.graphic.content as { places: unknown[] }).places.at(-1);
+    })
+    .toEqual({ label: "Cairo", at: { lat: 30, lon: 31.2 } });
+});

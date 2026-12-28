@@ -13,6 +13,7 @@ import { crc32 } from "node:zlib";
 import { PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { openDatabase } from "../src/db/client.ts";
 import { jobs as jobTable } from "../src/db/schema.ts";
 import { Ffmpeg, FfmpegError, guardInputs } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
@@ -42,13 +43,19 @@ async function make(name: string, ...args: string[]) {
 }
 
 /** Hands a file to the worker, as the end of an upload does, and waits for the job to end. */
-async function ingest(path: string, mime: string, kind: "video" | "image" | "audio" = "video") {
+async function ingest(
+  path: string,
+  mime: string,
+  kind: "video" | "image" | "audio" = "video",
+  projectId: string | null = null,
+) {
   const { assets, config, jobs } = server.services;
   const upload = join(config.DATA_DIR, `up-${crypto.randomUUID()}`);
   copyFileSync(path, upload);
   const { size } = statSync(path);
   const made = await assets.create({
     ownerId: ana.userId,
+    projectId,
     kind,
     name: "file",
     status: "uploading",
@@ -381,8 +388,8 @@ test("measures loudness", async () => {
 }, 60_000);
 
 test("cancelled, deleted, or crashed before it starts: nothing is left waiting", async () => {
-  // Nothing runs jobs on this server until the end.
-  const quiet = await testServer();
+  // Nothing runs jobs on this server until the end. In a shared database the first server would.
+  const quiet = await testServer({}, { database: await openDatabase({}) });
   registerMediaJobs(quiet.services);
   const { assets, jobs, config, database } = quiet.services;
   const { userId } = await quiet.signUp("bo");
@@ -448,18 +455,59 @@ test("previews that take too long are not tried again, and the file still works"
   expect(job!.error).toMatch(/took too long/);
 }, 60_000);
 
-test("sound with a hole of hours is refused", async () => {
+test("a browser hears why a file that works has no preview", async () => {
+  const { ffmpeg, events, projects } = server.services;
+  const { id: projectId } = await projects.create(ana.userId, "Test");
+  const run = ffmpeg.run.bind(ffmpeg);
+  const spy = vi
+    .spyOn(ffmpeg, "run")
+    .mockImplementation(async (args, options) =>
+      args.includes("libx264")
+        ? Promise.reject(new FfmpegError("Conversion failed!"))
+        : run(args, options),
+    );
+  const heard: unknown[] = [];
+  const stop = events.subscribe((event) => {
+    if (event.projectId === projectId && event.type === "job") heard.push(event.data);
+  });
+  const clip = await make("no-copy.mp4", "V", "-pix_fmt", "yuv420p");
+  const asset = await ingest(clip, "video/mp4", "video", projectId);
+  spy.mockRestore();
+  expect(asset).toMatchObject({ status: "ready", files: { original: expect.any(String) } });
+  expect(asset.files.proxy).toBeUndefined();
+
+  const failed = { status: "failed", error: expect.stringMatching(/could not make a copy/) };
+  const { body } = await ana("GET", `/api/projects/${projectId}/jobs?type=asset.ingest`);
+  expect(body).toMatchObject([{ ...failed, assetId: asset.id }]);
+  await until(async () => heard.some((data) => (data as { status: string }).status === "failed"));
+  expect(heard.at(-1)).toMatchObject(failed);
+  stop();
+}, 60_000);
+
+test("sound with a hole of hours is left out of a video, and refused by itself", async () => {
   // Sound that stops for five hours, and sound that begins after five hours.
-  const pause = "sine=d=2:r=48000,asetpts='PTS+gte(T,1)*18000/TB'";
-  const holes = [
-    await make("pause.mkv", "V", "-f", "lavfi", "-i", pause),
+  const pause = ["-f", "lavfi", "-i", "sine=d=2:r=48000,asetpts='PTS+gte(T,1)*18000/TB'"];
+  const videos = [
+    await make("pause.mkv", "V", ...pause),
     await make("begin.mkv", "V", "-itsoffset", "18000", "A"),
   ];
-  for (const path of holes) {
+  for (const path of videos) {
     const asset = await ingest(path, "video/x-matroska");
-    expect(asset).toMatchObject({ status: "failed" });
-    expect(asset.error).toMatch(/stops for a very long time/);
+    expect(asset).toMatchObject({ status: "ready", hasAudio: false });
+    expect(asset.error).toMatch(/sound was left out/);
+    expect(asset.files.strip).toBeDefined();
+    near(asset.durationMs, 3000, 70);
   }
+  const alone = await ingest(await make("pause.mka", ...pause), "audio/x-matroska", "audio");
+  expect(alone.status).toBe("failed");
+  expect(alone.error).toMatch(/stops for more than 20 minutes/);
+}, 60_000);
+
+test("sound that stops for half an hour stays, with its waveform", async () => {
+  const pause = ["-f", "lavfi", "-i", "sine=d=2:r=48000,asetpts='PTS+gte(T,1)*1800/TB'"];
+  const asset = await ingest(await make("half.mkv", "V", ...pause), "video/x-matroska");
+  expect(asset).toMatchObject({ status: "ready", hasAudio: true, error: null });
+  expect(asset.files.peaks).toBeDefined();
 }, 60_000);
 
 test("a full disk does not blame the file", async () => {
@@ -470,7 +518,8 @@ test("a full disk does not blame the file", async () => {
 
 test("a machine without FFmpeg does not blame the file", async () => {
   const broken = new Ffmpeg({ FFMPEG_PATH: "/nowhere/ffmpeg", FFPROBE_PATH: "/nowhere/ffprobe" });
-  const other = await testServer();
+  // The first server has FFmpeg, and would do the job if they shared a database.
+  const other = await testServer({}, { database: await openDatabase({}) });
   registerMediaJobs({ ...other.services, ffmpeg: broken });
   const { assets, jobs, config } = other.services;
   const { userId } = await other.signUp("cy");

@@ -9,9 +9,11 @@ import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 const HEARTBEAT_MS = 15_000;
+/** Events kept for a browser that has stopped reading. It asks for the rest when it returns. */
+const MAX_QUEUE = 1000;
 
 /** One stream per open page. Without a project it carries only account-wide events. */
-export const eventRoutes = ({ access, events, projects }: Services) =>
+export const eventRoutes = ({ access, auth, events, projects }: Services) =>
   new Hono<AppEnv>().get(
     "/",
     requireScope("read", { query: "projectId" }),
@@ -25,29 +27,31 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
       const bearer = c.req.header("authorization") ?? "";
       const { projectId, after } = c.req.valid("query");
       if (projectId) await projects.get(projectId, userId);
-      const header = Number(c.req.header("last-event-id"));
-      const since = header || after;
+      const header = c.req.header("last-event-id") ?? "";
+      const since = /^\d+$/.test(header) ? Number(header) : after;
       return streamSSE(c, async (stream) => {
         const queue: AppEvent[] = [];
         let wake = () => {};
         let open = true;
         // A key limited to one project does not hear about the rest of the account.
         const hidden = (event: AppEvent) => !!grant?.projectId && event.projectId !== projectId;
-        const unsubscribe = events.subscribe((event) => {
-          if (event.ownerId !== userId) return;
-          if (grant && event.type === "key.revoked" && event.data.id === grant.keyId) {
-            open = false;
-            return wake();
-          }
-          if (hidden(event)) return;
-          if (event.projectId && event.projectId !== projectId) return;
-          queue.push(event);
-          wake();
-        });
-        stream.onAbort(() => {
+        const end = () => {
           open = false;
           wake();
-        });
+        };
+        const unsubscribe = events.subscribe((event) => {
+          if (event.ownerId !== userId) return;
+          if (grant && event.type === "key.revoked" && event.data.id === grant.keyId) return end();
+          if (hidden(event)) return;
+          if (event.projectId && event.projectId !== projectId) return;
+          if (queue.length >= MAX_QUEUE) {
+            open = false;
+            queue.length = 0;
+            unsubscribe();
+          } else queue.push(event);
+          wake();
+        }, end);
+        stream.onAbort(end);
         const send = (event: AppEvent) =>
           stream.writeSSE({
             event: event.type,
@@ -57,21 +61,24 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
 
         let checked = Date.now();
         try {
-          if (since)
-            for (const e of await events.replay(userId, projectId ?? null, since)) {
-              if (!hidden(e)) await send(e);
-            }
-          else
+          if (since === undefined) {
             await stream.writeSSE({
               event: "hello",
               data: "{}",
               id: String(await events.latestId(userId)),
             });
+          } else {
+            for await (const e of events.replay(userId, projectId ?? null, since)) {
+              if (!open) break;
+              if (!hidden(e)) await send(e);
+            }
+          }
 
           while (open && !(grant?.expiresAt && grant.expiresAt <= new Date())) {
-            // In case the message that a key was revoked got lost.
-            if (grant && Date.now() - checked >= HEARTBEAT_MS) {
-              await access.verify(bearer);
+            // Sessions end without a message, and the one that a key was revoked may get lost.
+            if (Date.now() - checked >= HEARTBEAT_MS) {
+              if (grant) await access.verify(bearer);
+              else if (!(await auth.api.getSession({ headers: c.req.raw.headers }))) break;
               checked = Date.now();
             }
             const event = queue.shift();
@@ -88,8 +95,10 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
             if (open && !queue.length) await stream.write(": ping\n\n");
           }
         } catch (error) {
-          // The key ended. Closing the stream says so; the next connection gets a 401.
-          if (!(error instanceof AppError)) throw error;
+          // The key ended. Closing the stream says so; the next connection gets a 401. Anything else,
+          // such as a database that is away, goes to our log: thrown, it would be printed with the
+          // person's session in it.
+          if (!(error instanceof AppError)) c.get("log").warn({ err: error }, "event stream ended");
         } finally {
           unsubscribe();
         }

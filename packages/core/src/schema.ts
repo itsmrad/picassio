@@ -174,8 +174,11 @@ const audible = {
 };
 const sourced = {
   assetId: id,
-  /** Where playback starts inside the source file. */
-  inMs: ms.default(0),
+  /**
+   * Where playback starts inside the source file. Not always whole: a cut in a fast or slow clip
+   * falls between milliseconds, and rounding there would add up from cut to cut.
+   */
+  inMs: z.number().min(0).max(86_400_000).default(0),
   speed: z.number().min(0.1).max(10).default(1),
 };
 
@@ -219,6 +222,11 @@ export const GraphicClip = z.object({
   ...clipBase,
   ...visual,
   graphic: z.record(z.string(), z.unknown()),
+  /**
+   * How long the whole animation lasts, once a trim or split has cut its end off. null while the
+   * clip shows all of it: then a new `durationMs` makes the animation itself longer or shorter.
+   */
+  lengthMs: durationMs.nullable().default(null),
 });
 
 export const Clip = z.discriminatedUnion("type", [
@@ -276,6 +284,8 @@ export const Canvas = z.object({
   height: z.number().int().min(16).max(7680).multipleOf(2),
   fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]),
   background: Color,
+  /** Nobody has chosen the shape yet, so the first picture may. Choosing a size turns it off. */
+  auto: z.boolean().optional(),
 });
 export type Canvas = z.infer<typeof Canvas>;
 

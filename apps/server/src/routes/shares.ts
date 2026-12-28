@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { lockAsker } from "../access/asker.ts";
 import { requireScope } from "../access/scope.ts";
 import { shares } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -11,9 +12,9 @@ import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
-  const link = (share: typeof shares.$inferSelect) => ({
-    ...share,
-    url: `${config.SHARE_URL ?? `${config.APP_URL}/s`}/${share.id}`,
+  const link = ({ id, assetId, title }: typeof shares.$inferSelect) => ({
+    ...{ id, assetId, title },
+    url: `${config.SHARE_URL ?? `${config.APP_URL}/s`}/${id}`,
   });
   const find = async (assetId: string, ownerId: string) => {
     const [share] = await db
@@ -42,16 +43,19 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
         if (asset.status !== "ready" || asset.kind !== "video") {
           throw new AppError(422, "not_shareable", "Only a finished video can be shared.");
         }
-        const [share] = await db
-          .insert(shares)
-          .values({
-            id: randomBytes(16).toString("base64url"),
-            ownerId: c.get("userId"),
-            assetId,
-            title,
-          })
-          .onConflictDoUpdate({ target: shares.assetId, set: { title } })
-          .returning();
+        const [share] = await db.transaction(async (tx) => {
+          await lockAsker(tx, c.get("asker"));
+          return tx
+            .insert(shares)
+            .values({
+              id: randomBytes(16).toString("base64url"),
+              ownerId: c.get("userId"),
+              assetId,
+              title,
+            })
+            .onConflictDoUpdate({ target: shares.assetId, set: { title } })
+            .returning();
+        });
         return c.json(link(share!), 201);
       },
     )

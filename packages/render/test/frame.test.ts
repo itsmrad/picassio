@@ -1,10 +1,20 @@
 import { createCanvas } from "@napi-rs/canvas";
-import { type ProjectDoc, TextStyle } from "@picassio/core";
+import {
+  applyOps,
+  CaptionLook,
+  captionLook,
+  Op,
+  type ProjectDoc,
+  SAFE,
+  TextStyle,
+} from "@picassio/core";
 import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
+import { FONTS } from "../src/fonts.ts";
 import {
   breakLines,
   type Ctx,
+  clipBox,
   contrast,
   drawFrame,
   fontsUsed,
@@ -54,6 +64,19 @@ describe("picturesAt", () => {
       });
       expect(asked).toEqual(new Map(at(timeMs) as Array<[string, number]>));
     }
+  });
+
+  it("includes the images inside a graphic", () => {
+    const graphic = {
+      template: "title",
+      theme: "riso",
+      content: { title: "Hello", image: "logo" },
+    };
+    const clip = { type: "graphic", id: "g", startMs: 0, durationMs: 3000, graphic } as const;
+    const withGraphic = project({ trk_overlay: [clip] });
+    expect(picturesAt(withGraphic, 500).map((p) => p.clip.assetId)).toEqual(["logo"]);
+    const families = fontsUsed(withGraphic).map((font) => font.family);
+    expect(families).toEqual(expect.arrayContaining(["Bricolage Grotesque", "Figtree"]));
   });
 
   it("stops at the last frame when the file ends", () => {
@@ -258,6 +281,157 @@ it("lists only the fonts a project needs", () => {
   ]);
 });
 
+describe("graphics", () => {
+  const clip = {
+    type: "graphic",
+    id: "g",
+    startMs: 0,
+    durationMs: 6000,
+    graphic: {
+      template: "list",
+      theme: "riso",
+      content: { heading: "Pets", items: [{ text: "Cat" }, { text: "Dog" }, { text: "Fish" }] },
+    },
+  } as const;
+  const frame = (doc: ProjectDoc, timeMs: number) => Buffer.from(render(doc, timeMs, 480).data());
+
+  it("look the same before and after a split and a trim", () => {
+    const whole = project({ trk_overlay: [clip] });
+    const cut = applyOps(
+      whole,
+      [
+        { type: "clip.split", clipId: "g", atMs: 3000, newClipId: "h" },
+        { type: "clip.trim", clipId: "h", edge: "end", toMs: 5000 },
+      ].map((op) => Op.parse(op)),
+    );
+    for (const timeMs of [1500, 2966, 3000, 4500])
+      expect(frame(cut, timeMs).equals(frame(whole, timeMs)), `${timeMs}`).toBe(true);
+  });
+
+  const title = {
+    ...clip,
+    graphic: { template: "title", theme: "signal", content: { title: "One" } },
+  };
+  const sample = (doc: ProjectDoc, timeMs: number, media: Picture | null = null) => {
+    const canvas = createCanvas(480, 270);
+    drawFrame(canvas.getContext("2d") as unknown as Ctx, doc, timeMs, { picture: () => media });
+    return canvas;
+  };
+
+  it("stay in full until a clip that comes in over them is there", () => {
+    const next = (transitionIn: object | null, startMs = 6000) =>
+      project({
+        trk_main: [title, { ...title, id: "h", startMs, durationMs: 4000, transitionIn } as never],
+      });
+    const slide = { type: "slideLeft", durationMs: 1000 };
+    const words = (doc: ProjectDoc, timeMs: number) =>
+      new Set(
+        sample(doc, timeMs)
+          .data()
+          .filter((_, i) => i % 4 === 0),
+      ).size > 20;
+    expect(words(next(slide), 5990)).toBe(true);
+    expect(words(next(slide), 6020)).toBe(true);
+    expect(words(next(null), 5999)).toBe(false);
+    expect(words(next(slide, 7000), 5999)).toBe(false);
+  });
+
+  it("change colour without touching the footage beside them", () => {
+    const moved = {
+      ...title,
+      color: { vignette: 1, temperature: 0.8 },
+      transform: { x: 0.1, y: 0.1, scale: 1.3 },
+    };
+    const footage = createCanvas(16, 9);
+    const paint = footage.getContext("2d");
+    paint.fillStyle = "#3c7ab4";
+    paint.fillRect(0, 0, 16, 9);
+    const image = footage as unknown as CanvasImageSource;
+    const media = { image, width: 16, height: 9, opaque: true };
+    const canvas = sample(
+      project({ trk_main: [video("a")], trk_overlay: [moved as never] }),
+      3000,
+      media,
+    );
+    expect(pixel(canvas, 475, 265)).toEqual([0x3c, 0x7a, 0xb4, 255]);
+  });
+
+  it("keep their picture at a cut when the second half gets longer", () => {
+    const whole = project({ trk_overlay: [clip] });
+    const longer = applyOps(
+      whole,
+      [
+        { type: "clip.split", clipId: "g", atMs: 3000, newClipId: "h" },
+        { type: "clip.trim", clipId: "h", edge: "end", toMs: 9000 },
+      ].map((op) => Op.parse(op)),
+    );
+    for (const timeMs of [2966, 3000, 4500])
+      expect(frame(longer, timeMs).equals(frame(whole, timeMs)), `${timeMs}`).toBe(true);
+    // The words are there until the new end.
+    expect(frame(longer, 8000).equals(frame(longer, 5500))).toBe(false);
+    expect(frame(longer, 8000).equals(frame(longer, 8999))).toBe(false);
+  });
+
+  it("keep a name bar until the clip ends, or for a clip that comes in over it", () => {
+    const content = { name: "Mira", role: "Engineer" };
+    const bar = { ...clip, graphic: { template: "lowerThird", theme: "riso", content } };
+    const empty = sample(project({}), 0).data();
+    const drawn = (doc: ProjectDoc, timeMs: number) => !sample(doc, timeMs).data().equals(empty);
+    const longer = applyOps(
+      project({ trk_main: [bar as never] }),
+      [
+        { type: "clip.split", clipId: "g", atMs: 3000, newClipId: "h" },
+        { type: "clip.trim", clipId: "h", edge: "end", toMs: 9000 },
+      ].map((op) => Op.parse(op)),
+    );
+    expect([5900, 7500, 8600].map((timeMs) => drawn(longer, timeMs))).toEqual([true, true, true]);
+    const slide = { type: "slideLeft", durationMs: 1000 };
+    const next = { ...bar, id: "h", startMs: 6000, transitionIn: slide };
+    const before = (clips: object[]) => sample(project({ trk_main: clips as never }), 5990).data();
+    const still = sample(project({ trk_main: [bar as never] }), 5000).data();
+    expect(before([bar, next]).equals(still)).toBe(true);
+    expect(before([bar]).equals(still)).toBe(false);
+  });
+
+  it("fade in as one picture", () => {
+    const fading = {
+      ...clip,
+      durationMs: 4000,
+      transitionIn: { type: "crossfade", durationMs: 1000 },
+    };
+    const at = (doc: ProjectDoc, timeMs: number) => {
+      const canvas = createCanvas(480, 270);
+      drawFrame(canvas.getContext("2d") as unknown as Ctx, doc, timeMs, { picture: () => null });
+      return canvas.data();
+    };
+    const under = { ...clip, id: "u", graphic: { ...clip.graphic, theme: "signal" } };
+    const doc = project({
+      trk_main: [under],
+      trk_overlay: [{ ...fading, startMs: 3000 } as never],
+    });
+    const [before, after] = [
+      at(project({ trk_main: [under] }), 3500),
+      at(project({ trk_overlay: [{ ...clip, startMs: 3000, durationMs: 4000 }] }), 3500),
+    ];
+    const mixed = at(doc, 3500);
+    const wrong = mixed.filter((value, i) => Math.abs(value - (before[i]! + after[i]!) / 2) > 3);
+    expect(wrong.length).toBe(0);
+  });
+
+  it("make room for captions, all through the clip", () => {
+    const words = caption("hello there", { startMs: 5000, durationMs: 900 });
+    const without = project({ trk_overlay: [clip] });
+    const withCaptions = project({ trk_overlay: [clip], trk_captions: [words] });
+    expect(frame(withCaptions, 4000).equals(frame(without, 4000))).toBe(false);
+    // What a clip once saved about captions does not matter. They may have come or gone since.
+    const saved = (captions: boolean) => ({ ...clip, graphic: { ...clip.graphic, captions } });
+    const added = project({ trk_overlay: [saved(false)], trk_captions: [words] });
+    expect(frame(added, 4000).equals(frame(withCaptions, 4000))).toBe(true);
+    const removed = project({ trk_overlay: [saved(true)] });
+    expect(frame(removed, 4000).equals(frame(without, 4000))).toBe(true);
+  });
+});
+
 it("draws signs a design lacks with another font", () => {
   const doc = project({ trk_overlay: [text("2 × 3 ± 1 §", { style: { font: "Poppins" } })] });
   expect(fontsUsed(doc).map((f) => f.family)).toEqual(["Poppins Bold", "Inter"]);
@@ -320,4 +494,36 @@ describe("a picture that fills the frame", () => {
     const { opaque, ...unknown } = plain("#0000c8", true);
     expect(draw(crossfade, 1500, { a: plain("#c80000", true), b: unknown }).direct).toBe(0);
   });
+});
+
+it.each(
+  CaptionLook.options.flatMap((look) => ["water", "गरम"].map((word) => [look, word] as const)),
+)("keeps two lines of %s captions clear of what phone apps show: %s", (look, word) => {
+  const canvas = { width: 1080, height: 1920 };
+  const style = captionStyle({ ...captionLook({ canvas }, look), wordsPerCue: 12 });
+  const boxOf = (count: number) => {
+    const words = Array(count).fill(word).join(" ");
+    const doc = project({ trk_captions: [caption(words)] }, canvas, [style]);
+    const [clip] = doc.tracks.find((t) => t.id === "trk_captions")!.clips;
+    return clipBox(ctx, doc, clip!, 300)!;
+  };
+  const counts = Array.from({ length: 12 }, (_, i) => i + 1);
+  const box = counts.map(boxOf).find(({ height }) => height > boxOf(1).height * 1.2)!;
+  expect(box.y + box.height / 2).toBeLessThanOrEqual(SAFE.bottom * canvas.height + 1);
+  expect(box.x + box.width / 2).toBeLessThanOrEqual(SAFE.right * canvas.width + 1);
+});
+
+// A font file with one weight must say 900 inside, or the Node canvas draws it fatter from 600 on.
+it.each(FONTS.map((font) => [font.family, font] as const))("%s gets no faked bold", (_, font) => {
+  const letters = ["A", "अ", "அ", "అ", "ಅ", "അ", "অ", "અ", "ਅ", "ଅ", "ا", "א", "ก", "♪", "😀"];
+  const letter = letters.find((l) => font.script?.test(l) ?? true)!;
+  const inkAt = (weight: number) => {
+    const canvas = createCanvas(200, 200);
+    const ctx = canvas.getContext("2d");
+    ctx.font = `${weight} 100px "${font.family}"`;
+    ctx.fillText(letter, 20, 140);
+    return ctx.getImageData(0, 0, 200, 200).data.reduce((sum, v, i) => sum + (i % 4 === 3 ? v : 0));
+  };
+  expect(inkAt(599)).toBeGreaterThan(0);
+  expect(inkAt(600) / inkAt(599)).toBeLessThan(1.05);
 });

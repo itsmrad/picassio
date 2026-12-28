@@ -4,6 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark light" />
+    <script>
+      // Before the first paint, so that a light page never flashes dark. Same rule as lib/theme.ts.
+      const theme = localStorage.getItem("picassio.theme") ?? "dark";
+      const light = theme === "system" ? matchMedia("(prefers-color-scheme: light)").matches : theme === "light";
+      document.documentElement.dataset.theme = light ? "light" : "dark";
+    </script>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- Asked at once, not when the app has loaded. Must match how lib/api.ts asks. -->
+    <link rel="preload" as="fetch" href="/api/auth/get-session" crossorigin="use-credentials" />
     <title>Picassio</title>
   </head>
   <body>

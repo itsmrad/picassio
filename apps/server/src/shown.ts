@@ -1,0 +1,92 @@
+import type { assets, jobs, usage } from "./db/schema.ts";
+import type { GenerateRequest } from "./generate/request.ts";
+import type { CommitResult, Project } from "./projects/service.ts";
+import type { Runs, RunTask } from "./studio/runs.ts";
+import { type Example, effective, type Style } from "./style/service.ts";
+
+/**
+ * What people and programs see of each row. The rest, such as file paths and storage keys, stays on
+ * the server. `reference/notes.ts` describes the same fields, and a test compares the two.
+ */
+export function shownProject(project: Project) {
+  const { id, ownerId, name, revision, doc, durationMs, coverAssetId } = project;
+  const { createdAt, updatedAt } = project;
+  return { id, ownerId, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
+}
+
+/** Without the document: whoever sent the edit has it, and it can be large. */
+export function shownCommit({ revision, effects, kept }: CommitResult) {
+  return { revision, effects, kept };
+}
+
+export function shownAsset(asset: typeof assets.$inferSelect) {
+  const { id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } = asset;
+  const { width, height, fps, hasAudio, files, transcript, tags, createdAt, generation } = asset;
+  return {
+    ...{ id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
+    ...{ width, height, fps, hasAudio, tags, createdAt },
+    files: Object.keys(files) as (keyof typeof files)[],
+    hasTranscript: transcript !== null,
+    /** How it was made, so it can be made again or varied. An export has no request to repeat. */
+    generation: generation?.request
+      ? {
+          request: generation.request as GenerateRequest,
+          costUsd: generation.costUsd as number,
+        }
+      : null,
+  };
+}
+
+export function shownJob(job: typeof jobs.$inferSelect) {
+  const { id, type, projectId, status, progress, message, result, error } = job;
+  const { assetId } = job.payload;
+  return {
+    ...{ id, type, projectId, status, progress, message, result, error },
+    assetId: typeof assetId === "string" ? assetId : null,
+    createdAt: job.createdAt,
+    finishedAt: job.finishedAt,
+  };
+}
+
+export function shownRun(run: Awaited<ReturnType<Runs["get"]>>) {
+  const { id, projectId, status, message, input, plan, budgetUsd, spentUsd, tasks } = run;
+  const { reviewSteps, createdAt, updatedAt, finishedAt } = run;
+  return {
+    ...{ id, projectId, status, message, input, plan, budgetUsd, spentUsd, tasks },
+    ...{ reviewSteps, createdAt, updatedAt, finishedAt },
+  };
+}
+
+export function shownTask(task: RunTask) {
+  const { key, kind, title, needs, status, input, output, error, jobId } = task;
+  const { startedAt, finishedAt } = task;
+  return {
+    ...{ key, kind, title, needs, status, input, output, error, jobId },
+    ...{ startedAt, finishedAt },
+  };
+}
+
+export function shownUsage(call: typeof usage.$inferSelect) {
+  const { id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units } = call;
+  return {
+    ...{ id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units },
+    createdAt: call.createdAt,
+  };
+}
+
+export function shownStyle(style: Style) {
+  const { id, name, measured, chosen, createdAt, updatedAt } = style;
+  return { id, name, values: effective(style), measured, chosen, createdAt, updatedAt };
+}
+
+/** Without the analysis, which has pictures in it and is read one at a time. */
+export function shownExample({ analysis, ...example }: Example & { costUsd: number }) {
+  const { id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt } = example;
+  return {
+    ...{ id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt },
+    durationMs: analysis?.durationMs ?? null,
+    costUsd: example.costUsd,
+    notes: analysis?.notes ?? [],
+    canRetry: status === "failed" || !!analysis?.unseen,
+  };
+}

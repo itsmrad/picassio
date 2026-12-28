@@ -1,0 +1,343 @@
+import {
+  applyOps,
+  isSourced,
+  type Op,
+  type ProjectDoc,
+  projectDurationMs,
+  type SpokenWord,
+  spokenWords,
+  type Transcripts,
+} from "@picassio/core";
+import type { Asset } from "../assets/service.ts";
+import { AppError } from "../errors.ts";
+import type { Services } from "../services.ts";
+import { orRefuse } from "./draft.ts";
+import { clipRefs, Refs } from "./refs.ts";
+import { clock, sec, type Time, toMs } from "./time.ts";
+
+export interface SessionOptions {
+  ownerId: string;
+  projectId: string;
+  /** Edits with the same group are undone together. */
+  groupId: string;
+  /** Put before each entry in the history, for programs that connect from outside. */
+  actor?: string;
+  /** Name of the automatic version saved before the first edit. Without it, none is saved. */
+  versionName?: string;
+  /** Collect the edits for review instead of making them. */
+  propose?: boolean;
+  /** What undo may take back, newest first. Without it, whatever is newest at that moment. */
+  undoable?: number[];
+  /** The undo was already done, before an interruption. */
+  hasUndone?: boolean;
+}
+
+/**
+ * One helper's hold on a project: what it last saw, and the edits it makes. It builds edits from
+ * the copy it holds, and the server refuses them if a person has changed the same things since.
+ */
+export class EditSession {
+  doc!: ProjectDoc;
+  revision = 0;
+  name = "";
+  /** The owner's files that this project can use, newest first. */
+  library: Asset[] = [];
+  readonly options: SessionOptions;
+  readonly services: Services;
+  /** Edits waiting for review. Only filled when proposing. */
+  proposed: Op[] = [];
+  proposedLabels: string[] = [];
+  /** Every edit so far, in words for people. */
+  readonly made: string[] = [];
+  private transcripts: Transcripts = new Map();
+  private edited = false;
+  private undoable: number[] | undefined;
+  private outdated = false;
+  private wasRead = false;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private constructor(services: Services, options: SessionOptions) {
+    this.services = services;
+    this.options = options;
+    this.undoable = options.undoable && [...options.undoable];
+  }
+
+  static async open(services: Services, options: SessionOptions) {
+    const session = new EditSession(services, options);
+    await session.reload();
+    return session;
+  }
+
+  /** Reads the newest state. A proposal in progress keeps building on its own draft. */
+  async reload() {
+    const { projects, assets } = this.services;
+    const { projectId, ownerId, propose } = this.options;
+    const project = await projects.get(projectId, ownerId);
+    if (!propose || !this.proposed.length) {
+      this.doc = project.doc;
+      this.revision = project.revision;
+    }
+    this.name = project.name;
+    const [added, used] = await Promise.all([
+      assets.list(ownerId, { projectId }),
+      assets.getMany(Object.keys(this.doc.assets), ownerId),
+    ]);
+    const byId = new Map([...added, ...used].map((a) => [a.id, a]));
+    this.library = [...byId.values()];
+    this.transcripts = new Map(
+      this.library.flatMap((a) => (a.transcript ? [[a.id, a.transcript.words]] : [])),
+    );
+  }
+
+  /** Reads the newest state for the model, so that it can plan again after a clash. */
+  async readAgain() {
+    const before = this.revision;
+    await this.reload();
+    // Edits asked for together with this were planned before anyone saw the change.
+    if (this.revision !== before) this.outdated = true;
+    this.wasRead = true;
+  }
+
+  /** What a model plans from now on is based on what it has read until now. */
+  nextStep() {
+    if (this.wasRead) this.outdated = false;
+    this.wasRead = false;
+  }
+
+  /** After a clash, the other edits planned on the same old project would hit the wrong place. */
+  refuseIfOutdated() {
+    if (this.outdated) throw changedMeanwhile();
+  }
+
+  get isOutdated() {
+    return this.outdated;
+  }
+
+  /** For a program that plans outside: refuses what it planned on another revision. */
+  refuseIfNot(revision: number | undefined) {
+    if (revision !== this.revision) throw changedMeanwhile();
+  }
+
+  /** Someone else's change came before ours, so times the model has in mind may be wrong now. */
+  private noticeOthers(base: number) {
+    if (this.revision > base + 1) this.outdated = true;
+  }
+
+  /** Tools may be called at the same time, but each must see what the one before it did. */
+  inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work);
+    this.queue = result.catch(() => {});
+    return result;
+  }
+
+  /** Waits for a tool that is still at work, because an edit being saved cannot be called back. */
+  async settled() {
+    await this.queue;
+  }
+
+  get durationMs() {
+    return projectDurationMs(this.doc);
+  }
+  get clips() {
+    return clipRefs(this.doc);
+  }
+  get tracks() {
+    return new Refs(
+      "track",
+      this.doc.tracks.map((t) => t.id),
+    );
+  }
+  get assets() {
+    return new Refs(
+      "file",
+      this.library.map((a) => a.id),
+      this.library.map((a) => [a.id, a.name]),
+    );
+  }
+
+  clip(ref: string) {
+    const id = this.clips.find(ref);
+    for (const track of this.doc.tracks) {
+      const clip = track.clips.find((c) => c.id === id);
+      if (clip) return { clip, track };
+    }
+    throw new AppError(404, "not_found", `No clip "${ref}".`);
+  }
+
+  track(ref: string) {
+    // People and models also use the name shown in the editor, or what the track is for.
+    const named = this.doc.tracks.filter(
+      (t) => t.role === ref.toLowerCase() || t.name.toLowerCase() === ref.toLowerCase(),
+    );
+    const id = named.length === 1 ? named[0]!.id : this.tracks.find(ref);
+    return this.doc.tracks.find((t) => t.id === id)!;
+  }
+
+  /** Words on the timeline as it is now. */
+  words(): SpokenWord[] {
+    return spokenWords(this.doc, this.transcripts);
+  }
+
+  /** Like `words`, but says why there are none. */
+  needWords(): SpokenWord[] {
+    const words = this.words();
+    if (words.length) return words;
+    const waiting = this.doc.tracks.some((t) =>
+      t.clips.some((c) => isSourced(c) && this.doc.assets[c.assetId]?.hasAudio),
+    );
+    throw new AppError(
+      422,
+      "no_transcript",
+      waiting
+        ? "The clips on the timeline have no transcript yet, so what is said is not known. Cut by time instead, or ask the user to transcribe the clip."
+        : "Nothing is said in this project: no clip on the timeline has sound.",
+    );
+  }
+
+  /** Makes one edit, or adds it to the proposal. Returns how the length changed, if it did. */
+  async edit(label: string, ops: Op[]): Promise<string> {
+    if (!ops.length) return "Nothing changed: it was already like that.";
+    const before = this.durationMs;
+    const { projects } = this.services;
+    const { projectId, ownerId, groupId, actor, versionName } = this.options;
+    if (this.options.propose) {
+      const draft = this.tryOut(ops);
+      if (draft === this.doc) return "Nothing changed: it was already like that.";
+      this.doc = draft;
+      this.proposed.push(...ops);
+      this.proposedLabels.push(label);
+      return this.lengthChange(before, label);
+    }
+    if (!this.edited) {
+      // Refuse a bad edit before saving a version for it.
+      this.tryOut(ops);
+      if (versionName && !(await this.ownEdits()).length) {
+        await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
+      }
+      this.edited = true;
+    }
+    const base = this.revision;
+    try {
+      const result = await projects.commit({
+        projectId,
+        ownerId,
+        ops,
+        label: (actor ? `${actor}: ${label}` : label).slice(0, 200),
+        author: "agent",
+        groupId,
+        baseRevision: base,
+      });
+      this.doc = result.doc;
+      this.revision = result.revision;
+    } catch (error) {
+      if (error instanceof AppError && error.code === "changed_meanwhile") {
+        await this.reload();
+        this.outdated = true;
+        throw changedMeanwhile();
+      }
+      throw error;
+    }
+    if (this.revision === base) return "Nothing changed: it was already like that.";
+    this.noticeOthers(base);
+    const change = this.lengthChange(before, label);
+    return this.outdated ? `${change} ${OTHERS_CHANGED}` : change;
+  }
+
+  private tryOut(ops: Op[]) {
+    return orRefuse(() => applyOps(this.doc, ops));
+  }
+
+  private async ownEdits() {
+    const { projectId, ownerId, groupId } = this.options;
+    const done = await this.services.projects.editsInGroup(projectId, ownerId, groupId);
+    return done.filter((r) => r.kind === "edit");
+  }
+
+  /**
+   * Takes back what this session did itself, or else the newest change from before it. A program
+   * from outside takes back only its own edits. Returns how many things keep a value that somebody
+   * gave them later.
+   */
+  async undo(): Promise<number> {
+    const { projects } = this.services;
+    const { projectId, ownerId, groupId, hasUndone, actor } = this.options;
+    if (hasUndone) {
+      throw new AppError(
+        409,
+        "already_undone",
+        "You already undid it for this message, before you were interrupted. Do not undo again.",
+      );
+    }
+    this.undoable ??= await projects.undoable(projectId, ownerId, actor);
+    const revision = (await this.ownEdits()).at(-1)?.revision ?? this.undoable.shift();
+    if (!revision) {
+      const text = actor
+        ? "You have no edit left to undo here. The user can undo their own changes in the editor."
+        : "There is nothing to undo.";
+      throw new AppError(409, "nothing_to_undo", text);
+    }
+    const base = this.revision;
+    let kept = 0;
+    try {
+      const undone = await projects.undo(projectId, ownerId, { revision, by: groupId, actor });
+      this.revision = undone.revision;
+      kept = undone.kept ?? 0;
+    } catch (error) {
+      // The next one on the list is an older change, which nobody asked to undo.
+      this.undoable = [];
+      if (!(error instanceof AppError) || error.code !== "nothing_to_undo") throw error;
+      throw new AppError(
+        409,
+        "already_undone",
+        "The user has already undone this change. Do not undo anything else. Tell them.",
+      );
+    }
+    this.noticeOthers(base);
+    await this.reload();
+    return kept;
+  }
+
+  private lengthChange(before: number, label: string) {
+    const now = this.durationMs;
+    this.made.push(now === before ? label : `${label}, now ${clock(now)} long`);
+    return now === before
+      ? `Length is still ${sec(now)}s.`
+      : `Length was ${sec(before)}s, now ${sec(now)}s.`;
+  }
+
+  /** A time on the timeline, refused when it is past the end. */
+  at(time: Time) {
+    const ms = toMs(time, this.durationMs);
+    if (ms > this.durationMs) {
+      throw new AppError(
+        422,
+        "past_end",
+        `${sec(ms)}s is past the end. The video is ${sec(this.durationMs)}s long.`,
+      );
+    }
+    return ms;
+  }
+
+  /** Clips named one by one, or every clip of a track, or "all" that can be heard or seen. */
+  pick(refs: string[]) {
+    const chosen = refs.flatMap((ref) => {
+      if (ref === "all") return this.doc.tracks.flatMap((t) => t.clips.map((c) => c.id));
+      if (ref.startsWith("track:")) return this.track(ref.slice(6)).clips.map((c) => c.id);
+      return [this.clips.find(ref)];
+    });
+    const all = new Map(
+      this.doc.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, { clip, track }])),
+    );
+    return [...new Set(chosen)].map((id) => all.get(id)!);
+  }
+}
+
+const OTHERS_CHANGED =
+  "The user or another answer also changed the project just now. Call read_project before the next edit, because times may have moved.";
+
+const changedMeanwhile = () =>
+  new AppError(
+    409,
+    "changed_meanwhile",
+    "The user or another answer changed the project just now, so this edit was not made. Call read_project, then plan the edits again with the new times.",
+  );

@@ -1,5 +1,7 @@
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { type JobContext, PermanentError } from "../src/jobs/queue.ts";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { jobs as rows } from "../src/db/schema.ts";
+import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -67,7 +69,7 @@ test("tries again after a failure, but not a permanent one", async () => {
   const [flaky, hopeless] = await Promise.all([enqueue("flaky"), enqueue("hopeless")]);
   expect((await reach(hopeless.id, "failed")).error).toBe("The file is damaged.");
   expect(attempts[hopeless.id]).toBe(1);
-  await reach(flaky.id, "succeeded");
+  expect((await reach(flaky.id, "succeeded")).error).toBeNull();
   expect(attempts[flaky.id]).toBe(2);
 });
 
@@ -82,6 +84,278 @@ test("reports progress, cancels, and runs again on request", async () => {
   await reach(job.id, "running");
   await ana("POST", `/api/jobs/${job.id}/cancel`);
   await reach(job.id, "cancelled");
+});
+
+const worker = () => {
+  const { database, events, log } = server.services;
+  return new Jobs(database, events, log);
+};
+
+test("one person's many jobs do not hold up someone else's", async () => {
+  const queue = worker();
+  const bob = await server.signUp("bob");
+  const order: string[] = [];
+  queue.handle("many", async ({ job }) => {
+    order.push(job.ownerId);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return {};
+  });
+  for (let n = 0; n < 8; n++) await enqueue("many");
+  const his = await enqueue("many", { ownerId: bob.userId });
+  await queue.start(2);
+  await until(async () => (await bob("GET", `/api/jobs/${his.id}`)).body.status === "succeeded");
+  await until(async () => order.length === 9);
+  await queue.stop();
+  expect(order.indexOf(bob.userId)).toBe(1);
+});
+
+test("people take turns, also with one job at a time or while one of theirs takes long", async () => {
+  const queue = worker();
+  const [bob, eve] = [await server.signUp("bob"), await server.signUp("eve")];
+  const order: string[] = [];
+  let finish = () => {};
+  queue.handle("turn", async ({ job }) => {
+    order.push(job.payload.name as string);
+    if (job.payload.long) await new Promise<void>((resolve) => (finish = resolve));
+    return {};
+  });
+  const add = (name: string, person: typeof ana, long = false) =>
+    enqueue("turn", { ownerId: person.userId, payload: { name, long } });
+  await add("long", ana, true);
+  for (let n = 0; n < 5; n++) await add("bob", bob);
+  await add("ana", ana);
+  for (let n = 0; n < 2; n++) await add("eve", eve);
+  // The long job takes one of two places, so everything else goes through the other.
+  await queue.start(2);
+  await until(async () => order.length === 9);
+  finish();
+  await queue.stop();
+  expect(order).toEqual(["long", "bob", "eve", "ana", "bob", "eve", "bob", "bob", "bob"]);
+});
+
+test("a run that lost its lease stops, also when the same process has the job again", async () => {
+  const { database, jobs } = server.services;
+  const queue = worker();
+  const ended: string[] = [];
+  let running = 0;
+  queue.handle("lease", ({ job, signal, progress }) => {
+    running++;
+    const timer = setInterval(() => progress(0.5), 50);
+    return new Promise((_, reject) => {
+      signal.addEventListener("abort", () => {
+        running--;
+        clearInterval(timer);
+        ended.push(`${job.attempts} ${signal.reason}`);
+        reject(new Error("stopped"));
+      });
+    });
+  });
+  await queue.start(2);
+  const job = await enqueue("lease");
+  await until(async () => running === 1);
+  // As after half a minute without the database. A renewal may come first, so ask until it is lost.
+  await until(async () => {
+    await database.db
+      .update(rows)
+      .set({ leaseUntil: new Date(0) })
+      .where(and(eq(rows.id, job.id), eq(rows.attempts, 1)));
+    return (await jobs.get(job.id, ana.userId)).attempts === 2;
+  });
+  await until(async () => ended.length === 1);
+  expect(ended).toEqual(["1 lost"]);
+  await jobs.cancel(job.id, ana.userId);
+  await until(async () => ended.length === 2);
+  expect(ended).toEqual(["1 lost", "2 cancelled"]);
+  await reach(job.id, "cancelled");
+  await queue.stop();
+});
+
+// Embedded Postgres runs on the clock of this process, so only a real one shows the difference.
+const realDatabase = process.env.TEST_DATABASE_URL;
+test.runIf(realDatabase)("a worker whose clock is slow still holds its lease", async () => {
+  const now = Date.now;
+  const queue = worker();
+  const runs: string[] = [];
+  queue.handle("clock", async ({ job }) => {
+    runs.push(job.id);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return {};
+  });
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - 60_000);
+  await queue.start(2);
+  const job = await enqueue("clock");
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  clock.mockRestore();
+  expect(runs).toEqual([job.id]);
+  await reach(job.id, "succeeded");
+  await queue.stop();
+});
+
+test.runIf(realDatabase)("a retry is due by the database's clock, not the worker's", async () => {
+  const queue = worker();
+  let runs = 0;
+  queue.handle("ahead", async () => {
+    if (++runs === 1) throw new Error("Try again");
+    if (runs === 2) throw new PermanentError("No.");
+    return {};
+  });
+  const job = await enqueue("ahead");
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3600_000 });
+  try {
+    await queue.start(1);
+    // The second try comes two seconds after the first.
+    await until(async () => runs === 2);
+    await reach(job.id, "failed");
+    await server.services.jobs.retry(job.id, ana.userId);
+  } finally {
+    vi.useRealTimers();
+  }
+  await reach(job.id, "succeeded");
+  await queue.stop();
+});
+
+test("cleans up before anyone can see that a job ended", async () => {
+  const { jobs } = server.services;
+  const seen: unknown[] = [];
+  const stopped = async (job: Job) => {
+    const { status: shown } = await jobs.get(job.id, ana.userId);
+    const retry = await jobs.retry(job.id, ana.userId).catch((e) => e.code);
+    seen.push([job.status, job.error, shown, retry]);
+  };
+  const queue = worker();
+  const fail = async () => {
+    throw new PermanentError("No.");
+  };
+  queue.handle("tidy", fail, { stopped });
+  await queue.start(1);
+  await reach((await enqueue("tidy")).id, "failed");
+  await queue.stop();
+  // Cancelled before anything started it.
+  const idle = worker();
+  idle.handle("tidy", fail, { stopped });
+  const waiting = await enqueue("tidy");
+  expect((await idle.cancel(waiting.id, ana.userId)).status).toBe("cancelled");
+  expect(seen).toEqual([
+    ["failed", "No.", "running", "not_failed"],
+    ["cancelled", null, "running", "not_failed"],
+  ]);
+});
+
+test("a job that this process cannot clean up after is ended by a worker", async () => {
+  const { jobs } = server.services;
+  const job = await enqueue("elsewhere");
+  // Even one that waits for its next try.
+  await server.services.database.db
+    .update(rows)
+    .set({ runAt: new Date(Date.now() + 3600_000) })
+    .where(eq(rows.id, job.id));
+  const asked = await jobs.cancel(job.id, ana.userId);
+  expect(asked).toMatchObject({ status: "queued", cancelRequested: true });
+  const queue = worker();
+  const calls: string[] = [];
+  const run = async () => {
+    calls.push("run");
+    return {};
+  };
+  const stopped = async () => {
+    calls.push("stopped");
+  };
+  queue.handle("elsewhere", run, { stopped });
+  await queue.start(1);
+  await reach(job.id, "cancelled");
+  expect(calls).toEqual(["stopped"]);
+  await queue.stop();
+});
+
+test("stopping waits for the last job to be written down", async () => {
+  const { events } = server.services;
+  const queue = worker();
+  queue.handle("last", async () => {
+    throw new PermanentError("No.");
+  });
+  let written = false;
+  let reached = false;
+  const publish = events.publish.bind(events);
+  const slow = vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
+    if (event.data.type === "last" && event.data.status === "failed") {
+      reached = true;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      written = true;
+    }
+    return publish(event, tx);
+  });
+  await enqueue("last");
+  await queue.start(1);
+  await until(async () => reached);
+  await queue.stop();
+  slow.mockRestore();
+  expect(written).toBe(true);
+});
+
+// Stops the worker at two moments just before the handler would start.
+test.each(["claim", "announce"])(
+  "a job goes back unused when the worker stops in %s",
+  async (at) => {
+    const queue = worker();
+    const started: string[] = [];
+    queue.handle(`late-${at}`, async ({ job }) => {
+      started.push(job.id);
+      return {};
+    });
+    const job = await enqueue(`late-${at}`);
+    const inside = queue as unknown as Record<string, (job?: unknown) => Promise<unknown>>;
+    const step = inside[at]!.bind(queue);
+    let reached = false;
+    vi.spyOn(inside, at).mockImplementationOnce(async (input) => {
+      const result = await step(input);
+      reached = true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return result;
+    });
+    await queue.start(1);
+    await until(async () => reached);
+    await queue.stop();
+    expect(started).not.toContain(job.id);
+    const row = await server.services.jobs.get(job.id, ana.userId);
+    expect(row).toMatchObject({ status: "queued", attempts: 0 });
+  },
+);
+
+test("runs a job again when its start could not be announced", async () => {
+  const { events } = server.services;
+  const queue = worker();
+  queue.handle("quiet", async () => ({}));
+  const job = await enqueue("quiet");
+  vi.spyOn(events, "publish").mockRejectedValueOnce(new Error("The database is away."));
+  await queue.start(1);
+  await reach(job.id, "succeeded");
+  await queue.stop();
+});
+
+test("thousands of jobs from one person do not slow down the next person's", async () => {
+  const queue = worker();
+  queue.handle("crowded", async () => ({}), { waits: true, perPerson: 1 });
+  const { db } = server.services.database;
+  const job = { type: "crowded", ownerId: ana.userId, payload: {}, runAt: new Date(0) };
+  const running = { status: "running" as const, leaseUntil: new Date(Date.now() + 60_000) };
+  await db.insert(rows).values({ ...job, ...running, id: "tsk_crowd" });
+  for (let part = 0; part < 6; part++) {
+    await db
+      .insert(rows)
+      .values(Array.from({ length: 1000 }, (_, i) => ({ ...job, id: `tsk_crowd_${part}_${i}` })));
+  }
+  const bob = await server.signUp("bea");
+  const other = await enqueue("crowded", { ownerId: bob.userId });
+  const claim = () =>
+    (
+      queue as unknown as { claim(takes: () => boolean, served: string[]): Promise<Job | null> }
+    ).claim(() => true, []);
+  const started = Date.now();
+  expect((await claim())?.id).toBe(other.id);
+  expect(await claim()).toBeNull();
+  // Counting again for every waiting job took over 13 seconds.
+  expect(Date.now() - started).toBeLessThan(3000);
+  await db.delete(rows).where(eq(rows.type, "crowded"));
 });
 
 test("streams changes, only to their owner", async () => {

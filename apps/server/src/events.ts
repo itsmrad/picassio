@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import type { Database, Db, Tx } from "./db/client.ts";
 import { events } from "./db/schema.ts";
 
@@ -19,18 +19,42 @@ type Listener = (event: AppEvent) => void;
 const CHANNEL = "picassio_events";
 /** Postgres refuses notifications of 8000 bytes or more. */
 const MAX_NOTIFY = 7500;
+const PAGE = 1000;
+/** Transactions can commit out of id order, so reading starts a little earlier than asked. */
+const OVERLAP = 50;
 
 export class Events {
-  private readonly listeners = new Set<Listener>();
+  /** Each with what ends it. */
+  private readonly listeners = new Map<Listener, () => void>();
   private readonly database: Database;
+  /** Newest event this process has passed on. */
+  private last = 0;
+  private work = Promise.resolve();
+  private behind = false;
 
   constructor(database: Database) {
     this.database = database;
   }
 
   async start() {
-    await this.database.listen(CHANNEL, (payload) => {
-      void this.receive(payload);
+    this.last = await this.latestId();
+    await this.database.listen(
+      CHANNEL,
+      (payload) => this.inOrder(() => this.receive(payload)),
+      () => this.inOrder(() => this.catchUp()),
+    );
+  }
+
+  /** One at a time: a quick read must not overtake a slow one, or "running" follows "done". */
+  private inOrder(task: () => Promise<void>) {
+    this.work = this.work.then(task).catch(() => {
+      // The database is away. Read what was missed once it is back.
+      if (this.behind) return;
+      this.behind = true;
+      setTimeout(() => {
+        this.behind = false;
+        this.inOrder(() => this.catchUp());
+      }, 1000).unref();
     });
   }
 
@@ -39,18 +63,46 @@ export class Events {
     let event: AppEvent | undefined;
     if ("type" in message) event = message;
     else [event] = await this.database.db.select().from(events).where(eq(events.id, message.id));
-    if (event) for (const listener of this.listeners) listener(event);
+    if (event) this.deliver(event);
   }
 
-  subscribe(listener: Listener): () => void {
-    this.listeners.add(listener);
+  private deliver(event: AppEvent) {
+    if (event.id) this.last = Math.max(this.last, event.id);
+    for (const listener of this.listeners.keys()) listener(event);
+  }
+
+  private async catchUp() {
+    for await (const event of this.stored(this.last)) this.deliver(event);
+  }
+
+  /** `end` is called when the server stops. */
+  subscribe(listener: Listener, end = () => {}): () => void {
+    this.listeners.set(listener, end);
     return () => this.listeners.delete(listener);
   }
 
-  /** Stores and sends. Inside a transaction it is sent when the transaction commits. */
+  /** Ends every open stream. Browsers connect again, to a server that is running. */
+  stop() {
+    for (const end of this.listeners.values()) end();
+  }
+
+  /**
+   * Stores and sends. Inside a transaction it is sent when the transaction commits. One statement,
+   * and the event itself is in the message when it fits: every process hears of every event, and a
+   * query for each would hold up everything else.
+   */
   async publish(event: Omit<AppEvent, "id">, tx: Db | Tx = this.database.db) {
-    const [row] = await tx.insert(events).values(event).returning({ id: events.id });
-    await tx.execute(sql`select pg_notify(${CHANNEL}, ${JSON.stringify({ id: row!.id })})`);
+    const { ownerId, projectId, type, data } = event;
+    const whole = sql`(jsonb_build_object('id', id) || ${JSON.stringify(event)}::jsonb)::text`;
+    await tx.execute(sql`
+      with stored as (
+        insert into events (owner_id, project_id, type, data)
+        values (${ownerId}, ${projectId}, ${type}, ${JSON.stringify(data)}::jsonb)
+        returning id
+      )
+      select pg_notify(${CHANNEL}, case when octet_length(${whole}) < ${MAX_NOTIFY}::int
+        then ${whole} else jsonb_build_object('id', id)::text end)
+      from stored`);
   }
 
   async live(event: Omit<AppEvent, "id">) {
@@ -58,30 +110,39 @@ export class Events {
     if (Buffer.byteLength(payload) < MAX_NOTIFY) await this.database.notify(CHANNEL, payload);
   }
 
-  /**
-   * Stored events after `afterId`, oldest first. Starts a little earlier, because transactions can
-   * commit out of id order. Events carry whole states, so seeing one twice does no harm.
-   */
-  replay(ownerId: string, projectId: string | null, afterId: number, limit = 1000) {
-    return this.database.db
-      .select()
-      .from(events)
-      .where(
-        and(
-          eq(events.ownerId, ownerId),
-          gt(events.id, afterId - 50),
-          projectId ? or(eq(events.projectId, projectId), isNull(events.projectId)) : undefined,
-        ),
-      )
-      .orderBy(asc(events.id))
-      .limit(limit);
+  /** What a browser missed: events of its project, if it has one open, and of the account. */
+  replay(ownerId: string, projectId: string | null, afterId: number) {
+    const account = isNull(events.projectId);
+    return this.stored(
+      afterId,
+      and(
+        eq(events.ownerId, ownerId),
+        projectId ? or(eq(events.projectId, projectId), account) : account,
+      ),
+    );
   }
 
-  async latestId(ownerId: string): Promise<number> {
+  /** Stored events, oldest first. Events carry whole states, so seeing one twice does no harm. */
+  private async *stored(afterId: number, where?: SQL): AsyncGenerator<AppEvent> {
+    let from = afterId - OVERLAP;
+    for (;;) {
+      const page = await this.database.db
+        .select()
+        .from(events)
+        .where(and(gt(events.id, from), where))
+        .orderBy(asc(events.id))
+        .limit(PAGE);
+      yield* page;
+      if (page.length < PAGE) return;
+      from = page.at(-1)!.id;
+    }
+  }
+
+  async latestId(ownerId?: string): Promise<number> {
     const [row] = await this.database.db
       .select({ id: sql<number>`coalesce(max(${events.id}), 0)`.mapWith(Number) })
       .from(events)
-      .where(eq(events.ownerId, ownerId));
+      .where(ownerId ? eq(events.ownerId, ownerId) : undefined);
     return row!.id;
   }
 

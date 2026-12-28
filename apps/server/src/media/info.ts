@@ -14,6 +14,15 @@ export interface VideoInfo {
   hdr: { transfer: string; primaries: string; matrix: string; range: string } | null;
   /** Colour matrix to assume, because the file does not say, or names one FFmpeg cannot convert. */
   assumeMatrix: "bt709" | "smpte170m" | null;
+  /** It can have see-through parts. */
+  transparent: boolean;
+}
+
+export interface AudioInfo {
+  index: number;
+  codec: string;
+  channels: number;
+  sampleRate: number;
 }
 
 export interface MediaInfo {
@@ -26,7 +35,7 @@ export interface MediaInfo {
   /** 0 when unknown, and for images. */
   durationMs: number;
   video: VideoInfo | null;
-  audio: { index: number; codec: string; channels: number; sampleRate: number } | null;
+  audio: AudioInfo | null;
   /** The first picture that comes with a sound file. */
   cover: { index: number; width: number; height: number } | null;
 }
@@ -40,6 +49,8 @@ interface Stream {
   sample_aspect_ratio?: string;
   r_frame_rate?: string;
   avg_frame_rate?: string;
+  pix_fmt?: string;
+  tags?: Record<string, string>;
   color_transfer?: string;
   color_space?: string;
   color_primaries?: string;
@@ -131,6 +142,10 @@ function readVideo(stream: Stream, rotation: number): VideoInfo {
       : null,
     // Players assume the same: old colours for small pictures, new ones for HD.
     assumeMatrix: matrix ? null : Math.min(width, height) >= 720 ? "bt709" : "smpte170m",
+    // WebM keeps transparency beside the picture, and says so only in this tag.
+    transparent:
+      /^(yuva|gbrap|rgba|bgra|argb|abgr|ya\d|pal8)/.test(stream.pix_fmt ?? "") ||
+      (stream.tags?.alpha_mode ?? stream.tags?.ALPHA_MODE) === "1",
   };
 }
 
