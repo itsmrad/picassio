@@ -36,6 +36,7 @@ export const elevenlabsVoice: Voicer = {
     return {
       bytes: Buffer.from(audio_base64, "base64"),
       mime: "audio/mpeg",
+      requestId: response.headers.get("request-id") ?? undefined,
       language: language ?? guessLanguage(text),
       words: alignment
         ? wordsFromCharacters(

@@ -368,6 +368,61 @@ export const shares = pgTable(
   (t) => [uniqueIndex("shares_asset").on(t.assetId)],
 );
 
+/**
+ * What people who opened a public link said is wrong with it. While one waits for a decision, nobody
+ * can open the link, see `share/reports.ts`. It outlives the video and the link.
+ */
+export const reports = pgTable(
+  "reports",
+  {
+    id: text("id").primaryKey(),
+    /** Whose video it is. */
+    ownerId,
+    /** The video, so that a new link to it stays hidden too. */
+    assetId: text("asset_id").notNull(),
+    shareId: text("share_id").notNull(),
+    title: text("title").notNull(),
+    reason: text("reason").notNull(),
+    /** Null until the owner of the server has looked. */
+    decision: text("decision").$type<"kept" | "removed">(),
+    createdAt,
+  },
+  (t) => [index("reports_asset").on(t.assetId)],
+);
+
+/**
+ * Everything that was sent to be made, and everything that was refused before that. For the owner of
+ * the server, when somebody was imitated. It outlives the asset.
+ */
+export const generationRecords = pgTable(
+  "generation_records",
+  {
+    /** The same as in `usage`, or its own when it was refused and cost nothing. */
+    id: text("id").primaryKey(),
+    ownerId,
+    assetId: text("asset_id"),
+    kind: text("kind").notNull(),
+    model: text("model").notNull(),
+    prompt: text("prompt").notNull(),
+    lyrics: text("lyrics"),
+    voice: text("voice"),
+    /** SHA-256 of the originals it starts from. */
+    givenSha256: jsonb("given_sha256").$type<string[]>().notNull().default([]),
+    /** SHA-256 of the file that came back. */
+    madeSha256: text("made_sha256"),
+    /** What the provider calls this request. */
+    requestId: text("request_id"),
+    outcome: text("outcome").$type<"refused" | "sent" | "made" | "failed">().notNull(),
+    /** Why it was refused, or failed. */
+    reason: text("reason"),
+    createdAt,
+  },
+  (t) => [
+    index("generation_records_owner").on(t.ownerId, t.createdAt),
+    index("generation_records_made").on(t.madeSha256),
+  ],
+);
+
 // Chat ----------------------------------------------------------------------------------------
 
 export const chats = pgTable(
