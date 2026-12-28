@@ -1,9 +1,11 @@
 import {
   CaptionClip,
   type Clip,
+  diffDocs,
   emptyProject,
   findClip,
   type ProjectDoc,
+  revertEffects,
   type SourcedClip,
 } from "@picassio/core";
 import { expect, test } from "vitest";
@@ -30,11 +32,11 @@ test("a new speed keeps the same part of the source and moves the clips after it
   const first = add(emptyProject(), talk, 0);
   const { doc } = add(first.doc, talk, 10_000);
   const clip = clipOf(doc, first.clipId) as SourcedClip;
-  expect(spans(run(doc, speedOps(doc, [clip], 0.5)), "main")).toEqual([
+  expect(spans(run(doc, speedOps(doc, [clip.id], 0.5)), "main")).toEqual([
     [0, 20_000],
     [20_000, 30_000],
   ]);
-  const all = doc.tracks[0]!.clips as SourcedClip[];
+  const all = doc.tracks[0]!.clips.map((c) => c.id);
   expect(spans(run(doc, speedOps(doc, all, 2)), "main")).toEqual([
     [0, 5000],
     [5000, 10_000],
@@ -154,10 +156,83 @@ function captioned() {
 test("captions follow the main track when a clip before them gets longer or shorter", () => {
   const { doc, first } = captioned();
   const clip = clipOf(doc, first) as SourcedClip;
-  const slow = run(doc, speedOps(doc, [clip], 0.5));
+  const slow = run(doc, speedOps(doc, [clip.id], 0.5));
   expect([spans(slow, "main")[1]![0], spans(slow, "captions")[1]![0]]).toEqual([20_000, 22_000]);
   const short = run(doc, lengthOps(doc, first, 4000));
   expect([spans(short, "main")[1]![0], spans(short, "captions")[1]![0]]).toEqual([4000, 6000]);
+});
+
+/** What each caption shows and when, with the times of its words on the timeline. */
+const cues = (doc: ProjectDoc) =>
+  doc.tracks
+    .find((t) => t.role === "captions")!
+    .clips.flatMap((c) => (c.type === "caption" ? [c] : []))
+    .map((c) => [
+      c.id,
+      c.startMs,
+      c.startMs + c.durationMs,
+      ...c.words.map((w) => `${w.text} ${c.startMs + w.startMs}-${c.startMs + w.endMs}`),
+    ]);
+
+/** As `captioned`, with a second caption over the end of the first video, where a cut would be. */
+function captionedToTheEnd() {
+  const { doc, first } = captioned();
+  const track = doc.tracks.find((t) => t.role === "captions")!;
+  const words = [
+    { text: "to", startMs: 0, endMs: 1000 },
+    { text: "end", startMs: 1000, endMs: 2000 },
+  ];
+  const last = CaptionClip.parse({
+    ...{ type: "caption", id: "last", startMs: 8000, durationMs: 2000, words },
+  });
+  const clips = [caption("one", 1000), last, caption("two", 12_000)];
+  return { doc: run(doc, [{ type: "captions.set", trackId: track.id, clips }]), first };
+}
+
+test("a new speed keeps every caption on its words, and undo brings back what was there", () => {
+  const { doc, first } = captionedToTheEnd();
+  const fast = run(doc, speedOps(doc, [first], 2));
+  expect(cues(fast)).toEqual([
+    ["one", 500, 1000, "one 500-1000"],
+    ["last", 4000, 5000, "to 4000-4500", "end 4500-5000"],
+    ["two", 7000, 8000, "two 7000-8000"],
+  ]);
+  expect(revertEffects(fast, diffDocs(doc, fast)).doc).toEqual(doc);
+  const slow = run(doc, speedOps(doc, [first], 0.5));
+  expect(cues(slow)).toEqual([
+    ["one", 2000, 4000, "one 2000-4000"],
+    ["last", 16_000, 20_000, "to 16000-18000", "end 18000-20000"],
+    ["two", 22_000, 23_000, "two 22000-23000"],
+  ]);
+  const all = doc.tracks[0]!.clips.map((c) => c.id);
+  expect(cues(run(doc, speedOps(doc, all, 10))).map(([id]) => id)).toEqual(["one", "last", "two"]);
+});
+
+test("captions keep to a faster clip when gaps stay open, and the later ones stay", () => {
+  const { doc, first } = captionedToTheEnd();
+  const fast = run(doc, speedOps(doc, [first], 2, false));
+  expect(spans(fast, "captions")).toEqual([
+    [500, 1000],
+    [4000, 5000],
+    [12_000, 13_000],
+  ]);
+  expect(spans(fast, "main")[1]).toEqual([10_000, 20_000]);
+});
+
+test("captions belong to a separate voice, and a locked track stays as it is", () => {
+  const { doc: before, first } = captionedToTheEnd();
+  const voice = { ...talk, id: "ast_voice", kind: "audio" as const, durationMs: 20_000 };
+  const placed = placeAsset(before, voice, 0, "voice");
+  const doc = run(before, placed.ops);
+  expect(cues(run(doc, speedOps(doc, [first], 2)))).toEqual(cues(doc));
+  expect(spans(run(doc, speedOps(doc, [placed.clipId], 2)), "captions")).toEqual([
+    [500, 1000],
+    [4000, 5000],
+    [6000, 6500],
+  ]);
+  const trackId = before.tracks.find((t) => t.role === "captions")!.id;
+  const locked = run(before, [{ type: "track.update", trackId, patch: { locked: true } }]);
+  expect(cues(run(locked, speedOps(locked, [first], 2)))).toEqual(cues(before));
 });
 
 test("a separate voice is never cut or moved by a new length", () => {
@@ -171,7 +246,7 @@ test("a new speed keeps keyframes on the same pictures", () => {
   let { doc, clipId } = add(emptyProject(), talk, 0);
   const clip = () => clipOf(doc, clipId) as AnimatedClip & SourcedClip;
   doc = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], 6000));
-  doc = run(doc, speedOps(doc, [clip()], 2));
+  doc = run(doc, speedOps(doc, [clipId], 2));
   expect(clip().transform.keyframes.scale!.map((k) => k.atMs)).toEqual([3000]);
 });
 

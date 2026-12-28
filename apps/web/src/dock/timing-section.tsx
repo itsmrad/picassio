@@ -62,11 +62,11 @@ function Speed({ clips, speed }: { clips: Clip[]; speed: number | null }) {
   const { preview, commit, saved } = useEdits();
   const ops = (percent: number) => {
     // A drag may already show another speed: start from what is saved.
-    const now = saved()
-      .tracks.flatMap((t) => t.clips)
-      .filter(isSourced)
-      .filter((c) => clips.some((clip) => clip.id === c.id));
-    return speedOps(saved(), now, percent / 100);
+    return speedOps(
+      saved(),
+      clips.map((c) => c.id),
+      percent / 100,
+    );
   };
   return (
     <SliderRow
