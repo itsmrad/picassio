@@ -203,7 +203,7 @@ test("a graphic of a newer version is named on its clip and before an export", a
   const later = { ...added!, id: newId("clip"), startMs: 20_000 };
   await project.edit({ type: "clip.add", trackId: "trk_overlay", clip: later });
   // Until the new clip has arrived here, 15 seconds is past the end.
-  await expect(dialog).toContainText(`0:${(later.startMs + later.durationMs) / 1000}`);
+  await expect(dialog).toContainText(`0:${Math.round((later.startMs + later.durationMs) / 1000)}`);
   await dialog.getByText("Only a part").click();
   await dialog.getByRole("spinbutton", { name: "From" }).fill("15");
   await page.keyboard.press("Enter");
