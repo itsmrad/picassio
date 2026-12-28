@@ -152,8 +152,27 @@ test("Pexels: photos and clips, with who made them", async () => {
   answers["https://videos.pexels.com/1080.mp4"] = () =>
     new Response(MP4, { headers: { "content-type": "video/mp4" } });
   const { body } = await add("pexels", "video", "2499611");
+  expect(body.attribution).toMatchObject({ source: "pexels", id: "2499611" });
   expect(body).toMatchObject({ status: "processing", source: "stock", kind: "video" });
   expect(await settled(body.id)).toMatchObject({ status: "ready", sizeBytes: MP4.length });
+});
+
+test("a source that needs a key is named, and an unsafe page address is left out", async () => {
+  answers[`${PEXELS}/search`] = () =>
+    json({
+      photos: [
+        { ...photo, url: "javascript:alert(1)" },
+        { ...photo, id: 2 },
+      ],
+    });
+  const { body } = await search({ query: "unsafe", kind: "image", source: "pexels" });
+  expect(body.items.map((item: { id: string }) => item.id)).toEqual(["2"]);
+  server.services.config.PIXABAY_API_KEY = undefined;
+  const refused = await search({ query: "hill", kind: "image", source: "pixabay" });
+  expect(refused.body.error).toMatchObject({
+    code: "no_key",
+    message: "Add a free Pixabay key in Settings to search there.",
+  });
 });
 
 test("Pixabay: the same search is asked once a day, and the key stays here", async () => {
@@ -229,6 +248,8 @@ test("the author and the licence come from the source, not from the browser", as
   });
   expect(status).toBe(201);
   expect((await settled(body.id)).attribution).toEqual({
+    source: "openverse",
+    id: rain.id,
     title: "Rain on a roof",
     author: "Asha",
     license: "CC BY 4.0",
