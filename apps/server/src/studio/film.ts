@@ -8,6 +8,7 @@ import {
   type Transition,
 } from "@picassio/core";
 import type { SpokenWord } from "@picassio/graphics";
+import { directed } from "@picassio/scenes";
 import type { Ai } from "../ai/ai.ts";
 import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
 import { Assets } from "../assets/service.ts";
@@ -17,6 +18,7 @@ import { priceOfCheck } from "../generate/people.ts";
 import type { GivenPicture, MediaKind } from "../generate/request.ts";
 import { type Generate, nearestAspect } from "../generate/service.ts";
 import type { Projects } from "../projects/service.ts";
+import { wordsHeard } from "../speech/directions.ts";
 import type { Speech } from "../speech/service.ts";
 import type { Voice } from "../speech/voices.ts";
 import { alignScript } from "../speech/words.ts";
@@ -701,10 +703,10 @@ export class Filming {
     const { who, parts } = ctx.task.input as unknown as Line;
     const plan = Plan.parse(ctx.run.plan);
     const film = plan.film!;
-    const text = parts.map((p) => p.words).join(" ");
+    const text = parts.map((p) => directed(p.words, p)).join(" ");
     const { voice } = input.setup.makers;
     if (!voice) {
-      const count = text.split(/\s+/).length;
+      const count = wordsHeard(text).length;
       const durationMs = Math.round((count / film.wordsPerMinute) * 60_000);
       return { output: { parts: cutLine(parts, spreadWords(text, durationMs), durationMs, null) } };
     }
@@ -1000,16 +1002,9 @@ function lineTasks(lines: Line[], title: (scene: string) => string, round?: numb
   return tasks;
 }
 
-/** Without directions for the voice, such as "[whispers]". */
-const heardWords = (text: string) =>
-  text
-    .replace(/\[[^\]]*\]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
-
 /** Times for words that nobody has listened to: longer words take longer. */
 function spreadWords(text: string, durationMs: number): SpokenWord[] {
-  const words = heardWords(text);
+  const words = wordsHeard(text);
   const total = words.reduce((all, w) => all + w.length + 2, 0);
   let at = 0;
   return words.map((word) => {
@@ -1029,7 +1024,7 @@ export function cutLine(
   let index = 0;
   const firsts = parts.map((part) => {
     const first = index;
-    index += heardWords(part.words).length;
+    index += wordsHeard(part.words).length;
     return first;
   });
   const cuts = firsts.map((first, i) =>

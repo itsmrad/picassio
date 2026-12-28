@@ -1,4 +1,5 @@
 import { SOUNDS } from "@picassio/core";
+import { VOICE_FEELINGS } from "@picassio/scenes";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
 import { PermanentError } from "../jobs/queue.ts";
@@ -9,6 +10,7 @@ import type { Script } from "./director.ts";
 import { nameOf } from "./medium.ts";
 import {
   cut,
+  Feeling,
   type Film,
   MOODS,
   MOST_SEEN,
@@ -143,6 +145,7 @@ const RULES = `You write short videos. You are given a reference: a description 
 - "framing" is that of the reference, said for your characters, also by their ids.
 - "cast" lists only who is seen, at most ${MOST_SEEN}. "place" is one of yours, or empty.
 - "says" is what is heard, word for word, the way people speak. Stay within the number of words given, and write none where the reference has none. A sentence may run on into the next shot. The first shot must make somebody stop scrolling.
+- "feeling" is how the voice says it: ${VOICE_FEELINGS.join(", ")}. Give it only where the story turns, and leave it out elsewhere.
 - "text" is lettering in the picture that is not a caption, only where the reference has some. At most 6 words.
 - "sound" is one short sound that the action makes, only where the reference has one: an id from the list if one fits, or else a few words that describe it. Otherwise empty.
 - "name" is what the shot is about, in at most 6 words.
@@ -151,7 +154,7 @@ The topic stands between <topic> tags, and the reference between <reference> tag
 
 Answer with one JSON object and nothing else.`;
 
-const SHAPE = `{"title": "", "message": "the one thing that stays with the viewer", "music": "${MOODS.join(" | ")}", "narratorVoice": "", "cast": [{"id": "", "look": "", "voice": ""}], "places": [{"id": "", "look": ""}], "shots": [{"name": "", "framing": "", "action": "", "cast": [""], "place": "", "says": [{"who": "", "words": ""}], "text": "", "sound": ""}]}`;
+const SHAPE = `{"title": "", "message": "the one thing that stays with the viewer", "music": "${MOODS.join(" | ")}", "narratorVoice": "", "cast": [{"id": "", "look": "", "voice": ""}], "places": [{"id": "", "look": ""}], "shots": [{"name": "", "framing": "", "action": "", "cast": [""], "place": "", "says": [{"who": "", "words": "", "feeling": ""}], "text": "", "sound": ""}]}`;
 
 const Draft = z.object({
   title: cut(100),
@@ -169,7 +172,7 @@ const Draft = z.object({
         cast: z.array(z.string()).default([]),
         place: z.string().nullable().default(""),
         says: z
-          .array(z.object({ who: z.string(), words: z.string().trim().max(700) }))
+          .array(z.object({ who: z.string(), words: z.string().trim().max(700), feeling: Feeling }))
           .default([])
           .transform((says) => says.filter((s) => s.words).slice(0, 8)),
         text: z.string().trim().default(""),
@@ -418,7 +421,7 @@ export function withEditedWords(before: Scene | undefined, now: Scene): Scene {
   const words = now.narration;
   return {
     ...now,
-    shot: { ...shot, says: words ? [{ who: says[0]?.who ?? NARRATOR, words }] : [] },
+    shot: { ...shot, says: words ? [{ who: NARRATOR, ...says[0], words }] : [] },
   };
 }
 
@@ -444,7 +447,7 @@ export function checkShots({ film, scenes }: Plan) {
 /** One recording: what somebody says until another speaks. It can go on over several shots. */
 export interface Line {
   who: string;
-  parts: { scene: string; words: string }[];
+  parts: { scene: string; words: string; feeling?: Said["feeling"] }[];
 }
 
 /** Longer ones would take long to match with the script. */
@@ -460,13 +463,13 @@ export function linesOf(scenes: Scene[], done = new Set<string>()): Line[] {
   for (const { id, shot } of scenes) {
     const says = done.has(id) ? [] : shot!.says;
     if (!says.length) line = undefined;
-    for (const { who, words } of says) {
+    for (const { who, words, feeling } of says) {
       const before = line?.parts.reduce((sum, p) => sum + spokenWords(p.words), 0) ?? 0;
       if (line?.who !== who || before + spokenWords(words) > LONGEST_LINE_WORDS) {
         line = { who, parts: [] };
         lines.push(line);
       }
-      line.parts.push({ scene: id, words });
+      line.parts.push({ scene: id, words, ...(feeling && { feeling }) });
     }
   }
   return lines;

@@ -1,5 +1,6 @@
 import { SOUNDS } from "@picassio/core";
 import { THING_NAMES } from "@picassio/graphics/things";
+import { VOICE_FEELINGS } from "@picassio/scenes";
 import { z } from "zod";
 import { CutKind } from "../style/fields.ts";
 import { Medium, NARRATOR, Recipe, RecipeLook } from "../style/recipe.ts";
@@ -132,10 +133,14 @@ export const Bible = z.object({
 });
 export type Bible = z.infer<typeof Bible>;
 
+/** Of a voice. A word that we do not know counts as none. */
+export const Feeling = z.enum(VOICE_FEELINGS).optional().catch(undefined);
+
 const Said = z.object({
   /** One of the cast, or "narrator". */
   who: z.string().max(40),
   words: line(700),
+  feeling: Feeling,
 });
 export type Said = z.infer<typeof Said>;
 
@@ -194,6 +199,10 @@ export const Scene = z.object({
   chapter: z.number().int().min(0),
   /** Exactly what the narrator says. */
   narration: z.string().trim().max(2000),
+  /** How it is said, when that is new. */
+  feeling: Feeling,
+  /** Silence before it, in seconds. */
+  pause: z.number().min(0).max(1.5).optional().catch(undefined),
   /** The point, short enough to stand on screen by itself. */
   headline: line(60),
   /** What the picture shows. */
