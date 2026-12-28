@@ -14,6 +14,7 @@ import {
   splitAtQuiet,
 } from "../src/speech/pcm.ts";
 import { leaveOutQuiet } from "../src/speech/quiet.ts";
+import { wholeWords } from "../src/speech/whisper.ts";
 import { alignScript, splitText, wordsFromCharacters } from "../src/speech/words.ts";
 
 const heard = (list: string) =>
@@ -33,6 +34,18 @@ test("words that were joined, split, or missed still get a place in order", () =
     expect(word.endMs).toBeGreaterThanOrEqual(word.startMs);
     if (i) expect(word.startMs).toBeGreaterThanOrEqual(words[i - 1]!.startMs);
   }
+});
+
+test("a word that the free model splits is one word again", () => {
+  const chunks = [
+    { text: " high", timestamp: [1, 1.3] as [number, number] },
+    { text: "-resolution", timestamp: [1.3, 1.9] as [number, number] },
+    { text: " images.", timestamp: [2, 2.4] as [number, number] },
+  ];
+  expect(wholeWords(chunks)).toEqual([
+    { text: " high-resolution", timestamp: [1, 1.9] },
+    { text: " images.", timestamp: [2, 2.4] },
+  ]);
 });
 
 test("Hindi keeps its vowel signs", () => {

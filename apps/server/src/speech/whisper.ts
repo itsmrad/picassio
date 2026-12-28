@@ -119,7 +119,7 @@ export function localWhisper(folder: string): Listener {
           const longest = lengthMs(part);
           const at = (seconds: number | null) =>
             Math.max(0, Math.min(longest, (seconds ?? longest) * 1000) - LATE_MS);
-          const heard = (await hear(engine, samples, signal)).map(
+          const heard = wholeWords(await hear(engine, samples, signal)).map(
             ({ text, timestamp: [from, to] }) => ({
               text: text.trim(),
               startMs: at(from),
@@ -142,6 +142,21 @@ export function localWhisper(folder: string): Listener {
       return { language: "en", words: words.filter((w) => w.text) };
     },
   };
+}
+
+/** The model splits "high-resolution" in two, and only its first part starts with a space. */
+export function wholeWords(chunks: Chunk[]): Chunk[] {
+  const words: Chunk[] = [];
+  for (const { text, timestamp } of chunks) {
+    const last = words.at(-1);
+    if (!last || /^\s/.test(text)) words.push({ text, timestamp });
+    else
+      words[words.length - 1] = {
+        text: last.text + text,
+        timestamp: [last.timestamp[0], timestamp[1]],
+      };
+  }
+  return words;
 }
 
 async function hear(child: ChildProcess, samples: Float32Array, stop: AbortSignal) {
