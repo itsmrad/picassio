@@ -394,7 +394,7 @@ test("a program undoes and redoes its own edits, and never what a person did by 
     return overlay.clips.map((clip: { id: string }) => clip.id);
   };
   const first = await add(key, "clp_first", 0);
-  await add(key, "clp_second", 2000);
+  const second = await add(key, "clp_second", 2000);
   const byHand = await add(ana, "clp_hand", 4000);
 
   expect(await step(key, "undo")).toBe("done");
@@ -416,9 +416,47 @@ test("a program undoes and redoes its own edits, and never what a person did by 
   expect(await step(key, "undo")).toBe("done");
   expect(await step(key, "undo")).toBe("nothing_to_undo");
   expect(await clips()).toEqual(["clp_hand", "clp_later"]);
+
+  // The person brings back the newer one of two. The program can still redo the other.
+  expect(await step(ana, "redo")).toBe("done");
+  expect(await clips()).toEqual(["clp_first", "clp_hand", "clp_later"]);
+  expect(await step(key, "redo")).toBe("done");
+  expect(await clips()).toEqual(["clp_first", "clp_second", "clp_hand", "clp_later"]);
+  // What the person took away last stays away, also when the program had undone it before.
+  expect(await step(key, "undo", { revision: second })).toBe("done");
+  expect(await step(ana, "redo")).toBe("done");
+  expect(await step(ana, "undo", { revision: second })).toBe("done");
+  expect(await step(key, "redo")).toBe("nothing_to_redo");
+  expect(await step(ana, "undo", { revision: first })).toBe("done");
+  expect(await clips()).toEqual(["clp_hand", "clp_later"]);
+
   // Somebody may still ask a program to take back an edit by hand.
   expect(await step(key, "undo", { revision: byHand })).toBe("done");
   expect(await clips()).toEqual(["clp_later"]);
+});
+
+test("after a lost answer, a program finds its edit in the history and undoes only that", async () => {
+  const id = await makeProject("resent");
+  const key = await makeKey({ scopes: ["read", "edit"] });
+  const url = `/api/projects/${id}`;
+  const add = (clipId: string, startMs: number) => {
+    const clip = { type: "text", id: clipId, text: clipId, startMs, durationMs: 1000 };
+    const ops = [{ type: "clip.add", trackId: "trk_overlay", clip }];
+    return { label: clipId, commitId: clipId, ops };
+  };
+  const mine = add("clp_program", 0);
+  await key("POST", `${url}/commits`, mine);
+  const byHand = (await ana("POST", `${url}/commits`, add("clp_hand", 2000))).body.revision;
+
+  const again = (await key("POST", `${url}/commits`, mine)).body;
+  // Empty effects say that this revision is not the program's own.
+  expect(again).toMatchObject({ effects: [], revision: byHand });
+  const history: { label: string; revision: number }[] = (await key("GET", `${url}/history`)).body;
+  const { revision } = history.find((edit) => edit.label === mine.label)!;
+  expect((await key("POST", `${url}/undo`, { revision })).status).toBe(200);
+  const { tracks } = (await ana("GET", url)).body.doc;
+  const overlay = tracks.find((track: { id: string }) => track.id === "trk_overlay");
+  expect(overlay.clips.map((clip: { id: string }) => clip.id)).toEqual(["clp_hand"]);
 });
 
 const call = { provider: "test", model: "m", paidBy: "user", maxUsd: 1 } as const;

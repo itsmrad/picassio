@@ -547,35 +547,32 @@ export class Projects {
    */
   async redo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
+      const mine = own();
       const rows = await tx
         .select()
         .from(revisions)
-        .where(and(eq(revisions.projectId, projectId), own()))
+        .where(
+          and(
+            eq(revisions.projectId, projectId),
+            // Undos and redos by a person still count: they decide what is undone now.
+            mine && or(mine, ne(revisions.kind, "edit")),
+          ),
+        )
         .orderBy(desc(revisions.revision))
         .limit(1000);
-      let skip = 0;
+      const settled = new Set<number>();
       let last: (typeof rows)[number] | undefined;
       for (const row of rows) {
         if (row.kind === "edit") break;
-        if (row.kind === "redo") skip++;
-        else if (skip > 0) skip--;
-        else {
+        const targets = row.targets ?? [];
+        const newest = !targets.some((target) => settled.has(target));
+        for (const target of targets) settled.add(target);
+        if (newest && row.kind === "undo" && (!mine || row.author === "agent")) {
           last = row;
           break;
         }
       }
-      const [target] = last?.targets
-        ? await tx
-            .select({ undone: revisions.undone })
-            .from(revisions)
-            .where(
-              and(eq(revisions.projectId, projectId), eq(revisions.revision, last.targets[0]!)),
-            )
-        : [];
-      // A person may have brought it back already, which a program does not see in its own rows.
-      if (!last?.targets || !target?.undone) {
-        throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
-      }
+      if (!last?.targets) throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
       const reversed = reverse(project.doc, [last.effects]);
       if (!reversed) {
         const text = `Later edits are in the way of "${last.label.replace("Undo", "Redo")}".`;

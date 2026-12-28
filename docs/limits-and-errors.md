@@ -51,6 +51,8 @@ has **now**, which can include edits by others. Before your next edit, read what
 ## Undo your own edit
 
 Send the `revision` from the answer to your edit to `POST /projects/:id/undo`: `{"revision":5}`.
+Do this only if that answer had `effects`. With empty `effects`, as after sending an edit again, the
+`revision` may be somebody else's edit: find yours by its `label` in `GET /projects/:id/history`.
 Edits that share a `groupId` are undone together. Without a revision, the last edit by any program or
 the chat is undone, never one that a person made by hand.
 
