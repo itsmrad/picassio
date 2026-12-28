@@ -12,7 +12,7 @@ export function registerMediaJobs(services: Services) {
   });
   jobs.handle("export", (context) => runExport(services, context), {
     // Each uses many cores, and imports wait in the same queue.
-    perPerson: 1,
+    ...{ perPerson: 1, long: true },
     stopped: (job) => exportStopped(services, job),
   });
   const tidy = () => {

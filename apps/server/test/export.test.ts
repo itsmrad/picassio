@@ -226,6 +226,32 @@ test("every player is told which colours the video has", async () => {
   }
 }, 60_000);
 
+test("a video inside a graphic has the colours of a video", async () => {
+  // Without a note about its colours, as many files are.
+  const green = ["-f", "lavfi", "-i", "color=0x20c040:s=1280x720:d=1", "-pix_fmt", "yuv420p"];
+  const assetId = await importFile("green.mp4", "video/mp4", green);
+  const middle = async (clip: WithoutId<ClipInput>) => {
+    const id = await project([{ role: "main", clips: [clip] }], { width: 640, height: 360 });
+    const { path } = await exported(id, { format: "png", startMs: 500 });
+    const { stdout } = await server.services.ffmpeg.run([
+      ...["-i", path, "-vf", "crop=2:2:320:180,format=rgb24", "-f", "rawvideo", "pipe:1"],
+    ]);
+    return [...stdout.subarray(0, 3)];
+  };
+  const time = { startMs: 0, durationMs: 1000 };
+  const graphic = {
+    template: "photo",
+    theme: "signal",
+    variant: "full",
+    content: { image: assetId },
+  };
+  const [clip, photo] = [
+    await middle({ type: "video", assetId, ...time }),
+    await middle({ type: "graphic", graphic, ...time }),
+  ];
+  for (let i = 0; i < 3; i++) expect(Math.abs(clip[i]! - photo[i]!)).toBeLessThan(6);
+}, 60_000);
+
 test("a see-through background shows the same in every frame", async () => {
   const clip = { type: "text", text: ".", startMs: 0, durationMs: 2000 } as const;
   const id = await project([{ role: "overlay", clips: [clip] }], {
@@ -327,14 +353,30 @@ test("an export waits until there is memory for it", async () => {
   const looks = [1e8, 64e9];
   const onWait = vi.fn();
   const { signal } = new AbortController();
-  expect(await threadsWhenFree(hd, { signal, onWait, free: () => looks.shift()! })).toBe(
-    mostThreads(),
-  );
+  const { threads, done } = await threadsWhenFree(hd, {
+    ...{ signal, onWait, free: () => looks.shift()! },
+  });
+  done();
+  expect(threads).toBe(mostThreads());
   expect(onWait).toHaveBeenCalledTimes(1);
   // No machine has this much, so it says so at once.
   const wall = { width: 1_000_000, height: 1_000_000 };
   await expect(threadsWhenFree(wall, { signal, onWait })).rejects.toThrow("too little free memory");
   expect(onWait).toHaveBeenCalledTimes(1);
+}, 20_000);
+
+test("two exports that begin together share the memory", async () => {
+  const hd = { width: 1920, height: 1080 };
+  const { signal } = new AbortController();
+  const ask = () => threadsWhenFree(hd, { signal, onWait: vi.fn(), free: () => 6e9 });
+  const [first, second] = [await ask(), await ask()];
+  expect(first.threads).toBe(Math.min(3, mostThreads()));
+  expect(second.threads).toBe(1);
+  first.done();
+  second.done();
+  const after = await ask();
+  expect(after.threads).toBe(first.threads);
+  after.done();
 }, 20_000);
 
 test("see-through videos stay see-through, from import to export", async () => {
