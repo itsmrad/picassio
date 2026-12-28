@@ -170,6 +170,22 @@ export class OpError extends Error {
   }
 }
 
+/** Checks an edit that a person makes. Throws OpError with a message that can be shown to them. */
+export function readOps(input: readonly OpInput[]): Op[] {
+  try {
+    return input.map((op) => Op.parse(op));
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    // The lists of an operation itself, such as its clips. Lists inside a clip are something else.
+    const full = error.issues.find((issue) => issue.code === "too_big" && issue.path.length === 1);
+    const message =
+      full?.code === "too_big" && full.origin === "array"
+        ? `One edit can hold ${full.maximum} parts, and this has more. Choose fewer, or split the video into shorter projects.`
+        : "One of the values is not possible here, so nothing was changed. Try another one.";
+    throw new OpError("invalid", message);
+  }
+}
+
 /** Applies all operations or none. Throws OpError. What did not change is the same object as before. */
 export function applyOps(doc: ProjectDoc, ops: readonly Op[]): ProjectDoc {
   // Drafts cost nothing for what an edit leaves alone, but a lot for each thing it looks at. That
