@@ -1,35 +1,28 @@
-import type { FilmInput, MATERIALS, Part } from "./schema.ts";
+import { WORLDS } from "./worlds/all.ts";
+import {
+  ball,
+  box,
+  cone,
+  each,
+  type Piece,
+  type ReadyPlace,
+  ring,
+  tube,
+  type Way,
+} from "./worlds/blocks.ts";
 
 /** Ready props and places. All are data in the form that a scene uses, so each can be changed. */
-
-type Way = [number, number, number];
-type Material = (typeof MATERIALS)[number];
-const part =
-  (shape: Part["shape"]) =>
-  (size: Way, at: Way, colour: string, material: Material = "plastic", turn?: Way): Part => ({
-    ...{ shape, size, at, colour, material },
-    ...(turn && { turn }),
-  });
-const [box, tube, cone, ball, ring] = [
-  part("box"),
-  part("cylinder"),
-  part("cone"),
-  part("sphere"),
-  part("ring"),
-];
-/** The same part at several places. */
-const each = (places: Way[], make: (at: Way) => Part) => places.map(make);
 
 export interface ReadyProp {
   about: string;
   colour: string;
-  parts: (colour: string) => Part[];
+  parts: (colour: string) => Piece[];
   /** What opens, and around which upright line it turns. */
   door?: {
-    parts: (colour: string) => Part[];
+    parts: (colour: string) => Piece[];
     hinge: Way;
     degrees: number;
-    handle?: { at: Way; parts: Part[] };
+    handle?: { at: Way; parts: Piece[] };
   };
   light?: { at: Way; colour: string; power: number; reach: number; flame?: boolean };
   text?: { at: Way; width: number; colour: string };
@@ -54,7 +47,7 @@ const row = (
   from: number,
   step: number,
   colours: string[],
-  make: (x: number, colour: string, i: number) => Part,
+  make: (x: number, colour: string, i: number) => Piece,
 ) => colours.map((c, i) => make(from + i * step, c, i));
 
 export const PROPS: Record<string, ReadyProp> = {
@@ -290,7 +283,7 @@ export const PROPS: Record<string, ReadyProp> = {
       ...[0, 60, 120].map((d) => tube([0.24, 1.5, 0.24], [0, 0.16, 0], c, "wood", [0, d, 82])),
       ...Array.from(
         { length: 8 },
-        (_, i): Part =>
+        (_, i): Piece =>
           ball(
             [0.38, 0.3, 0.38],
             [Math.cos(i * 0.785) * 0.9, 0.1, Math.sin(i * 0.785) * 0.9],
@@ -397,7 +390,7 @@ export const PROPS: Record<string, ReadyProp> = {
       tube([1.14, 0.18, 1.14], [0, 0.46, 0], c),
       ...Array.from(
         { length: 6 },
-        (_, i): Part =>
+        (_, i): Piece =>
           ball(
             [0.18, 0.18, 0.18],
             [Math.cos(i * 1.047) * 0.42, 0.6, Math.sin(i * 1.047) * 0.42],
@@ -449,6 +442,17 @@ export const PROPS: Record<string, ReadyProp> = {
       box([0.29, 0.54, 0.02], [0, 0.16, 0.095], "#7fb6ff", "glow"),
     ],
     light: { at: [0, 0.3, 0.4], colour: "#7fb6ff", power: 2.5, reach: 4 },
+  },
+  broom: {
+    about: "to sweep with",
+    colour: "#d9a84a",
+    held: true,
+    soft: true,
+    parts: (c) => [
+      tube([0.09, 3, 0.09], [0, 0.5, 0], "#8a5733", "wood"),
+      box([0.62, 0.16, 0.2], [0, -0.96, 0], "#b0432c"),
+      box([0.72, 0.5, 0.26], [0, -1.26, 0], c, "cloth"),
+    ],
   },
   sword: {
     about: "long",
@@ -801,7 +805,7 @@ export const PROPS: Record<string, ReadyProp> = {
       box([5.3, 0.4, 4.3], [0, 14, 0], "#262c37", "stone"),
       ...Array.from(
         { length: 18 },
-        (_, i): Part =>
+        (_, i): Piece =>
           box(
             [0.8, 1, 0.08],
             [-1.5 + (i % 3) * 1.5, 1.8 + Math.floor(i / 3) * 2.1, 2.01],
@@ -836,6 +840,28 @@ export const PROPS: Record<string, ReadyProp> = {
       ),
     ],
     light: { at: [2.8, 0.9, 0], colour: "#fff0c0", power: 5, reach: 8 },
+  },
+  bus: {
+    about: "9 long, 4 high, looks to the right",
+    colour: "#e0392c",
+    parts: (c) => [
+      box([9, 1.7, 2.5], [0, 1.35, 0], c),
+      box([9, 0.24, 2.56], [0, 2.1, 0], "#fff3dc"),
+      box([8.9, 1.5, 2.44], [0, 2.95, 0], c),
+      box([9, 0.24, 2.5], [0, 3.8, 0], "#fff3dc"),
+      ...[-3.6, -2.2, -0.8, 0.6, 2].flatMap((x) =>
+        [-1.24, 1.24].map((z) => box([1.16, 1.06, 0.06], [x, 2.96, z], "#8fd0f0", "pane")),
+      ),
+      ...[-1.26, 1.26].map((z) => box([1, 2.4, 0.06], [3.5, 1.9, z], "#5fa8d0", "pane")),
+      box([0.08, 1.3, 2.1], [4.48, 2.9, 0], "#8fd0f0", "pane"),
+      ...[-2.9, 2.6].flatMap((x) =>
+        [-1.1, 1.1].flatMap((z) => [
+          tube([1.2, 0.4, 1.2], [x, 0.6, z], "#17181b", "plastic", [90, 0, 0]),
+          tube([0.6, 0.44, 0.6], [x, 0.6, z], "#c8d2dc", "metal", [90, 0, 0]),
+        ]),
+      ),
+      ...[-0.8, 0.8].map((z) => box([0.08, 0.3, 0.4], [4.5, 1.1, z], "#fff0c0", "glow")),
+    ],
   },
   robot: {
     about: "a toy, 1 high",
@@ -880,7 +906,7 @@ export const PROPS: Record<string, ReadyProp> = {
   },
 };
 
-function hut(c: string, snow: boolean): Part[] {
+function hut(c: string, snow: boolean): Piece[] {
   const beam = "#3c2314";
   const white = (size: Way, at: Way) => (snow ? [box(size, at, "#cfe0ff", "snow")] : []);
   return [
@@ -913,9 +939,9 @@ function hut(c: string, snow: boolean): Part[] {
   ];
 }
 
-type ReadyPlace = Omit<FilmInput["places"][string], "from">;
 /** Everything stands clear of the middle, x -2 to 2 and z -1 to 3, where people act. */
 export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
+  ...WORLDS,
   hut: {
     about:
       "a wooden room with a door, a table with stools at [-1.7,0.75] and [1.7,0.75], a hanging lantern. Ids: door, table, lantern",
@@ -935,102 +961,6 @@ export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
         { prop: "lantern", id: "lantern", at: [0, 3, 1.1] },
         { prop: "barrel", at: [-3.5, 0, -2] },
         { prop: "crate", at: [3.4, 0, -1.9], size: 0.9 },
-      ],
-    },
-  },
-  bedroom: {
-    about: "a child's room at night. Ids: bed, door, lamp",
-    place: {
-      ...{
-        inside: true,
-        ground: "wood",
-        groundColour: "#6b4a3a",
-        room: [8.4, 5, 10],
-        wall: "plaster",
-        wallColour: "#4d6a8c",
-        mood: "moonlight",
-      },
-      props: [
-        { prop: "bed", id: "bed", at: [-2.2, 0, -0.9] },
-        { prop: "door", id: "door", at: [2.6, 0, -2.8], colour: "#c9b08a" },
-        { prop: "window", at: [0.2, 0, -2.8] },
-        { prop: "lamp", id: "lamp", at: [-3.6, 0, -2.4], size: 0.85 },
-        { prop: "rug", at: [0.9, 0, 0.9], colour: "#3f6d86" },
-        { prop: "bookcase", at: [3.75, 0, 0.2], turn: -90, size: 0.85 },
-        { prop: "robot", at: [1.5, 0, -2.2] },
-        { prop: "ball", at: [0.9, 0, -2.3], size: 0.8 },
-      ],
-    },
-  },
-  kitchen: {
-    about: "bright, a table with stools at [-1.7,0.75] and [1.7,0.75]. Ids: fridge, table, window",
-    place: {
-      ...{
-        inside: true,
-        ground: "tiles",
-        groundColour: "#d8cdb8",
-        room: [9, 5, 10],
-        wall: "plaster",
-        wallColour: "#e8b86a",
-        mood: "day",
-      },
-      props: [
-        { prop: "fridge", id: "fridge", at: [-3.3, 0, -2.3] },
-        { prop: "counter", at: [0.4, 0, -2.3], colour: "#4f8a86" },
-        { prop: "window", id: "window", at: [0.4, 0.3, -2.8], colour: "#bfe4ff" },
-        { prop: "shelf", at: [3.2, 0.1, -2.65] },
-        { prop: "table", id: "table", at: [0, 0, 0.75] },
-        { prop: "stool", at: [-1.7, 0, 0.75] },
-        { prop: "stool", at: [1.7, 0, 0.75] },
-        { prop: "cup", at: [0.4, 1.1, 0.8] },
-      ],
-    },
-  },
-  classroom: {
-    about: "a board that can hold text (id board), desks, a door. Ids: board, door",
-    place: {
-      ...{
-        inside: true,
-        ground: "wood",
-        groundColour: "#a87848",
-        room: [11, 5, 12],
-        wall: "plaster",
-        wallColour: "#d9cfa8",
-        mood: "day",
-      },
-      props: [
-        { prop: "blackboard", id: "board", at: [-0.6, 0, -2.85] },
-        { prop: "door", id: "door", at: [3.9, 0, -2.8], colour: "#4f7a5a" },
-        { prop: "clock", at: [2.2, 0.6, -2.85] },
-        { prop: "desk", at: [-3.4, 0, 0.6] },
-        { prop: "desk", at: [3.4, 0, 0.6] },
-        { prop: "desk", at: [-3.4, 0, 3] },
-        { prop: "desk", at: [3.4, 0, 3] },
-        { prop: "bookcase", at: [-5, 0, -1.4], turn: 90 },
-      ],
-    },
-  },
-  shop: {
-    about: "a counter with a till, full shelves. Ids: counter, door",
-    place: {
-      ...{
-        inside: true,
-        ground: "tiles",
-        groundColour: "#c9b9a0",
-        room: [10, 5, 10],
-        wall: "wood",
-        wallColour: "#7f9a72",
-        mood: "cosy",
-      },
-      props: [
-        { prop: "counter", id: "counter", at: [0, 0, -0.6] },
-        { prop: "bookcase", at: [-3, 0, -2.6] },
-        { prop: "bookcase", at: [3, 0, -2.6] },
-        { prop: "shelf", at: [0, 0.4, -2.65] },
-        { prop: "door", id: "door", at: [4.8, 0, 1.4], turn: -90 },
-        { prop: "crate", at: [-4, 0, 0.4] },
-        { prop: "barrel", at: [-4, 0, 1.9] },
-        { prop: "lantern", at: [0, 3.2, 0.8] },
       ],
     },
   },
@@ -1112,22 +1042,6 @@ export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
       scatter: [{ prop: "tree", count: 14, nearest: 12, farthest: 26, size: 1.5 }],
     },
   },
-  street: {
-    about: "a town street at night, houses, a lit lamp. Ids: streetlight, car",
-    place: {
-      ...{ ground: "road", mood: "neon", weather: "rain" },
-      props: [
-        { prop: "house", at: [-5.4, 0, -6] },
-        { prop: "house", at: [0, 0, -6], colour: "#6a7f94" },
-        { prop: "house", at: [5.4, 0, -6], colour: "#a88a52" },
-        { prop: "tower", at: [-8, 0, -13] },
-        { prop: "tower", at: [2, 0, -14], colour: "#463a52" },
-        { prop: "tower", at: [9, 0, -13] },
-        { prop: "streetlight", id: "streetlight", at: [-3, 0, -2.6] },
-        { prop: "car", id: "car", at: [3.8, 0, -2.9], turn: 180 },
-      ],
-    },
-  },
   graveyard: {
     about: "fog, graves, bare trees. The stone with id grave can hold text",
     place: {
@@ -1140,37 +1054,6 @@ export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
       scatter: [
         { prop: "gravestone", count: 16, nearest: 5, farthest: 16 },
         { prop: "dead-tree", count: 10, nearest: 9, farthest: 22, size: 1.4 },
-      ],
-    },
-  },
-  beach: {
-    about: "sand and sea by day",
-    place: {
-      ...{ ground: "sand", mood: "day" },
-      props: [
-        {
-          prop: "built",
-          id: "sea",
-          at: [0, 0, -34],
-          parts: [
-            {
-              shape: "box",
-              size: [80, 0.3, 56],
-              at: [0, 0.02, 0],
-              colour: "#2f8fb8",
-              material: "glass",
-            },
-            {
-              shape: "box",
-              size: [80, 0.2, 0.5],
-              at: [0, 0.12, 28],
-              colour: "#eaf7ff",
-              material: "snow",
-            },
-          ],
-        },
-        { prop: "umbrella", at: [-3, 0.2, -1.6], size: 1.3 },
-        { prop: "rock", at: [3.6, 0, -2.4] },
       ],
     },
   },
