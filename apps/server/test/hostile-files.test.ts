@@ -119,7 +119,7 @@ const video = (name: string) =>
 const u16 = (...values: number[]) => Buffer.from(values.flatMap((v) => [(v >> 8) & 255, v & 255]));
 const u32 = (...values: number[]) => {
   const bytes = Buffer.alloc(values.length * 4);
-  values.forEach((value, i) => bytes.writeUInt32BE(value, i * 4));
+  for (const [i, value] of values.entries()) bytes.writeUInt32BE(value, i * 4);
   return bytes;
 };
 /** Copies the bytes with others in one place. */
@@ -307,7 +307,11 @@ test("a small picture that states a huge size", async () => {
 test("a picture with absurd pixels keeps a size that can be saved", async () => {
   for (const shape of [u32(1, 2 ** 31 - 1), u32(2 ** 31 - 1, 1)]) {
     const odd = png({ chunks: [chunk("pHYs", Buffer.concat([shape, Buffer.from([0])]))] });
-    expect(await upload(odd, "image/png")).toMatchObject({ status: "ready", width: 16, height: 16 });
+    expect(await upload(odd, "image/png")).toMatchObject({
+      status: "ready",
+      width: 16,
+      height: 16,
+    });
   }
 }, 60_000);
 
@@ -424,7 +428,10 @@ test("odd names stay names", async () => {
     const asset = await upload(png(), "image/png", name);
     expect(asset).toMatchObject({ status: "ready", name: kept });
     expect(asset.files.original).toBe(`assets/${asset.id}/original`);
-    const { status, headers } = await ana("GET", `/api/assets/${asset.id}/files/original?download=1`);
+    const { status, headers } = await ana(
+      "GET",
+      `/api/assets/${asset.id}/files/original?download=1`,
+    );
     expect([status, headers.get("content-type")]).toEqual([200, "image/png"]);
     expect(headers.get("content-disposition")).toBe(
       `attachment; filename*=UTF-8''${encodeURIComponent(kept)}`,

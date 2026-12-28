@@ -411,7 +411,11 @@ export class Assets {
     const { id } = asset;
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
-    await this.storage.remove([...Object.values(asset.files), ...importedKeys(id), ...lookKeys(asset)]);
+    await this.storage.remove([
+      ...Object.values(asset.files),
+      ...importedKeys(id),
+      ...lookKeys(asset),
+    ]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
   }
