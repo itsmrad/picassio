@@ -81,44 +81,6 @@ const around = (pieces: (z: number, wide: number) => Piece[], far: number) =>
     return { pieces: pieces(0, 2 * far), at, turn };
   });
 
-const roofs = (): Piece[] =>
-  moved(
-    row(
-      [
-        {
-          wide: 6.4,
-          pieces: house({
-            wide: 6.4,
-            floors: 1,
-            wall: "#f4c65a",
-            roof: "#a8452f",
-            isPointed: true,
-          }),
-        },
-        {
-          wide: 7,
-          pieces: house({ wide: 7, floors: 2, wall: "#7fb4d8", roof: "#3a5f9c", shutters: CREAM }),
-        },
-        {
-          wide: 6.8,
-          pieces: house({ wide: 6.8, floors: 1, wall: "#f2a68c", roof: "#7a3f34", timber: true }),
-        },
-        {
-          wide: 6.4,
-          pieces: house({
-            wide: 6.4,
-            floors: 2,
-            wall: "#fff0cf",
-            roof: "#a8452f",
-            isPointed: true,
-          }),
-        },
-      ],
-      1.6,
-    ),
-    [0, 0, -9],
-  );
-
 function park(isNight: boolean): Surroundings {
   const posts: Way[] = [
     [-3.4, 0, -5.4],
@@ -131,10 +93,7 @@ function park(isNight: boolean): Surroundings {
     [[-8, 0, 7.6], 1.2, 2],
   ];
   return {
-    sides: around(
-      (z, wide) => [...woods(z, wide, GREENS, "#2f6f34"), ...roofs(), ...hills(-22)],
-      15,
-    ),
+    sides: around((z, wide) => [...woods(z, wide, GREENS, "#2f6f34"), ...hills(-22)], 15),
     floor: [
       // A way through it, and a pond.
       ...range(16).map((i) =>
@@ -467,12 +426,14 @@ const parasol = (tone: string): Piece[] => [
   box([1, 0.07, 2.6], [1.5, 0.045, 0.4], CREAM, "cloth"),
 ];
 const palm = (lean: number): Piece[] => [
-  ...range(7).map((i) =>
+  // Three lengths, each leaning a little more than the one below.
+  ...[0, 1, 2].map((i) =>
     tube(
-      [0.52 - i * 0.03, 0.9, 0.52 - i * 0.03],
-      [lean * i * i * 0.035, 0.42 + i * 0.82, 0],
-      i % 2 ? "#a8743c" : "#8a5a2c",
+      [0.5 - i * 0.07, 2.2, 0.5 - i * 0.07],
+      [lean * [0.1, 0.48, 1.12][i]!, 1 + i * 2, 0],
+      "#a8743c",
       "wood",
+      [0, 0, -lean * (6 + i * 7)],
     ),
   ),
   ...range(8).flatMap((i) => {
@@ -518,9 +479,9 @@ function beach(): Surroundings {
       {
         ...{ at: [0, 0, -7], turn: 0 },
         pieces: [
-          box([160, 0.1, 60], [0, 0.04, -30.4], "#1f8fcf", "plastic"),
-          box([160, 0.12, 9], [0, 0.05, -4.6], "#3fb8dc", "plastic"),
-          box([160, 0.14, 2.4], [0, 0.06, -0.9], "#8fe0e6", "plastic"),
+          box([160, 0.1, 60], [0, 0.04, -30.4], "#0f7fc8", "plastic"),
+          box([160, 0.12, 9], [0, 0.05, -4.6], "#1fa8d8", "plastic"),
+          box([160, 0.14, 2.4], [0, 0.06, -0.9], "#5fd4e0", "plastic"),
           ...range(26).map((i) =>
             ball([3.8, 0.3, 0.8], [-40 + i * 3.2, 0.06, 0.3 + (i % 3) * 0.24], "#ffffff", "snow"),
           ),

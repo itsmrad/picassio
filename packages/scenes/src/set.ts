@@ -523,12 +523,15 @@ function room(
       : [];
   const isPale = wall === "plaster" || wall === "tiles";
   const above = isPale ? paint(pale(wallColour), "plaster") : side;
-  const skirting = paint(mood === "day" || mood === "warm" ? "#efe7d6" : "#3c2a20", "wood");
+  const isDay = mood === "day" || mood === "warm";
+  const skirting = paint(isDay ? "#efe7d6" : "#3c2a20", "wood");
+  // Boards on so long a beam would be drawn as grey lines.
+  const rafter = isDay && isPale ? paint(pale(wallColour), "plastic") : beam;
   add(
     joined(
       group(
         mesh("box", [w + 0.6, h, 0.3], [0, h / 2, -3.05], side, 0.02),
-        mesh("box", [w, 0.3, 0.12], [0, h - 0.3, -2.86], beam, 0.03),
+        mesh("box", [w, 0.3, 0.12], [0, h - 0.3, -2.86], rafter, 0.03),
         mesh("box", [w, 0.26, 0.1], [0, 0.13, -2.87], skirting, 0.03),
         ...posts,
       ),
@@ -548,7 +551,7 @@ function room(
       [(s * w) / 2, 0, 0],
     );
   const beams = Array.from({ length: Math.floor(long / 2.4) }, (_, i) =>
-    mesh("box", [w, 0.26, 0.26], [0, h - 0.13, -1.6 + i * 2.4], isPale ? skirting : beam, 0.04),
+    mesh("box", [w, 0.26, 0.26], [0, h - 0.13, -1.6 + i * 2.4], rafter, 0.04),
   );
   add(
     joined(group(mesh("box", [w + 0.6, 0.3, long], [0, h + 0.15, z], above, 0.02), ...beams)),
