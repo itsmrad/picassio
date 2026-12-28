@@ -316,7 +316,11 @@ test("the list says how much of the subscription is left, until it begins again"
   ]);
   const { key } = (await ana("POST", "/api/api-keys", { name: "k", scopes: ["read"] })).body;
   const headers = { authorization: `Bearer ${key}` };
-  const seen = await (await server.app.request("/api/chats/models", { headers })).json();
+  const here = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+  const seen = await (await server.app.request("/api/chats/models", { headers }, here)).json();
+  expect(seen.models).toContainEqual(
+    expect.objectContaining({ id: PROGRAMS[0], unavailable: null }),
+  );
   expect(seen.models.filter((m: { limits: object }) => m.limits)).toEqual([]);
 
   await ask(PROGRAMS[0]!, [{ used: 0.99, more: { resetsAt: 1 } }]);
