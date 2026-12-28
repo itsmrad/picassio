@@ -282,8 +282,10 @@ export class Generate {
     request: FinalRequest,
     tryId: string,
   ): Promise<Generation> {
-    const { ai, spending } = this.deps;
+    const { ai, assets, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
+    // The size is not known yet. Refused only when nothing fits, because a paid file is always kept.
+    await assets.checkRoom(ownerId, 1);
     const model = findModel(request.model);
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
     const costUsd = model.cost(request);
