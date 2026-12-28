@@ -192,7 +192,7 @@ export class Chats {
   async send(chatId: string, ownerId: string, input: SendInput) {
     const chat = await this.get(chatId, ownerId);
     await this.closeAbandoned(ownerId);
-    this.services.ai.info(input.model);
+    await this.services.ai.describe(ownerId, input.model);
     const undoable = await this.services.projects.undoable(chat.projectId, ownerId);
     return this.db.transaction(async (tx) => {
       await this.waitForOthers(tx, ownerId);
@@ -260,7 +260,7 @@ export class Chats {
       throw new AppError(409, "not_last", "Only the last answer can be tried again.");
     }
     if (BUSY.some((s) => s === message.status)) throw stillWriting();
-    if (model) this.services.ai.info(model);
+    if (model) await this.services.ai.describe(ownerId, model);
     const { projects, jobs: queue } = this.services;
     await this.closeAbandoned(ownerId);
     // Asked first, so that a refusal leaves the project alone.

@@ -81,8 +81,9 @@ export class ProviderKeys {
   }
 
   /** Checks a key with its provider, then saves it in place of any earlier one. */
-  async save(asker: Asker, provider: ProviderId, input: KeyInput) {
+  async save(asker: Asker, provider: ProviderId, given: KeyInput) {
     const ownerId = asker.userId;
+    const input = { ...given, baseUrl: given.baseUrl?.replace(/\/+$/, "") };
     if (provider === "custom") {
       if (!input.baseUrl || !input.models?.length) {
         throw new AppError(422, "incomplete", "Add the address and at least one model name.");
@@ -96,7 +97,7 @@ export class ProviderKeys {
       sealedKey: seal(key, this.config.ENCRYPTION_KEY, [ownerId, provider]),
       // Four characters of a short key would give too much of it away.
       lastFour: key.length >= 16 ? key.slice(-4) : "",
-      baseUrl: custom ? input.baseUrl!.replace(/\/+$/, "") : null,
+      baseUrl: custom ? input.baseUrl! : null,
       models: custom ? input.models! : null,
       checkedAt: new Date(),
     };
@@ -154,7 +155,7 @@ export class ProviderKeys {
       throw new AppError(
         422,
         "unreadable_key",
-        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again.`,
+        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again in Settings.`,
       );
     }
   }

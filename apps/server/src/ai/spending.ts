@@ -175,12 +175,12 @@ export class Spending {
       .where(and(mine, eq(usage.status, "sent")));
   }
 
-  /** In tenths, so that nobody can read what others spent. */
+  /** In tenths, so that nobody can read what others spent. Rounded down: 1 means nothing is left. */
   async allowance(provider: string) {
     const spent = await total(this.database.db, onServerKey(provider));
     const limitUsd = this.platformLimit;
     const used = spent < limitUsd ? spent / limitUsd : 1;
-    return { limitUsd, usedShare: Math.round(used * 10) / 10 };
+    return { limitUsd, usedShare: Math.floor(used * 10) / 10 };
   }
 
   async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
