@@ -21,6 +21,10 @@ const video = ({ assets }: TestProject, clip: object = {}): OpInput => ({
   },
 });
 const proxyOf = (project: TestProject) => `**/api/assets/${project.assets.counter.id}/files/proxy`;
+const ingesting = (assetId: string) => ({
+  ...{ id: "job_1", type: "asset.ingest", status: "running", progress: 0.42, assetId },
+  ...{ message: "Making a smooth preview", error: null, result: null, leftMs: null },
+});
 const notes = ({ page }: TestProject) =>
   page.getByRole("region", { name: "Preview" }).getByRole("status");
 
@@ -415,11 +419,11 @@ test("a file that needs a copy says how far that is, and shows once it is made",
   const { page, assets, open } = project;
   const { asked, made } = await beforeCopy(project);
   await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
-  await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
-    route.fulfill({ json: [{ assetId: assets.counter.id, status: "running", progress: 0.42 }] }),
+  await page.route(/\/jobs\?unfinished/, (route) =>
+    route.fulfill({ json: [ingesting(assets.counter.id)] }),
   );
   await open([video(project, { inMs: 1000 })]);
-  await expect(notes(project)).toContainText('"counter.mp4" is getting ready, 42% done.');
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready, 42%.');
   await page.keyboard.press("Space");
   await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
   await page.keyboard.press("Space");
@@ -438,9 +442,7 @@ test("the finished parts of a copy play while the rest is made", async ({ projec
   const { asked, made } = await beforeCopy(project, ["original", "thumb", "parts"]);
   const { id } = assets.counter;
   await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
-  await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
-    route.fulfill({ json: [{ assetId: id, status: "running", progress: 0.42 }] }),
-  );
+  await page.route(/\/jobs\?unfinished/, (route) => route.fulfill({ json: [ingesting(id)] }));
   // Only the first four seconds are there at first.
   let isWhole = false;
   await page.route(`**/api/assets/${id}/parts/parts.m3u8`, async (route) => {
@@ -460,7 +462,7 @@ test("the finished parts of a copy play while the rest is made", async ({ projec
   // Four seconds on, where there is nothing yet. Going back works at once.
   await page.keyboard.press("Home");
   for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+ArrowRight");
-  await expect(notes(project)).toContainText('"counter.mp4" is getting ready, 42% done.');
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready, 42%.');
   await page.keyboard.press("Home");
   await expect.poll(async () => (await readNumber(page)).number, { timeout: 2000 }).toBe(FPS);
   await expect(notes(project)).toBeEmpty();

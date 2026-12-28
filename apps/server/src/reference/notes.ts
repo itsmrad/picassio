@@ -166,6 +166,11 @@ const Asset = z.strictObject({
     .strictObject({ assetId: z.string(), edit: z.enum(["cleanVoice", "cutOut"]) })
     .nullable()
     .describe("The file that a one-click edit made this copy of, or null."),
+  better: z
+    .boolean()
+    .describe(
+      "A better copy took the place of the first one, as the full film does for its draft.",
+    ),
   stills: z
     .array(z.strictObject({ atMs: z.int(), still: z.string() }))
     .describe(

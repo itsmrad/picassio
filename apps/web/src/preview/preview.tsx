@@ -5,6 +5,15 @@ import { useAssets } from "../dock/assets.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { inkOn } from "../lib/ink.ts";
+import {
+  howFar,
+  type Making,
+  mainOf,
+  stepOf,
+  stillsOf,
+  stillUrl,
+  useMakings,
+} from "../making/making.ts";
 import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
 import { Button } from "../ui/button.tsx";
@@ -19,7 +28,6 @@ import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { PhoneBar } from "./phone-bar.tsx";
 import { PickColor } from "./pick-color.tsx";
 import { frameAt, Player } from "./player.ts";
-import { usePreparing } from "./preparing.ts";
 
 const MARGIN = 16;
 const LEAST_ZOOM = 0.1;
@@ -49,10 +57,11 @@ export function Preview({ phone = false }: { phone?: boolean }) {
 
   const projectId = useEditor((s) => s.projectId);
   const { data, isPending } = useAssets(projectId);
-  const preparing = usePreparing(projectId, data);
+  const makings = useMakings(projectId);
+  const making = mainOf(makings);
   useEffect(
-    () => player.current!.know({ data, isPending, preparing }),
-    [editor, data, isPending, preparing],
+    () => player.current!.know({ data, isPending, makings }),
+    [editor, data, isPending, makings],
   );
 
   useEffect(() => {
@@ -108,7 +117,8 @@ export function Preview({ phone = false }: { phone?: boolean }) {
               ) : (
                 !full && <Handles scale={scale} guides={guides} />
               )}
-              {empty && (
+              {empty && making && <FirstPicture one={making} projectId={projectId} />}
+              {empty && !making && (
                 <p
                   style={{ color: inkOn(project.background) }}
                   className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm"
@@ -123,6 +133,34 @@ export function Preview({ phone = false }: { phone?: boolean }) {
       </div>
       {phone && !full && <PhoneBar />}
       <Transport vertical={isTall(project)} full={full} />
+    </div>
+  );
+}
+
+/** What there is to see before anything is on the timeline. */
+function FirstPicture({ one, projectId }: { one: Making; projectId: string }) {
+  const still = stillsOf(one).at(-1);
+  const step = [stepOf(one), howFar(one)].filter(Boolean).join(", ");
+  return (
+    <div
+      data-testid="first-picture"
+      className="pointer-events-none absolute inset-0 grid place-items-center bg-bg-0"
+    >
+      {still && (
+        <img
+          src={stillUrl(projectId, still)}
+          alt="The newest shot of your film"
+          className="absolute inset-0 size-full object-contain"
+        />
+      )}
+      <p
+        className={cx(
+          "max-w-[90%] rounded-control bg-bg-2 text-balance px-3 py-2 text-center text-sm text-text-1",
+          still && "absolute bottom-2",
+        )}
+      >
+        {step}. {still ? "The film follows." : "What is made shows here."}
+      </p>
     </div>
   );
 }
@@ -189,7 +227,12 @@ function Notes() {
           </Button>
         </div>
       )}
-      <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 grid">
+      <div
+        role="status"
+        // `useMakingNews` says how far the work is, now and then. Here it changes all the time.
+        aria-live={problem && /\d%/.test(problem) ? "off" : "polite"}
+        className="pointer-events-none absolute inset-x-2 bottom-2 grid"
+      >
         {problem && (
           <p className="max-w-96 justify-self-center rounded-control bg-bg-2 text-balance px-3 py-2 text-center text-sm text-text-1">
             {problem}

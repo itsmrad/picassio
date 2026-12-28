@@ -294,8 +294,8 @@ export class Player {
   }
 
   /** Call with every change to the files of the project. What is made by now is opened. */
-  know(assets: Files["known"]) {
-    this.files.known = assets;
+  know(assets: Parameters<Files["know"]>[0]) {
+    this.files.know(assets);
     this.files.media.leaveParts();
     this.sound();
     this.redraw();
@@ -401,8 +401,9 @@ export class Player {
     drawFrame(this.context, doc, ms, {
       picture: (clip, sourceMs) => {
         const found = picture(clip, sourceMs);
-        if (!found) missing.add(clip.assetId);
-        return found;
+        if (found) return found;
+        missing.add(clip.assetId);
+        return this.files.standIn(clip.assetId, sourceMs);
       },
     });
     const problem = this.problemAt(doc, ms, missing);

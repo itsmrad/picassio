@@ -1,4 +1,5 @@
 import type { Role } from "./access/project.ts";
+import { BETTER } from "./assets/service.ts";
 import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import { leftMs } from "./jobs/queue.ts";
@@ -45,6 +46,8 @@ export function shownAsset(asset: typeof assets.$inferSelect, userId: string | n
         }
       : null,
     copyOf: copyOf(asset),
+    /** Whether a better copy took the place of the first one, so that pages open it again. */
+    better: !!files.proxy?.includes(BETTER),
     /** One picture of each shot, until there is a film to play. */
     stills: (!files.proxy && (generation?.scene as FilmedScene | undefined)?.stills) || [],
     /** Who made it, for stock media. */
