@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TranscriptWord } from "@picassio/core";
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { callProvider, cutShort, wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
@@ -191,6 +191,8 @@ export class Speech {
     const { db } = this.deps.database;
     const newer = and(
       underWay(payload.assetId, job.ownerId),
+      // The database keeps a finer time than `job` does, so by time alone the job would find itself.
+      ne(jobTable.id, job.id),
       gt(jobTable.createdAt, job.createdAt),
     );
     // "Try again" on an old one, while a new one is being made: both would be paid for.
