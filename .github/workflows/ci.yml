@@ -6,6 +6,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   # On main the running one finishes, and of those that wait only the newest runs.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Embedded Postgres is WebAssembly, and Node 24 can crash while it clears old code of that kind.
+  # shortcut: nothing is cleared, remove this when a Node 24 has the fix (nodejs/node#66366) or we use 26.
+  NODE_OPTIONS: "--import=data:text/javascript,import{setFlagsFromString}from'node:v8';setFlagsFromString('--no-wasm-code-gc')"
 jobs:
   check:
     runs-on: ubuntu-24.04
