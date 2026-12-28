@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -8,6 +8,7 @@ import { forgetSnapshots } from "../src/media/export.ts";
 import { ExportSettings, expectedBytes, planExport } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
+import { FrameRenderer } from "../src/media/pictures.ts";
 import { mostThreads, renderThreads, threadsWhenFree } from "../src/media/render-pool.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -182,6 +183,33 @@ test("every cut lands on its frame, and sound stays with the picture", async () 
   expect(await frameNumbers(path)).toEqual(cutFrames);
   inSync(await beepsOff(path, cutBeeps), 10);
 }, 60_000);
+
+test("two buffers take turns, and a frame stays whole while the next is read", async () => {
+  const { assets, config, ffmpeg, projects } = server.services;
+  const clip = { type: "video", assetId: film, startMs: 0, durationMs: 2000 } as const;
+  const id = await project([{ role: "main", clips: [clip] }]);
+  const { doc } = await projects.get(id, ana.userId);
+  const { original } = (await assets.get(film, ana.userId)).files;
+  const path = join(config.DATA_DIR, "files", original!);
+  const files = { [film]: { path, info: await ffmpeg.probe(path) } };
+  const size = { width: 480, height: 270 };
+  const { signal } = new AbortController();
+  const renderer = new FrameRenderer({ ffmpeg, doc, files, size, fps: 30, signal });
+  const numberOn = (frame: Buffer) =>
+    count(0, BITS).reduce((sum, bit) => {
+      const [x, y] = [(bit + 0.5) * (size.width / BITS), size.height / 2];
+      return sum + (frame[(y * size.width + x) * 4]! > 128 ? 2 ** bit : 0);
+    }, 0);
+  const frames: Buffer[] = [];
+  const numbers: number[][] = [];
+  for (const i of count(0, 30)) {
+    frames.push(await renderer.render((i * 1000) / 30));
+    numbers.push(frames.slice(-2).map(numberOn));
+  }
+  await renderer.close();
+  expect(numbers).toEqual([[0], ...count(1, 29).map((n) => [n - 1, n])]);
+  expect(new Set(frames.map((frame) => frame.buffer)).size).toBe(2);
+});
 
 test("drawn frames are the same frames, at another size, rate, and format", async () => {
   // A text on top means that nothing can be copied as it is.
@@ -547,6 +575,25 @@ test("an image inside a graphic is in the export", async () => {
   ]);
   const [red, lime] = stdout;
   expect(lime! - red!).toBeGreaterThan(40);
+}, 60_000);
+
+test("a cover is the chosen moment with a title on it, and nothing in the project changes", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const before = (await ana("GET", `/api/projects/${id}`)).body;
+  const bytes = async (settings: object) => {
+    const { path } = await exported(id, { format: "png", startMs: 1000, ...settings });
+    return readFileSync(path);
+  };
+  const [plain, bare, titled] = await Promise.all([
+    bytes({}),
+    bytes({ cover: "" }),
+    bytes({ cover: "Why rivers bend" }),
+  ]);
+  expect(bare.equals(plain)).toBe(true);
+  expect(titled.equals(plain)).toBe(false);
+  expect((await ana("GET", `/api/projects/${id}`)).body).toEqual(before);
+  const long = { format: "png", cover: "x".repeat(61) };
+  expect((await ana("POST", `/api/projects/${id}/exports`, long)).status).toBe(400);
 }, 60_000);
 
 test("keeps to the project as it was, and refuses what cannot work", async () => {

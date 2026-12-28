@@ -29,10 +29,11 @@ It works without any settings: a database in a folder, files on disk, no keys. `
 - A new action in the editor goes through `useActions`, which puts it in the Ctrl+K menu, the list of keys, and the menus at once.
 - When two branches add a migration, the later one deletes its own and generates it again.
 - `npm run size --workspace @picassio/web` fails when a page grows by more than 10%. After a look at why, `-- --write` accepts it.
-- Browser tests are slow on a busy machine. GitHub runs them all in about six minutes.
+- Browser tests are slow on a busy machine. GitHub runs them all in about six minutes. When they fail, it keeps
+  the recordings for five days as `failed-browser-tests`: open one with `npx playwright show-trace`.
 - Two pull requests that each pass can break `main` together. Join `main` and check the types right before each merge.
 - `shortcut:` in a comment marks a known limit and says when to replace it.
 
 ## Next step
 
-Finish what is under "Open" in PROGRESS.md, then take the first item of BACKLOG.md.
+Review and merge what is under "Open" in PROGRESS.md, then take the first item of BACKLOG.md that is not open.

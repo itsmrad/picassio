@@ -15,7 +15,7 @@ import type { Events } from "../events.ts";
 import { type Job, Jobs, PermanentError } from "../jobs/queue.ts";
 import type { Runs } from "../studio/runs.ts";
 
-export const WebhookEvent = z.enum(["export.finished", "run.finished"]);
+export const WebhookEvent = z.enum(["export.finished", "run.finished", "run.waiting"]);
 export type WebhookEvent = z.infer<typeof WebhookEvent>;
 
 export const NewWebhook = z.object({
@@ -31,7 +31,7 @@ export const KEEP_MESSAGES_DAYS = 30;
 /** Of the 16 that are sent at once. */
 const PER_PERSON = 2;
 
-/** Tells people's own servers when slow work has finished. */
+/** Tells people's own servers when slow work has finished, or waits for them. */
 export class Webhooks {
   private readonly database: Database;
   /** Its own queue, so that a server that never answers keeps no export or import waiting. */
@@ -60,15 +60,13 @@ export class Webhooks {
         ...{ jobId, projectId, status, result, error },
       });
     });
-    runs.onFinish(({ id: runId, ownerId, projectId, status, message, finishedAt }, tx) =>
-      this.tell(
-        ownerId,
-        "run.finished",
-        `${runId}:${finishedAt?.getTime()}`,
-        { runId, projectId, status, message },
-        tx,
-      ),
-    );
+    runs.onStop((run, tx) => {
+      const { id: runId, ownerId, projectId, status, message, finishedAt, updatedAt } = run;
+      const data = { runId, projectId, status, message };
+      return status === "review" || status === "paused"
+        ? this.tell(ownerId, "run.waiting", `${runId}:waits:${updatedAt.getTime()}`, data, tx)
+        : this.tell(ownerId, "run.finished", `${runId}:${finishedAt?.getTime()}`, data, tx);
+    });
   }
 
   /** Sends webhooks until `stop`. */

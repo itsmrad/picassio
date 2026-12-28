@@ -1,14 +1,16 @@
 import { snapToFrame } from "@picassio/core";
 import { type GraphicSpec, type GraphicTemplate, TEMPLATES, THEMES } from "@picassio/graphics";
+import { themeOf } from "@picassio/render";
 import { useMemo, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { labelOf } from "../lib/format.ts";
 import { Select } from "../ui/select.tsx";
 import { Row } from "./fields.tsx";
-import { goesOver, startingContent, themeOf } from "./graphic-content.ts";
+import { goesOver, startingContent } from "./graphic-content.ts";
 import { GraphicPreview, settledMs } from "./graphic-preview.tsx";
 import { placeClip } from "./place.ts";
+import { showAdded } from "./show-added.ts";
 
 export const THEME_OPTIONS = Object.values(THEMES).map((theme) => ({
   value: theme.name,
@@ -36,7 +38,7 @@ export function Graphics({ onAdded }: { onAdded(): void }) {
     if (!commit(`Add ${template.title}`, ops)) return;
     select([clipId]);
     const added = ops.find((op) => op.type === "clip.add")!;
-    playback.getState().seek(snapToFrame(added.clip.startMs + settledMs(durationMs), doc.canvas));
+    showAdded(editor, clipId, snapToFrame(added.clip.startMs + settledMs(durationMs), doc.canvas));
     onAdded();
   };
 

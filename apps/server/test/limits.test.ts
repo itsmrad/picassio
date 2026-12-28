@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Limits, network, PER_MINUTE } from "../src/access/limits.ts";
 import { requireScope } from "../src/access/scope.ts";
@@ -161,6 +161,28 @@ test("many uploads at once cannot pass the storage limit together", async () => 
   expect((await eve("POST", "/api/assets", { ...file, sizeBytes: size })).status).toBe(201);
 });
 
+test("many exports at once cannot pass the storage limit together", async () => {
+  const eve = await server.signUp("eve");
+  const { config } = server.services;
+  const { id } = (await eve("POST", "/api/projects", { name: "p" })).body;
+  const clip = { type: "text", id: "clip_a", startMs: 0, durationMs: 4000, text: "Hello" };
+  const ops = [{ type: "clip.add", trackId: "trk_main", clip }];
+  await eve("POST", `/api/projects/${id}/commits`, { label: "x", ops });
+  const ask = () => eve("POST", `/api/projects/${id}/exports`, { format: "png" });
+  const [{ bytes }] = [(await server.services.jobs.get((await ask()).body.id, eve.userId)).payload];
+  const usual = config.STORAGE_LIMIT_GB;
+  // Room for the first and one more.
+  config.STORAGE_LIMIT_GB = (2.5 * Number(bytes)) / 1024 ** 3;
+  try {
+    const all = await Promise.all(Array.from({ length: 6 }, ask));
+    expect(all.map(({ status }) => status).sort()).toEqual([201, 413, 413, 413, 413, 413]);
+    // The project as it was is kept only for the two that will run.
+    expect(readdirSync(join(config.DATA_DIR, "files", "exports"))).toHaveLength(2);
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
+});
+
 test("each person has room for so much media, and removing it frees room later", async () => {
   const { assets, storage, config, database } = server.services;
   const half = 600 * 1024 ** 2;
@@ -266,6 +288,56 @@ test("media stays as long as a project that people can open or restore uses it",
   failing.mockRestore();
   expect(await assets.purge()).toBe(1);
   expect(Object.values(media).map(stored)).toEqual([true, true, true, false, false]);
+});
+
+test("a person whose projects cannot be read holds up nobody else's files", async () => {
+  const { assets, database } = server.services;
+  const { db } = database;
+  const people = [await server.signUp("eve"), await server.signUp("bob")];
+  const media: string[] = [];
+  for (const person of people) {
+    const { id } = await assets.create({
+      ...{ ownerId: person.userId, kind: "video", name: "a", mime: "video/mp4" },
+      ...{ status: "ready", source: "upload", deletedAt: new Date(Date.now() - 8 * DAY) },
+    });
+    media.push(id);
+  }
+  const { id: broken } = (await people[0]!("POST", "/api/projects", { name: "p" })).body;
+  await db
+    .update(projectTable)
+    .set({ doc: sql`jsonb_set(${projectTable.doc}, '{assets}', '5')` })
+    .where(eq(projectTable.id, broken));
+  await expect(assets.purge()).rejects.toThrow("could not go");
+  const left = async () =>
+    (await db.select().from(assetTable).where(inArray(assetTable.id, media))).map((a) => a.id);
+  expect(await left()).toEqual([media[0]]);
+  await db.delete(projectTable).where(eq(projectTable.id, broken));
+  await assets.purge();
+  expect(await left()).toEqual([]);
+});
+
+test("lists say that there is a transcript without reading its words", async () => {
+  const { assets } = server.services;
+  const eve = await server.signUp("eve");
+  const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
+  const add = (name: string, transcript: { language: string; words: typeof words } | null) =>
+    assets.create({
+      ...{ ownerId: eve.userId, kind: "video", name, mime: "video/mp4", transcript },
+      ...{ status: "ready", source: "upload" },
+    });
+  const talk = await add("talk", { language: "en", words });
+  await add("silent", null);
+  const listed = (await eve("GET", "/api/assets")).body;
+  const said = listed.map((a: { name: string; hasTranscript: boolean }) => [
+    a.name,
+    a.hasTranscript,
+  ]);
+  expect(Object.fromEntries(said)).toEqual({ talk: true, silent: false });
+  const light = await assets.getKept(talk.id, eve.userId, { words: false });
+  expect(light).toEqual({ ...talk, transcript: { language: "", words: [] } });
+  // The chat reads the words from the whole list.
+  const whole = await assets.list(eve.userId, {});
+  expect(whole.find((a) => a.id === talk.id)?.transcript?.words).toEqual(words);
 });
 
 test("ready says what is missing, and health answers regardless", async () => {

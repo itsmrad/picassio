@@ -8,10 +8,17 @@ export interface TranscriptWord {
   text: string;
   startMs: number;
   endMs: number;
+  /** Two-letter code of what is spoken in the file, when it is known. */
+  language?: string;
 }
 
 /** Words per asset id, timed in the source file. */
 export type Transcripts = Map<string, TranscriptWord[]>;
+
+/** The words of a transcript for `Transcripts`. Each knows its language, as filler words depend on it. */
+export const wordsOf = (transcript: { language: string; words: TranscriptWord[] }) =>
+  transcript.words.map((word) => ({ ...word, language: transcript.language }));
+
 export type Range = [startMs: number, endMs: number];
 
 /** A word at its place on the timeline. */
@@ -37,6 +44,7 @@ export function spokenWords(doc: ProjectDoc, transcripts: Transcripts): SpokenWo
         if (middle < clip.startMs || middle >= clipEnd(clip)) continue;
         words.push({
           text: word.text,
+          language: word.language,
           startMs: Math.max(clip.startMs, startMs),
           endMs: Math.min(clipEnd(clip), endMs),
           clipId: clip.id,
@@ -67,13 +75,16 @@ export interface Phrase {
   words: SpokenWord[];
 }
 
+/** What the last word of a sentence ends with. */
+export const SENTENCE_END = /[.?!।。！？]$/;
+
 /** Splits at sentence ends and at pauses, so a line can be read, timed, and pointed at. */
 export function phrases(words: SpokenWord[], pauseMs = 500): Phrase[] {
   const lines: SpokenWord[][] = [];
   for (const word of words) {
     const line = lines.at(-1);
     const before = line?.at(-1);
-    if (!before || /[.?!।]$/.test(before.text) || word.startMs - before.endMs > pauseMs) {
+    if (!before || SENTENCE_END.test(before.text) || word.startMs - before.endMs > pauseMs) {
       lines.push([word]);
     } else line!.push(word);
   }
@@ -121,9 +132,12 @@ export function rangeOfWords(words: SpokenWord[], chosen: SpokenWord[]): Range {
   return [before ? Math.max(before.endMs, start - 40) : start, next];
 }
 
-const FILLERS = new Set(
-  "um umm ummm uh uhh uhhh uhm er err erm ah ahh hm hmm hmmm mm mmm mhm".split(" "),
-);
+const FILLERS = new Set("uh uhh uhhh uhm ah ahh hm hmm hmmm mm mmm mhm".split(" "));
+/** Elsewhere these are words: "er" is "he" in German, and "um" is "a" in Portuguese. */
+const ENGLISH_FILLERS = new Set("um umm ummm er err erm".split(" "));
+const isFiller = ({ text, language }: SpokenWord) =>
+  FILLERS.has(plain(text)) || (language === "en" && ENGLISH_FILLERS.has(plain(text)));
+
 /** Said twice in a row by accident far more often than on purpose. */
 const STUTTERS = new Set("i the a an to and we so it he she they my in of is but you".split(" "));
 
@@ -151,21 +165,35 @@ export interface CleanUp {
 /** Finds pauses, filler words, and repeated takes. The same project always gives the same list. */
 export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: CleanUp): Cut[] {
   const leave = options.leaveMs ?? 300;
-  const reasons = new Map<SpokenWord, "filler" | "repeat">();
-  if (options.repeats) for (const w of repeatedWords(words)) reasons.set(w, "repeat");
+  let parts: { reason: "filler" | "repeat"; words: SpokenWord[] }[] = [];
+  if (options.repeats) {
+    // What someone else says in between is not part of the repeat.
+    for (const track of doc.tracks) {
+      const clipIds = new Set(track.clips.map((clip) => clip.id));
+      const own = words.filter((w) => clipIds.has(w.clipId));
+      for (const said of repeatedWords(own)) parts.push({ reason: "repeat", words: said });
+    }
+  }
   if (options.fillers)
-    for (const w of words) if (FILLERS.has(plain(w.text))) reasons.set(w, "filler");
+    for (const w of words) if (isFiller(w)) parts.push({ reason: "filler", words: [w] });
   // A cut goes through every track, so it would take a piece of what someone else says meanwhile.
-  const talkedOver = [...reasons.keys()].filter((w) =>
-    words.some(
-      (other) =>
-        other.startMs < w.endMs &&
-        other.endMs > w.startMs &&
-        other.clipId !== w.clipId &&
-        !reasons.has(other),
-    ),
-  );
-  for (const w of talkedOver) reasons.delete(w);
+  // Then the whole take stays, not half a sentence. It may be said over another part: look again.
+  const reasons = new Map<SpokenWord, "filler" | "repeat">();
+  for (let before = -1; before !== parts.length; ) {
+    before = parts.length;
+    reasons.clear();
+    for (const { reason, words } of parts) for (const w of words) reasons.set(w, reason);
+    const staying = words.filter((w) => !reasons.has(w));
+    const talkedOver = new Set(
+      [...reasons.keys()].filter((w) =>
+        staying.some(
+          (other) =>
+            other.startMs < w.endMs && other.endMs > w.startMs && other.clipId !== w.clipId,
+        ),
+      ),
+    );
+    parts = parts.filter((part) => !part.words.some((w) => talkedOver.has(w)));
+  }
 
   const cuts: Cut[] = [];
   for (const [from, to] of speechRanges(doc, words)) {
@@ -222,32 +250,33 @@ function trimmed([start, end]: Range, keep: number, before: boolean, after: bool
 
 /**
  * Earlier attempts at something said again right away: the same words twice in a row, or a phrase
- * whose next phrase starts the same way.
+ * whose next phrase starts the same way. A word may be in more than one.
  */
-function repeatedWords(words: SpokenWord[]): Set<SpokenWord> {
+function repeatedWords(words: SpokenWord[]): SpokenWord[][] {
   const said = words.map((w) => plain(w.text));
-  const found = new Set<SpokenWord>();
+  const found: SpokenWord[][] = [];
   for (let size = 8; size >= 1; size--) {
     for (let i = 0; i + size * 2 <= said.length; i++) {
       const same = said.slice(i, i + size).every((w, n) => w && w === said[i + size + n]);
       if (same && (size > 1 || STUTTERS.has(said[i]!))) {
-        for (const w of words.slice(i, i + size)) found.add(w);
+        found.push(words.slice(i, i + size));
+        i += size - 1;
       }
     }
   }
   const lines = phrases(words, 350);
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.words.map((w) => plain(w.text)).filter((w) => !FILLERS.has(w));
+    const line = lines[i]!.words.filter((w) => !isFiller(w)).map((w) => plain(w.text));
     if (line.length < 3) continue;
     for (const later of lines.slice(i + 1, i + 3)) {
       if (later.startMs - lines[i]!.endMs > 8000) break;
-      const next = later.words.map((w) => plain(w.text)).filter((w) => !FILLERS.has(w));
+      const next = later.words.filter((w) => !isFiller(w)).map((w) => plain(w.text));
       let shared = 0;
       while (shared < line.length && line[shared] === next[shared]) shared++;
       // A broken-off start is all shared. A whole retake may end differently.
       if (shared === line.length || (shared >= 3 && shared / line.length >= 0.6)) {
         const until = words.indexOf(later.words[0]!);
-        for (const w of words.slice(words.indexOf(lines[i]!.words[0]!), until)) found.add(w);
+        found.push(words.slice(words.indexOf(lines[i]!.words[0]!), until));
         break;
       }
     }

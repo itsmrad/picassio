@@ -1,6 +1,4 @@
-import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
-
 import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -35,7 +33,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
         }),
       ),
       async (c) => {
-        const rows = await assets.list(c.get("userId"), c.req.valid("query"));
+        const rows = await assets.list(c.get("userId"), c.req.valid("query"), { words: false });
         // Transcripts can be long; they are read one at a time.
         return c.json(rows.map(shownAsset));
       },
@@ -83,7 +81,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           throw new AppError(413, "part_too_large", `Send parts of up to ${MAX_PART_BYTES} bytes.`);
         }
         if (!c.req.raw.body) throw new AppError(400, "empty", "The part has no data.");
-        const body = Readable.fromWeb(c.req.raw.body as ReadableStream);
+        const body = c.req.raw.body as ReadableStream;
         return c.json({
           received: await assets.appendPart(asset, c.req.valid("query").offset, body),
         });
@@ -127,7 +125,8 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const file = c.req.param("file");
       if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
       const name = file as "original" | keyof typeof DERIVED_TYPES;
-      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
+      // Asked for each piece of a video while it plays.
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"), { words: false });
       const key = assets.fileKey(asset, name);
       const size = await storage.size(key);
       if (size === null) throw notFound("File");

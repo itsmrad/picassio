@@ -1,8 +1,15 @@
 # Webhooks
 
-A webhook is a message Picassio sends to your server. The events are `export.finished` and
-`run.finished`. An [export](export-and-agent.md) sends `export.finished`, and a
-[whole video](whole-videos.md) sends `run.finished`.
+A webhook is a message Picassio sends to your server. You choose the events:
+
+| Event | When | `data.status` |
+|---|---|---|
+| `export.finished` | An [export](export-and-agent.md) has ended | `succeeded`, `failed` |
+| `run.finished` | A [whole video](whole-videos-api.md) has ended | `succeeded`, `failed` |
+| `run.waiting` | A whole video waits for you | `review`: read the script. `paused`: a spending limit was reached, or your balance at a provider is empty |
+
+Nothing is sent for work that you stop. A webhook keeps the events it was made with, so add a new one
+to hear of others.
 
 ## 1. Receive and check
 
@@ -33,7 +40,7 @@ key. The address must start with `https://`. To try on your own computer, put `W
 ```sh
 curl -s -b cookies.txt $PICASSIO/api/webhooks \
   -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' \
-  -d '{"url":"http://localhost:9000/","events":["export.finished","run.finished"]}' > hook.json
+  -d '{"url":"http://localhost:9000/","events":["export.finished","run.finished","run.waiting"]}' > hook.json
 export WEBHOOK_SECRET=$(jq -r .secret hook.json)
 node receiver.ts &
 sleep 3 # Wait until it listens: a test is sent only once.
@@ -41,7 +48,7 @@ curl -s -b cookies.txt -X POST $PICASSIO/api/webhooks/$(jq -r .id hook.json)/tes
   -H 'Origin: http://localhost:5173'; echo
 ```
 
-The receiver prints the test, and later one line for each export:
+The receiver prints the test, and later one line for each event:
 
 ```
 real tsk_24r4r7spapna {"type":"test","createdAt":"2026-12-27T22:41:28.025Z","data":{"message":"It works."}}
