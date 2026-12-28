@@ -1,3 +1,5 @@
+// Copyright (c) MatchCut Studio contributors
+// MIT https://github.com/vedantdhande04/matchcut-studio
 import type { TransitionType } from "@picassio/core";
 import { ease, mix } from "./animate.ts";
 import { type Ctx, drawBlurred, onLayer, stamp } from "./layers.ts";
@@ -55,6 +57,36 @@ export function drawTransition(
       return push(0, 1);
     case "slideDown":
       return push(0, -1);
+    case "tornPaper": {
+      if (p <= 0) return from(ctx);
+      if (p >= 1) return clips.to(ctx);
+      const edge = 1 - p;
+      const y = h * (1.16 * edge - 0.15);
+      const tear = () => {
+        ctx.beginPath();
+        ctx.moveTo(0, h * 1.2);
+        for (let n = 0; n <= 54; n++)
+          ctx.lineTo((n * w) / 54, y + (h * (n * 4 + Math.sin(38 * n) * 9)) / 1920);
+        ctx.lineTo(w, h * 1.2);
+        ctx.closePath();
+      };
+      ctx.save();
+      tear();
+      ctx.rect(0, 0, w, h);
+      ctx.clip("evenodd");
+      from(ctx);
+      ctx.restore();
+      ctx.save();
+      tear();
+      ctx.lineWidth = (h * 42) / 1920;
+      ctx.strokeStyle = "#fff5dc";
+      ctx.stroke();
+      ctx.clip();
+      ctx.translate(0, (h * 165 * edge) / 1920);
+      clips.to(ctx);
+      ctx.restore();
+      return;
+    }
     case "wipe": {
       const edge = snap(p * w);
       const strip = (draw: Draw, x: number, width: number) => {

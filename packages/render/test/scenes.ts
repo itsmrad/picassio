@@ -184,6 +184,7 @@ const transitions = [
   "slideUp",
   "slideDown",
   "wipe",
+  "tornPaper",
   "zoom",
   "blur",
 ] as const;
