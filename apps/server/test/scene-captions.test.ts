@@ -1,9 +1,10 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { applyOps, emptyProject } from "@picassio/core";
-import { clipBox } from "@picassio/render";
+import { type Ctx, clipBox, drawFrame } from "@picassio/render";
 import { Film, type FilmInput, FPS, planFilm, type SaidWord, type Voices } from "@picassio/scenes";
 import { Acting } from "@picassio/scenes/act";
 import { facesAt } from "@picassio/scenes/check";
+import { Things } from "@picassio/scenes/deeds/things";
 import { expect, test, vi } from "vitest";
 import { Draft } from "../src/agent/draft.ts";
 import type { Asset } from "../src/assets/service.ts";
@@ -85,11 +86,91 @@ test("captions stand on the spoken word, and a stressed one is in colour", () =>
   expect(counting.map(({ text }) => text)).toEqual(["hat.", "Gus."]);
   for (const [i, clip] of clips.entries())
     expect(clip.startMs + clip.durationMs).toBeLessThanOrEqual(clips[i + 1]?.startMs ?? 1e9);
-  expect(style).toMatchObject({ highlight: "none", wordsPerCue: 3 });
+  expect(style).toMatchObject({ highlight: "reveal", wordsPerCue: 3 });
   for (const { y = style.y } of clips) {
     expect(y - style.text.size).toBeGreaterThan(0.14);
     expect(y + style.text.size).toBeLessThan(0.66);
   }
+});
+
+/** The film on a timeline, with its voices. */
+function onTimeline(input: FilmInput, heard: Voices, lengths: Record<string, number> = {}) {
+  const { plan, problems } = planFilm(Film.parse(input), heard);
+  const draft = new Draft(emptyProject({ width: 1080, height: 1920 }));
+  const asset = (id: string, kind: "video" | "audio", durationMs: number) =>
+    ({
+      id,
+      kind,
+      name: id,
+      durationMs,
+      width: 1080,
+      height: 1920,
+      hasAudio: kind === "audio",
+    }) as Asset;
+  const files = Object.entries(lengths).map(([id, ms]) => [id, asset(id, "audio", ms)] as const);
+  arrange(draft, {
+    ...{ asset: asset("film", "video", Math.round(plan.seconds * 1000)), plan, title: "Test" },
+    ...{ loudness: {}, files: new Map(files), replaces: [] },
+  });
+  return { plan, problems, doc: draft.doc };
+}
+
+test("no word is seen before it is said", () => {
+  const { doc } = onTimeline(FILM, voices);
+  const track = doc.tracks.find((t) => t.role === "captions")!;
+  const group = track.clips.find((clip) => clip.type === "caption" && clip.words.length > 1);
+  if (group?.type !== "caption") throw new Error("There is no group of words.");
+  const canvas = createCanvas(270, 480);
+  const pen = canvas.getContext("2d");
+  const brightAt = (ms: number) => {
+    pen.reset();
+    const only = { ...doc, tracks: [track] };
+    drawFrame(pen as unknown as Ctx, only, group.startMs + ms, { picture: () => null } as never);
+    const { data } = pen.getImageData(0, 0, 270, 480);
+    return data.filter((v, i) => i % 4 === 0 && v > 200).length;
+  };
+  const [, second] = group.words;
+  const [before, after] = [brightAt(second!.startMs - 5), brightAt(second!.startMs + 150)];
+  expect(before).toBeGreaterThan(20);
+  expect(after).toBeGreaterThan(before * 1.2);
+});
+
+test("where the captions stand is found without following each shot again and again", () => {
+  const { plan } = planFilm(Film.parse(FILM), voices);
+  const follow = vi.spyOn(Things.prototype, "follow");
+  const { canvas } = emptyProject({ width: 1080, height: 1920 });
+  expect(filmCaptions(plan, captionStyle(canvas), canvas, 0).length).toBeGreaterThan(1);
+  expect(follow.mock.calls.length).toBeLessThanOrEqual(plan.shots.length);
+  follow.mockRestore();
+});
+
+const SPOKEN: FilmInput = {
+  ...FILM,
+  ...{ pace: undefined, narration: undefined },
+  shots: [
+    {
+      ...{ id: "a", place: "square", seconds: 2 },
+      says: [{ who: "gus", text: "We are closed now", voice: "v" }],
+    },
+  ],
+};
+
+test("a voice ends with the picture, so that no black frames follow", () => {
+  const { doc, problems } = onTimeline(SPOKEN, { v: { seconds: 2 } }, { v: 2400 });
+  expect(problems).toEqual([]);
+  const ends = doc.tracks.flatMap((t) => t.clips.map((c) => c.startMs + c.durationMs));
+  expect(Math.max(...ends)).toBe(2000);
+});
+
+test("a sound word stays until the next one, in whatever order they are written", () => {
+  const sounds = [
+    { sound: "pop", word: "second", at: 1.6 },
+    { sound: "pop", word: "first", at: 0.2 },
+  ];
+  const { doc } = onTimeline({ ...SPOKEN, shots: [{ ...SPOKEN.shots[0]!, sounds }] }, {});
+  const words = doc.tracks.flatMap((t) => t.clips.flatMap((c) => (c.type === "text" ? c : [])));
+  const long = Object.fromEntries(words.map((c) => [c.text, c.durationMs]));
+  expect(long).toEqual({ FIRST: 750, SECOND: 400 });
 });
 
 test("a voice that is played faster keeps its whole length on the timeline", () => {

@@ -91,8 +91,16 @@ scripts/install-pictures
 
 It downloads 5.5 GB, and says what to add to `.env.local`. One picture takes about 3 minutes on 8 processor
 cores, and 13 GB of free memory. The next one waits. Each person can make 20 in 24 hours: change that with
-`LOCAL_PICTURES_A_DAY`. The check for real people still needs a key for Anthropic, OpenAI, or Google Gemini,
-and costs less than a cent. This does not work in the Docker image yet.
+`LOCAL_PICTURES_A_DAY`. The check for real people needs a key for Anthropic, OpenAI, or Google Gemini, and costs
+less than a cent, or your own Claude Code, which does it for free. This does not work in the Docker image yet.
+
+## Free voices
+
+The server speaks English itself, for free and without a key. It is used when a person has no key for a voice
+service. The first voice downloads 160 MB, once. One line is spoken at a time, on 1 to 2 processor cores,
+with about 1 GB of memory. Each person can make 500 lines in 24 hours: change that with
+`LOCAL_VOICES_A_DAY`, or turn the voices off with `LOCAL_VOICES=false`. The check for real people still
+needs a key for Anthropic, OpenAI, or Google Gemini. Other languages need a voice service.
 
 ## Films with 3D toys
 

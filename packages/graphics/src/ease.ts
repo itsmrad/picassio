@@ -11,7 +11,21 @@ export const EASE = {
   inOut: (p: number) => ease("inOut", p),
   back: (p: number) => ease("back", p),
   spring: (p: number) => ease("spring", p),
+  /** From rest to rest, with a long soft landing. */
+  settle: (p: number) => (p >= 1 ? 1 : (1 - (1 + 7 * p) * Math.exp(-7 * p)) / SETTLED),
 };
+const SETTLED = 1 - 8 * Math.exp(-7);
+
+/** Goes past its place by `share` of the way, once, and comes back softly. */
+export function overshoot(p: number, share: number): number {
+  if (p >= 1) return 1;
+  const swing = 7.5;
+  const fade = (-Math.log(share) * swing) / Math.PI;
+  // The last of the swing is taken out over the whole length, so that it ends exactly in place.
+  const left = (at: number) =>
+    Math.exp(-fade * at) * (Math.cos(swing * at) + (fade / swing) * Math.sin(swing * at));
+  return 1 - left(p) + left(1) * p ** 3;
+}
 
 /** The same seed always gives the same numbers. */
 export function random(seed: number): () => number {

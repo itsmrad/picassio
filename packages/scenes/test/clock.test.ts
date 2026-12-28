@@ -161,6 +161,87 @@ test("shots without a word share the time until the next that has one", () => {
   expect(last.seconds).toBeCloseTo(3, 1);
 });
 
+test("a cut that nobody hung on a word is never inside one", () => {
+  const text = "Everybody understands extraordinary celebrations. Nobody complains whatsoever.";
+  // The first sentence has three words after its first, so there is room for three cuts.
+  for (const free of [1, 2, 3]) {
+    const shots = Array.from({ length: free + 1 }, (_, i) => ({ id: `s${i}`, place: "square" }));
+    const { plan: film, problems } = plan(
+      {
+        narration: [{ text, voice: "long" }],
+        shots: [...shots, { id: "last", place: "square", on: "Nobody" }],
+      },
+      { long: voiceOf(text, 1) },
+    );
+    expect(problems).toEqual([]);
+    for (const { id, from } of film.shots)
+      for (const word of film.sound.lines[0]!.words) {
+        const isInside = from / FPS > word.from + 0.51 / FPS && from / FPS < word.to - 0.51 / FPS;
+        expect(isInside, `${id} of ${free} in ${word.text}`).toBe(false);
+      }
+  }
+});
+
+test("a short line is not hurried: a speaker has one speed", () => {
+  const slow = (words: number, seconds: number) => ({
+    seconds,
+    words: Array.from(
+      { length: words },
+      (_, i): Span => [(i * seconds) / words, ((i + 1) * seconds) / words],
+    ),
+  });
+  const { plan: film } = plan(
+    {
+      pace: 215,
+      narration: [
+        { text: "Every birthday she brings me a present and never says why.", voice: "one" },
+        { text: "May.", voice: "two" },
+        { who: "gus", text: "Now I know why she does.", voice: "three" },
+      ],
+      shots: [{ id: "a", place: "square" }],
+    },
+    { one: slow(11, 3.1), two: slow(1, 0.45), three: slow(6, 2.1) },
+  );
+  const [first, short, other] = film.sound.lines.map(({ speed = 1 }) => speed);
+  // 12 words in 3.55 seconds are 203 a minute.
+  expect(first).toBeCloseTo(215 / 203, 2);
+  expect(short).toBe(first);
+  expect(other).toBe(1.25);
+});
+
+test("a language without spaces has words too, and a shot can hang on them", () => {
+  const text = "昨日、私は「市場」で*大きな*帽子を買いました。みんなが笑いました。";
+  const words = wordsIn(text);
+  expect(words.map((word) => word.text).join("")).toBe(spokenText(text));
+  expect(words.length).toBeGreaterThan(8);
+  expect(words.every((word) => /[\p{L}]/u.test(word.text))).toBe(true);
+  expect(words.map((word) => word.text)).toContain("「市場」");
+  expect(wordsIn("ฉันซื้อหมวกใบใหญ่").length).toBeGreaterThan(2);
+  expect(wordsIn("오늘 모자를 샀다.")).toHaveLength(3);
+  const { plan: film, problems } = plan({
+    narration: [{ text }],
+    shots: [
+      { id: "a", place: "square" },
+      { id: "b", place: "square", on: "みんなが" },
+    ],
+  });
+  expect(problems).toEqual([]);
+  const said = film.sound.lines[0]!.words.find((word) => word.text.startsWith("みんな"))!;
+  expect(Math.abs(film.shots[1]!.from / FPS - said.from)).toBeLessThan(1 / FPS);
+});
+
+test("a sound that comes after its shot is told", () => {
+  const { problems } = plan({
+    shots: [
+      { id: "a", place: "square" },
+      { id: "b", place: "square", on: "came", sounds: [{ sound: "pop", word: "???", at: 2.5 }] },
+    ],
+  });
+  expect(problems).toEqual([
+    expect.stringMatching(/^shot b: the sound pop comes at 2.5s, but the shot ends at 0\.\ds/),
+  ]);
+});
+
 test("a shot too short to be seen is told", () => {
   const { problems } = plan({
     shots: [

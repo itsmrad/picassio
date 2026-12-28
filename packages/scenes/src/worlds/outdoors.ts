@@ -145,7 +145,7 @@ export const PARK: World = {
   crowd: 9,
   spots: [
     {
-      at: [-4.8, -8.3],
+      at: [-5, -8.8],
       facing: 20,
       doing: "serve",
       wears: { outfit: "apron", top: "#e0688a", trim: CREAM },
@@ -347,7 +347,15 @@ function busStop(isNight: boolean): Surroundings {
           ...hills(-16),
         ],
         15,
-      ).slice(1),
+      )
+        .slice(1)
+        .map((side) => {
+          // No tree stands where the road goes through the wood.
+          const road = Math.sin((side.turn * Math.PI) / 180) * -ROAD;
+          const isFree = ({ at: [x, , z], size }: Piece) =>
+            !road || z < -7 || size[0] > 9 || Math.abs(x - road) > 4 + size[0] / 2;
+          return { ...side, pieces: side.pieces.filter(isFree) };
+        }),
     ],
     floor: [
       box([90, 0.04, 7], [0, 0, ROAD], isNight ? "#5a6480" : "#6b7280", "plaster"),
@@ -401,7 +409,7 @@ export const BUS_STOP: World = {
     { at: [-2.6, -3.4], facing: 8, doing: "read" },
     { at: [0.3, -3.2], facing: 190, doing: "wait" },
     { at: [3.1, -2.4], facing: 200, doing: "wait", child: true },
-    { at: [-4, -13], facing: 90, doing: "walk", to: [9, -13] },
+    { at: [-4, -12.65], facing: 90, doing: "walk", to: [9, -12.65] },
     { at: [3.9, 7.3], facing: 190, doing: "read" },
     { at: [-1.6, 8.4], facing: 90, doing: "walk", to: [9, 9.4] },
     { at: [-5.6, -1.8], facing: 60, doing: "wait" },
@@ -567,7 +575,7 @@ export const BEACH: World = {
   place: { ground: "sand", groundColour: "#f3d79a", mood: "day" },
   crowd: 7,
   spots: [
-    { at: [1.2, -4.2], facing: 80, doing: "play", child: true },
+    { at: [0.9, -4.3], facing: 80, doing: "play", child: true },
     { at: [3.6, -4.9], facing: 300, doing: "watch", child: true },
     { at: [-9, -6.1], facing: 90, doing: "walk", to: [9, -6.2] },
     { at: [-2.2, -2.6], facing: 170, doing: "sit", up: -0.42 },
@@ -652,7 +660,7 @@ export const FOREST_EDGE: World = {
   spots: [
     { at: [-0.4, -10], facing: 0, doing: "walk", to: [0.8, -4.6], wears: { extras: ["backpack"] } },
     { at: [-3.7, -2.4], facing: 24, doing: "sit" },
-    { at: [1, 6.6], facing: 180, doing: "walk", to: [-0.4, 11] },
+    { at: [1, 6.6], facing: 180, doing: "walk", to: [-0.2, 10.2] },
   ],
   around: forestEdge,
 };

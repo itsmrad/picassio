@@ -1034,6 +1034,7 @@ test("a model of the person's own service is listed, and edits the project", asy
       unavailable: null,
       note: null,
       limits: null,
+      alsoOutsideChat: true,
     });
 
     const { ask, answered, seconds } = await newChat();
@@ -1120,6 +1121,7 @@ test("a yes is taken once for each price, also when a service uses its call ids 
     expect(await pressIn(await newChat())).toBe(4);
     // Nobody can send one of these ids before the press does.
     expect((await one.ask("Hi", { id: "yes_0123456789abcdef" })).status).toBe(400);
+    expect((await one.ask("Hi", { id: "ready_msg_0123456789" })).status).toBe(400);
   } finally {
     await ana("DELETE", "/api/providers/custom/key");
     config.ALLOW_LOCAL_MODELS = false;

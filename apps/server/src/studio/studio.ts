@@ -9,7 +9,7 @@ import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
-import { findCheckers } from "../generate/people.ts";
+import { requireChecker } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Projects } from "../projects/service.ts";
@@ -267,7 +267,7 @@ export class Studio {
     checkRequest(request, MENU);
     // Otherwise the script would be paid for before anybody hears of it.
     if (request.voice !== "none" || request.media !== "none")
-      await findCheckers(this.deps.ai, ownerId);
+      await requireChecker(this.deps.ai, ownerId);
     if (!isRecreate(request)) {
       await this.checkNarrator(ownerId, request);
       return chooseSetup(request, ownerId, this.deps.ai);
@@ -280,10 +280,11 @@ export class Studio {
   }
 
   /** Before the script is paid for: without its key the video could never be finished. */
-  private async checkNarrator(ownerId: string, { voice }: StudioRequest) {
+  private async checkNarrator(ownerId: string, { voice, language }: StudioRequest) {
     if (voice === "none") return;
     const { ai, generate } = this.deps;
-    const { model } = await generate.estimate({ kind: "voice", prompt: "a", ...voice }, ownerId);
+    const words = { kind: "voice" as const, prompt: "a", params: { language } };
+    const { model } = await generate.estimate({ ...words, ...voice }, ownerId);
     const provider = model.split("/")[0] as ProviderId;
     if (await ai.hasKey(ownerId, provider)) return;
     const { label } = PROVIDERS[provider];
@@ -930,8 +931,8 @@ const updateTask = (
   input: { scenes, spoken },
 });
 
-/** A lower third needs footage behind it, and the others need photos. */
-const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter"];
+/** A lower third needs footage behind it, a drawing is made in the chat, and the others need photos. */
+const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter", "drawing"];
 const CHOICE = Object.values(TEMPLATES).filter((t) => !NEED_FILES.includes(t.id));
 const MENU: Menu = {
   templates: `${CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n")}

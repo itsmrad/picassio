@@ -48,6 +48,8 @@ export interface FilmedScene {
   draft?: boolean;
   /** What a viewer would see go wrong in it, also after it was drawn a second time. */
   broken?: string[];
+  /** It was filmed again to repair the one before, so the next fault goes to the user. */
+  isLast?: boolean;
   /** Another video of the scene took its place. */
   old?: boolean;
 }
@@ -75,7 +77,7 @@ export const isFilmed = (asset: Asset, { shots, shape }: FilmPlan) => {
 export async function startFilming(
   services: Services,
   place: { ownerId: string; projectId: string },
-  scene: { name: string; film: FilmInput; voices: Voices; before?: Asset },
+  scene: { name: string; film: FilmInput; voices: Voices; before?: Asset; isLast?: boolean },
 ): Promise<Asset> {
   const { assets, config, database, jobs } = services;
   const { ownerId, projectId } = place;
@@ -97,7 +99,7 @@ export async function startFilming(
   }
   const before = scene.before && sceneOf(scene.before);
   const about: FilmedScene = {
-    ...{ name: scene.name, film: scene.film, voices: scene.voices },
+    ...{ name: scene.name, film: scene.film, voices: scene.voices, isLast: scene.isLast },
     shots: plan.shots.map((shot) => ({ hash: hashOfShot(shot, plan.shape), frames: shot.frames })),
     // A draft is small, so nothing can be taken from it.
     ...(before &&
@@ -187,20 +189,29 @@ export async function filmScene(
           ),
         from,
       );
-    let path = await inFull("full", kept);
-    let broken = await watch(services, path, plan, signal);
+    const finish = async (path: string, broken: Broken[], isFirst: boolean) => {
+      await store(path, !isFirst || !kept || !!asset.files.original);
+      const done = { ...about, draft: undefined, broken: broken.map(({ what }) => what) };
+      await assets.update(assetId, { generation: { scene: done } });
+    };
+    const path = await inFull("full", kept);
+    const broken = await watch(services, path, plan, signal);
+    await finish(path, broken, true);
     const again = broken.filter(({ shot }) => !early.some((one) => one.shot === shot));
     if (again.length) {
       services.log.warn({ asset: assetId, broken: again }, "a film is drawn again in part");
       const bad = new Set(again.map(({ shot }) => shot));
       const good = plan.shots.filter(({ id }) => !bad.has(id) && !bad.has(undefined));
       const at = new Map(good.map((shot) => [hashOfShot(shot, plan.shape), shot.from]));
-      path = await inFull("again", at.size ? { path, at } : undefined);
-      broken = await watch(services, path, plan, signal);
+      // The first film is there already, so a failure here costs nothing but the repair.
+      try {
+        const better = await inFull("again", at.size ? { path, at } : undefined);
+        await finish(better, await watch(services, better, plan, signal), false);
+      } catch (error) {
+        if (jobSignal.aborted) throw error;
+        services.log.warn({ err: error, asset: assetId }, "a film was not drawn again");
+      }
     }
-    await store(path, !kept || !!asset.files.original);
-    const done = { ...about, draft: undefined, broken: broken.map(({ what }) => what) };
-    await assets.update(assetId, { generation: { scene: done } });
     // Its shots are in the new one. It goes when no undo needs it any more.
     const old = about.before && (await assets.forCleanUp(about.before));
     if (old)

@@ -150,3 +150,18 @@ test("words are counted also where no space stands between them", () => {
   ).toBeGreaterThan(36);
   expect(told("My cat's well-known fish, 24 of them.")).toBeCloseTo(42);
 });
+
+test("a film does not open on somebody who only stands and greets", () => {
+  const opens = (deed: object) => {
+    const [first, ...rest] = yawn.film.shots;
+    const plan = planOf({
+      ...yawn.film,
+      shots: [{ ...first!, does: [deed] }, ...rest],
+    } as FilmInput);
+    return checkPace(plan, "town").join(" ");
+  };
+  const who = Object.keys(yawn.film.cast)[0]!;
+  expect(opens({ who, do: "wave", at: 0 })).toContain("the film opens on somebody who only");
+  expect(opens({ who, do: "grow", at: 1 })).toContain("the film opens on somebody who only");
+  expect(opens({ who, do: "grow", at: 0 })).not.toContain("the film opens on");
+});

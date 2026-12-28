@@ -41,7 +41,7 @@ import {
 } from "./fields.ts";
 import { assertMayLearnFrom } from "./gate.ts";
 import { importLink, readLink } from "./import-link.ts";
-import { readLook } from "./measure/look.ts";
+import { LOOK_MODEL, readLook } from "./measure/look.ts";
 import { presetValues } from "./presets.ts";
 import { guessUsd, lookAtShots, putTogether, type RecipeMaterial } from "./read-recipe.ts";
 import { correct, type Recipe, type RecipeChange } from "./recipe.ts";
@@ -87,6 +87,8 @@ interface ExampleWork {
   recipe?: boolean;
   /** What is spoken in it, when the person said so. */
   language?: string;
+  /** Who looks at it, chosen when the person asked. */
+  model?: string;
 }
 
 type Wants = Pick<ExampleWork, "recipe" | "language">;
@@ -352,10 +354,14 @@ export class Styles {
     { durationMs, shots, language }: { durationMs?: number; shots?: number; language?: string },
   ) {
     const [shortest, longest] = durationMs ? [durationMs, durationMs] : USUAL_MS;
+    const model = await this.needs.ai.standIn(ownerId, LOOK_MODEL);
+    // A subscription that looks at it costs nothing by the video.
+    const looking = (ms: number) =>
+      model === LOOK_MODEL ? guessUsd(ms, shots) : { low: 0, high: 0 };
     const hearing = (ms: number) => this.needs.speech.hearingUsd(ownerId, ms, language);
-    const low = guessUsd(shortest, shots).low + (await hearing(shortest));
-    const high = guessUsd(longest, shots).high + (await hearing(longest));
-    const cents = (usd: number) => Math.min(MAX_RECIPE_USD, Math.max(1, usd) / 100);
+    const low = looking(shortest).low + (await hearing(shortest));
+    const high = looking(longest).high + (await hearing(longest));
+    const cents = (usd: number) => usd && Math.min(MAX_RECIPE_USD, Math.max(1, usd) / 100);
     return {
       usd: { low: cents(Math.floor(low * 100)), high: cents(Math.ceil(high * 100)) },
       mostUsd: MAX_RECIPE_USD,
@@ -391,6 +397,7 @@ export class Styles {
       kind: from.sourceUrl ? "link" : "upload",
       url: from.sourceUrl ?? undefined,
     });
+    const model = await this.needs.ai.standIn(ownerId, LOOK_MODEL);
     return this.db.transaction(async (tx) => {
       await tx.select({ id: styles.id }).from(styles).where(eq(styles.id, styleId)).for("update");
       const [{ have }] = (await tx
@@ -407,7 +414,7 @@ export class Styles {
       // Together with its job, because an example without one would wait for ever.
       const id = newId("exm");
       const { recipe, language } = input;
-      const payload: ExampleWork = { exampleId: id, recipe, language };
+      const payload: ExampleWork = { exampleId: id, recipe, language, model };
       const job = await this.needs.jobs.enqueue(
         { type: "style.example", ownerId, payload: { ...payload } },
         tx,
@@ -426,6 +433,7 @@ export class Styles {
   /** Watches a video again that could not be read, or asks again for a missing description. */
   async retryExample(styleId: string, exampleId: string, ownerId: string): Promise<Example> {
     await this.example(styleId, exampleId, ownerId);
+    const model = await this.needs.ai.standIn(ownerId, LOOK_MODEL);
     return this.db.transaction(async (tx) => {
       const mine = eq(styleExamples.id, exampleId);
       const [example] = await tx.select().from(styleExamples).where(mine).for("update");
@@ -440,7 +448,11 @@ export class Styles {
       if (!onlyDescribe && example?.status !== "failed")
         throw new AppError(409, "not_failed", "This video did not fail.");
       const job = await this.needs.jobs.enqueue(
-        { type: "style.example", ownerId, payload: { ...last?.payload, exampleId, onlyDescribe } },
+        {
+          type: "style.example",
+          ownerId,
+          payload: { ...last?.payload, exampleId, onlyDescribe, model },
+        },
         tx,
       );
       // What was measured stays in use while the pictures are described.
@@ -595,7 +607,14 @@ export class Styles {
       if (analysis?.unseen) {
         const { jpeg, ...about } = analysis.unseen;
         const sheet = Buffer.from(jpeg, "base64");
-        const look = await readLook(this.needs.ai, lookContext(job), sheet, about, signal);
+        const look = await readLook(
+          this.needs.ai,
+          lookContext(job),
+          sheet,
+          about,
+          signal,
+          lookerOf(job),
+        );
         await save(describe(analysis, look));
       }
       if (analysis?.unread)
@@ -610,7 +629,13 @@ export class Styles {
   }
 
   private async readRecipe(job: Job, material: RecipeMaterial, signal: AbortSignal) {
-    const seen = await lookAtShots(this.needs.ai, lookContext(job), material, signal);
+    const seen = await lookAtShots(
+      this.needs.ai,
+      lookContext(job),
+      material,
+      signal,
+      lookerOf(job),
+    );
     return putTogether(material.facts, seen);
   }
 
@@ -725,7 +750,7 @@ export class Styles {
       ffmpeg,
       signal,
       progress,
-      look: (sheet, about) => readLook(ai, context, sheet, about, signal),
+      look: (sheet, about) => readLook(ai, context, sheet, about, signal, lookerOf(job)),
       ...(recipe && {
         transcribe: async () => {
           const heard = await speech.hear(context, path, { language, signal });
@@ -793,6 +818,8 @@ const lookContext = ({ id: jobId, ownerId, workerId, payload }: Job) => {
   const runLimitUsd = recipe ? MAX_RECIPE_USD : MAX_LOOK_USD;
   return { ownerId, purpose: "style", runLimitUsd, runId, jobId, workerId };
 };
+
+const lookerOf = ({ payload }: Job) => (payload as unknown as ExampleWork).model;
 
 /** Whether nothing about the recipe is missing that only the video could give. */
 const hasRecipe = (analysis: Analysis | null, wanted?: boolean) =>
