@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./base.ts";
 import { addTitle, newProject, renameTo, savedTitles, signUp, titles } from "./helpers.ts";
 
 const widthOf = (page: Page, panel: string) =>
@@ -39,6 +39,29 @@ test("shortcuts are listed, and stay quiet while typing", async ({ page }) => {
   await expect(page.getByLabel("Project name")).toHaveValue("Untitled project");
   await page.keyboard.press("?");
   await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("Undo");
+});
+
+test("undo and redo are off when there is nothing, and say so", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  const undo = page.getByRole("button", { name: "Undo" });
+  const redo = page.getByRole("button", { name: "Redo" });
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+  await undo.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Nothing to undo");
+  await addTitle(page, "Hello");
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect.poll(() => titles(page)).toEqual([]);
+  await expect(undo).toBeDisabled();
+  await redo.click();
+  await expect.poll(() => titles(page)).toEqual(["Hello"]);
+  await expect(redo).toBeDisabled();
+  // Redo does not wait for a slow history.
+  await page.route("**/history*", () => {});
+  await undo.click();
+  await expect(redo).toBeEnabled();
 });
 
 test("a change in one window reaches the other", async ({ page }) => {

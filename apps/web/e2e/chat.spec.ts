@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./base.ts";
 
 let projectId: string;
 test.beforeEach(async ({ page, baseURL }) => {

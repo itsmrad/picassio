@@ -31,7 +31,9 @@ chmod 600 .env
 docker compose up --build --detach --wait
 ```
 
-Open http://localhost:8787. `.env.example` lists the other settings; add them to the same file.
+Open http://localhost:8787. `.env.example` lists the other settings; add them to the same file. Then run
+`docker compose up --detach --wait` again. `docker compose stop` and `docker compose start` keep all data;
+only `docker compose down --volumes` deletes it.
 
 **Keep a copy of `.env` somewhere safe.** Without `ENCRYPTION_KEY`, the provider keys people saved
 cannot be read again. `POSTGRES_PASSWORD` counts only the first time the database starts.
@@ -45,7 +47,13 @@ The server listens on this machine only. Put a proxy with HTTPS in front of it, 
   one sign-in limit. The proxy must add the caller's address to `X-Forwarded-For`.
 - Let requests of 16 MB through, and do not hold back answers from `/api/events`: they stay open.
 
-Anyone who can open the page can sign up. Emails are not verified yet.
+Anyone who can open the page can sign up.
+
+### Email
+
+To confirm addresses and reset forgotten passwords, set `SMTP_URL` and `MAIL_FROM` to those of any mail
+server. People can work without confirming their address. Without a mail server nobody can reset a
+password, and the page says so. If an email could not be sent, the log says `email was not sent`.
 
 ### Update
 
@@ -92,6 +100,8 @@ database knows is then still there.
 docker compose exec -T database pg_dump --username picassio --format custom picassio > picassio.dump
 docker compose exec -T worker tar --create --directory /data files > picassio-media.tar
 ```
+
+Move both files somewhere else, and keep them private.
 
 To restore, on a machine with the same `.env` and no data yet:
 

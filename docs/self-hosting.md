@@ -18,7 +18,10 @@ chmod 600 .env
 docker compose up --build --detach --wait
 ```
 
-This starts the web server, one worker, and Postgres. Open http://localhost:8787.
+This starts the web server, one worker, and Postgres. The first time takes a few minutes, and about
+10 GB of free disk. Open http://localhost:8787.
+
+Make `.env` only once. A second one has new secrets, which do not fit the data you have.
 
 **Keep a copy of `.env` somewhere safe.** Without `ENCRYPTION_KEY`, saved provider keys cannot be
 read again. `POSTGRES_PASSWORD` counts only the first time the database starts.
@@ -34,7 +37,17 @@ docker compose logs --follow
 {"ok":true,"database":true,"storage":true,"worker":true}
 ```
 
-`ok` is `true` when all parts work.
+`ok` says whether people can use the server. With `"worker":false` they can, but uploads and exports
+wait: look at `docker compose logs worker`.
+
+## Stop and start
+
+```sh
+docker compose stop
+docker compose start
+```
+
+Your data stays, also after `docker compose down`. Only `docker compose down --volumes` deletes it.
 
 ## Let other people in
 

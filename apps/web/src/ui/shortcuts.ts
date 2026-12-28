@@ -64,6 +64,7 @@ export function matches(combo: string, event: KeyboardEvent, mac = isMac): boole
 
 const TYPING =
   "input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button]), textarea, select, [contenteditable]:not([contenteditable=false])";
+export const isTyping = () => !!document.activeElement?.closest(TYPING);
 
 /** Returns a function that stops listening. */
 export function listenForShortcuts(): () => void {
