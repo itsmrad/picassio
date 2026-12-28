@@ -27,14 +27,14 @@ const words = Array.from({ length: 60 }, (_, i) => ({
 }));
 
 /** A minute of talk on the timeline. `more` is done to it. */
-async function talk({ heard = true, more = [] as OpInput[] } = {}) {
+async function talk({ heard = true, spoken = words, more = [] as OpInput[] } = {}) {
   const { assets, projects } = server.services;
   const { userId: ownerId } = ana;
   const { id } = await projects.create(ownerId, "Kitchen tour");
   const asset = await assets.create({
     ...{ ownerId, projectId: id, kind: "video", name: "Talk", mime: "video/mp4" },
     ...{ source: "upload", status: "ready", durationMs: 60_000, hasAudio: true },
-    transcript: heard ? { language: "en", words } : null,
+    transcript: heard ? { language: "en", words: spoken } : null,
   });
   const clip = { type: "video", id: newId("clip"), assetId: asset.id, startMs: 0 };
   const ops = [
@@ -118,6 +118,16 @@ describe("the text to publish with", () => {
     const { result } = await write(id);
     expect(sent[1]).toContain("there is no line 99");
     expect(result).toMatchObject({ titles: answer.titles, chapters: [] });
+  });
+
+  it("asks only once when the lines cannot make three chapters", async () => {
+    const id = await talk({ spoken: words.slice(0, 15) });
+    const two = { ...answer, chapters: answer.chapters.slice(0, 2) };
+    const sent = model(two, two);
+    const { status, result } = await write(id);
+    expect(status).toBe("succeeded");
+    expect(result).toMatchObject({ titles: answer.titles, chapters: [] });
+    expect(sent).toHaveLength(1);
   });
 
   it("uses captions when there is no transcript, and says when there are no words", async () => {

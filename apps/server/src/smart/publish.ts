@@ -2,12 +2,10 @@ import {
   type Chapter,
   captionWords,
   chaptersFrom,
-  FEWEST_CHAPTERS,
   isSourced,
   markerChapters,
   type Phrase,
   projectDurationMs,
-  SHORTEST_CHAPTER_MS,
   shownWords,
   spokenWords,
 } from "@picassio/core";
@@ -148,7 +146,9 @@ const marksOf = ({ chapters }: Answer, lines: Phrase[]): Chapter[] =>
 
 function chapterProblems(answer: Answer, lines: Phrase[], lengthMs: number): string[] {
   const { chapters } = answer;
-  if (lengthMs < FEWEST_CHAPTERS * SHORTEST_CHAPTER_MS) return [];
+  // When no choice of lines makes chapters, asking again would only cost more.
+  const everyLine = lines.map(({ startMs }, i) => ({ atMs: i ? startMs : 0, title: "Any" }));
+  if (!chaptersFrom(everyLine, lengthMs).length) return [];
   const missing = chapters.filter(({ line }) => !lines[line]);
   if (missing.length) return missing.map(({ line }) => `chapters: there is no line ${line}.`);
   const marks = marksOf(answer, lines);
