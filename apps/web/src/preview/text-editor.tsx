@@ -65,7 +65,7 @@ export function TextEditor({ box, canvas, scale, onDone, ...props }: Props) {
         if (e.key === "Escape") finish(false);
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) finish(true);
       }}
-      className="field-sizing-content -translate-x-1/2 -translate-y-1/2 absolute resize-none overflow-hidden rounded-sm bg-[#0004] outline-2 outline-mark"
+      className="field-sizing-content -translate-x-1/2 -translate-y-1/2 absolute resize-none overflow-hidden rounded-clip bg-[#0004] outline-2 outline-mark"
       style={{
         left: box.x * scale,
         top: box.y * scale,
