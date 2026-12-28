@@ -17,7 +17,11 @@ import { type Asset, Assets } from "../assets/service.ts";
 
 /** What voices are brought to, in LUFS, and how far below them music stays. */
 const VOICE_LUFS = -15;
-const MUSIC_BELOW = 19;
+const MUSIC_BELOW = 10;
+/** What the project takes from the music while somebody speaks, and gives back between the words. */
+const DUCK_DB = 4;
+/** The sound of a place is felt more than heard. */
+const ROOM_BELOW = 22;
 /** Music in a film where nobody speaks is all there is to hear. */
 const ALONE_LUFS = -20;
 const HIT_DB = -4;
@@ -29,6 +33,10 @@ export interface ToPlace {
   title: string;
   label?: string;
   music?: Asset;
+  /** Steps, knocks, and doors, each at its moment and already as loud as it should be. */
+  contacts?: Asset;
+  /** The quiet sound of the places. */
+  rooms?: Asset;
   /** In LUFS, by file. */
   loudness: Record<string, number>;
   /** The files that lines and noises name. */
@@ -39,7 +47,7 @@ export interface ToPlace {
 
 /** Puts a filmed scene on the timeline: picture, voices, captions, effects, and music. */
 export function arrange(draft: Draft, given: ToPlace): string[] {
-  const { asset, plan, title, label, music, loudness, files, replaces } = given;
+  const { asset, plan, title, label, music, contacts, rooms, loudness, files, replaces } = given;
   const placed: string[] = [];
   const own = (id = newId("clip")) => {
     placed.push(id);
@@ -60,7 +68,7 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
       type: "project.update",
       canvas: { width, height, fps: FPS },
       // Little, because the music is quiet by itself.
-      ducking: { enabled: true, amountDb: -6 },
+      ducking: { enabled: true, amountDb: -DUCK_DB },
     });
   }
   const { canvas } = draft.doc;
@@ -124,6 +132,14 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
     const file = files.get(sound);
     if (file) add("sfx", file, ms(from), (hit ? HIT_DB : NOISE_DB) - quieter);
   }
+  if (contacts) add("sfx", contacts, at, 0);
+  if (rooms)
+    add(
+      "sfx",
+      rooms,
+      at,
+      VOICE_LUFS - ROOM_BELOW - (loudness[rooms.id] ?? VOICE_LUFS - ROOM_BELOW),
+    );
   if (music) {
     const speaks = lines.some((line) => line.voice);
     const { ducking } = draft.doc.audio;

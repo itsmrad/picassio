@@ -42,10 +42,19 @@ export async function listenTo(
     const args = ["-i", path, "-map", "0:a:0", "-ac", "1", "-ar", String(RATE), "-f", "s16le"];
     const { stdout } = await ffmpeg.run([...args, "pipe:1"], { signal });
     const loud = levels(stdout);
-    const { lufs } = await ffmpeg.loudness(path, { signal });
+    const lufs = await loudnessOf(ffmpeg, path, signal);
     // Silence, or too short to measure, is played as it is.
     return { voice: { seconds: loud.length / FPS, loud }, ...(Number.isFinite(lufs) && { lufs }) };
   }
+}
+
+/** One channel is played on both sides, which is 3 dB louder than what the meter hears. */
+export async function loudnessOf(ffmpeg: Services["ffmpeg"], path: string, signal: AbortSignal) {
+  const [{ audio }, { lufs }] = await Promise.all([
+    ffmpeg.probe(path, { signal }),
+    ffmpeg.loudness(path, { signal }),
+  ]);
+  return audio?.channels === 1 ? lufs + 3 : lufs;
 }
 
 /** How loud sound is in each frame, from 0 to 9. Silence at its end is left out. */

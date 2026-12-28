@@ -253,6 +253,10 @@ answers with everything that is wrong at once.
 - `scenes/film.ts` is the job. A small draft comes first, then the full size, one film at a time per person.
   Shots that did not change are cut out of the older film.
 - `score.ts` plays the music note by note, so it needs no service and is silent before a big moment.
+- `foley/contacts.ts` finds each moment at which something touches something, from the poses of `Acting`, so a
+  step is heard when the drawn foot lands. A new deed needs a line there, or a `contact` second of its own.
+  `foley/track.ts` lays them on one file for the film, and `foley/rooms.ts` makes the quiet sound of the places.
+  `apps/server/scripts/mix-scene.ts` mixes a film as the export does, without its pictures, and measures it.
 - The project keeps the cast and places in `scenes`, for the next scene.
 
 ## Styles
