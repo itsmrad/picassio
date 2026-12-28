@@ -4,9 +4,12 @@ import { expect, test } from "vitest";
 import {
   arrange,
   type Content,
+  canLeaveOut,
   choiceLabel,
+  fieldLabel,
   followRows,
   newRow,
+  peopleIn,
   readable,
   sayProblem,
   setAt,
@@ -58,6 +61,45 @@ test("a new place on the map starts where the last one is", () => {
   expect((content.places as unknown[]).at(-1)).toEqual(places.at(-1));
   expect(choiceLabel("United States")).toBe("United States");
   expect(choiceLabel("international")).toBe("International");
+});
+
+test("a pin can be removed from a place that has a country, and from no other", () => {
+  const at = { lat: 33.3, lon: 44.4 };
+  const places = [
+    { label: "Rome", at, country: "Italy" },
+    { label: "Baghdad", at },
+  ];
+  const start = graphic("map", { content: { places } });
+  expect(canLeaveOut(start, "content.places.0.at")).toBe(true);
+  expect(canLeaveOut(start, "content.places.1.at")).toBe(false);
+});
+
+test("the people of a dialogue are offered by name", () => {
+  expect(peopleIn({ people: [{ look: "maya" }, { look: "leo", name: "Dr Rao" }] })).toEqual([
+    "Maya",
+    "Dr Rao",
+  ]);
+  expect(peopleIn({ people: [{ look: "maya" }, { look: "maya" }] })).toEqual([
+    "Maya (1)",
+    "Maya (2)",
+  ]);
+  expect(peopleIn(startingContent("list"))).toEqual([]);
+});
+
+test("no field is named by a letter or a number", () => {
+  const labels = (id: string, shape = shapeOf(id)): string[] => [
+    ...Object.entries(shape.properties ?? {}).flatMap(([name, field]) => [
+      ...(name === "cue" ? [] : [fieldLabel(id, name)]),
+      ...labels(id, field),
+    ]),
+    ...(shape.items ? labels(id, shape.items) : []),
+  ];
+  for (const id of Object.keys(TEMPLATES)) {
+    for (const label of labels(id)) expect(label, id).toMatch(/^[A-Z][a-z]{2}[^\d]*(\(0 to 1\))?$/);
+  }
+  expect(readable("content.points.1.y2: too long", "trend")).toBe(
+    "Points 2, second value: too long",
+  );
 });
 
 test("a full graphic joins the main track, one for footage starts at the playhead above it", () => {

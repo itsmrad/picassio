@@ -631,8 +631,19 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
     for (const id of removed) namesInUse.get(doc)?.free(id);
     assertNoOverlap(track);
   }
+  moveMarkers(doc, from, to);
+}
+
+/** After a span of time is gone. A scene that was all inside it takes its marker along. */
+function moveMarkers(doc: ProjectDoc, from: number, to: number) {
+  const goesOn = doc.tracks.some((t) => t.clips.some((clip) => clipEnd(clip) > from));
+  doc.markers = doc.markers.filter((marker, i, all) => {
+    if (marker.atMs < from || marker.atMs >= to) return true;
+    const next = all[i + 1];
+    return next ? next.atMs > to : goesOn;
+  });
   for (const marker of doc.markers) {
-    if (marker.atMs >= to) marker.atMs -= length;
+    if (marker.atMs >= to) marker.atMs -= to - from;
     else if (marker.atMs > from) marker.atMs = from;
   }
 }

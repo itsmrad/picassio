@@ -99,6 +99,41 @@ test("a place is added to a map", async ({ page, project }) => {
     .toEqual({ label: "Cairo", at: { lat: 30, lon: 31.2 } });
 });
 
+test("a place on a map can be a country without a pin", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add Map" }).click();
+  const place = page.getByRole("group", { name: "Places 1", exact: true });
+  const remove = place.getByRole("button", { name: "Remove pin" });
+  await expect(remove).toHaveAttribute("aria-disabled", "true");
+  await place.getByRole("combobox", { name: "Country" }).click();
+  await page.getByRole("option", { name: "Italy", exact: true }).click();
+  await place.getByRole("spinbutton", { name: "Latitude" }).fill("");
+  await remove.click();
+  await expect(place.getByRole("button", { name: "Pin", exact: true })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+      return (clip!.graphic.content as { places: object[] }).places[0];
+    })
+    .toEqual({ label: "Xi'an", country: "Italy" });
+});
+
+test("who says a line is chosen by name", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add Dialogue" }).click();
+  const line = page.getByRole("group", { name: "Lines 1", exact: true });
+  const who = line.getByRole("combobox", { name: "Who says it" });
+  await expect(who).toContainText("Maya");
+  await who.click();
+  await page.getByRole("option", { name: "Leo", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+      return (clip!.graphic.content as { lines: { by: number }[] }).lines[0]!.by;
+    })
+    .toBe(1);
+});
+
 test("the example picture of a graphic is not asked for", async ({ page, project }) => {
   const asked: string[] = [];
   page.on("request", (request) => {

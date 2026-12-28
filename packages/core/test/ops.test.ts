@@ -1141,6 +1141,46 @@ it("moves the later scenes when something is inserted at the very start", () => 
   expect(doc.markers.map((m) => m.atMs)).toEqual([0, 8000]);
 });
 
+it("takes the marker of a scene away with the scene, and brings it back on undo", () => {
+  const markers = [
+    { id: "one", atMs: 0, name: "Start" },
+    { id: "two", atMs: 10_000, name: "Middle" },
+    { id: "three", atMs: 20_000, name: "End" },
+  ];
+  const before = run(base(), video("c", 20_000, 5000), { type: "markers.set", markers });
+  const left = (...ops: OpInput[]) => run(before, ...ops).markers.map((m) => [m.id, m.atMs]);
+  const remove = (...clipIds: string[]): OpInput => ({
+    type: "clip.remove",
+    clipIds,
+    ripple: "all",
+  });
+  const cut = (startMs: number, endMs: number): OpInput => ({
+    type: "range.delete",
+    startMs,
+    endMs,
+  });
+
+  const [one, two, three] = [
+    ["one", 0],
+    ["two", 10_000],
+    ["three", 20_000],
+  ];
+  expect(left(remove("a"))).toEqual([
+    ["two", 0],
+    ["three", 10_000],
+  ]);
+  expect(left(remove("b"))).toEqual([one, ["three", 10_000]]);
+  expect(left(remove("c"))).toEqual([one, two]);
+  expect(left(remove("a", "b"))).toEqual([["three", 0]]);
+  // A scene of which something is left keeps its marker.
+  expect(left(cut(10_000, 12_000))).toEqual([one, two, ["three", 18_000]]);
+  expect(left(cut(8000, 12_000))).toEqual([one, ["two", 8000], ["three", 16_000]]);
+  expect(left(cut(20_000, 21_000))).toEqual([one, two, three]);
+
+  const after = run(before, remove("b"));
+  expect(revertEffects(after, diffDocs(before, after)).doc.markers).toEqual(before.markers);
+});
+
 it("undo puts a removed track back in its place, also after another was added", () => {
   const before = base();
   const removed = run(before, { type: "track.remove", trackId: "trk_main" });

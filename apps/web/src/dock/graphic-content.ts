@@ -38,6 +38,42 @@ export function shapeOf(template: string): Shape {
 /** A choice as people read it. One that is a name already, such as a country, stays as it is. */
 export const choiceLabel = (value: string) => (/^[A-Z]/.test(value) ? value : labelOf(value));
 
+/** Fields whose own names say too little. The name alone, or after the template it is meant for. */
+const FIELD_NAMES: Record<string, string> = {
+  at: "Pin",
+  by: "Who says it",
+  x: "From the left (0 to 1)",
+  y: "From the top (0 to 1)",
+  of: "Out of",
+  "fill.of": "In the jar",
+  "code.from": "First line",
+  "code.to": "Last line",
+  "trend.x": "Label",
+  "trend.y": "Value",
+  "trend.y2": "Second value",
+  "trend.name": "Line name",
+  "trend.name2": "Second line name",
+};
+
+/** What the form calls a field of a template. */
+export const fieldLabel = (template: string, name: string): string =>
+  FIELD_NAMES[`${template}.${name}`] ?? FIELD_NAMES[name] ?? labelOf(name);
+
+/** The people of a dialogue as its form names them, in order. Empty for other graphics. */
+export function peopleIn(content: Content): string[] {
+  if (!Array.isArray(content.people)) return [];
+  const names = (content.people as { look: string; name?: string }[]).map(
+    ({ look, name }) => name?.trim() || choiceLabel(look),
+  );
+  return names.map((name, i) =>
+    names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} (${i + 1})`,
+  );
+}
+
+/** Whether a graphic is still complete without one of its values. */
+export const canLeaveOut = (graphic: Content, path: string): boolean =>
+  parseGraphic(withContent(graphic, setAt(graphic.content as Content, path, undefined))).ok;
+
 /** The least a shape asks for, named after its fields. */
 export function fillIn(shape: Shape, name = "text"): unknown {
   if (shape.const !== undefined) return shape.const;
@@ -164,11 +200,13 @@ export function sayProblem(shape: Shape, value: unknown, problem: string): strin
 }
 
 /** "content.items.0.text: too long" becomes "Items 1, text: too long". */
-export function readable(problem: string): string {
+export function readable(problem: string, template = ""): string {
   const [, path = "", message = problem] = /^([\w.]+): (.*)$/s.exec(problem) ?? [];
   const parts = path.split(".").filter((part) => part !== "content" && part !== "durationMs");
   const where = labelOf(
-    parts.map((part) => (/^\d+$/.test(part) ? `${Number(part) + 1},` : part)).join(" "),
+    parts
+      .map((part) => (/^\d+$/.test(part) ? `${Number(part) + 1},` : fieldLabel(template, part)))
+      .join(" "),
   ).replace(/,$/, "");
   const text = message.replaceAll("variant", "layout");
   return where ? `${where}: ${text}` : text.charAt(0).toUpperCase() + text.slice(1);
