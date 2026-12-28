@@ -5,15 +5,9 @@ import { applyOps, emptyProject, type Op, Op as OpSchema, type ProjectDoc } from
 import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/env.ts";
 import { Ffmpeg, FROM_ZERO } from "../src/media/ffmpeg.ts";
+import { useCopies } from "../src/smart/copies.ts";
 import { Models } from "../src/smart/models.ts";
-import {
-  cleanFile,
-  clipsToClean,
-  evenOut,
-  removeNoise,
-  useCopies,
-  withSound,
-} from "../src/smart/voice.ts";
+import { cleanFile, clipsToClean, evenOut, removeNoise, withSound } from "../src/smart/voice.ts";
 import { VOICE } from "./helpers.ts";
 
 const RATE = 48_000;
@@ -41,7 +35,10 @@ describe("clean voice in a project", () => {
     const clips = clipsToClean(doc);
     expect(clips.map((c) => c.id)).toEqual(["a", "b", "v"]);
     const copy = (id: string) => ({ ...doc.assets[id]!, id: `${id}-clean` });
-    const ops = useCopies(doc, clips, new Map(["talk", "memo"].map((id) => [id, copy(id)])));
+    const ops = useCopies(
+      doc,
+      clips.map((clip) => ({ clip, asset: copy(clip.assetId) })),
+    );
     const next = applyOps(doc, parsed(ops));
 
     const [main, , , voice, music] = doc.tracks;
@@ -51,8 +48,10 @@ describe("clean voice in a project", () => {
     expect(next.tracks[3]!.clips).toEqual([{ ...voice!.clips[0], assetId: "memo-clean" }]);
     expect(next.tracks[4]).toEqual(music);
 
-    const originals = new Map(["talk", "memo"].map((id) => [`${id}-clean`, doc.assets[id]!]));
-    const back = applyOps(next, parsed(useCopies(next, clipsToClean(next), originals)));
+    const swaps = clipsToClean(next).map((clip) => {
+      return { clip, asset: doc.assets[clip.assetId.replace("-clean", "")]! };
+    });
+    const back = applyOps(next, parsed(useCopies(next, swaps)));
     expect(back.tracks).toEqual(doc.tracks);
   });
 });

@@ -183,6 +183,10 @@ the run that makes the copy also writes them, with the same pictures and sound, 
 An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
 preview says how far the copy is.
 
+Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
+its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
+for a cut-out, which stretch. Clips then point at the copy. One that nothing uses any more is removed.
+
 A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
 then is an ordinary upload.
 Each second is kept in IndexedDB while it records. A lock says which tab has a take, so that another
@@ -384,16 +388,22 @@ Addresses that people type go through `public-fetch.ts`, which reaches only the 
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
 keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
 written down before anything else happens, so a second worker asks for the result instead of paying
-again. Money goes back only when the provider cannot have charged.
+again. Money goes back only when the provider cannot have charged. A model that was replaced stays in
+the catalogue as `old`: it is not offered or chosen, and what was made with it can be made again.
+
+`references` gives each picture a role and a name. `fullPrompt` tells the model which numbered picture is
+who, and the stored request keeps the person's own words. The sound of a clip can only be a voice made
+here, because its words were checked and an uploaded one could be anybody's.
 
 A voice must be on our list, or, with a person's own key, be a professional clone that ElevenLabs says
 is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
 
-Before each paid try, a cheap model reads the words of the request (`generate/people.ts`) and refuses
-those that ask to show, or speak as, a real person. Only Anthropic, OpenAI, or Google may answer, each
-when the one before it cannot, never a service of the person's own or one of their fallback models.
-Without a clear answer nothing is made. `estimate` includes the most that one answer can cost. Without a
-key for the check it refuses, and so does a run with a voice or media, before its script is paid for.
+Before each paid try, a cheap model reads the words of the request, and the names and words of the files
+it starts from (`generate/people.ts`). It refuses those that ask to show, or speak as, a real person.
+Only Anthropic, OpenAI, or Google may answer, each when the one before it cannot, never a service of the
+person's own or one of their fallback models. Without a clear answer nothing is made. `estimate`
+includes the most that one answer can cost. Without a key for the check it refuses, and so does a run
+with a voice or media, before its script is paid for.
 Faces in the pictures a request starts from are not looked at yet; that check belongs in
 `refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
 
@@ -507,6 +517,9 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   pressed, because programs that check email open links. Google never joins an account that has a password,
   because whoever made it may not own the address. Asking for a link gets the same answer with and without
   an account.
+- With a mail server, signing up answers the same for a known address, and its owner gets an email. New
+  accounts confirm their address before they can sign in. Until then the right password gets the answer of a
+  wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

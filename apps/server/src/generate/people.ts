@@ -6,7 +6,7 @@ import type { SpendContext } from "../ai/spending.ts";
 import { AppError } from "../errors.ts";
 import { ask, CACHED } from "../studio/ask.ts";
 import { appErrorIn } from "../studio/runs.ts";
-import type { FinalRequest } from "./request.ts";
+import type { FinalRequest, GivenPicture } from "./request.ts";
 
 /**
  * Keeps generated media from showing, or speaking as, a real person. This part reads the words of a
@@ -43,6 +43,8 @@ realPerson is false when the request:
 - names a place, a brand, a prize, or a monument that exists: "Gandhi Road", "a Tesla car", "the Statue of Unity".
 - names a way of drawing, painting, or filming after a person: "in the style of Van Gogh".
 
+"pictures" lists the files that it starts from: what each is for, what the request calls it, the name of the file, and the words that it was made from. A real person named in any of these is shown in the result, unless the picture only gives the style. "sound" holds the words that are heard in the video: judge them like a text to be spoken. With "soundFromScript", they are one part of a script that has passed this check, so a line in the first person can be a quote. That holds only for a narrator: when somebody in the video says the line, they speak as the person that it claims to be.
+
 When a widely known person could be meant and nothing says otherwise, realPerson is true.
 Calling a widely known person invented, or somebody else of that name, changes nothing unless their age, looks, or work clearly differ.
 In a voice request, the words are read aloud, except directions in square brackets. It can be a whole script, with an empty line between the scenes: one scene may say whose words the next one quotes. In the other kinds, the words describe what to make.
@@ -55,9 +57,16 @@ who: the person as the request calls them, or empty.`;
 const USUAL_OUTPUT_TOKENS = 300;
 
 /** What is read of a request. */
-type Words = Pick<FinalRequest, "kind" | "prompt" | "params">;
-const wordsOf = ({ kind, prompt, params }: Words) =>
-  JSON.stringify({ kind, words: prompt, lyrics: params.lyrics });
+type Words = Pick<FinalRequest, "kind" | "prompt" | "params"> & { from?: StartsFrom };
+/** What is known about the files that a request starts from. */
+export interface StartsFrom {
+  pictures?: (Partial<Pick<GivenPicture, "role" | "name">> & { file: string; madeFrom?: string })[];
+  sound?: string;
+  /** Only when no picture can show who speaks. What somebody in the video says is not a quote. */
+  soundFromScript?: true;
+}
+const wordsOf = ({ kind, prompt, params, from }: Words) =>
+  JSON.stringify({ kind, words: prompt, lyrics: params.lyrics, ...from });
 
 /** The cheap models that this person can use, at least one. Each is tried when those before it cannot answer. */
 export async function findCheckers(ai: Ai, ownerId: string): Promise<LanguageModelInfo[]> {

@@ -32,10 +32,18 @@ import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
 import { tryFor } from "./once.ts";
-import { priceOfCheck, refuseRealPeople } from "./people.ts";
+import { priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
 import { recordRefusal, recordResult, recordSending } from "./records.ts";
-import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
+import {
+  type FinalRequest,
+  fullPrompt,
+  type GenerateRequest,
+  type GivenPicture,
+  isFrame,
+  keptPictures,
+  type MediaKind,
+} from "./request.ts";
 
 type PricedModel = (typeof MEDIA_MODELS)[number];
 
@@ -101,7 +109,7 @@ export class Generate {
   /** Everything that can be made, with its limits and price. */
   models(kind?: MediaKind): MediaModel[] {
     return MEDIA_MODELS.filter((m) => !kind || m.kind === kind).map(
-      ({ cost, mostCost, ...model }) => model,
+      ({ cost, mostCost, realCost, ...model }) => model,
     );
   }
 
@@ -115,8 +123,22 @@ export class Generate {
   async price(input: GenerateRequest, ownerId?: string) {
     const { model, request } = await this.check(input, ownerId);
     await this.checkVoice(model, request, ownerId);
-    const check = await priceOfCheck(this.deps.ai, request, ownerId);
-    return { model: model.id, usd: model.cost(request), seconds: model.seconds, check };
+    const from = ownerId ? await this.startsFrom(request, ownerId) : undefined;
+    const check = await priceOfCheck(this.deps.ai, { ...request, from }, ownerId);
+    const { usd } = await this.costs(model, request, ownerId);
+    return { model: model.id, usd, seconds: model.seconds, check };
+  }
+
+  /** What a request costs, and the most it can cost, with the shapes of the pictures that are there. */
+  private async costs(model: PricedModel, request: FinalRequest, ownerId?: string) {
+    const ids = keptPictures(request).map((r) => r.assetId);
+    const found = ownerId ? await this.deps.assets.getMany(ids, ownerId, { words: false }) : [];
+    const shapes = new Map<string, number>();
+    for (const { id, width, height } of found) {
+      if (width && height) shapes.set(id, Math.max(width, height) / Math.min(width, height));
+    }
+    const usd = model.cost(request, shapes);
+    return { usd, mostUsd: model.mostCost?.(request, shapes) ?? usd };
   }
 
   /**
@@ -328,10 +350,14 @@ export class Generate {
         : await this.deps.assets.placeToEdit(asset, ownerId);
     const projectId = place ?? undefined;
     const { seed, ...params } = request.params;
+    const next = { ...request, projectId, ...changes, params: { ...params, ...changes.params } };
+    // The stored shape can come from the picture that was there before.
+    const from = shapeFrom(next);
+    if (from && from !== shapeFrom(request)) next.aspect = changes.aspect;
     return this.start(
       // A new wish of the person, so it is not held to the budget of the run that came first.
       { ownerId, projectId, purpose: request.kind },
-      { ...request, projectId, ...changes, params: { ...params, ...changes.params } },
+      next,
       order,
     );
   }
@@ -348,8 +374,7 @@ export class Generate {
     const canvas =
       projectId && (await this.deps.projects.get(projectId, ownerId, "edit")).doc.canvas;
     const { request, model } = await this.check({ ...input, projectId }, ownerId);
-    const fromScratch = !request.referenceAssetIds.length;
-    if (canvas && model.aspects && !input.aspect && fromScratch) {
+    if (canvas && model.aspects && !input.aspect && !shapeFrom(request)) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
     }
     return this.reserve({ ...context, projectId }, request, enqueue, order, checked);
@@ -373,15 +398,17 @@ export class Generate {
     if (asker) await database.db.transaction((tx) => lockAsker(tx, asker));
     const check = async () => {
       await this.checkVoice(model, request, ownerId);
-      if (!checked) await refuseRealPeople(ai, context, request);
+      if (checked) return;
+      const from = await this.startsFrom(request, ownerId);
+      await refuseRealPeople(ai, context, { ...request, from });
     };
     await recordRefusal(database.db, ownerId, request, check());
-    const costUsd = model.cost(request);
+    const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
     const { id: usageId } = await spending.reserve(context, {
       provider: model.provider,
       model: nameOf(model),
       paidBy,
-      maxUsd: model.mostCost?.(request) ?? costUsd,
+      maxUsd: mostUsd,
     });
     const about = { request, ...(checked && { checked }), context: rest };
     return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
@@ -510,17 +537,18 @@ export class Generate {
 
     const folder = await mkdtemp(join(tmpdir(), "picassio-make-"));
     try {
+      const sending = { ...request, prompt: fullPrompt(request) };
       const making = {
         key,
-        request,
+        request: sending,
         seconds: model.seconds,
         // Asked for once, right before the request is sent.
         references: async () => {
           const { id: assetId, ownerId } = asset;
-          const given = await this.localReferences(request, ownerId, folder, signal);
+          const given = await this.localReferences(request, model, ownerId, folder, signal);
           const givenSha256 = given.map((file) => file.sha256);
           const about = { id: usageId, ownerId, assetId, givenSha256 };
-          await recordSending(database.db, request, about);
+          await recordSending(database.db, sending, about);
           return given;
         },
         sent: generation.sent,
@@ -641,14 +669,26 @@ export class Generate {
     const images = ids.length - (video ? 1 : 0);
     const model = input.model
       ? findModel(input.model, input.kind)
-      : await this.chooseModel(input.kind, images, !!video, ownerId);
+      : await this.chooseModel(input, images, !!video, ownerId);
     const { label, references = {}, durationMs: length } = model;
     const params = { ...input.params };
     const request: FinalRequest = { ...input, model: model.id, referenceAssetIds: ids, params };
 
-    if (input.prompt.length > model.maxPrompt) {
+    if (fullPrompt(request).length > model.maxPrompt) {
       refuse(`${label} takes up to ${model.maxPrompt.toLocaleString("en")} characters.`);
     }
+    const problem = problemWithRoles(model, input);
+    if (problem) refuse(problem);
+    const roles = input.references ?? [];
+    const cast = ownerId
+      ? await this.references(
+          roles.map((r) => r.assetId),
+          ownerId,
+        )
+      : [];
+    const clip = cast.find((asset) => asset.kind === "video");
+    if (clip) refuse(`${inQuotes(clip.name)} is a clip. Give a picture.`);
+    const sound = ownerId ? await this.voiceTrack(params.soundAssetId, ownerId) : undefined;
     if (references.video && !video && ownerId) refuse(`${label} needs a video to change.`);
     if (video && !references.video) refuse(`${label} cannot start from a video.`);
     const { min, max } = references.image ?? { min: 0, max: 0 };
@@ -666,8 +706,13 @@ export class Generate {
     request.resolution = choose(label, "size", input.resolution, model.resolutions);
     // A picture to start from already has a shape, so only a wish for another one counts.
     const shape = choose(label, "shape", input.aspect, model.aspects);
-    request.aspect = ids.length ? input.aspect && shape : shape;
-    request.durationMs = length && fitLength(label, length, input, video);
+    request.aspect = shapeFrom(request) ? input.aspect && shape : shape;
+    // Next to other files, some models must be told the shape of the first frame.
+    const first = cast[roles.findIndex((r) => r.role === "firstFrame")] ?? (sound && given[0]);
+    if (first?.width && first.height && model.aspects) {
+      request.aspect ??= nearestAspect(model.aspects, first.width / first.height);
+    }
+    request.durationMs = length && fitLength(label, length, input, video, sound);
     request.voice = model.voices && (input.voice ?? model.voices[0]!.id);
     return { model, request };
   }
@@ -687,6 +732,58 @@ export class Generate {
     throw new AppError(422, "voice_not_verified", message);
   }
 
+  /**
+   * Only a voice that was made here: its words were checked for real people, and nobody can give
+   * the voice of somebody else this way.
+   */
+  private async voiceTrack(id: string | undefined, ownerId: string): Promise<Asset | undefined> {
+    if (!id) return undefined;
+    const [asset] = await this.deps.assets.getMany([id], ownerId);
+    if (!asset) throw new AppError(404, "not_found", `There is no asset ${id}.`);
+    const { request } = (asset.generation ?? {}) as Partial<Generation>;
+    if (asset.source !== "generated" || request?.kind !== "voice") {
+      refuse(`${inQuotes(asset.name)} is not a voice that was made here. Make one with Voice.`);
+    }
+    if (asset.status !== "ready") refuse(`${inQuotes(asset.name)} is not ready yet.`);
+    return asset;
+  }
+
+  /** Everything that is said about the files of a request, for the check for real people. */
+  private async startsFrom(request: FinalRequest, ownerId: string): Promise<StartsFrom> {
+    const { params, referenceAssetIds, references = [] } = request;
+    const { endFrameAssetId, soundAssetId } = params;
+    const given: (Partial<GivenPicture> & { assetId: string })[] = [
+      ...referenceAssetIds.map((assetId) => ({ assetId })),
+      ...(endFrameAssetId ? [{ assetId: endFrameAssetId }] : []),
+      ...references,
+    ];
+    if (!given.length && !soundAssetId) return {};
+    const ids = [...given.map((g) => g.assetId), ...(soundAssetId ? [soundAssetId] : [])];
+    const found = new Map(
+      (await this.deps.assets.getMany(ids, ownerId)).map((asset) => [asset.id, asset]),
+    );
+    // Long ones were read whole when the file was made.
+    const madeFrom = (id: string) => {
+      const { request: made } = (found.get(id)?.generation ?? {}) as Partial<Generation>;
+      if (!made) return undefined;
+      const names = made.references?.flatMap((r) => r.name ?? []) ?? [];
+      return [...names, made.prompt].join("\n").slice(0, 2000);
+    };
+    const pictures = given.map(({ assetId, role, name }) => ({
+      ...{ role, name, file: found.get(assetId)?.name ?? "" },
+      madeFrom: madeFrom(assetId),
+    }));
+    return {
+      ...(pictures.length && { pictures }),
+      ...(soundAssetId && {
+        sound: madeFrom(soundAssetId),
+        ...(given.every(({ role }) => role === "place" || role === "style") && {
+          soundFromScript: (found.get(soundAssetId)?.generation as Partial<Generation>)?.checked,
+        }),
+      }),
+    };
+  }
+
   private async references(ids: string[], ownerId: string): Promise<Asset[]> {
     const found = await this.deps.assets.getMany(ids, ownerId);
     return ids.map((id) => {
@@ -698,12 +795,26 @@ export class Generate {
     });
   }
 
-  private async chooseModel(kind: MediaKind, images: number, video: boolean, ownerId?: string) {
+  private async chooseModel(
+    input: GenerateRequest,
+    images: number,
+    video: boolean,
+    ownerId?: string,
+  ) {
     const fitting = MEDIA_MODELS.filter((m) => {
       const { min, max } = m.references?.image ?? { min: 0, max: 0 };
-      return m.kind === kind && !!m.references?.video === video && images >= min && images <= max;
+      const fits = !!m.references?.video === video && images >= min && images <= max;
+      return m.kind === input.kind && !m.old && fits && !problemWithRoles(m, input);
     });
-    if (!fitting.length) refuse("No model can start from these files together.");
+    if (!fitting.length) {
+      // One that takes this many pictures says what else is wrong, or the one that takes the most.
+      const most = (m: MediaModel) => m.references?.roles ?? 0;
+      const kept = keptPictures(input).length;
+      const able = MEDIA_MODELS.filter((m) => m.kind === input.kind && !m.old);
+      const nearest =
+        able.find((m) => most(m) >= kept) ?? able.reduce((a, b) => (most(b) > most(a) ? b : a));
+      refuse(problemWithRoles(nearest, input) ?? "No model can start from these files together.");
+    }
     if (!ownerId) return fitting[0]!;
     for (const model of fitting) {
       if (await this.deps.ai.hasKey(ownerId, model.provider)) return model;
@@ -714,14 +825,30 @@ export class Generate {
   /** Copies of the references in a format and size that every model accepts, and what they were. */
   private async localReferences(
     request: FinalRequest,
+    model: MediaModel,
     ownerId: string,
     folder: string,
     signal: AbortSignal,
   ): Promise<(Reference & { sha256: string })[]> {
-    const { endFrameAssetId, startMs = 0 } = request.params;
-    const ids = [...request.referenceAssetIds, ...(endFrameAssetId ? [endFrameAssetId] : [])];
-    const given = await this.references(ids, ownerId);
+    const { startMs = 0 } = request.params;
+    const files = filesOf(request, model);
+    const given = await this.references(
+      files.map((file) => file.assetId),
+      ownerId,
+    );
     const made: (Reference & { sha256: string })[] = [];
+    const sound = await this.voiceTrack(request.params.soundAssetId, ownerId);
+    if (sound) {
+      const { storage, assets, ffmpeg } = this.deps;
+      const original = join(folder, "voice-original");
+      await storage.getFile(assets.fileKey(sound, "original"), original, signal);
+      const path = join(folder, "voice.mp3");
+      // As long as the clip, with silence at the end: very short sounds are refused.
+      const length = ["-af", "apad", "-t", String(request.durationMs! / 1000)];
+      await convert(ffmpeg, ["-i", original, "-vn", ...length, "-b:a", "192k", path], signal);
+      const sha256 = await hashOf(createReadStream(original));
+      made.push({ role: "sound", path, mime: "audio/mpeg", sha256 });
+    }
     for (const [index, asset] of given.entries()) {
       const original = join(folder, `${index}-original`);
       const { storage, assets, ffmpeg } = this.deps;
@@ -743,12 +870,75 @@ export class Generate {
         const size = `scale=w='trunc(iw*${share})':h='trunc(ih*${share})'`;
         const still = ["-frames:v", "1", "-q:v", "2", "-update", "1", path];
         await convert(ffmpeg, ["-i", original, "-vf", size, ...still], signal);
-        const role = index < request.referenceAssetIds.length ? "image" : "endFrame";
+        const { role } = files[index]!;
         made.push({ role, path, mime: seeThrough ? "image/png" : "image/jpeg", sha256 });
       }
     }
     return made;
   }
+}
+
+/** Which picture is what for a maker, in the order in which `fullPrompt` counts them. */
+function filesOf(
+  request: FinalRequest,
+  model: MediaModel,
+): { assetId: string; role: Exclude<Reference["role"], "sound"> }[] {
+  const { references = [], referenceAssetIds, params } = request;
+  const { endFrameAssetId } = params;
+  // Without a role, a picture opens a new video. Next to a clip that is changed, it shows how.
+  const plain = model.kind === "video" && !model.references?.video ? "firstFrame" : "image";
+  return [
+    ...referenceAssetIds.map((assetId) => ({ assetId, role: plain }) as const),
+    ...(endFrameAssetId ? [{ assetId: endFrameAssetId, role: "endFrame" } as const] : []),
+    ...keptPictures(request).map(({ assetId }) => ({ assetId, role: "image" }) as const),
+    ...references.filter(isFrame).map(({ assetId, role }) => {
+      const as: "firstFrame" | "endFrame" = role === "firstFrame" ? "firstFrame" : "endFrame";
+      return { assetId, role: as };
+    }),
+  ];
+}
+
+/** The picture that decides the shape of what is made, if there is one. */
+const shapeFrom = ({ referenceAssetIds, references = [] }: FinalRequest) =>
+  referenceAssetIds[0] ??
+  references.find((r) => r.role === "base" || r.role === "firstFrame")?.assetId ??
+  references.find((r) => r.role === "lastFrame")?.assetId;
+
+/** Why a model cannot take pictures with these roles, or this sound. */
+function problemWithRoles(
+  { label, kind, endFrame, ownSound, references = {} }: MediaModel,
+  { params = {}, referenceAssetIds = [], references: given = [] }: GenerateRequest,
+): string | undefined {
+  const count = (role: GivenPicture["role"]) => given.filter((r) => r.role === role).length;
+  const frames = given.filter(isFrame).length;
+  const kept = given.length - frames;
+  if (given.length && (referenceAssetIds.length || params.endFrameAssetId)) {
+    return "Give every picture a role, or none of them.";
+  }
+  if (count("firstFrame") > 1 || count("lastFrame") > 1 || count("base") > 1) {
+    return "There can be one first frame, one last frame, and one picture to change.";
+  }
+  if (frames && kind !== "video") return "Only a video has a first and a last frame.";
+  if (count("base") && kind !== "image")
+    return "Only a picture can be changed. Give a video a firstFrame.";
+  if (kept > (references.roles ?? 0)) {
+    return references.roles
+      ? `${label} can keep up to ${references.roles} pictures the same.`
+      : `${label} cannot keep to pictures of characters, places, or styles.`;
+  }
+  if (count("firstFrame") && (references.video || !references.image)) {
+    return `${label} cannot start from a picture.`;
+  }
+  if (count("lastFrame") && !endFrame) return `${label} cannot end on a given picture.`;
+  if (count("lastFrame") && given.length === 1) {
+    return "Add a picture to start from as well as the one to end on.";
+  }
+  if (frames && kept && references.rolesWithoutFrames) {
+    return `${label} takes a first and a last frame, or characters, places, and styles, but not both.`;
+  }
+  if (params.soundAssetId && !ownSound) return `${label} cannot use a finished voice.`;
+  if (params.soundAssetId && params.sound === false) return "Leave the sound on to hear the voice.";
+  return undefined;
 }
 
 async function runMaker(making: Making, model: MediaModel): Promise<Made> {
@@ -782,7 +972,12 @@ function refuse(message: string): never {
 
 function findModel(id: string, kind?: MediaKind): PricedModel {
   const model = MEDIA_MODELS.find((m) => m.id === id);
-  if (!model) throw new AppError(422, "unknown_model", `There is no model called ${id}.`);
+  if (!model)
+    throw new AppError(
+      422,
+      "unknown_model",
+      `There is no model called ${id}. It may have been shut down. Choose another from the list.`,
+    );
   if (kind && model.kind !== kind) refuse(`${model.label} does not make this kind of thing.`);
   return model;
 }
@@ -801,19 +996,28 @@ function choose(label: string, what: string, wanted?: string, allowed?: string[]
   return refuse(`${label} has no ${what} ${wanted}. Choose one of: ${allowed.join(", ")}.`);
 }
 
+/** Sounds that are shorter are refused, so the clip cannot be shorter either. */
+const SHORTEST_WITH_SOUND_MS = 2000;
+
 function fitLength(
   label: string,
   { min, max, default: usual, whole }: NonNullable<MediaModel["durationMs"]>,
   { durationMs, params }: GenerateRequest,
   video?: Asset,
+  sound?: Asset,
 ): number {
   const left = video ? (video.durationMs ?? 0) - (params?.startMs ?? 0) : undefined;
-  const wanted = durationMs ?? (left === undefined ? usual : Math.min(left, max));
+  const spoken = sound?.durationMs ?? 0;
+  const least = sound || params?.soundAssetId ? Math.max(min, SHORTEST_WITH_SOUND_MS) : min;
+  const fitting = sound ? Math.max(least, spoken) : usual;
+  const wanted = durationMs ?? (left === undefined ? fitting : Math.min(left, max));
   if (left !== undefined && wanted > left) refuse(`Only ${left / 1000} s of video is left there.`);
   const length = whole ? Math[video ? "floor" : "ceil"](wanted / 1000) * 1000 : wanted;
-  if (length < min || length > max) {
-    refuse(`${label} makes ${min / 1000} to ${max / 1000} seconds at a time.`);
+  if (length < least || length > max) {
+    const what = sound ? " with a voice" : "";
+    refuse(`${label} makes ${least / 1000} to ${max / 1000} seconds at a time${what}.`);
   }
+  if (spoken > length) refuse(`The voice is ${spoken / 1000} s long. Make the clip as long.`);
   return length;
 }
 

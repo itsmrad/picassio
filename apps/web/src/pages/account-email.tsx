@@ -135,7 +135,7 @@ export function ConfirmEmailPage() {
   if (state === "done" || (state === "ask" && user?.emailVerified)) {
     return (
       <Page title="Your email is confirmed">
-        <ToApp>Continue to Picassio</ToApp>
+        <ToApp>{user ? "Continue to Picassio" : "Sign in"}</ToApp>
       </Page>
     );
   }

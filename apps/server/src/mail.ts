@@ -15,6 +15,12 @@ const TEXTS = {
     after:
       "The link works once, for 7 days, with an account that has this email address. If you did not expect it, ignore this email.",
   },
+  exists: {
+    subject: "You already have an account",
+    before:
+      "Someone tried to create a Picassio account with this address, but it already has one. If this was you, sign in as you did before. If that does not work, choose a new password here:",
+    after: "If this was not you, ignore this email. Nothing has changed.",
+  },
   confirm: {
     subject: "Confirm your email address",
     before: "Confirm that this is the email address of your Picassio account:",
