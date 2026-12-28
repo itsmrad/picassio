@@ -4,7 +4,7 @@ import type { Ai } from "../ai/ai.ts";
 import { providerError } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext } from "../ai/spending.ts";
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { appErrorIn } from "./runs.ts";
 
 export type Effort = "low" | "medium" | "high";
@@ -130,7 +130,7 @@ async function stream(call: Parameters<typeof streamText>[0]) {
   // The first one says what went wrong. Later ones only say that there is no answer.
   const [first] = errors;
   if (first instanceof Error) throw first;
-  throw new Error("The model stopped in the middle of its answer.", { cause: first });
+  throw new PlainError("The model stopped in the middle of its answer. Try again.", { cause: first });
 }
 
 const MAX_PROBLEMS = 12;

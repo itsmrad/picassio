@@ -6,7 +6,7 @@ import { PROVIDERS } from "../ai/providers.ts";
 import { ACCEPTED_TYPES, type Asset, type Assets } from "../assets/service.ts";
 import { saveTo } from "../download.ts";
 import type { Config } from "../env.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError } from "../errors.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import { followPublic, publicFetch } from "../public-fetch.ts";
 import {
@@ -198,13 +198,13 @@ export class Stock {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(600_000)]);
     const response = await followPublic(url, this.fetch, { signal }).catch((cause) => {
       if (cause instanceof AppError) throw cause;
-      throw new Error("The file could not be downloaded. Try again.", { cause });
+      throw new PlainError("The file could not be downloaded. Try again.", { cause });
     });
     if (!response.ok) {
       await response.body?.cancel();
       const { status } = response;
       if (status === 429 || status >= 500) {
-        throw new Error("The website with this file is busy. Try again.");
+        throw new PlainError("The website with this file is busy. Try again.");
       }
       throw new AppError(502, "gone", "This file is no longer there. Choose another one.");
     }

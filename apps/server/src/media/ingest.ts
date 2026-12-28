@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { type Asset, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, plainSound, seconds, TO_JPEG } from "./ffmpeg.ts";
@@ -154,11 +154,11 @@ export async function ingest(
     await rm(upload, { force: true });
     return { assetId };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new Error(DISK_FULL);
+    if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new PlainError(DISK_FULL);
     if (!(error instanceof FfmpegError)) throw error;
     services.log.warn({ err: error, asset: assetId }, "import failed in FFmpeg");
     if (error.reason === "failed") throw new PermanentError(ready ? NO_PREVIEWS : DAMAGED);
-    if (error.reason === "disk-full") throw new Error(DISK_FULL);
+    if (error.reason === "disk-full") throw new PlainError(DISK_FULL);
     if (error.reason === "gap") {
       // Seen only while making previews, when the picture may already be in use.
       await assets.update(assetId, { status: "failed", error: GAP });
@@ -166,7 +166,7 @@ export async function ingest(
     }
     // Previews that ran into their limit once would do so again.
     if (error.reason === "timed-out" && ready) throw new PermanentError(TOO_SLOW);
-    throw new Error("We could not process this file. Please try again.");
+    throw new PlainError("We could not process this file. Please try again.");
   } finally {
     await rm(work, { recursive: true, force: true });
   }

@@ -20,7 +20,7 @@ import type { SpendContext, Spending } from "../ai/spending.ts";
 import { type Database, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError } from "../errors.ts";
 import type { Events } from "../events.ts";
 import {
   allUnlessFinished,
@@ -692,7 +692,9 @@ export class Runs {
         return { waitingForBudget: true };
       }
       if (known && known.status < 429) throw new PermanentError(known.message);
-      throw withoutSql(error);
+      if (error instanceof PlainError) throw error;
+      // After several tries the error only quotes the one that says what is wrong.
+      throw known ?? withoutSql(error);
     }
     await this.save(signal, () => this.complete(job.id, task.runId, clean(result ?? {})));
     return {};
@@ -852,7 +854,7 @@ function databaseCode(error: unknown): string | undefined {
 /** Errors from the database quote the query, which tells a person nothing. */
 const withoutSql = (error: unknown) =>
   error instanceof DrizzleQueryError
-    ? new Error("The database could not be reached.", { cause: error })
+    ? new PlainError("The database could not be reached. Try again.", { cause: error })
     : error;
 
 /** The scenes a task is about, so that a page can show its progress next to them. */

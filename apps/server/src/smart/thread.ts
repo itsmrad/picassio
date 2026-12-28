@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import type { Config } from "../env.ts";
+import { PlainError } from "../errors.ts";
 import type { Tasks } from "./worker.ts";
 
 export type ThreadConfig = Pick<Config, "FFMPEG_PATH" | "FFPROBE_PATH" | "MODELS_DIR">;
@@ -9,7 +10,8 @@ export interface Request {
   task?: keyof Tasks;
   input?: unknown;
 }
-type Answer = { id: number; result?: unknown; error?: Error };
+/** `plain` tells that the error is a `PlainError`: errors lose their class between threads. */
+type Answer = { id: number; result?: unknown; error?: Error; plain?: boolean };
 
 /** One worker thread, started when it is first needed, which keeps its models loaded. */
 export class SmartThread {
@@ -33,13 +35,13 @@ export class SmartThread {
     const stop = () => worker.postMessage({ id } satisfies Request);
     signal?.addEventListener("abort", stop);
     try {
-      const { result, error } = await new Promise<Omit<Answer, "id">>((resolve) => {
+      const { result, error, plain } = await new Promise<Omit<Answer, "id">>((resolve) => {
         this.waiting.set(id, resolve);
         worker.ref();
         worker.postMessage({ id, task, input } satisfies Request);
       });
       signal?.throwIfAborted();
-      if (error) throw error;
+      if (error) throw plain ? new PlainError(error.message, { cause: error }) : error;
       return result as Awaited<ReturnType<Tasks[T]>>;
     } finally {
       signal?.removeEventListener("abort", stop);
@@ -57,10 +59,11 @@ export class SmartThread {
     const ended = (error: Error) => {
       if (this.worker !== worker) return;
       this.worker = undefined;
-      for (const answer of this.waiting.values()) answer({ error });
+      const plain = error instanceof PlainError;
+      for (const answer of this.waiting.values()) answer({ error, plain });
     };
     worker.on("error", ended);
-    worker.on("exit", () => ended(new Error("The thread for smart edits stopped. Try again.")));
+    worker.on("exit", () => ended(new PlainError("The thread for smart edits stopped. Try again.")));
     return worker;
   }
 }

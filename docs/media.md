@@ -26,7 +26,8 @@ and the sound wave. You can use the file as soon as it shows its picture.
 
 ## Deleting
 
-A deleted file is kept for 7 days, so that undo can bring it back. Its space is free after that.
+A deleted file is kept for 7 days, so that undo can bring it back. Its space is free
+after that, unless a project or a saved version still uses it.
 
 ## Space
 

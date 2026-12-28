@@ -13,7 +13,7 @@ import { TEMPLATES, THEMES } from "@picassio/graphics";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
 import { type Asset, Assets } from "../assets/service.ts";
-import { AppError } from "../errors.ts";
+import { AppError, reasonFor } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Projects } from "../projects/service.ts";
@@ -550,7 +550,7 @@ export class Studio {
       // Money is for the person to decide about, and a step that was stopped has no result.
       if (error instanceof AppError && (error.status === 402 || error.code === "stopped"))
         throw error;
-      return { output: { failed: (error as Error).message } };
+      return { output: { failed: reasonFor(error) } };
     }
   }
 

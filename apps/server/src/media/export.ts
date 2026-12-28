@@ -13,7 +13,7 @@ import { imagesIn, readGraphic } from "@picassio/graphics";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import {
@@ -205,15 +205,15 @@ export async function runExport(services: Services, context: JobContext) {
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (/No space left/i.test(String(error))) {
-      throw new Error("The server has run out of disk space. Try again later.");
+      throw new PlainError("The server has run out of disk space. Try again later.");
     }
     if (error instanceof FfmpegError) {
       services.log.warn({ err: error, job: job.id }, "export failed in FFmpeg");
-      throw new Error("The video could not be made. Try again, or export a shorter part.");
+      throw new PlainError("The video could not be made. Try again, or export a shorter part.");
     }
     // The message is shown to people, and this one may hold a path or a storage key.
     services.log.error({ err: error, job: job.id }, "export failed");
-    throw new Error("Something went wrong on our side. Please try again.");
+    throw new PlainError("Something went wrong on our side. Please try again.");
   }
 }
 

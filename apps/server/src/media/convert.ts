@@ -1,4 +1,4 @@
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { type Ffmpeg, FfmpegError } from "./ffmpeg.ts";
 
 /** Makes another file out of one that somebody uploaded, and says plainly when that fails. */
@@ -11,6 +11,6 @@ export async function convert(ffmpeg: Ffmpeg, args: string[], signal: AbortSigna
       const message = "This file could not be read. It may be damaged.";
       throw new AppError(422, "unreadable", message, { cause });
     }
-    throw new Error("This file could not be prepared. Try again.", { cause });
+    throw new PlainError("This file could not be prepared. Try again.", { cause });
   }
 }
