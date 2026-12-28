@@ -30,11 +30,19 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
   let onServer = first;
   let version = first.version;
   let saving = Promise.resolve(true);
+  const isSaved = () => store.getState().plan === onServer;
+  const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+  /** Closing or reloading the page would lose a change that is not on the server. */
+  const guard = () =>
+    isSaved()
+      ? window.removeEventListener("beforeunload", warn)
+      : window.addEventListener("beforeunload", warn);
 
   const take = (plan: Plan) => {
     onServer = plan;
     version = plan.version;
     store.setState({ plan, unsaved: null });
+    guard();
   };
   /** Changed in another window, or already approved: shows what the server has. */
   const takeNewest = async () => {
@@ -43,12 +51,13 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
     if (newest.plan) take(newest.plan);
   };
   const saveLatest = async () => {
+    if (isSaved()) return true;
     const { plan } = store.getState();
-    if (plan === onServer) return true;
     try {
       const answer = await savePlan(runId, { ...plan, version });
       version = answer.plan!.version;
       onServer = plan;
+      guard();
       queries.setQueryData(runKey(runId), answer);
       store.setState({ unsaved: null });
       return true;
@@ -78,11 +87,12 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
     save,
     edit(change: (plan: Plan) => Plan) {
       store.setState(({ plan }) => ({ plan: change(plan) }));
+      guard();
       void save();
     },
     /** Takes a newer script, unless the person has a change that is not saved. */
     refresh(plan: Plan) {
-      if (store.getState().plan === onServer && plan.version > version) take(plan);
+      if (isSaved() && plan.version > version) take(plan);
     },
   };
 }

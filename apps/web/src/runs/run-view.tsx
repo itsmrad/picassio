@@ -8,6 +8,7 @@ import { useEditor } from "../editor/store.ts";
 import { readAgain } from "../lib/queries.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Popover } from "../ui/popover.tsx";
 import { Progress } from "../ui/progress.tsx";
@@ -66,9 +67,14 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
               {dollars(spentUsd)} of {dollars(budgetUsd)}
             </span>
           </p>
-          {run.message && (status === "failed" || status === "paused") && (
+          {/* Also when it is ready: a scene that stayed as it was, or came out plain. */}
+          {run.message && ["failed", "paused", "succeeded"].includes(status) && (
             <p role="alert" className="flex gap-2">
-              <CircleAlert size={16} className="mt-0.5 flex-none text-danger" aria-hidden />
+              <CircleAlert
+                size={16}
+                className={cx("mt-0.5 flex-none", status !== "succeeded" && "text-danger")}
+                aria-hidden
+              />
               <span>
                 <KeyMessage>{run.message}</KeyMessage>
               </span>

@@ -443,7 +443,8 @@ export class Runs {
     await this.change(runId, async (_tx, run) => {
       if (run.status !== "review")
         throw new AppError(409, "not_in_review", "The script can be changed while the run waits.");
-      return { patch: { plan: edit(run.plan) } };
+      // The message was about the script as it was written.
+      return { patch: { plan: edit(run.plan), message: null } };
     });
     return this.get(runId, ownerId);
   }

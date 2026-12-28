@@ -11,6 +11,8 @@ interface Props {
 /** One line in the chat about the video: while it is made, when it needs somebody, and its end. */
 export function RunLine({ run, seen, onOpen }: Props) {
   if (!run || (seen && ["succeeded", "cancelled"].includes(run.status))) return null;
+  // What it says about a finished video matters more than that it is ready.
+  const note = run.status === "succeeded" && run.message;
   const done = run.tasks.filter((t) => t.status === "succeeded").length;
   return (
     <button
@@ -23,7 +25,7 @@ export function RunLine({ run, seen, onOpen }: Props) {
           <CircleAlert size={14} className="flex-none text-danger" aria-hidden />
         )}
         <span className="truncate">
-          {run.status === "failed" ? "Your video could not be finished" : runTitle(run)}
+          {run.status === "failed" ? "Your video could not be finished" : note || runTitle(run)}
         </span>
       </span>
       <span className="flex-none text-text-2">

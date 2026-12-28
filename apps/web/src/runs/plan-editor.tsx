@@ -33,12 +33,11 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
   const [draft] = useState(() => draftOf(queries, run.id, first));
   const { plan, unsaved } = useStore(draft.store);
   const { version, takeNewest, save, edit } = draft;
+  useEffect(() => draft.refresh(first), [draft, first]);
   const { list, keepFocus } = useKeptFocus(plan);
   const [limit, setLimit] = useState(run.budgetUsd);
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  // Such as "too short". It is about the script as it was written, so not after a change.
-  const doubt = run.plan?.version === 1 ? run.message : null;
   const guesses = plan.bible.facts.filter((f) => !f.given);
 
   const approve = async () => {
@@ -68,7 +67,11 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
   };
 
   return (
-    <section aria-label="Script" className="flex min-h-0 flex-1 flex-col">
+    // On a phone everything scrolls except the last step, so that the script has room.
+    <section
+      aria-label="Script"
+      className="flex min-h-0 flex-1 flex-col max-md:block max-md:overflow-y-auto"
+    >
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-1 pb-4">
         <Text
           label="Title"
@@ -77,7 +80,8 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
           max={100}
           onSave={(title) => edit((p) => ({ ...p, title }))}
         />
-        <p>{doubt ?? "Change anything, then make the video."}</p>
+        {/* The server may doubt the script, for example its length. */}
+        <p>{run.message ?? "Change anything, then make the video."}</p>
         <p className="text-sm text-text-2">
           {plan.scenes.length} scenes, about {seconds(planMs(plan))}
         </p>
@@ -116,8 +120,10 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
           ))}
         </ol>
       </div>
-      <footer className="flex flex-none flex-col gap-2 border-t border-bg-3 px-4 py-3">
+      <div className="flex-none border-t border-bg-3 px-4 pt-3 max-md:pb-3">
         <LimitField value={limit} onChange={setLimit} />
+      </div>
+      <footer className="flex flex-none flex-col gap-2 px-4 pt-2 max-md:sticky max-md:bottom-0 max-md:border-t max-md:border-bg-3 max-md:bg-bg-1 max-md:pb-3">
         <p className="text-sm text-text-2">
           The script cost {dollars(run.spentUsd)}. It stops at {dollars(limit)} and asks you.
         </p>
@@ -137,10 +143,12 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
         <Button look="primary" busy={starting} onClick={() => void approve()}>
           Make the video
         </Button>
+      </footer>
+      <div className="flex flex-none flex-col px-4 pt-2 pb-3">
         <Button look="quiet" onClick={onNew}>
           Write a new brief
         </Button>
-      </footer>
+      </div>
     </section>
   );
 }

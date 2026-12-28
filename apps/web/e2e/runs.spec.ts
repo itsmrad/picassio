@@ -61,7 +61,9 @@ test("a brief becomes a script, the script is changed, and its scenes land on th
   // Not the one of the editor.
   await page.getByText("Undo", { exact: true }).click();
   await expect(scene(page, 3).getByLabel("Headline")).toHaveValue("Point number 3");
-  const saved = page.waitForResponse((r) => r.url().endsWith("/plan") && r.ok());
+  const saved = page.waitForResponse(
+    async (r) => r.url().endsWith("/plan") && r.ok() && (await r.json()).plan.scenes.length === 3,
+  );
   await page.getByRole("button", { name: "Remove scene 3" }).click();
   await saved;
   await expect(scene(page, 3).getByRole("button", { name: "Remove scene 3" })).toBeFocused();
@@ -89,6 +91,14 @@ test("a brief becomes a script, the script is changed, and its scenes land on th
     .poll(() => titles(page), { timeout: 20_000 })
     .toEqual(["Bend in s02", "A map of s01", "Bend in s04"]);
   await expect(page.getByText("Your video is ready")).toBeVisible();
+
+  await page.getByRole("button", { name: "Make scene 2 again" }).click();
+  await page.getByLabel("What should change?").fill("Refuse this");
+  await button(page, "Make this scene again").click();
+  await button(page, "Back to chat").click();
+  await page.getByRole("button", { name: /^Redo .* did not work/ }).click({ timeout: 20_000 });
+  await expect(page.getByRole("alert").filter({ hasText: "did not work" })).toBeVisible();
+  await expect(page.getByText("Your video is ready")).toBeVisible();
 });
 
 test("an empty account at the model's company pauses the work, and asks for no higher limit", async ({
@@ -109,15 +119,25 @@ test("an empty account at the model's company pauses the work, and asks for no h
 
 test("a script that is much too short is not made without a person, and says why", async ({
   page,
+  baseURL,
 }) => {
   await fillBrief(page, "Why rivers bend");
   await page.getByRole("combobox", { name: "Length" }).click();
   await page.getByRole("option", { name: "3 minutes" }).click();
   await page.getByRole("switch", { name: "Show me the script first" }).click();
   await button(page, "Make the video").click();
-  await expect(page.getByText(/^The script has \d+ words, and a video of this length/)).toBeVisible(
-    { timeout: 15_000 },
-  );
+  const doubt = page.getByText(/^The script has \d+ words, and a video of this length/);
+  await expect(doubt).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel("Title").fill("Rivers move");
+  await page.getByLabel("Title").press("Tab");
+  await expect(doubt).toHaveCount(0);
+
+  // Written again by another program, while it is open here.
+  const [{ id }] = await (await page.request.get(`/api/runs?projectId=${projectId}`)).json();
+  const headers = { origin: baseURL! };
+  await page.request.post(`/api/runs/${id}/redo`, { headers, data: { tasks: ["plan"] } });
+  await expect(page.getByLabel("Title")).toHaveValue("Why rivers bend", { timeout: 15_000 });
+  await expect(doubt).toBeVisible();
 });
 
 test("stop keeps what is finished, and continue goes on from there", async ({ page }) => {
@@ -221,6 +241,12 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
   await page.getByRole("button", { name: /Your script is ready/ }).click();
   await expect(page.getByText("Not saved: It broke.")).toBeVisible();
+  await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
+  // The browser asks before a reload, and staying keeps the change.
+  const asked = page.waitForEvent("dialog");
+  const reload = page.reload().catch(() => {});
+  await (await asked).dismiss();
+  await reload;
   await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
   await button(page, "Try again").click();
   await expect(page.getByText("Not saved")).toHaveCount(0);

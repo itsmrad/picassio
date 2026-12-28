@@ -35,7 +35,7 @@ export function ChatPanel() {
   const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
   const { run } = newest;
-  const state = run && `${run.id} ${run.status}`;
+  const state = run && `${run.id} ${run.status} ${run.message ?? ""}`;
   const [seen, setSeen] = useKept<string>(`picassio.video.seen.${projectId}`, "");
   if (video && state && state !== seen) setSeen(state);
   useEffect(() => {
