@@ -107,6 +107,9 @@ const FLESH: Record<string, string> = { apple: "#fff3cf", carrot: "#ffb066", mea
 /** What is left of food: `left` is 1 before the first bite and 0 after the last. */
 export function eatenParts(name: string, parts: Part[], left: number): Part[] {
   if (left > 0.99) return parts;
+  // A cup stays, and only what was in it is gone.
+  if (/cup|bowl|jug/.test(name))
+    return parts.filter((p) => !(p.size[1] < 0.05 && p.at[1] + p.size[1] / 2 > 0.1));
   if (left < 0.01) return [];
   if (name === "apple")
     // Bitten all around: only its middle is as thin as the core.

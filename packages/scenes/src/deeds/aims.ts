@@ -288,8 +288,11 @@ export function tilts(acting: Acting, who: string, t: number) {
     const over = k * (d.do === "drink" ? 1.15 : 1.75);
     const ahead = Math.sin(over);
     return d.do === "drink"
-      ? { side: -ahead * 0.35, up: Math.cos(over), ahead: -ahead }
-      : { side: 0, up: Math.cos(over), ahead };
+      ? {
+          ...{ side: -ahead * 0.35, up: Math.cos(over), ahead: -ahead },
+          near: [-0.26 * k, 0.08 * k, 0.04 * k] as Way,
+        }
+      : { side: 0, up: Math.cos(over), ahead, near: undefined };
   }
   return undefined;
 }

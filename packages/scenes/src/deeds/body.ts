@@ -3,6 +3,8 @@ import { ANIMAL_SHAPES } from "../animals.ts";
 import type { PlannedDeed } from "../plan.ts";
 import type { Pose } from "../pose.ts";
 import { clamp, during, ease, mix } from "../sums.ts";
+import { goesUp } from "./aims.ts";
+import { bonesOf } from "./limbs.ts";
 import { arms, headTo } from "./moves.ts";
 import { contactsOf } from "./table.ts";
 
@@ -50,6 +52,7 @@ export function wholeBody(acting: Acting, pose: Pose, d: PlannedDeed, t: number)
       if (t > end) return;
       const on = during(t, d.at, d.for, 0.18);
       const pull = Math.sin(((t - c) / 0.9) * Math.PI * 2);
+      const top = goesUp(acting, d);
       if (isAnimal) {
         pose.bend = (pose.bend ?? 0) - 0.75 * on;
         pose.paws = [(1.1 + 0.4 * pull) * on, (1.1 - 0.4 * pull) * on];
@@ -58,10 +61,13 @@ export function wholeBody(acting: Acting, pose: Pose, d: PlannedDeed, t: number)
       // One hand and the other leg by turns.
       const over = ease((t - d.at - d.for * 0.62) / (d.for * 0.25));
       pose.lean += on * (0.12 + 0.35 * over * (1 - ease((t - end + 0.25) / 0.25)));
-      arms(pose, on * (1 - over), [0, 0.75 + 0.3 * pull, 0.75], [0, 0.75 - 0.3 * pull, 0.75]);
-      arms(pose, on * over, [-0.2, -0.7, 0.7], [0.2, -0.7, 0.7]);
-      pose.legL = mix(pose.legL, 0.65 - 0.6 * pull, on);
-      pose.legR = mix(pose.legR, 0.65 + 0.6 * pull, on);
+      // The hands are on its edge as soon as they get there, and stay there while the body comes up.
+      const edge = ((top?.[1] ?? 9) - pose.at[1]) / size - bonesOf(figure).shoulder;
+      const grip = ease((0.95 - edge) / 0.4);
+      const hold = (step: number) => mix(0.75 + 0.3 * step, clamp(edge, -0.95, 0.95) * 1.1, grip);
+      arms(pose, on, [0.12, hold(pull), 0.62], [-0.12, hold(-pull), 0.62]);
+      pose.legL = mix(pose.legL, mix(0.65 - 0.6 * pull, 1.35, grip * (1 - over)), on);
+      pose.legR = mix(pose.legR, mix(0.65 + 0.6 * pull, -0.15, grip), on);
       face(pose, on, { worry: -0.4 });
       return;
     }
@@ -182,15 +188,20 @@ export function wholeBody(acting: Acting, pose: Pose, d: PlannedDeed, t: number)
       }
       // Knees high, toes first, hands like paws, and a look over the shoulder.
       const { walked } = acting.stand(d.who, t);
-      const step = Math.sin(walked * 3.3);
-      pose.legL = mix(pose.legL, step > 0 ? 1.05 * step : 0.35 * step, on);
-      pose.legR = mix(pose.legR, step < 0 ? -1.05 * step : -0.35 * step, on);
+      const wave = Math.sin(walked * 3.3);
+      // Each foot waits in the air. A leg that trails behind would be a run.
+      const step = Math.sign(wave) * Math.sqrt(Math.abs(wave));
+      pose.legL = mix(pose.legL, step > 0 ? 1.2 * step : 0.08 * step, on);
+      pose.legR = mix(pose.legR, step < 0 ? -1.2 * step : -0.08 * step, on);
       pose.bend = (pose.bend ?? 0) + 0.42 * on;
-      pose.at[1] += (0.1 * Math.abs(step) - 0.1) * on * size;
+      pose.at[1] += (0.12 * Math.abs(step) - 0.08) * on * size;
       pose.tilt += 0.09 * step * on;
-      arms(pose, on, [0.2, -0.1 + 0.25 * step, 0.95], [-0.2, -0.1 - 0.25 * step, 0.95]);
-      const looksBack = during(t, d.at + d.for * 0.45, d.for * 0.24, 0.18);
-      headTo(pose, on, 0.95 * looksBack, -0.35);
+      arms(pose, on, [0.2, -0.2 + 0.25 * step, 0.9], [-0.2, -0.2 - 0.25 * step, 0.9]);
+      // Hush: a finger on the lips.
+      const hush = during(t, d.at + d.for * 0.2, d.for * 0.36, 0.2);
+      arms(pose, hush, null, [-0.72, 0.2, 0.66]);
+      const looksBack = during(t, d.at + d.for * 0.62, d.for * 0.3, 0.25);
+      headTo(pose, on, 0.95 * looksBack, -0.5);
       face(pose, on, { open: 0.75, worry: -0.2, lift: 0.3 });
       return;
     }
