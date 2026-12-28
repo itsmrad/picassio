@@ -3,41 +3,25 @@
 Claude Code or Codex can edit your videos for you. You see every change at once in the browser. Picassio
 charges nothing for these edits; your program has its own costs.
 
-## 1. Make a key
+## 1. Connect
 
-There is no screen for keys yet. [Sign in from the command line](api.md#1-make-a-key), then:
+Open **Settings**, then **Claude Code and Codex**, and choose **Connect** beside your program. You get a
+line to paste in a terminal. It holds a new key that can read and edit, and cannot spend money. The key
+is shown only now.
 
-```sh
-P=http://localhost:5173   # your server's APP_URL
-curl -s -b cookies.txt $P/api/api-keys -H "Origin: $P" -H 'Content-Type: application/json' \
-  -d '{"name":"My assistant","scopes":["read","edit"]}'
-```
+**Codex:** put the `export` line in your shell's startup file too. Codex reads the key each time it
+starts.
 
-The answer has `"id"` and `"key"`. The key starts with `pcs_live_` and is shown **once**. Add
-`"projectId"` to let it work in one project only.
+## 2. Try it
 
-## 2. Connect
+Ask: "List my Picassio projects."
 
-Use your server's address in place of `localhost:5173`, and your key in place of `YOUR_KEY`.
-
-**Claude Code**
-
-```sh
-claude mcp add --scope user --transport http picassio http://localhost:5173/mcp --header "Authorization: Bearer YOUR_KEY"
-```
-
-**Codex.** Put the first line in your shell's startup file too: Codex reads the key each time it starts.
-
-```sh
-export PICASSIO_API_KEY=YOUR_KEY
-codex mcp add picassio --url http://localhost:5173/mcp --bearer-token-env-var PICASSIO_API_KEY
-```
-
-Then ask: "List my Picassio projects."
+To let a program work in one project only, make the key yourself under **Settings**, **API keys**, and
+put it in place of the key in the line.
 
 ## 3. What it may do
 
-With `read`, it may list projects and read a project and its transcript. With `edit`, it may also make
+With `read`, it may list projects and read a project and its transcript. **Edit** also lets it make
 projects, cut, clean up speech, add media, library sounds, text, captions, and transitions, change
 clips, sound, markers, and project settings, and undo. It cannot upload a file from your computer,
 export, share, delete a project, or make media with AI.
@@ -50,16 +34,5 @@ export, share, delete a project, or make media with AI.
 
 ## 5. Take the key back
 
-`KEY_ID` is the `"id"` from step 1.
-
-```sh
-curl -s -b cookies.txt -X DELETE $P/api/api-keys/KEY_ID -H "Origin: $P"
-```
-
-The answer is `{"ok":true}`. The program is refused from then on:
-
-```
-{"error":{"code":"invalid_key","message":"This API key is not valid. Create one in Settings."}}
-```
-
-(Make the new one as in step 1. **Settings** has no screen for keys yet.)
+In **Settings**, **API keys**, choose **Revoke** beside the key. It has the program's name. The program
+is refused from then on.
