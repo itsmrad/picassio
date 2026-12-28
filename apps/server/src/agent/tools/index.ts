@@ -1,4 +1,5 @@
 import type { Services } from "../../services.ts";
+import { mayFilmPages } from "../../shots/film.ts";
 import { addMedia, text } from "./adding.ts";
 import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
@@ -10,6 +11,7 @@ import { makeClips } from "./many-clips.ts";
 import { showPlan } from "./plan.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { filmScene, scene, sceneKit, sceneLook, sceneVoices } from "./scenes.ts";
+import { filmWebShots, shotGuide, shotLook, webShots } from "./shots.ts";
 import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
 import { speakDrawings } from "./speaking.ts";
@@ -17,7 +19,7 @@ import { studyFile } from "./study.ts";
 import type { AgentTool } from "./tool.ts";
 
 /** What helpers can do on this server. The order is fixed, because prompt caches depend on it. */
-export function agentTools(_services: Services): AgentTool[] {
+export function agentTools({ config }: Services): AgentTool[] {
   return [
     readProject,
     readTranscript,
@@ -49,6 +51,7 @@ export function agentTools(_services: Services): AgentTool[] {
     sceneVoices,
     sceneLook,
     filmScene,
+    ...(mayFilmPages(config) ? [shotGuide, webShots, shotLook, filmWebShots] : []),
     generateMedia,
     makeClips,
     progress,

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fetchLink, LINK_JOB, linkStopped } from "../assets/from-link.ts";
 import { FILM_JOB, filmScene, filmStopped } from "../scenes/film.ts";
 import type { Services } from "../services.ts";
+import { filmShots, SHOTS_JOB, shotsStopped } from "../shots/film.ts";
 import { exportStopped, forgetSnapshots, forgetUnasked, runExport } from "./export.ts";
 import { findChip } from "./hardware.ts";
 import { ingest, ingestStopped } from "./ingest.ts";
@@ -30,6 +31,10 @@ export function registerMediaJobs(services: Services) {
     // Several browsers draw at once, so two of them would take the whole machine.
     ...{ perPerson: 1, alone: true, long: true },
     stopped: (job) => filmStopped(services, job),
+  });
+  jobs.handle(SHOTS_JOB, (context) => filmShots(services, context), {
+    ...{ perPerson: 1, alone: true, long: true },
+    stopped: (job) => shotsStopped(services, job),
   });
   const tidy = () => {
     const old = new Date(Date.now() - KEEP_SNAPSHOTS_MS);

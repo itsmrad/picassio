@@ -162,7 +162,10 @@ async function voicesMade(session: EditSession, names: string[], signal: AbortSi
 }
 
 /** Words with their times. A voice that brings none is taken to speak evenly. */
-function wordsOf(voice: Asset, text: string): Pick<TranscriptWord, "text" | "startMs" | "endMs">[] {
+export function wordsOf(
+  voice: Asset,
+  text: string,
+): Pick<TranscriptWord, "text" | "startMs" | "endMs">[] {
   if (voice.transcript?.words.length) return voice.transcript.words;
   const words = text.split(/\s+/);
   const letters = words.reduce((sum, word) => sum + word.length + 2, 0);

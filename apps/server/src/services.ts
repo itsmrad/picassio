@@ -21,6 +21,7 @@ import { People } from "./projects/people.ts";
 import { Projects } from "./projects/service.ts";
 import { Scenes } from "./scenes/store.ts";
 import { SeriesStore } from "./series/store.ts";
+import { WebFilms } from "./shots/store.ts";
 import { Models } from "./smart/models.ts";
 import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
@@ -64,6 +65,7 @@ export interface Services {
   styles: Styles;
   styleUse: StyleUse;
   scenes: Scenes;
+  webFilms: WebFilms;
 }
 
 export async function createServices(
@@ -168,6 +170,7 @@ export async function createServices(
     styles,
     styleUse,
     scenes: new Scenes(database),
+    webFilms: new WebFilms(database),
     programTokens,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
