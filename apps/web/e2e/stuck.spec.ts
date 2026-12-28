@@ -48,7 +48,8 @@ test("a file that the server could not prepare says so, and can be tried again",
     await page.route(/\/jobs\?type=asset.ingest/, async (route) => {
       const response = await route.fetch();
       const jobs = await response.json();
-      if (!asked++) Object.assign(jobs[0], { status: "running", canRetry: false });
+      if (!asked++)
+        Object.assign(jobs[0], { status: "running", canRetry: false, finishedAt: null });
       await route.fulfill({ response, json: jobs });
     });
     await upload(page, clip());
