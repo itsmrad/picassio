@@ -368,9 +368,16 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   for. A stop, a retry, or a password reset ends the wait. What is written meanwhile does not.
 - A plan holds one style and one description of each character and place (`ChatOffer.looks`).
   `generate_media` puts them word for word before each prompt, also in later answers. A later clip of a
-  character needs a picture to start from, and is looked at before it is placed.
+  character needs a picture to start from, and is looked at before it is placed. The person sees in the chat
+  what is looked at (`file` of a step), so they see the characters before the clips are ordered.
+- A plan also says what the finished video has (`ChatOffer.has`). When an answer ends, the server reads the
+  timeline (`whatIsMissing` in `turn.ts`): a picture as long as the voice, every word of the voice, and
+  each of these parts. For what is missing, the chat goes on by itself, twice at most, with
+  `context.missing`. This ends when nothing is missing (`complete`), or when the person changes something.
 - What a chat had made but did not place is told to each later answer (`mediaNotPlaced`), so that it is
-  not ordered again. After a stop, the chat says what is still being made.
+  not ordered again.
+- A stop ends the spending too (`agent/stopping.ts`): what no service has yet is cancelled and not paid, and
+  the rest is kept. At most as many clips as Modal has machines are sent there at once, so the others can still be cancelled.
 - Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same limit.

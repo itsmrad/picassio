@@ -6,6 +6,7 @@ import {
   type Phrase,
   type ProjectDoc,
   phrases,
+  projectDurationMs,
   type Track,
 } from "@picassio/core";
 import { readGraphic, TEMPLATES } from "@picassio/graphics";
@@ -83,6 +84,18 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
   if (text.length <= MAX_PROJECT) return text;
   const whole = text.slice(0, text.lastIndexOf("\n", MAX_PROJECT));
   return `${whole}\n... This is not all. Read a time range to see the rest.`;
+}
+
+/** Whether something on a track of this kind can be heard or seen. */
+export const isUsed = ({ tracks }: ProjectDoc, role: Track["role"]) =>
+  tracks.some((t) => t.role === role && !t.muted && !t.hidden && t.clips.length > 0);
+
+/** Words or a picture at the very end, and not only the last shot. */
+export function endsWithCard(doc: ProjectDoc) {
+  const end = projectDurationMs(doc) - DARK_MS;
+  return doc.tracks
+    .filter((t) => !t.hidden && ["main", "overlay"].includes(t.role))
+    .some((t) => t.clips.some((c) => isVisual(c) && c.type !== "video" && clipEnd(c) >= end));
 }
 
 /** Shorter ones are not seen, or are meant. */

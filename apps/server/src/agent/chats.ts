@@ -17,7 +17,8 @@ import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
 import { findProgram } from "./programs.ts";
-import { beingWritten, isBeingMade, stillBeingMade } from "./tools/waiting.ts";
+import { stopMaking } from "./stopping.ts";
+import { beingWritten, isBeingMade } from "./tools/waiting.ts";
 
 export type Chat = typeof chats.$inferSelect;
 export type ChatMessage = typeof chatMessages.$inferSelect;
@@ -41,7 +42,7 @@ class Ended extends Error {}
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
 
 /** These begin the ids that only this server gives. A key could otherwise take the place of a press. */
-const YES = "yes_";
+export const YES = "yes_";
 const READY = "ready_";
 /** Some services count their calls from zero in each answer, so a part has a name only in its message. */
 const yesTo = (messageId: string, partId: string) =>
@@ -521,8 +522,7 @@ export class Chats {
     if (!stopped) {
       const [ended] = await this.endWait(eq(chatMessages.id, messageId));
       if (!ended) return this.message(chatId, messageId, ownerId);
-      const files = await this.services.assets.getMany(message.waitsFor ?? [], ownerId);
-      const text = stillBeingMade(files);
+      const text = await stopMaking(this.services, chat);
       if (text)
         return this.save(chat, ended.id, { parts: [...ended.parts, { type: "text", text }] });
       await this.announce(chat, ended);
@@ -605,6 +605,33 @@ export class Chats {
       // The person stopped it, or wrote something, at this moment.
       if (!(error instanceof Ended)) throw error;
     });
+  }
+
+  /** The answer ended before the plan was done, and nothing is being made that it could wait for. */
+  async goOnUnfinished(chat: Chat, message: ChatMessage, missing: string) {
+    const input = {
+      ...{ text: "It is not finished yet.", model: message.model!, mode: "apply" as const },
+      ...{ context: { missing }, id: READY + message.id },
+    };
+    await this.send(chat.id, chat.ownerId, input).catch(async (error) => {
+      if (!(error instanceof AppError)) throw error;
+      // The person wrote something at this moment.
+      if (error.code === "busy") return;
+      const { parts } = await this.message(chat.id, message.id, chat.ownerId);
+      const text = `${error.message} Say "continue", and I go on with it.`;
+      await this.save(chat, message.id, { parts: [...parts, { type: "text", text }] });
+    });
+  }
+
+  /** From now on, nothing in the newest plan is missing: the person decides what stays. */
+  async completePlan(chat: Chat) {
+    const newest = await this.newestOffer(chat.id, { plans: true });
+    if (newest?.offer.status !== "agreed" || newest.offer.complete) return;
+    const { message, partId, offer } = newest;
+    const parts = message.parts.map((p) =>
+      p.type === "tool" && p.id === partId ? { ...p, offer: { ...offer, complete: true } } : p,
+    );
+    await this.save(chat, message.id, { parts });
   }
 
   private async giveUp(chat: Chat, message: ChatMessage, why: string) {

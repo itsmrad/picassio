@@ -250,7 +250,7 @@ test("inside a plan the chat says what it waits for, and goes on by itself", asy
   await expect(
     page.getByText("2 clips are being made. I go on by myself when all are ready."),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Don't go on" }).click();
+  await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByText("I go on by myself")).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("The files are ready, so I go on.")).toBeVisible();

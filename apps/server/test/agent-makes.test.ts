@@ -106,6 +106,12 @@ beforeAll(async () => {
       return Response.json({ images: [{ url: file, content_type: "image/png" }] });
     }
     if (url === file) return new Response(new Uint8Array(picture.stdout));
+    if (url === "https://api.elevenlabs.io/v1/user/subscription") {
+      const isFree = new Headers(init?.headers).get("xi-api-key") === "free-key";
+      return Response.json({ tier: isFree ? "free" : "starter" });
+    }
+    if (url === "https://a.modal.run/clips") return Response.json({ id: "fc-1" });
+    if (url.startsWith("https://a.modal.run/")) return new Response(null, { status: 202 });
     if (!url.startsWith(FAL)) throw new Error(`Unexpected call to ${url}`);
     paidCalls++;
     falKeys.push(new Headers(init?.headers).get("authorization"));
@@ -373,7 +379,7 @@ test("a plan makes a picture of who and what several clips share", async () => {
   const { FAL_KEY } = config;
   try {
     config.FAL_KEY = undefined;
-    await saveKey(server.services, ownerId, "modal", "https://a.modal.run wk-a:ws-b");
+    await saveKey(server.services, ownerId, "modal", "https://wk-a:ws-b@a.modal.run");
     const alone = (await (await filmProject()).run("show_plan", plan)).offer!;
     expect(alone.items).toHaveLength(1);
     expect(alone.notes.join()).toContain("the first clip decides how Tim and the yard will look");
@@ -408,7 +414,9 @@ test("who and what the plan describes looks the same in every clip", {
   const budget = { ...{ id: `bdg_${crypto.randomUUID()}`, limitUsd: 5 }, items: [] };
   const createdAt = new Date();
   await database.db.insert(budgets).values({ ...budget, createdAt, ownerId, chatId });
-  const { session, use, run } = await filmProject({ looks, budget: { ...budget, createdAt } });
+  const { session, use, run } = await filmProject({
+    ...{ looks, budget: { ...budget, createdAt }, isBuilding: true },
+  });
   const walk = { kind: "video", prompt: "Fox walks up. No text, no subtitles.", name: "Walk" };
 
   await expect(use("generate_media", walk)).rejects.toThrow("Say in shows which of these");
@@ -434,11 +442,17 @@ test("who and what the plan describes looks the same in every clip", {
   expect(notPlaced()).toContain("walk.mp4");
   const placed = { file: "walk.mp4", how: "end" };
   await expect(use("add_media", placed)).rejects.toThrow("Look at");
-  const { text, images } = await run("study_file", { file: "walk.mp4" });
+  const next = { ...walk, name: "Next", shows: ["Fox"], from: ["walk.mp4@1"] };
+  await expect(use("generate_media", next)).rejects.toThrow("The user sees it too");
+  const { text, images, file } = await run("study_file", { file: "walk.mp4" });
+  expect(file).toBe(made.id);
   expect(text).toContain("Look for letters");
   expect(images).toHaveLength(1);
   await use("add_media", placed);
   expect(notPlaced()).not.toContain("walk.mp4");
+  const last = session.doc.tracks.find((t) => t.role === "main")!.clips.at(-1)!;
+  const slow = { clips: [session.clips.of(last.id)], speed: 0.8, in_place: true };
+  await expect(use("change_clips", slow)).rejects.toThrow("Do not slow it down");
   expect(await spending.budgetTotal(budget.id)).toBeGreaterThan(0);
 });
 
@@ -605,7 +619,7 @@ test("what cannot be made is said at once, with one thing to do, and nothing is 
     await expect(make("video")).rejects.toThrow("It takes two keys in Settings");
     // One key that does both is enough.
     await expect(make("image")).rejects.toThrow("Add a key for OpenAI or Google Gemini in");
-    await saveKey(server.services, ownerId, "modal", "https://a.modal.run wk-a:ws-b");
+    await saveKey(server.services, ownerId, "modal", "https://wk-a:ws-b@a.modal.run");
     await expect(make("video")).rejects.toThrow("Add a key for Anthropic, OpenAI, or Google");
     config.ANTHROPIC_API_KEY = anthropic;
     // Counts at once: nothing is remembered.
@@ -615,6 +629,31 @@ test("what cannot be made is said at once, with one thing to do, and nothing is 
     await ai.keys.remove(ownerId, "modal");
   }
   expect(paidCalls).toBe(0);
+});
+
+test("music is offered only when the ElevenLabs plan makes it", async () => {
+  const { ai, config } = server.services;
+  const { FAL_KEY } = config;
+  const { use, run } = await filmProject();
+  const make = [{ kind: "music", count: 1, seconds: 30 }];
+  const lines = [{ label: "Story", text: "A toy car looks for its wheel." }];
+  const free = "The free ElevenLabs plan makes no music.";
+  try {
+    await saveKey(server.services, ownerId, "elevenlabs", "free-key");
+    const eleven = { kind: "music", prompt: "calm", name: "Calm", model: "elevenlabs/music_v2_5" };
+    await expect(use("generate_media", eleven)).rejects.toThrow(free);
+    // Another service that can is used by itself.
+    const { offer } = await run("show_plan", { lines, make });
+    expect(offer!.items[0]!.model).toMatch(/^fal\//);
+    config.FAL_KEY = undefined;
+    await expect(use("show_plan", { lines, make })).rejects.toThrow(free);
+    await ai.keys.remove(ownerId, "elevenlabs");
+    await saveKey(server.services, ownerId, "elevenlabs", "paid-key");
+    expect((await run("show_plan", { lines, make })).offer!.items[0]!.model).toMatch(/^elevenlabs/);
+  } finally {
+    config.FAL_KEY = FAL_KEY;
+    await ai.keys.remove(ownerId, "elevenlabs");
+  }
 });
 
 test("each message says what can be made now, and a failed step says why", async () => {
@@ -929,13 +968,73 @@ test("inside a plan the chat goes on by itself when the files are ready", {
   }
 });
 
+test("a film that lacks a part of its plan goes on by itself, but not for ever", {
+  timeout: 90_000,
+}, async () => {
+  const chat = await filmChat();
+  const { chats } = server.services;
+  const has = ["captions", "music", "end card"];
+  steps = [[{ ...planned, input: { ...planned.input, make: [], has } }], ["Press the button."]];
+  await chat.ask("Make me a video about rice");
+  const { id, chatId, parts } = await chat.ended();
+  const { offer, id: partId } = parts[0];
+  const messages = async () => (await ana("GET", `/api/chats/${chatId}`)).body.messages;
+  const reaches = (count: number) =>
+    until(async () => {
+      const all = await messages();
+      return all.length >= count && !["queued", "running"].includes(all.at(-1).status) && all;
+    }, 40_000);
+  const lastText = (message: { parts: { text?: string }[] }) => message.parts.at(-1)!.text;
+  steps = [["The film is finished."]];
+  await ana("POST", `/api/chats/${chatId}/messages/${id}/offer`, {
+    ...{ accept: true, partId, upToUsd: offer.upToUsd },
+  });
+  const all = await reaches(8);
+  const missing = "This is not finished: still missing: captions, music, and end card.";
+  expect(all.filter((_: unknown, i: number) => i > 2 && i % 2).map(lastText)).toEqual([
+    missing,
+    missing,
+    `${missing} Say "continue", and I go on with it.`,
+  ]);
+  expect(all[4].context.missing).toBe("still missing: captions, music, and end card");
+  expect(JSON.stringify(asked.at(-1)!.messages)).toContain("The user did not write this message.");
+  await aMoment();
+  expect(await messages()).toHaveLength(8);
+
+  // The person says it, and it does the rest.
+  steps = [
+    [
+      { tool: "captions", input: { action: "create" } },
+      { tool: "library_sound", input: { sound: "easy-stroll" } },
+      { tool: "text", input: { text: "The end", at: "end-1", seconds: 1 } },
+    ],
+    ["Now it is finished."],
+  ];
+  await chat.ask("continue");
+  const now = await reaches(10);
+  expect(lastText(now[9])).toBe("Now it is finished.");
+  const isComplete = async () => (await chats.work(chatId, ownerId)).plan?.complete;
+  await until(isComplete);
+  // What is taken away after that is the person's own wish.
+  steps = [["It has no music now."]];
+  const { doc } = await server.services.projects.get(chat.project.id, ownerId);
+  const music = doc.tracks.find((t) => t.role === "music")!.clips;
+  const clipIds = music.map((clip) => clip.id);
+  const ops = [{ type: "clip.remove" as const, clipIds, ripple: "none" as const }];
+  await server.services.projects.commit({
+    ...{ projectId: chat.project.id, ownerId, ops, label: "Remove music", author: "user" },
+  });
+  await chat.ask("Is there music?");
+  expect(lastText((await reaches(12))[11])).toBe("It has no music now.");
+});
+
 test("a stop ends the wait for good, and the files are kept", { timeout: 60_000 }, async () => {
   try {
     const { act, answer, messages, settled } = await agreedChat();
     const { body } = await act(answer.id, "stop");
     expect(body).toMatchObject({ status: "done", waitsFor: null });
     expect(body.parts.at(-1).text).toMatch(
-      /^Still being made, for about \$0\.\d\d: "(One|Two)" and "(One|Two)"\. They are kept\. Say "continue"/,
+      /^Still being made, for about \$0\.\d\d: "(One|Two)" and "(One|Two)"\. (Spent before that: [^"]+\. )?Say "continue"/,
     );
     falIsSlow = false;
     await settled();
@@ -943,6 +1042,52 @@ test("a stop ends the wait for good, and the files are kept", { timeout: 60_000 
     expect(await messages()).toHaveLength(4);
   } finally {
     falIsSlow = false;
+  }
+});
+
+test("a stop cancels what was not sent yet, and it is not paid", { timeout: 60_000 }, async () => {
+  const { config, ai, assets, database } = server.services;
+  const { FAL_KEY } = config;
+  try {
+    config.FAL_KEY = undefined;
+    await saveKey(server.services, ownerId, "modal", "https://wk-a:ws-b@a.modal.run");
+    const chat = await filmChat();
+    const make = [{ kind: "video", count: 5, seconds: 5 }];
+    steps = [[{ ...planned, input: { ...planned.input, make } }], ["Press the button."]];
+    await chat.ask("Make me a video about a toy car");
+    const { id, chatId, parts } = await chat.ended();
+    const { offer, id: partId } = parts[0];
+    steps = [[1, 2, 3, 4, 5].map(shot), ["Five are being made."]];
+    await ana("POST", `/api/chats/${chatId}/messages/${id}/offer`, {
+      ...{ accept: true, partId, upToUsd: offer.upToUsd },
+    });
+    const files = () => assets.list(ownerId, { projectId: chat.project.id });
+    const sent = async () => (await files()).filter((a) => a.generation?.sent);
+    const answer = await until(async () => {
+      const { messages } = (await ana("GET", `/api/chats/${chatId}`)).body;
+      return messages.length === 4 && messages[3].waitsFor?.length === 5 && messages[3];
+    }, 25_000);
+    await until(async () => (await sent()).length === 3, 10_000);
+
+    const { body } = await chat.act(answer.id, "stop");
+    expect(body.parts.at(-1).text).toMatch(
+      /^Not made, and not paid: "Shot \d" and "Shot \d"\. Still being made, for about \$0\.\d\d: "Shot \d", "Shot \d", and "Shot \d"\. (Spent before that: [^"]+\. )?Say "continue"/,
+    );
+    await until(
+      async () => (await files()).filter((a) => a.status === "failed").length === 2,
+      9000,
+    );
+    expect(await sent()).toHaveLength(3);
+    const { budget } = await server.services.chats.work(chatId, ownerId);
+    const rows = await database.db.select().from(usage).where(eq(usage.budgetId, budget!.id));
+    // Each was read for real people, and three were sent.
+    expect(rows.filter((row) => row.purpose === "video")).toHaveLength(3);
+    for (const { id: jobId } of await server.services.jobs.list(ownerId, chat.project.id)) {
+      await server.services.jobs.cancelById(jobId).catch(() => {});
+    }
+  } finally {
+    config.FAL_KEY = FAL_KEY;
+    await ai.keys.remove(ownerId, "modal");
   }
 });
 

@@ -983,6 +983,9 @@ function problemWithRoles(
   return undefined;
 }
 
+/** Their makers have something to do or to wait for first, and save `sent` right before they send. */
+const MARKS_ITSELF: MediaModel["provider"][] = ["fal", "modal"];
+
 async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promise<Made> {
   // It is free, so there is nothing to remember: after a stop it is simply made again.
   if (model.provider === "server") return maker!.make(making);
@@ -991,7 +994,7 @@ async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promi
     const message = "The server stopped while making this. Try again.";
     throw new ProviderError("unavailable", message, true);
   }
-  if (!making.sent && model.provider !== "fal") {
+  if (!making.sent && !MARKS_ITSELF.includes(model.provider)) {
     // Made ready first, so that a picture we cannot read is not taken for one that was sent.
     const ready = await making.references();
     making.references = async () => ready;

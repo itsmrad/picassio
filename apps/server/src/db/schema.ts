@@ -563,6 +563,8 @@ export interface ChatContext {
   playheadMs?: number;
   /** Files that the last answer waited for. The chat went on by itself, and no person wrote this. */
   finished?: string[];
+  /** What the last answer left out of the plan. The chat went on by itself here too. */
+  missing?: string;
 }
 
 export type ChatPart =
@@ -580,6 +582,8 @@ export type ChatPart =
       /** Why it failed, for people. */
       why?: string;
       offer?: ChatOffer;
+      /** A picture or a clip that was made, for the person to see too. */
+      file?: string;
     };
 
 /** One line of what has to be made, and its usual price. */
@@ -596,6 +600,8 @@ export interface Looks {
   style?: string;
   who: { name: string; looks: string }[];
 }
+export const PLAN_PARTS = ["voice", "captions", "music", "end card"] as const;
+export type PlanPart = (typeof PLAN_PARTS)[number];
 /** Work that waits for the user's yes to its price. */
 export interface ChatOffer {
   /** `more`: work that stopped at its limit. */
@@ -607,6 +613,10 @@ export interface ChatOffer {
   /** What cannot be made now, and what may go wrong. */
   notes: string[];
   looks?: Looks;
+  /** What the finished video must have, besides pictures as long as the voice. */
+  has?: PlanPart[];
+  /** It had all of it once. What the person changes after that is not a fault. */
+  complete?: boolean;
   usd: number;
   /** The number on the button. A yes makes it the limit. */
   upToUsd: number;

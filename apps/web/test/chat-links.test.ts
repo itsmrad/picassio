@@ -22,7 +22,7 @@ const linksIn = (text: string) => {
   const turn: Turn = {
     ...{ id: "t", prompt: "Hi", attachments: [], mode: "edit", status: "done", groupId: "g" },
     ...{ parts: [{ type: "text", text }], error: null, errorCode: null, proposal: null },
-    ...{ waitsFor: [], goesOn: false },
+    ...{ waitsFor: [] },
     ...{ costUsd: null, retried: false, startedAt: "", durationMs: null },
   };
   const props = {

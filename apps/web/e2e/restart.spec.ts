@@ -102,15 +102,17 @@ test("what a person agreed to goes on after the server stops, without a word fro
 
     // In the middle of an answer.
     await ask([
-      { tool: "generate_media", input },
+      { tool: "generate_media", input: { ...input, name: "Second" } },
       { tool: "progress", input: {} },
+      { tool: "study_file", input: { file: "Second" } },
       { say: "Made." },
     ]);
     await expect(page.getByText("Checking what is being made")).toBeVisible();
     await stop();
     await start(env);
     await expect(page.getByText("Made.", { exact: true })).toBeVisible({ timeout: 60_000 });
-    await expect(goesOn).toHaveCount(2, { timeout: 20_000 });
+    // What was made for the plan is shown where it was looked at.
+    await expect(page.getByRole("img", { name: "Second" })).toBeVisible();
     await page.close();
   } finally {
     await stop();

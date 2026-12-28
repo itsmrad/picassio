@@ -53,6 +53,10 @@ export interface SessionOptions {
   looks?: Looks;
   /** The groups of the answers before this one. */
   earlierAnswers?: string[];
+  /** Files that earlier answers looked at, and that the person was shown. */
+  seenBefore?: string[];
+  /** A film is made after a plan, is not complete yet, and the user has not asked for anything else since. */
+  isBuilding?: boolean;
   /** A plan is on the screen that they have not agreed to yet. */
   waitsForYes?: boolean;
 }
@@ -85,7 +89,7 @@ export class EditSession {
   /** Files it asked about, and whether they were still open when it heard of them last. */
   private readonly followed = new Map<string, boolean>();
   /** Clips whose pictures it saw. */
-  readonly seen = new Set<string>();
+  readonly seen: Set<string>;
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
@@ -105,6 +109,7 @@ export class EditSession {
     this.options = options;
     this.undoable = options.undoable && [...options.undoable];
     this.waitsForYes = !!options.waitsForYes;
+    this.seen = new Set(options.seenBefore);
   }
 
   static async open(services: Services, options: SessionOptions) {

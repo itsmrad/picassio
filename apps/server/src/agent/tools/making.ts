@@ -5,7 +5,7 @@ import { PROVIDERS } from "../../ai/providers.ts";
 import type { Asset } from "../../assets/service.ts";
 import type { Looks } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
-import { noKeyFor, type Ready, whatIsReady } from "../../generate/ready.ts";
+import { noKeyFor, type Ready, usualFor, whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
@@ -190,6 +190,7 @@ export const generateMedia = defineTool({
     if (input.kind === "video" && input.shows?.length && !input.from.length) {
       await refuseWithoutPicture(session);
     }
+    if (input.kind === "video" && input.shows?.length) refuseUnseen(session, input.from);
     // One by one, so that the same moment is taken only once.
     const startsFrom = async (files: string[]) => {
       const ids: string[] = [];
@@ -197,7 +198,8 @@ export const generateMedia = defineTool({
       return ids;
     };
     const request = GenerateRequest.parse({
-      ...{ kind: input.kind, prompt, name: input.name, model: input.model },
+      ...{ kind: input.kind, prompt, name: input.name },
+      model: input.model ?? usualFor(ready, input.kind),
       ...{ projectId, aspect: input.shape },
       durationMs: input.seconds && Math.round(input.seconds * 1000),
       referenceAssetIds: await startsFrom(input.from),
@@ -284,13 +286,25 @@ async function refuseWithoutPicture(session: EditSession) {
   throw new AppError(422, "needs_picture", text);
 }
 
+/** What the characters look like is shown to the person before the clips that cost the most. */
+function refuseUnseen({ assets, library, options, seen }: EditSession, from: string[]) {
+  if (!options.budget) return;
+  const ids = from.map((ref) => assets.find(ref.trim().replace(/@[\d.]+$/, "")));
+  const unseen = library.find((a) => ids.includes(a.id) && a.generation && !seen.has(a.id));
+  if (!unseen) return;
+  const text = `Look at ${quoted(unseen.name)} with study_file first. The user sees it too, before the clips are made from it.`;
+  throw new AppError(409, "not_seen", text);
+}
+
 /** Only what works now has a price. The rest is one line, so that nobody plans with it. */
 function modelList({ models, problem }: Ready): string {
   if (problem) return problem;
   const lines = models
     .filter((m) => m.ready)
     .map(({ id, note, price }) => `${id}: ${note} ${price}`);
-  const others = new Set(models.filter((m) => !m.ready).map((m) => PROVIDERS[m.provider].label));
+  const others = new Set(
+    models.filter((m) => !m.ready && !m.problem).map((m) => PROVIDERS[m.provider].label),
+  );
   const more = others.size ? `More with a key in Settings for: ${[...others].join(", ")}.` : "";
   return ["Ready now:", ...lines, more].filter(Boolean).join("\n");
 }

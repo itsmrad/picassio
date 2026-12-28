@@ -1,8 +1,8 @@
 import { UNTITLED } from "@picassio/core";
 import { z } from "zod";
-import type { ChatOffer, OfferItem } from "../../db/schema.ts";
+import { type ChatOffer, type OfferItem, PLAN_PARTS } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
-import { MADE, type Ready, whatIsReady } from "../../generate/ready.ts";
+import { MADE, type Ready, usualFor, whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import { type EditSession, MEDIA_LIMIT_USD } from "../session.ts";
 import { defineTool } from "./tool.ts";
@@ -76,9 +76,15 @@ export const showPlan = defineTool({
       .describe(
         "Each character and place that more than one clip shows. This and the style go into every request word for word, also in later answers",
       ),
+    has: z
+      .array(z.enum(PLAN_PARTS))
+      .default([])
+      .describe(
+        "What the finished video has besides its pictures. The end is checked against this, and what is missing is made before it counts as finished",
+      ),
   }),
   does: "read",
-  async run(session, { name, lines, make: wanted, style, shared }) {
+  async run(session, { name, lines, make: wanted, style, shared, has }) {
     const ready = await whatIsReady(session.services, session.options.ownerId);
     const hasPictures = !ready.image.problem;
     const make = [...wanted];
@@ -113,7 +119,7 @@ export const showPlan = defineTool({
       ? `Script, scenes, captions, and library music: your ${subscription} plan`
       : undefined;
     const looks = style || shared.length ? { style, who: shared } : undefined;
-    const about = { lines, items, free, notes, looks };
+    const about = { lines, items, free, notes, looks, has };
     const offer: ChatOffer = { kind: "plan", ...about, usd, upToUsd, status: "open" };
     const price = items.length
       ? `about ${dollars(usd)}, never more than ${dollars(upToUsd)}`
@@ -149,7 +155,7 @@ async function priced(
     kind,
     // What it says does not change the price, except for a voice, which costs by the letter.
     prompt: "a".repeat(isVoice ? Math.ceil((seconds ?? 30) * LETTERS_A_SECOND) : 1),
-    model: found?.ready ? found.id : undefined,
+    model: found?.ready ? found.id : usualFor(ready[kind], kind),
     durationMs: isVoice || !seconds ? undefined : Math.round(seconds * 1000),
     projectId: session.options.projectId,
   });

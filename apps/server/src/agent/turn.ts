@@ -8,25 +8,25 @@ import {
   tool,
 } from "ai";
 import { actAs, currentKeyId } from "../access/current.ts";
-import type { ChatPart } from "../db/schema.ts";
+import type { ChatOffer, ChatPart, PlanPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { whatIsReady } from "../generate/ready.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
-import type { Chat, ChatMessage } from "./chats.ts";
+import { type Chat, type ChatMessage, YES } from "./chats.ts";
 import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession, mediaRun } from "./session.ts";
+import { stopMaking } from "./stopping.ts";
 import { clock } from "./time.ts";
 import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
 import { LimitReached } from "./tools/plan.ts";
-import { stillBeingMade } from "./tools/waiting.ts";
-import { withoutPicture } from "./view.ts";
+import { endsWithCard, isUsed, withoutPicture } from "./view.ts";
 
 const MAX_STEPS = 16;
 /**
@@ -68,7 +68,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
   const results: Results = new Map();
   try {
     const { plan, budget } = await chats.work(chatId!, job.ownerId);
-    const [request, ...older] = (await chats.before(message, HISTORY)).reverse();
+    const newestFirst = (await chats.before(message, HISTORY)).reverse();
+    const [request, ...older] = newestFirst;
     // A worker that died left this answer half done. What it did is in the project's history.
     const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
     session = await EditSession.open(services, {
@@ -86,9 +87,12 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       budget,
       looks: plan?.status === "declined" ? undefined : plan?.looks,
       earlierAnswers: older.flatMap((m) => (m.role === "assistant" && m.groupId) || []),
+      seenBefore: older.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool" && p.file) || [])),
+      isBuilding: isBuilding(services, plan, newestFirst),
       waitsForYes: plan?.status === "open",
     });
     await answer.start();
+    let ranOut = false;
     const exportsOf = (exports: Job[]) =>
       exports.map((e) => exportOf(session!, e.payload.settings as ExportSettings));
     const history = older.reverse();
@@ -117,9 +121,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       };
       const model = await services.ai.model(context, message.model!);
       const stopped = await converse(model, session, answer, messages, results, signal);
-      if (stopped === "steps") {
-        answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
-      }
+      ranOut = stopped === "steps";
     }
     const proposal = session.proposed.length
       ? {
@@ -133,12 +135,23 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     const before = request!.context?.finished ? [] : (history.at(-1)?.waitsFor ?? []);
     const left = job.keyId ? [] : await session.leftOpen(before);
     const waitsFor = left.length ? left : null;
-    if (budget && !waitsFor && !proposal) {
-      const missing = whatIsMissing(session);
-      const next = session.goesOnByItself ? ' Say "continue", and I go on with it.' : "";
-      if (missing) answer.say(`This is not finished: ${missing}.${next}`);
+    const isOver = budget && !waitsFor && !proposal;
+    const missing = isOver ? whatIsMissing(session, plan?.has) : "";
+    const goesOn =
+      missing &&
+      session.goesOnByItself &&
+      session.options.isBuilding &&
+      !job.keyId &&
+      timesGoneOn(newestFirst) < MOST_GOING_ON;
+    if (missing) {
+      const byYou = session.goesOnByItself ? ' Say "continue", and I go on with it.' : "";
+      answer.say(`This is not finished: ${missing}.${goesOn ? "" : byYou}`);
+    } else if (ranOut) {
+      answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
     }
     await answer.finish({ status: "done", proposal, waitsFor, ...(await cost()) });
+    if (goesOn) await chats.goOnUnfinished(chat, message, missing);
+    if (isOver && !missing && !ranOut && session.durationMs) await chats.completePlan(chat);
     return {};
   } catch (error) {
     await session?.settled();
@@ -152,9 +165,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       await answer.toolEnded(id, "done", result);
     }
     if (signal.aborted) {
-      await session?.reloadFiles();
-      const still = stillBeingMade(session?.mediaNotPlaced ?? []);
-      if (still) answer.say(still);
+      const stopped = await stopMaking(services, chat);
+      if (stopped) answer.say(stopped);
       await answer.finish({ status: "stopped", ...(await cost()) });
       throw error;
     }
@@ -165,17 +177,53 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
   }
 }
 
+/** By itself, before the person has to say "continue": what did not work twice will not work now. */
+const MOST_GOING_ON = 2;
+/** `messages` are the newest first, with the one that is answered now. */
+function timesGoneOn(messages: ChatMessage[]) {
+  const asked = messages.filter((m) => m.role === "user");
+  const last = asked.findIndex((m) => !m.context?.missing && !m.context?.finished);
+  return asked.slice(0, last < 0 ? undefined : last).filter((m) => m.context?.missing).length;
+}
+
+/** Until the person changes something, because then the plan may no longer be what they want. */
+function isBuilding(services: Services, plan: ChatOffer | undefined, messages: ChatMessage[]) {
+  if (plan?.status !== "agreed" || plan.complete) return false;
+  const reads = agentTools(services).flatMap((t) => (t.does === "read" ? [t.name] : []));
+  const didSomething = (m?: ChatMessage) =>
+    !m || m.parts.some((p) => p.type === "tool" && p.status === "done" && !reads.includes(p.name));
+  for (const [i, m] of messages.entries()) {
+    if (m.role !== "user" || m.context?.missing || m.context?.finished) continue;
+    if (m.sentId?.startsWith(YES)) return true;
+    const isSame = /^(continue|go on)\b.{0,20}$/i.test(textOf(m).trim());
+    // A question that was only answered leaves the plan as it is.
+    if (!isSame && didSomething(messages[i - 1])) return false;
+  }
+  return false;
+}
+
 /** Read from the timeline, and not from what the model says about it. */
-function whatIsMissing(session: EditSession) {
+function whatIsMissing(session: EditSession, planned: PlanPart[] = []) {
+  const { doc, options } = session;
+  const has: Record<PlanPart, boolean> = {
+    voice: isUsed(doc, "voice"),
+    captions: isUsed(doc, "captions"),
+    music: isUsed(doc, "music"),
+    "end card": endsWithCard(doc),
+  };
+  const left = options.isBuilding ? planned.filter((part) => !has[part]) : [];
   const dark = withoutPicture(session.doc).map(([from, to]) => `${clock(from)} to ${clock(to)}`);
   const unheard = session.unheard();
   return [
     dark.length && `there is no picture yet from ${dark.join(", ")}`,
     unheard && `the voice does not say ${unheard}`,
+    left.length && `still missing: ${allOf.format(left)}`,
   ]
     .filter(Boolean)
     .join(", and ");
 }
+
+const allOf = new Intl.ListFormat("en");
 
 const textOf = (message: ChatMessage) =>
   message.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ");
@@ -503,11 +551,11 @@ class Answer {
     await this.saveStep(this.parts.length - 1);
   }
 
-  async toolEnded(id: string, status: "done" | "failed", { text, said, offer }: ToolResult) {
+  async toolEnded(id: string, status: "done" | "failed", { text, said, offer, file }: ToolResult) {
     const at = this.parts.findIndex((p) => p.type === "tool" && p.id === id);
     const part = this.parts[at];
     if (part?.type !== "tool" || part.status !== "running") return;
-    const more = { ...(said && { said }), ...(offer && { offer }) };
+    const more = { ...(said && { said }), ...(offer && { offer }), ...(file && { file }) };
     Object.assign(part, { status, summary: text.slice(0, 4000), ...more });
     await this.saveStep(at);
   }

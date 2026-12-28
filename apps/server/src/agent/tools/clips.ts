@@ -126,6 +126,10 @@ export const changeClips = defineTool({
     if (input.in_place && (input.trim_start ?? input.trim_end) !== undefined) {
       throw new AppError(422, "not_both", "in_place goes with speed or duration, not with a trim.");
     }
+    if (clips.some((clip) => isSlowed(session, clip, input.speed ?? 1))) {
+      const text = `Nothing changed. ${NOT_SLOWER} start earlier in the file.`;
+      throw new AppError(422, "slower", text);
+    }
     if (input.in_place) inPlace(session, draft, clips, input);
     else if (input.speed !== undefined) {
       const { speed } = input;
@@ -274,6 +278,15 @@ function fadeFrames(
   return [...before, ...after.filter((k) => !known.has(k.atMs))].sort((a, b) => a.atMs - b.atMs);
 }
 
+const NOT_SLOWER =
+  "Do not slow it down to fill the time: give the rest of the time to a second view or to the next shot, or make the clip again as long as its sentence, or";
+/** In a film that is being made, a slow clip is one that was ordered too short. */
+const isSlowed = ({ library, options }: EditSession, clip: Clip, speed: number) =>
+  !!options.isBuilding &&
+  clip.type === "video" &&
+  speed < 1 &&
+  !!library.find((a) => a.id === clip.assetId)?.generation;
+
 /** Only the clip itself changes, so that the voice, music, and captions stay in step. */
 function inPlace(
   session: EditSession,
@@ -292,7 +305,10 @@ function inPlace(
     const left = (file ?? Number.POSITIVE_INFINITY) - clip.inMs;
     if (durationMs * pace > left + 1) {
       const slower = Math.max(0.1, Math.floor((left / durationMs) * 100) / 100);
-      const text = `From there, the file has only ${sec(left)}s. For ${sec(durationMs)}s, use speed ${slower}, or start earlier in the file.`;
+      const how = isSlowed(session, clip, slower)
+        ? `That is less than ${sec(durationMs)}s. ${NOT_SLOWER}`
+        : `For ${sec(durationMs)}s, use speed ${slower}, or`;
+      const text = `From there, the file has only ${sec(left)}s. ${how} start earlier in the file.`;
       throw new AppError(422, "too_short", text);
     }
     draft.do({ type: "clip.update", clipId: clip.id, patch: { speed: pace, durationMs } });

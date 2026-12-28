@@ -1,7 +1,8 @@
 import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil, RotateCcw } from "lucide-react";
-import { memo, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { fileUrl } from "../dock/assets.ts";
 import { KeyMessage, saysSettings } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
@@ -46,7 +47,7 @@ export const TurnView = memo(function TurnView(props: Props) {
   const priced = offerIn(turn);
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
-      {turn.goesOn ? <GoesOn /> : <Prompt {...props} />}
+      {turn.goesOn ? <GoesOn why={turn.goesOn} /> : <Prompt {...props} />}
       <Progress turn={turn} />
       {!isActive(turn) && edits.length > 0 && <Summary {...props} />}
       {turn.proposal && <Proposal {...props} />}
@@ -67,10 +68,10 @@ export const TurnView = memo(function TurnView(props: Props) {
 export const offerIn = ({ parts }: Turn): Step | undefined =>
   parts.findLast((part) => part.type === "step" && part.offer) as Step | undefined;
 
-const GoesOn = () => (
+const GoesOn = ({ why }: { why: string }) => (
   <p className="flex items-center gap-2 text-sm text-text-2">
     <Check size={14} className="text-ok" aria-hidden />
-    The files are ready, so I go on.
+    {why}
   </p>
 );
 
@@ -175,7 +176,10 @@ function Progress({ turn }: { turn: Turn }) {
     <>
       {groups.map((group) =>
         "steps" in group ? (
-          <Steps key={group.key} steps={group.steps} open={running} />
+          <Fragment key={group.key}>
+            <Steps steps={group.steps} open={running} />
+            <Made ids={group.steps.flatMap((step) => step.file ?? [])} />
+          </Fragment>
         ) : (
           <Prose key={group.key} text={group.text} />
         ),
@@ -255,6 +259,27 @@ const Why = ({ children }: { children: string }) => (
     <KeyMessage>{children}</KeyMessage>
   </span>
 );
+
+/** What was made for the plan, as soon as it was looked at. */
+function Made({ ids }: { ids: string[] }) {
+  const { data = [] } = useFiles();
+  const files = data.filter((file) => ids.includes(file.id) && file.files.includes("thumb"));
+  if (!files.length) return null;
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {files.map(({ id, name }) => (
+        <li key={id}>
+          <img
+            src={fileUrl(id, "thumb")}
+            alt={name}
+            title={name}
+            className="h-28 rounded-control bg-bg-3"
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function StepIcon({ status, open }: { status: Step["status"]; open: boolean }) {
   if (status === "running")
@@ -436,7 +461,7 @@ function Waiting({ turn, actions }: Pick<Props, "turn" | "actions">) {
         {beingMade(turn.waitsFor.length, files)}
       </p>
       <Button size="sm" onClick={() => actions.stop(turn)}>
-        Don't go on
+        Stop
       </Button>
     </div>
   );

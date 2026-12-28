@@ -49,10 +49,11 @@ export const studyFile = defineTool({
     }
     session.follow(asset.id, false);
     session.seen.add(asset.id);
+    const shown = asset.generation && session.options.budget ? asset.id : undefined;
     if (asset.kind === "image") {
       const data = await pictureOf(session.services, asset, LARGE, signal);
       const images = [{ mime: "image/jpeg", data, caption: `${name}:` }];
-      return { text: SOMEBODYS, said: `Looked at ${name}`, images };
+      return { text: SOMEBODYS, said: `Looked at ${name}`, images, file: shown };
     }
     const sheets = (times: number[], onEach: number, longest: number) =>
       sheetsOf(session.services, asset, { times, onEach, longest }, signal);
@@ -62,14 +63,15 @@ export const studyFile = defineTool({
       const images = (await sheets(times, 1, LARGE)).map(({ times: [ms], jpeg }) => ({
         ...{ mime: "image/jpeg", data: jpeg, caption: `${name} at ${sec(ms!)}s:` },
       }));
-      return { text: SOMEBODYS, said: `Looked at ${name}`, images };
+      return { text: SOMEBODYS, said: `Looked at ${name}`, images, file: shown };
     }
     // One shot has nothing to measure, and its middle does not show what goes wrong in it.
     if (asset.generation && asset.durationMs && asset.durationMs <= ONE_SHOT_MS) {
       const moments = [0.05, 0.35, 0.65, 0.95].map((part) => Math.round(asset.durationMs! * part));
       const [sheet] = await sheets(moments, moments.length, MIDDLE);
       const images = [{ mime: "image/jpeg", data: sheet!.jpeg, caption: `${name}, in order:` }];
-      return { text: `${CHECK_IT}\n${SOMEBODYS}`, said: `Looked at ${name}`, images };
+      const text = `${CHECK_IT}\n${SOMEBODYS}`;
+      return { text, said: `Looked at ${name}`, images, file: shown };
     }
     const { id } = await startStudy(session.services, session.options.ownerId, asset.id);
     const job = await waitFor(session, id, signal);
