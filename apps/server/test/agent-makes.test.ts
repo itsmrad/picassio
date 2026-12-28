@@ -587,3 +587,32 @@ test("one message starts two exports at most, and knows them after an interrupti
     falIsSlow = false;
   }
 });
+
+test("a video from nothing is told how to be made, and its drawings follow each other", async () => {
+  const { session, run, use, graphics } = await filmProject({}, true);
+  expect(await use("graphic_templates", { templates: ["drawing"] })).toContain(
+    "HOW TO MAKE A WHOLE VIDEO FROM NOTHING",
+  );
+  const { content } = { content: TEMPLATES.drawing!.example as object };
+  const first = await run("graphic", { template: "drawing", theme: "riso", content, seconds: 5 });
+  // It gets to see what it drew, with the words of each step.
+  expect(first.images).toHaveLength(1);
+  expect(first.images![0]!.caption).toContain("It starts in the *dark*");
+  expect(await use("graphic_templates", { templates: ["drawing"] })).not.toContain("FROM NOTHING");
+  await use("graphic", { template: "drawing", content, seconds: 5 });
+  await use("graphic", { template: "drawing", content, seconds: 5, at: 10 });
+  expect(session.durationMs).toBe(15_000);
+  expect(graphics().map((g) => g.startMs)).toEqual([0, 5000, 10_000]);
+  expect(graphics().map((g) => g.transitionIn?.type ?? "none")).toEqual([
+    "none",
+    "iris",
+    "slideLeft",
+  ]);
+});
+
+test("a drawing that cannot be drawn says why, and changes nothing", async () => {
+  const { session, use } = await filmProject({}, true);
+  const content = { scene: "<script>alert(1)</script><circle r='9'/>", steps: [{ say: "Hi" }] };
+  await expect(use("graphic", { template: "drawing", content })).rejects.toThrow(/cannot be drawn/);
+  expect(session.durationMs).toBe(0);
+});

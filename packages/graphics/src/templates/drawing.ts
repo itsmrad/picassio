@@ -4,6 +4,7 @@ import { backdrop } from "../art.ts";
 import { alpha, mix, readable } from "../color.ts";
 import { timesOf } from "../cues.ts";
 import { clamp01, EASE, lerp, noise, random } from "../ease.ts";
+import { FIGURE_LIST } from "../figures.ts";
 import { ICON_NAMES, type IconName, icon, nearest } from "../icons.ts";
 import { MOODS, type Mood, NAMES, type Name, person, topOf } from "../people.ts";
 import { landOf } from "../scenery.ts";
@@ -57,6 +58,7 @@ const Content = z
       .max(16_000)
       .describe(
         `your own picture of what is said, in SVG elements without the svg tag: g, path, circle, ellipse, rect, line, polyline, polygon, with fill, stroke, stroke-width, opacity, transform. The page is 1000 wide and 1000 high, and all that matters is on it, large, from 60 to 940. A phone shows more below: let the ground go down to 1900 and put something in front there, such as grass, a rug, or waves. Sideways ground goes from -700 to 1700. Above 0 stand the words: only sky there, and the sky is never a rect, it is sky in steps. Colours: ${TOKENS.join(" ")}, each also with -light, -dark, -pale, such as accent-dark; or at most ${OWN_COLORS} of your own as #rrggbb.
+  <figure name x y width flip fill> is a thing drawn already, well made and alive: x y is its top left corner, it faces left and flip turns it, fill changes its main colour. Prefer these for everything they can show, large, 400 to 900 wide, and draw around them: ${FIGURE_LIST}.
   Also <icon name x y size fill> for small signs, <text x y size fill text-anchor> for a label of 1 to 3 words beside the thing it names, size 44 or more, and <person name x y size mood asleep flip transform>, x y at the feet, size the height, 700 or more when they matter: names ${NAMES.join(" ")}; moods ${MOODS.join(" ")}.
   Movement, on any element or g: in="2 pop" comes at step 2 (2.5 is half way to step 3): ${INS.join(" ")}. out="4 scatter": ${OUTS.join(" ")}. gather and scatter need a g with many parts. go="2 200,-50 1.4 15; 3 0,0" moves by x,y, then scale, then degrees. loop="float": ${LOOPS.join(" ")}. clip="id" shows a g only inside that shape`,
       ),
@@ -73,7 +75,9 @@ const Content = z
               zoom: z.number().min(0.6).max(4),
             })
             .optional()
-            .describe("where the camera goes; the middle is 500 500 1"),
+            .describe(
+              "where the camera goes: 500 500 1 is all of it, zoom 2.5 on an eye or a hand is a close shot. Without any look it goes close to what changes in every second step",
+            ),
         }),
       )
       .min(1)
@@ -172,11 +176,13 @@ function prepare(source: string) {
   const ids = new Set<string>();
   const turns = new Map<number, number>();
   let count = 0;
+  let written = 0;
   const wrong = (mark: Mark, what: string) =>
     problems.push(`<${mark.tag}${mark.at.id ? ` id="${cut(mark.at.id)}"` : ""}> ${what}`);
 
   const visit = (mark: Mark, page: Matrix): Part => {
     const here = times(page, mark.matrix);
+    if (!mark.ours) written++;
     for (const name of ["fill", "stroke"]) {
       const color = mark.at[name];
       if (color === undefined) continue;
@@ -185,7 +191,7 @@ function prepare(source: string) {
           mark,
           `${name}="${cut(color)}": use none, #rrggbb, or ${TOKENS.join(", ")} with -light, -dark, or -pale`,
         );
-      else if (color.startsWith("#")) own.add(color.toLowerCase());
+      else if (color.startsWith("#") && !mark.ours) own.add(color.toLowerCase());
     }
     if (mark.at.id) ids.add(mark.at.id);
     if (mark.tag === "icon" && !ICON_NAMES.includes(mark.at.name as IconName))
@@ -237,7 +243,8 @@ function prepare(source: string) {
     return part;
   };
   const parts = marks.map((mark) => visit(mark, STILL));
-  if (count > MOST_MARKS) problems.push(`it has ${count} elements. Use at most ${MOST_MARKS}`);
+  if (written > MOST_MARKS || count > MOST_MARKS * 3)
+    problems.push(`it has ${written} elements. Use at most ${MOST_MARKS}, and at most 20 figures`);
   if (own.size > OWN_COLORS)
     problems.push(
       `it has ${own.size} colours of its own. Use at most ${OWN_COLORS}, and ${TOKENS.join(", ")} for the rest`,
@@ -343,6 +350,50 @@ export function stepsOf({ steps }: Content, durationMs: number, beats?: number[]
   return [...begins, durationMs];
 }
 
+const HEAD_START_MS = 380;
+
+interface Look {
+  x: number;
+  y: number;
+  zoom: number;
+}
+const WIDE: Look = { x: PAGE / 2, y: PAGE / 2, zoom: 1 };
+const CLOSEST = 1.9;
+
+/**
+ * Where the camera is in each step. Where nobody said it, every second step goes close to what changes,
+ * so that no two shots after each other have the same size.
+ */
+export function looksOf(c: Content): Look[] {
+  const all = everyPart(scene(c.scene).parts);
+  return c.steps.map(({ look }, i) => {
+    if (look) return look;
+    if (i % 2 === 0 || c.steps.some((step) => step.look)) return WIDE;
+    const now = (move?: { step: number }) => !!move && Math.floor(move.step) === i + 1;
+    const box = union(
+      all.flatMap((p) => {
+        const goal = p.go.find(now);
+        if (!p.box || !(now(p.in) || now(p.out) || goal)) return [];
+        return goal ? [p.box, { ...p.box, x: p.box.x + goal.x, y: p.box.y + goal.y }] : [p.box];
+      }),
+    );
+    if (!box) return WIDE;
+    const zoom = Math.min(CLOSEST, 720 / Math.max(box.w, 1), 640 / Math.max(box.h, 1));
+    if (zoom < 1.15) return WIDE;
+    const half = PAGE / 2 / zoom;
+    const inside = (at: number) => Math.min(PAGE - half, Math.max(half, at));
+    const near = { x: inside(box.x + box.w / 2), y: inside(box.y + box.h / 2), zoom };
+    // A label that would be cut through keeps the camera away.
+    const isCut = all.some(({ mark, box: b, in: from, out }) => {
+      if (mark.tag !== "text" || !b) return false;
+      if ((from && from.step >= i + 2) || (out && out.step < i + 1)) return false;
+      const [left, right] = [near.x - half, near.x + half];
+      return (b.x < left && b.x + b.w > left) || (b.x < right && b.x + b.w > right);
+    });
+    return isCut ? WIDE : near;
+  });
+}
+
 function draw(stage: Stage, c: Content) {
   // It stays whole until the next clip covers it. An emptied picture would be a hole between two.
   const s: Stage = Object.assign(Object.create(stage), { staying: 1 });
@@ -351,6 +402,8 @@ function draw(stage: Stage, c: Content) {
   const begins = stepsOf(c, s.durationMs, s.beats);
   const now = begins.findLastIndex((begin, i) => i < c.steps.length && s.t >= begin);
   const when = (step: number) => {
+    // What opens the picture is under way in its first frame, and that frame is not empty.
+    if (step === 1) return -HEAD_START_MS;
     // What is to happen after the last step never does.
     if (step >= c.steps.length + 1) return Number.POSITIVE_INFINITY;
     const i = Math.min(c.steps.length, Math.floor(step)) - 1;
@@ -414,8 +467,10 @@ function draw(stage: Stage, c: Content) {
   }
 
   // The camera goes from look to look, and always creeps in a little.
-  const looks = c.steps.map(({ look }) => look ?? { x: PAGE / 2, y: PAGE / 2, zoom: 1 });
+  const looks = looksOf(c);
   let { x, y, zoom } = looks[0]!;
+  // It begins closer and draws back, so that the first frame moves already.
+  zoom *= 1 + 0.16 * (1 - EASE.out(clamp01((s.realMs + 200) / s.after(1500))));
   looks.forEach((look, i) => {
     if (!i) return;
     const p = EASE.inOut(clamp01((s.realMs - begins[i]! + 120) / s.after(850)));
