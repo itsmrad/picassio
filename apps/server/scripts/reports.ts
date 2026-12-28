@@ -31,7 +31,7 @@ try {
   } else {
     const storage = openStorage(config);
     const waiting = await waitingReports(database.db);
-    for (const { report, files } of waiting) {
+    for (const { report, files, removed } of waiting) {
       const key = files?.original;
       const video = key && ((await storage.signedUrl(key)) ?? `${key} in the folder of files`);
       console.log(`
@@ -40,7 +40,7 @@ link    ${report.shareId}
 title   ${oneLine(report.title)}
 since   ${report.createdAt.toISOString()}
 person  ${report.ownerId}
-video   ${video ?? "deleted"}
+video   ${video ?? "deleted"}${removed ? "\nbefore  you removed this video, and keep would show it again" : ""}
 reason  ${oneLine(report.reason)}`);
     }
     console.log(waiting.length ? "" : "No report is waiting.");

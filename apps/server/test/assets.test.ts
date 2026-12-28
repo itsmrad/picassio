@@ -374,7 +374,8 @@ test("a reported link is hidden until the owner of the server has looked", async
 
   expect((await report("This is \0my voice")).body).toContain("Thank you");
   expect(await watch()).toEqual([404, 404]);
-  expect((await report("again")).status).toBe(404);
+  // The first may be a joke, so the next is saved as well.
+  expect((await report("It is me, really")).body).toContain("Thank you");
   // A new link to the same video is no way around it.
   await ana("DELETE", `/api/shares/${link.id}`);
   const old = link.id;
@@ -386,6 +387,7 @@ test("a reported link is hidden until the owner of the server has looked", async
   const waiting = async () => (await waitingReports(database.db)).map((w) => w.report);
   expect(await waiting()).toMatchObject([
     { shareId: old, ownerId: ana.userId, title: "A speech", reason: "This is my voice" },
+    { shareId: old, reason: "It is me, really" },
   ]);
 
   // Kept: later reports arrive, and do not hide it again.
@@ -411,8 +413,15 @@ test("a reported link is hidden until the owner of the server has looked", async
   await decide(database.db, read, "kept");
   expect(await waiting()).toMatchObject([{ reason: "This is really me" }]);
 
-  await decide(database.db, await last(), "removed");
+  const newest = await last();
+  await report("Not read yet");
+  await decide(database.db, newest, "removed");
   expect(await watch()).toEqual([404, 404]);
+  expect((await report("Too late")).status).toBe(404);
+  expect(await waitingReports(database.db)).toMatchObject([
+    { report: { reason: "Not read yet" }, removed: true },
+  ]);
+  await decide(database.db, await last(), "removed");
   // Nothing that strangers wrote is kept once it is decided.
   const left = await database.db.select().from(reports);
   expect(left.filter((r) => r.reason || r.decision !== "removed")).toEqual([]);

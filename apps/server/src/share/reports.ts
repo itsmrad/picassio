@@ -12,6 +12,11 @@ export const hidden = sql`(
   and not exists (select 1 from reports r where r.asset_id = ${assets.id} and r.decision = 'kept')
 )`;
 
+/** In a query with `assets`: the owner of the server has hidden this video for good. */
+export const removed = sql<boolean>`exists (
+  select 1 from reports r where r.asset_id = ${assets.id} and r.decision = 'removed'
+)`;
+
 export const isHidden = async (db: Db, assetId: string) =>
   (await db.$count(assets, and(eq(assets.id, assetId), hidden))) > 0;
 
@@ -26,10 +31,10 @@ export async function addReport(
   return true;
 }
 
-/** Reports nobody has decided on, oldest first, with the video's file while there is one. */
+/** Reports nobody has decided on, oldest first, with what is left of the video. */
 export const waitingReports = (db: Db) =>
   db
-    .select({ report: reports, files: assets.files })
+    .select({ report: reports, files: assets.files, removed })
     .from(reports)
     .leftJoin(assets, eq(assets.id, reports.assetId))
     .where(isNull(reports.decision))

@@ -9,7 +9,7 @@ import { pagePolicy } from "../page-policy.ts";
 import { sendFile } from "../routes/send-file.ts";
 import type { Storage } from "../storage.ts";
 import { form as commentForm, SCRIPT, takesComments } from "./comment-form.ts";
-import { addReport, hidden } from "./reports.ts";
+import { addReport, hidden, removed } from "./reports.ts";
 
 /** Only the API has a log. */
 type Env = { Variables: { log?: Logger } };
@@ -19,14 +19,16 @@ type Env = { Variables: { log?: Logger } };
  * the API without one. Only the API can take comments.
  */
 export function sharePages(db: Db, storage: Storage, canComment = false) {
-  const find = async (id: string) => {
+  const find = async (id: string, shown = not(hidden)) => {
     const [row] = await db
       .select({ title: shares.title, comments: shares.comments, asset: assets })
       .from(shares)
       .innerJoin(assets, eq(assets.id, shares.assetId))
-      .where(and(eq(shares.id, id), isNull(assets.deletedAt), not(hidden)));
+      .where(and(eq(shares.id, id), isNull(assets.deletedAt), shown));
     return row;
   };
+  /** Also while a report waits: the next one may be the one that counts. */
+  const findToReport = (id: string) => find(id, not(removed));
   // Its own answer, because inside the API `c.notFound()` gives the API's.
   const missing = (c: Context) => c.html(page("Video not found", gone), 404);
   const file = async (c: Context, name: "original" | "thumb") => {
@@ -55,11 +57,13 @@ export function sharePages(db: Db, storage: Storage, canComment = false) {
     .get("/:id/video", (c) => file(c, "original"))
     .get("/:id/poster", (c) => file(c, "thumb"))
     .get("/:id/report", async (c) =>
-      (await find(c.req.param("id"))) ? answer(c, "Report this video", reportForm) : missing(c),
+      (await findToReport(c.req.param("id")))
+        ? answer(c, "Report this video", reportForm)
+        : missing(c),
     )
     .post("/:id/report", bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
       const shareId = c.req.param("id");
-      const row = await find(shareId);
+      const row = await findToReport(shareId);
       if (!row) return missing(c);
       const { reason: said } = await c.req.parseBody();
       // Postgres does not take the character zero.
@@ -122,7 +126,7 @@ const reportForm = html`<main class="words">
   <form method="post">
     <label>What is wrong with it?
       <textarea name="reason" required maxlength="1000"></textarea></label>
-    <p>To get an answer, write how to reach you. The person who shared the video does not see this.</p>
+    <p>To get an answer, write how to reach you. The owner of this server reads this. Nobody else who shares videos here can see it.</p>
     <button>Report</button>
   </form>
 </main>`;
