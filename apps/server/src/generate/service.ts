@@ -221,14 +221,15 @@ export class Generate {
       this.markOf(key) === old.sentWith &&
       Date.now() - Date.parse(sent.at!) < TICKET_LASTS_MS;
     if (!reuse && !mayPay) return null;
-    // Checked again, because a voice or a picture may not be theirs to use any more.
-    const generation = reuse
-      ? { ...old, tryId }
-      : await this.setAside(
-          { ...old.context, ownerId },
-          (await this.check(old.request, ownerId)).request,
-          tryId,
-        );
+    let generation: Generation = { ...old, tryId };
+    if (!reuse) {
+      // Checked again, because a voice or a picture may not be theirs to use any more.
+      const { request } = await this.check(old.request, ownerId);
+      // The person asks for it now, so it is not held to the budget of the message or run before.
+      const { projectId, purpose } = old.context;
+      const paid = await this.setAside({ ownerId, projectId, purpose }, request, tryId);
+      generation = { ...paid, context: old.context };
+    }
     let claimed: Asset | null = null;
     try {
       claimed = await database.db.transaction(async (tx) => {
