@@ -469,7 +469,7 @@ export async function startTranslation(
       .select({ id: projectTable.id })
       .from(projectTable)
       .where(eq(projectTable.id, projectId))
-      .for("update");
+      .for("no key update");
     // The second try is only for a server that stopped in the middle.
     return (await jobs.unfinished(work, tx)) ?? jobs.enqueue({ ...work, maxAttempts: 2 }, tx);
   });

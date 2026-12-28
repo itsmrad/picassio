@@ -148,6 +148,7 @@ export function CaptionsPanel() {
       <div className="flex items-center justify-between gap-2 px-4 pt-1.5 pb-2">
         <Segmented
           label="View"
+          className="flex-1"
           value={view}
           onChange={(next: "words" | "style") => setView(next)}
           options={[
@@ -156,7 +157,7 @@ export function CaptionsPanel() {
           ]}
         />
         {view === "words" && (
-          <div className="ml-auto flex gap-1">
+          <div className="flex gap-1">
             {spoken.length > 0 && (
               <Button size="sm" onClick={() => setView("clean")}>
                 Cut pauses

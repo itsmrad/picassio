@@ -143,6 +143,12 @@ export function TranslateCaptions({ version, onBack }: { version: unknown; onBac
             options={LANGUAGES}
           />
           <Select label="What to make" value={show} onChange={setShow} options={SHOW} />
+          {show === "replace" && (
+            <p className="text-sm text-text-2">
+              The next translation will start from this one. To keep the original, show both
+              languages.
+            </p>
+          )}
           <div className="flex items-center justify-between gap-2">
             <Picker
               label="Model"
