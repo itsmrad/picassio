@@ -315,8 +315,8 @@ export const HOSPITAL: World = {
 const curtain = (wide: number, high: number, at: Way): Piece[] =>
   range(Math.round(wide / 0.46)).map((i, _, all) =>
     tube(
-      [0.5, high, 0.4],
-      [at[0] + (i - (all.length - 1) / 2) * 0.46, at[1] + high / 2, at[2] + (i % 2) * 0.16],
+      [0.5, high, 0.3],
+      [at[0] + (i - (all.length - 1) / 2) * 0.46, at[1] + high / 2, at[2] + (i % 2) * 0.1],
       i % 2 ? "#b01f2c" : "#d02c38",
       "cloth",
     ),
@@ -335,9 +335,7 @@ function theatre(): Surroundings {
       {
         ...{ at: [0, 0, -2.88], turn: 0 },
         pieces: [
-          ...curtain(14, 6, [0, 0, 0.3]),
-          ...curtain(2.4, 6, [-5.6, 0, 1]),
-          ...curtain(2.4, 6, [5.6, 0, 1]),
+          ...curtain(14, 6, [0, 0, 0.04]),
           // The cloth above, with gold at its edge.
           ...range(7).flatMap((i) => [
             ball([2.3, 1.9, 0.5], [-6 + i * 2, 5.9, 1.2], "#c42a36", "cloth"),
@@ -381,6 +379,9 @@ function theatre(): Surroundings {
       ),
     ],
     loose: [
+      ...[-5.6, 5.6].map((x) => ({
+        ...{ pieces: curtain(2.4, 6, [0, 0, 0]), at: [x, 0, -1.88] as Way, half: 1.2 },
+      })),
       ...ROWS.map((at) => ({ pieces: chair, at, half: 0.6 })),
       {
         ...{ at: [3.1, 0, 0.2] as Way, half: 0.4 },

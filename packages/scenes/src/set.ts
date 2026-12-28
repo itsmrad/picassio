@@ -11,7 +11,7 @@ import { toy } from "./toy.ts";
 import { WORLDS } from "./worlds/all.ts";
 import type { Passing, Piece, Surface, World } from "./worlds/blocks.ts";
 import { pieceMesh } from "./worlds/build.ts";
-import { farAway } from "./worlds/far.ts";
+import { farAway, paintedFar } from "./worlds/far.ts";
 import { paintOf } from "./worlds/paints.ts";
 import { paintedSky } from "./worlds/sky.ts";
 
@@ -224,6 +224,8 @@ function surround(world: World, place: Place, name: string): Around {
   return made;
 }
 
+/** Further from the middle than this, a thing takes the cheap paint, but keeps its shadow. */
+const FAR_OFF = 7;
 /** Everything around the people: houses on all sides, what stands between them, cars, birds, and a crowd. */
 function around(world: World, place: Place, name: string): Around {
   const [walls, loose, things]: [Around["walls"], Around["loose"], THREE.Object3D[]] = [[], [], []];
@@ -269,6 +271,10 @@ function around(world: World, place: Place, name: string): Around {
     const one = made(pieces);
     one.position.set(...at);
     one.rotation.y = radians(turn);
+    if (Math.hypot(at[0], at[2]) > FAR_OFF) {
+      paintedFar(one);
+      one.traverse((m) => (m.castShadow = true));
+    }
     things.push(one);
     loose.push({ root: one, half });
   }
