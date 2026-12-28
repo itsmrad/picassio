@@ -1034,6 +1034,7 @@ test("a model of the person's own service is listed, and edits the project", asy
       unavailable: null,
       note: null,
       limits: null,
+      alsoOutsideChat: true,
     });
 
     const { ask, answered, seconds } = await newChat();
