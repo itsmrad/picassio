@@ -153,7 +153,8 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
           look="primary"
           busy={starting}
           onPointerDown={press}
-          onKeyDown={press}
+          // A held key goes down many times, and Space only presses when it comes up.
+          onKeyDown={(event) => event.repeat || press()}
           onClick={() => void approve()}
         >
           Make the video

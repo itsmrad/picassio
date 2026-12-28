@@ -319,7 +319,7 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await expect(page.getByText("Your video could not be loaded")).toBeVisible();
   await page.unroute(/\/api\/runs\?/);
   await button(page, "Try again").click();
-  await expect(page.getByLabel("Title")).toHaveValue("Written in another window");
+  await expect(page.getByLabel("Title")).toHaveValue("Written there again");
 });
 
 test("a new brief ends the warning about the script it replaces", async ({ page }) => {
