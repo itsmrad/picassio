@@ -381,11 +381,16 @@ export class Projects {
       revision?: number;
       skip?: boolean;
       by?: string;
+      /** As for `commit`: the same for every attempt at this one undo. */
+      commitId?: string;
       /** A program that does this for its user. The history names it. */
       actor?: string;
     } = {},
   ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
+      if (options.commitId && (await this.savedAs(projectId, options.commitId, tx))) {
+        return unchanged(project);
+      }
       const undoable = and(
         eq(revisions.projectId, projectId),
         eq(revisions.kind, "edit"),
@@ -422,6 +427,7 @@ export class Projects {
             kind: "undo",
             label: `${by}Undo: ${newest.label.replace(by, "")}`,
             clientId: options.clientId,
+            commitId: options.commitId,
             groupId: options.by,
             targets: group.map((r) => r.revision),
           });
@@ -504,8 +510,13 @@ export class Projects {
   }
 
   /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
-  async redo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
+  async redo(
+    projectId: string,
+    ownerId: string,
+    { clientId, commitId }: { clientId?: string; commitId?: string } = {},
+  ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
+      if (commitId && (await this.savedAs(projectId, commitId, tx))) return unchanged(project);
       const rows = await tx
         .select()
         .from(revisions)
@@ -533,6 +544,7 @@ export class Projects {
         kind: "redo",
         label: last.label.replace("Undo", "Redo"),
         clientId,
+        commitId,
         targets: last.targets,
       });
     });
@@ -546,6 +558,7 @@ export class Projects {
       kind: "undo" | "redo";
       label: string;
       clientId?: string;
+      commitId?: string;
       groupId?: string;
       targets: number[];
     },
@@ -556,6 +569,7 @@ export class Projects {
       author: author(),
       label: change.label,
       clientId: change.clientId,
+      commitId: change.commitId,
       groupId: change.groupId,
       ops: [],
       effects: diffDocs(project.doc, doc),

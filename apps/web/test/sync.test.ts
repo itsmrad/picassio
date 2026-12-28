@@ -386,3 +386,19 @@ test("undo of an edit that someone left behind does not reach an older one", asy
   expect(undo).not.toHaveBeenCalled();
   expect(editor.getState().notice).toBeNull();
 });
+
+test("an undo whose answer got lost is asked for again as the same one", async () => {
+  const server = fakeServer();
+  const asked: string[] = [];
+  server.remote.undo = async ({ commitId }) => {
+    asked.push(commitId);
+    if (asked.length === 1) throw offline();
+    return { revision: 0, effects: [] };
+  };
+  const editor = createEditor(server.start, server.remote);
+  expect(await editor.getState().undo()).toBe(true);
+  expect(asked).toEqual([asked[0], asked[0]]);
+  expect(editor.getState().notice).toBeNull();
+  await editor.getState().undo();
+  expect(asked[2]).not.toBe(asked[0]);
+});
