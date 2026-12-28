@@ -188,10 +188,14 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   const held =
     edit.stopped ?? (edit.kept.size > kept ? "You set this by hand, so it stays." : null);
   if (held) return { result: "left" as const, why: held, ...distances };
-  if (before === null || after === null || after <= before + 0.01) {
+  const further = before !== null && after !== null && after > before + 0.01;
+  // Only what was measured can be said to be like the style.
+  if (!further && distances.before !== null) {
     return { result: "same" as const, why: null, ...distances, after: distances.before };
   }
-  const why = "Changing it would have moved your video further from the style.";
+  const why = further
+    ? "Changing it would have moved your video further from the style."
+    : "Nothing was found to change.";
   return { result: "left" as const, why, ...distances };
 }
 const upTo1 = (far: number | null) => far && Math.min(1, far);
@@ -202,6 +206,12 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
     doc.tracks.filter((t) => t.role === "main").flatMap((t) => t.clips.filter(isShot));
   const cuts = (doc: ProjectDoc) =>
     shots(doc).map((c) => `${c.assetId} ${c.type === "video" ? c.inMs : c.id}`);
+  const framings = (doc: ProjectDoc) =>
+    shots(doc).flatMap((c, i, all) =>
+      i && sameTake(all[i - 1]!, c) && c.transform.scale > all[i - 1]!.transform.scale * 1.05
+        ? [`${c.assetId} ${c.type === "video" ? c.inMs : c.id}`]
+        : [],
+    );
   const zooms = (doc: ProjectDoc) =>
     shots(doc).flatMap((c) => {
       const moves = c.transform.keyframes.scale;
@@ -215,7 +225,11 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
       [...some].filter((one) => !others.has(one)).length;
     return { what, added: count(is, was), removed: count(was, is) };
   };
-  const cutsAndZooms = [compare("cut", cuts), compare("slow zoom", zooms)];
+  const cutsAndZooms = [
+    compare("cut", cuts),
+    compare("closer framing", framings),
+    compare("slow zoom", zooms),
+  ];
   const written = [compare("title", clips("text")), compare("graphic", clips("graphic"))];
   return [
     ...cutsAndZooms.flatMap(({ what, added, removed }) => [
@@ -228,9 +242,9 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
     .join(", ");
 }
 
-type Kept = Exclude<Setting, "framing"> | "piece" | Look;
+type Kept = Setting | "piece" | Look;
 const KEPT: Record<Kept, string> = {
-  ...{ color: "colour", transition: "transition", zoom: "zoom" },
+  ...{ color: "colour", transition: "transition", zoom: "zoom", framing: "framing" },
   piece: "piece of a take",
   ...{ captions: "caption look", hidden: "hidden caption track", title: "title", theme: "graphic" },
   ...{ muted: "muted music track", level: "music level", ducking: "level of music under speech" },
@@ -281,7 +295,7 @@ class Edit {
     return this.tracks("main").flatMap((t) => t.clips.filter(isShot));
   }
   /** Whether a person set this. Then it stays, and the notes say so. */
-  keeps(clip: Clip, setting: Exclude<Setting, "framing">): boolean {
+  keeps(clip: Clip, setting: Setting): boolean {
     if (!isShot(clip) || !byHand(this.made, clip, setting)) return false;
     this.kept.add(`${setting} ${clip.id}`);
     return true;
@@ -431,8 +445,8 @@ function goesOn(edit: Edit, before: Clip, piece: Clip): boolean {
 }
 
 /**
- * Splits long takes at the style's pace and changes the framing at each split, which is how one
- * take gets a rhythm. Splits go between words, after sentences when one ends nearby, or on beats.
+ * Splits long takes at the style's pace and changes the framing at each cut inside a take, which is
+ * how one take gets a rhythm. Splits go between words, after sentences when one ends nearby, or on beats.
  */
 function setShots(edit: Edit) {
   const { style } = edit;
@@ -465,9 +479,29 @@ function setShots(edit: Edit) {
   let tooLong = 0;
 
   for (const track of edit.tracks("main")) {
-    for (const clip of track.clips) {
-      if (clip.type !== "video" || clip.durationMs < usual * 1.5) continue;
-      if (edit.keeps(clip, "zoom")) continue;
+    // Whether the shot is closer, and since when.
+    let [near, since] = [false, 0];
+    for (const [i, clip] of track.clips.entries()) {
+      const goesOn = i > 0 && sameTake(track.clips[i - 1]!, clip);
+      // The cuts of the style's own pauses, or of the person, can come more often than it reframes.
+      if (goesOn && clip.startMs - since < apart * 0.6) near = near && reframes;
+      else [near, since] = [goesOn && reframes && !near, clip.startMs];
+      if (
+        clip.type !== "video" ||
+        edit.keeps(clip, "zoom") ||
+        (near && edit.keeps(clip, "framing"))
+      ) {
+        near = false;
+        continue;
+      }
+      const base = sizeBefore(edit.made, clip);
+      const sizes = [base, round(base * closer)];
+      const scale = sizes[+near]!;
+      if (scale !== clip.transform.scale) {
+        splits.push(update(clip, { transform: { scale } }));
+        if (near) bases.set(clip.id, base);
+      }
+      if (clip.durationMs < usual * 1.5) continue;
       if (clip.durationMs > usual * 3 && (!reframes || apart > usual)) tooLong++;
       if (!reframes) continue;
       const inside = (t: number) => t > clip.startMs + 300 && t < clipEnd(clip) - 300;
@@ -479,21 +513,24 @@ function setShots(edit: Edit) {
         const ideal = from + length;
         if (ideal > clipEnd(clip) - Math.max(300, length * 0.5)) break;
         const score = (p: (typeof places)[number]) => Math.abs(p.atMs - ideal) / length - p.bonus;
-        const near = places
+        const place = places
           .filter((p) => p.atMs > from + 300 && Math.abs(p.atMs - ideal) < length * 0.45)
           .sort((a, b) => score(a) - score(b))[0];
-        from = snapToFrame(near?.atMs ?? ideal, edit.doc.canvas);
+        from = snapToFrame(place?.atMs ?? ideal, edit.doc.canvas);
         times.push(from);
       }
-      const base = sizeBefore(edit.made, clip);
+      const starts = near;
+      if (times.length % 2) near = !near;
+      since = times.at(-1) ?? since;
       // From the end, so that the clip being split always keeps its id.
       times.reverse().forEach((atMs, i) => {
         const n = times.length - i;
         const newClipId = pieceId(taken, clip.id, n);
-        const scale = n % 2 ? round(base * closer) : base;
+        const isNear = n % 2 ? !starts : starts;
+        const scale = sizes[+isNear]!;
         splits.push({ type: "clip.split", clipId: clip.id, atMs, newClipId });
         splits.push({ type: "clip.update", clipId: newClipId, patch: { transform: { scale } } });
-        if (n % 2) bases.set(newClipId, base);
+        if (isNear) bases.set(newClipId, base);
       });
     }
   }

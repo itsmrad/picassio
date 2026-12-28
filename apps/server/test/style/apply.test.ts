@@ -156,6 +156,7 @@ describe("applying a style", () => {
     const about = { ...context, transcripts: new Map([["talk", talk]]) };
     const doc = project();
     track(doc, "trk_main").clips = [{ ...main(doc)[0]!, durationMs: 27_300 }];
+    track(doc, "trk_overlay").clips = [];
     const { doc: once, made, parts } = planStyle(doc, fast, about);
     const scales = main(once).map(scaleOf);
     expect(scales.length).toBeGreaterThan(8);
@@ -170,12 +171,12 @@ describe("applying a style", () => {
     expect(after.map(scaleOf)).toEqual(after.map(() => 1));
 
     // One that someone framed by hand stays.
-    const { id } = main(once)[2]!;
+    const { id } = main(once)[3]!;
     const edited = applyOps(once, [
       { type: "clip.update", clipId: id, patch: { transform: { scale: 1.4 } } },
     ]);
     for (const { id: name, values } of PRESETS) {
-      const later = main(planStyle(edited, values, { ...about, made }).doc);
+      const later = main(planStyle(edited, values, { ...about, made, parts: ["shots"] }).doc);
       expect(scaleOf(later.find((c) => c.id === id)!), name).toBe(1.4);
     }
   });
@@ -188,7 +189,8 @@ describe("applying a style", () => {
     }));
     const { doc } = planStyle(applyOps(project(), cuts), values, { ...context, parts: ["shots"] });
     const near = main(doc).filter((c) => scaleOf(c) > 1);
-    const changes = main(doc).filter((c, i, all) => i && scaleOf(c) !== scaleOf(all[i - 1]!));
+    const talk = main(doc).filter((c) => c.type === "video" && c.assetId === "talk");
+    const changes = talk.filter((c, i) => i && scaleOf(c) !== scaleOf(talk[i - 1]!));
     expect(near.length).toBeGreaterThan(0);
     expect(changes.length).toBeLessThanOrEqual(3);
   });
@@ -583,13 +585,21 @@ describe("applying a style", () => {
     const parts = ["shots", "titles"] as const;
     const first = planStyle(project(), fast, { ...context, parts });
     const added = main(first.doc).length - main(project()).length;
+    const near = main(first.doc).filter((c) => scaleOf(c) > 1).length;
     expect(first.parts).toMatchObject([
-      { result: "changed", done: `${added} cuts added`, before: null, after: null },
+      {
+        result: "changed",
+        done: `${added} cuts added, ${near} closer framings added`,
+        before: null,
+        after: null,
+      },
       { result: "changed", done: "1 title changed, 1 graphic changed", before: null },
     ]);
     const { made } = first;
     const [next] = planStyle(first.doc, calm, { ...context, parts: ["shots"], made }).parts;
-    expect(next!.done).toBe(`${added} cuts removed, 3 slow zooms added`);
+    expect(next!.done).toBe(
+      `${added} cuts removed, ${near} closer framings removed, 3 slow zooms added`,
+    );
   });
 
   test("the same style again changes nothing, and says so", () => {
