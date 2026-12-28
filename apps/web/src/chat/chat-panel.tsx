@@ -3,6 +3,8 @@ import { DropdownMenu } from "radix-ui";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
+import { useAssets } from "../dock/assets.ts";
+import { startsWithBrief } from "../dock/open.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { RunLine } from "../runs/run-line.tsx";
 import { useRun } from "../runs/server.ts";
@@ -31,7 +33,7 @@ const NO_EDITS: Edit[] = [];
 export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
-  const [video, setVideo] = useState(false);
+  const [video, setVideo] = useState(startsWithBrief);
   const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
   const { run } = newest;
@@ -311,14 +313,16 @@ function Log({ count, children }: { count: number; children: React.ReactNode }) 
 
 function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(): void }) {
   const doc = useEditor((s) => s.doc);
-  const ideas = suggestions(doc);
+  // The project itself only knows the files on its timeline.
+  const { data: files } = useAssets(useEditor((s) => s.projectId));
+  const ideas = suggestions(doc, !!files?.some((file) => file.status === "ready"));
   const empty = doc.tracks.every((t) => !t.clips.length);
   return (
     <section aria-label="Suggestions" className="flex flex-col gap-2">
       <p className="text-text-2">
         {ideas.length
           ? "Ask for a cut, captions, music, or a new look. For example:"
-          : "Add footage to the timeline, then ask for a change here. Or start from words:"}
+          : "Upload footage, then ask for a cut here. Or start from words:"}
       </p>
       <ul className="-mx-2 flex flex-col">
         {ideas.map((idea) => (

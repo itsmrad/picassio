@@ -33,6 +33,8 @@ interface NewProject {
   height: number;
   auto?: boolean;
   sample?: boolean;
+  /** Opens the screen that asks what the video is about. */
+  brief?: boolean;
   files?: File[];
 }
 
@@ -64,10 +66,10 @@ export function useCreateProject() {
       }
       return project;
     },
-    onSuccess: (project) => {
+    onSuccess: (project, { brief }) => {
       void queries.invalidateQueries({ queryKey: LIST });
       // Someone who went elsewhere meanwhile finds it in the list.
-      if (location.pathname === "/") go(`/project/${project.id}`);
+      if (location.pathname === "/") go(`/project/${project.id}`, { state: { brief } });
     },
     onError: complain,
   });
