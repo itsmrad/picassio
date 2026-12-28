@@ -1002,12 +1002,31 @@ export const NOTES: Record<string, Note> = {
   "GET /styles/recipe": {
     title: "List what a recipe is made of",
     about:
-      "A recipe says what kind of video a reference is: its characters, look, story, and shots. accepts is the JSON Schema of a correction. mostUsd is the most that reading one video can cost.",
+      "A recipe says what kind of video a reference is: its characters, look, story, and shots. accepts is the JSON Schema of a correction. mostUsd is the most that reading one video can cost, counting every try, and mostUsdWithoutRecipe the same when only its style is learned. longestMs says how long a video may be. The server deletes its copy as soon as the video is read, unless keep is true. After a failure an upload stays until you try again or remove the video. An upload that is never added goes after unusedUploadGoesAfterMs.",
     answer: z.strictObject({
       mediums: z.record(z.string(), z.string()),
       accepts: data,
       mostUsd: z.number(),
+      mostUsdWithoutRecipe: z.number(),
+      longestMs: z.strictObject({ recipe: z.number(), link: z.number(), upload: z.number() }),
+      unusedUploadGoesAfterMs: z.number(),
     }),
+  },
+  "GET /styles/recipe/estimate": {
+    title: "See what a recipe will probably cost",
+    about:
+      "Free. Send durationMs, and shots when you know how many there are. Without durationMs, as for a link, it answers for videos of 10 to 60 seconds, and lengthKnown is false. usd is a guess from real runs for one try, and mostUsd is the limit for all tries.",
+    answer: z.strictObject({
+      usd: z.strictObject({ low: z.number(), high: z.number() }),
+      mostUsd: z.number(),
+      lengthKnown: z.boolean(),
+    }),
+  },
+  "GET /styles/:id/examples/:exampleId/shots/:shotId": {
+    title: "See one shot of a video",
+    about:
+      "A small JPEG. shotId is the id of a shot in the recipe. It goes when the video is forgotten.",
+    answers: "file",
   },
   "PATCH /styles/:id/examples/:exampleId/recipe": {
     title: "Correct a recipe",

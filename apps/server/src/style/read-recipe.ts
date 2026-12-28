@@ -109,9 +109,40 @@ export function numberShots(found: Array<Omit<MeasuredShot, "id">>): MeasuredSho
       shots[shots.length - 1] = { ...shot, startMs: before.startMs };
     else shots.push(shot);
   }
+  const [before, last] = shots.slice(-2);
+  if (before && last && last.endMs - last.startMs < SHORTEST_SHOT_MS)
+    shots.splice(-2, 2, { ...before, endMs: last.endMs });
   return shots
     .slice(0, MOST_SHOTS)
     .map((shot, i) => ({ id: `s${String(i + 1).padStart(2, "0")}`, ...shot }));
+}
+
+// Price ---------------------------------------------------------------------------------------
+
+/**
+ * What describing the pictures of one video cost in real runs, without writing down its words.
+ * shortcut: fitted to MODEL and its price on 2026-12-28, until either of them changes.
+ */
+const USD = { style: 0.012, start: 0.0185, shot: 0.00125, frame: 0.00067 };
+/** Real runs came this close to the sum. */
+const OFF_BY = 0.2;
+/** Slow and fast cutting, for when nobody has counted the shots yet. */
+const SLOW_SHOT_MS = 12_000;
+const FAST_SHOT_MS = 2000;
+
+/** Between which prices a video of this length will probably be read. */
+export function guessUsd(durationMs: number, shots?: number): { low: number; high: number } {
+  const cost = (count: number) => {
+    if (durationMs > LONGEST_RECIPE_MS) return USD.style;
+    const n = clamp(Math.round(count), 1, MOST_SHOTS);
+    const even = Array.from({ length: n }, () => ({ startMs: 0, endMs: durationMs / n }));
+    const frames = frameTimes(even).flat().length;
+    return USD.style + USD.start + USD.shot * n + USD.frame * frames;
+  };
+  return {
+    low: cost(shots ?? durationMs / SLOW_SHOT_MS) * (1 - OFF_BY),
+    high: cost(shots ?? durationMs / FAST_SHOT_MS) * (1 + OFF_BY),
+  };
 }
 
 // Words ---------------------------------------------------------------------------------------
@@ -467,8 +498,8 @@ function shareOut(beats: Seen["format"]["beats"], durationMs: number) {
       atMs: clamp(startsAtSecond * 1000, 0, durationMs),
     }))
     .sort((a, b) => a.atMs - b.atMs)
-    // Two that start together would give one of them no time at all.
-    .filter((part, i, all) => i === 0 || part.atMs - all[i - 1]!.atMs > durationMs / 200);
+    // One that starts together with the next, or at the very end, would get no time at all.
+    .filter((part, i, all) => (all[i + 1]?.atMs ?? durationMs) - part.atMs > durationMs / 200);
   if (!parts.length) return [{ name: "The whole video", share: 1 }];
   return parts.map(({ name, atMs }, i) => {
     const from = i ? atMs : 0;
