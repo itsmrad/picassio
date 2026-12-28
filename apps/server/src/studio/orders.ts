@@ -1,7 +1,8 @@
 import { setTimeout } from "node:timers/promises";
 import { type AssetRef, findSound, newId, type Sound } from "@picassio/core";
+import type { Logger } from "pino";
 import { type Asset, Assets } from "../assets/service.ts";
-import { AppError } from "../errors.ts";
+import { AppError, reasonFor } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { LibrarySound } from "./assemble.ts";
@@ -12,7 +13,7 @@ export type Ordered = { asset?: AssetRef; failed?: string };
 
 /** Gets the files that the steps of a run need, and pays for each of them once. */
 export class Orders {
-  private readonly deps: { assets: Assets; generate: Generate };
+  private readonly deps: { assets: Assets; generate: Generate; log: Logger };
 
   constructor(deps: Orders["deps"]) {
     this.deps = deps;
@@ -64,7 +65,8 @@ export class Orders {
       // Money is for the person to decide about, and a step that was stopped has no result.
       if (error instanceof AppError && (error.status === 402 || error.code === "stopped"))
         throw error;
-      return { output: { failed: (error as Error).message } };
+      this.deps.log.warn({ err: error, run: ctx.run.id }, "a picture or sound was left out");
+      return { output: { failed: reasonFor(error) } };
     }
   }
 

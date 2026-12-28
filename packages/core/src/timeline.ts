@@ -50,6 +50,19 @@ export const STICKER_SCALE = 0.35;
 
 export const frameMs = (canvas: Pick<Canvas, "fps">) => 1000 / canvas.fps;
 
+/**
+ * The preview writes frames after the dot, so 0:05.12 at 30 fps is 0:05.400. Text in quotes stays,
+ * because it may be meant for the screen, and so does a number that no frame has.
+ */
+export const framesToDecimals = (text: string, { fps }: Pick<Canvas, "fps">): string =>
+  text.replace(
+    /"[^"]*"|“[^”]*”|(?<![\d:.])(\d+(?::\d\d){1,2})\.(\d\d)(?![\d:]|\.\d)/g,
+    (whole, start?: string, frame?: string) =>
+      start && Number(frame) < fps
+        ? `${start}.${String(Math.round((Number(frame) * 1000) / fps)).padStart(3, "0")}`
+        : whole,
+  );
+
 /** Nearest frame boundary, in whole milliseconds. */
 export function snapToFrame(tMs: number, canvas: Pick<Canvas, "fps">): number {
   const step = frameMs(canvas);
@@ -72,12 +85,13 @@ export function isFree(track: Track, startMs: number, durationMs: number, ignore
   );
 }
 
-/** An unlocked overlay track with room for a clip, where only captions would be drawn over it. */
+/** An overlay track that is shown and unlocked, with room for a clip, where only captions would be drawn over it. */
 export const freeOnTop = ({ tracks }: ProjectDoc, startMs: number, durationMs: number) =>
   tracks.find(
     (t, i) =>
       t.role === "overlay" &&
       !t.locked &&
+      !t.hidden &&
       tracks
         .slice(i)
         .every(
@@ -85,6 +99,10 @@ export const freeOnTop = ({ tracks }: ProjectDoc, startMs: number, durationMs: n
             over.kind !== "visual" || over.role === "captions" || isFree(over, startMs, durationMs),
         ),
   );
+
+/** Where a new track goes to be drawn over every picture, and under captions. */
+export const topIndex = ({ tracks }: ProjectDoc) =>
+  tracks.findLastIndex((t) => t.kind === "visual" && t.role !== "captions") + 1;
 
 /** A span of time that is about to be removed from every track. */
 type Span = { startMs: number; endMs: number };

@@ -29,7 +29,7 @@ const Place = z
       .optional(),
     cue,
   })
-  .refine((place) => place.at || place.country, "give `at` for a town or `country` for a country");
+  .refine((place) => place.at || place.country, "give a pin for a town, or a country");
 const Content = z
   .strictObject({
     heading: words(44).optional(),
@@ -42,7 +42,8 @@ const Content = z
   })
   .refine((c) => c.places.every(({ country }) => !country || countryCalled(country, c.borders)), {
     path: ["places"],
-    error: "one of these countries is not drawn on its own with these borders. Give `at` instead",
+    error:
+      "one of these countries is not drawn on its own with these borders. Give it a pin instead",
   });
 type Content = z.infer<typeof Content>;
 

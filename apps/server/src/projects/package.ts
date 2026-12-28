@@ -1,5 +1,10 @@
 import type { Readable } from "node:stream";
-import { findSound, type ProjectDoc, ProjectDoc as ProjectDocSchema } from "@picassio/core";
+import {
+  CAPTION_LANGUAGES,
+  findSound,
+  type ProjectDoc,
+  ProjectDoc as ProjectDocSchema,
+} from "@picassio/core";
 import { downloadZip } from "client-zip";
 import { z } from "zod";
 import { type Asset, soundAssetId } from "../assets/service.ts";
@@ -66,11 +71,15 @@ export async function projectFiles({ assets, storage }: Services, { name, doc, o
     ]),
   );
   const captions = captionFile(doc, "srt");
+  const translated = CAPTION_LANGUAGES.map(
+    (language) => [`captions.${language}.srt`, captionFile(doc, "srt", { language })] as const,
+  ).filter(([, text]) => text);
   const texts = {
     "project.json": JSON.stringify({ name, doc, media: listed } satisfies ProjectFile),
     "timeline.otio": otioFile(name, doc, beside),
     "timeline.fcpxml": fcpxmlFile(name, doc, beside),
     ...(captions && { "captions.srt": captions }),
+    ...Object.fromEntries(translated),
     "notes.txt": notes(leftOut(doc, beside)),
   };
   return { texts, media };

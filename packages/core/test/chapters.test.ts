@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { chaptersFrom } from "../src/index.ts";
+import { chaptersFrom, emptyProject, markersLeftOut } from "../src/index.ts";
 
 const list = (marks: [seconds: number, title: string][], lengthS: number) =>
   chaptersFrom(
@@ -54,4 +54,21 @@ test("there are none when fewer than three are left", () => {
     ),
   ).toEqual([]);
   expect(list([], 60)).toEqual([]);
+});
+
+test("markers that make no chapter are counted", () => {
+  const leftOut = (...marks: [seconds: number, name: string][]) => {
+    const markers = marks.map(([s, name], i) => ({
+      id: `mrk_${i}`,
+      atMs: s * 1000,
+      name,
+      notes: "",
+    }));
+    return markersLeftOut({ ...emptyProject(), markers }, 60_000);
+  };
+  // "Start" is added, and is no marker.
+  expect(leftOut([15, "Grind"], [30, "Pour"])).toBe(0);
+  expect(leftOut([15, "Grind"], [20, "Soon"], [30, " "], [40, "Pour"], [55, "End"])).toBe(3);
+  // Also when too few are left for chapters.
+  expect(leftOut([0, ""], [20, ""])).toBe(2);
 });

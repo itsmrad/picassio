@@ -63,6 +63,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       ownerId: job.ownerId,
       projectId: chat.projectId,
       groupId: message.groupId!,
+      jobId: job.id,
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,
       propose: message.mode === "propose",
       isProgram: !!program,

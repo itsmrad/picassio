@@ -62,6 +62,8 @@ test("the first video gives a new project its shape before it is added, a step o
   await upload(page, video);
   await expect(page.getByText("Project set to 16:9 to match your video.").first()).toBeVisible();
   await expect.poll(shape).toEqual([1920, 1080, 0]);
+  // The chat knows of a file that is not on the timeline yet.
+  await expect(page.getByRole("button", { name: "Make a first cut from my files" })).toBeVisible();
   await card(page, video).dblclick();
   await expect.poll(shape).toEqual([1920, 1080, 1]);
   await expect(page.locator("[data-clip] canvas").first()).toBeVisible({ timeout: 20_000 });

@@ -117,7 +117,7 @@ test("percentages are parts of 100", () => {
       content: { title: "A", parts: parts(...values), suffix },
     });
   expect(parse("%", 80, 40)).toMatchObject({
-    problems: [expect.stringMatching(/content.parts: add up to more than 100 percent/)],
+    problems: [expect.stringMatching(/content.parts: the values add up to more than 100 percent/)],
   });
   expect(parse("%", 33.4, 33.4, 33.4).ok).toBe(true);
   expect(parse(" km", 80, 40).ok).toBe(true);
@@ -214,7 +214,7 @@ describe("line chart", () => {
   test("refuses numbers that go back", () => {
     const content = { title: "A", points: points(["12", 1], ["1", 2]) };
     expect(parseGraphic({ template: "trend", theme: "riso", content })).toMatchObject({
-      problems: [expect.stringMatching(/content.points: x must grow/)],
+      problems: [expect.stringMatching(/content.points: the numbers along the bottom must grow/)],
     });
   });
 
@@ -226,7 +226,7 @@ describe("line chart", () => {
         content: { title: "A", points: y2.map((second, i) => ({ x: `${i}`, y: i, y2: second })) },
       });
     expect(parse(undefined, 4, undefined)).toMatchObject({
-      problems: [expect.stringMatching(/only one point has y2/)],
+      problems: [expect.stringMatching(/only one point has a second value/)],
     });
     expect(parse(3, 4, undefined).ok).toBe(true);
     expect(parse(undefined, undefined).ok).toBe(true);
