@@ -1,8 +1,9 @@
 import type { ProjectDoc, Transcripts } from "@picassio/core";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
-import { useEffect, useMemo, useRef } from "react";
-import { api, read } from "../lib/api.ts";
+import { useEffect, useMemo } from "react";
+import { useEditorStore } from "../editor/store.ts";
+import { type ApiError, api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { talkingAssets } from "./transcript.ts";
 
@@ -31,7 +32,6 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
   );
 
   // Files that belong to another project send no events here, so ask while something is running.
-  const started = useRef(new Set<string>());
   const jobsKey = ["jobs", projectId, "asset.transcribe"];
   const { data: jobs = [] } = useQuery({
     queryKey: jobsKey,
@@ -42,8 +42,10 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
           query: { type: "asset.transcribe" },
         }),
       );
-      const elsewhere = [...started.current].filter((id) => !here.some((job) => job.id === id));
-      const others = elsewhere.map((id) => read(api.jobs[":id"].$get({ param: { id } })));
+      const known = queries.getQueryData<Job[]>(jobsKey) ?? [];
+      const others = known
+        .filter(({ id, assetId }) => !here.some((j) => j.id === id || j.assetId === assetId))
+        .map(({ id }) => read(api.jobs[":id"].$get({ param: { id } })));
       return [...(await Promise.all(others)), ...here];
     },
     refetchInterval: (query) => (query.state.data?.some(isActive) ? 1500 : false),
@@ -92,11 +94,65 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
       const job = await read(
         api.generate[":assetId"].transcript.$post({ param: { assetId }, json: { language } }),
       );
-      started.current.add(job.id);
       queries.setQueryData<Job[]>(jobsKey, (known = []) => [
         job,
         ...known.filter((k) => k.id !== job.id),
       ]);
+    },
+  };
+}
+
+export const AUTOMATIC = "auto";
+
+/** What it costs to write these files down, before anything is paid. `language` can be `AUTOMATIC`. */
+export function useWriteDown(
+  { missing, transcribe }: Pick<ReturnType<typeof useTranscripts>, "missing" | "transcribe">,
+  language: string,
+) {
+  const editor = useEditorStore();
+  const waiting = missing.filter((m) => !m.active);
+  const spoken = language === AUTOMATIC ? undefined : language;
+  const estimates = useQueries({
+    queries: waiting.map(({ assetId }) => ({
+      queryKey: ["transcript-price", assetId, language],
+      queryFn: () =>
+        read(
+          api.generate[":assetId"].transcript.estimate.$post({
+            param: { assetId },
+            json: { language: spoken },
+          }),
+        ),
+      enabled: !!language,
+      retry: false,
+      // A key added in another tab changes who listens, and the price.
+      refetchOnWindowFocus: "always" as const,
+      refetchInterval: ({ state }: { state: { error: Error | null } }) =>
+        (state.error as ApiError | null)?.code === "not_ready" && 2000,
+    })),
+  });
+  const files = waiting.map(({ assetId }, i) => ({ assetId, ...estimates[i]! }));
+  const priced = files.flatMap(({ assetId, data, error }) =>
+    data && !error ? [{ assetId, ...data }] : [],
+  );
+  // What holds for every file is said once.
+  const problems = new Set(files.map((f) => f.error?.message));
+  const [problem] = problems;
+  return {
+    files,
+    priced,
+    usd: priced.reduce((sum, p) => sum + p.usd, 0),
+    seconds: priced.reduce((sum, p) => sum + p.seconds, 0),
+    refused: problems.size === 1 ? problem : undefined,
+    asking: estimates.some((e) => e.isFetching),
+    /** Says whether all of them started. */
+    async start() {
+      try {
+        for (const { assetId } of priced) await transcribe(assetId, spoken);
+        return true;
+      } catch (error) {
+        editor.getState().say((error as Error).message, "error");
+        return false;
+      }
     },
   };
 }

@@ -9,12 +9,11 @@ import {
   spokenWords,
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
-import { useQueries } from "@tanstack/react-query";
 import { AudioLines, Ellipsis } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
-import { type ApiError, api, read } from "../lib/api.ts";
+import { useKept } from "../lib/kept.ts";
 import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -28,6 +27,7 @@ import { CleanUp, cutVideo } from "./clean-up.tsx";
 import { aboutHowLong, dollars } from "./draft.ts";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
+import { rememberLook } from "./tidy.ts";
 import {
   captionsOf,
   captionTrack,
@@ -39,10 +39,9 @@ import {
   wordNames,
 } from "./transcript.ts";
 import { TranscriptText } from "./transcript-text.tsx";
-import { useTranscripts } from "./use-transcripts.ts";
+import { AUTOMATIC, useTranscripts, useWriteDown } from "./use-transcripts.ts";
 
 const names = new Intl.DisplayNames("en", { type: "language" });
-const AUTOMATIC = "auto";
 const LANGUAGES = [
   { value: AUTOMATIC, label: "Detect the language" },
   ..."ar bn de en es fr gu hi id it ja kn ko ml mr nl pa pl pt ru ta te tr uk ur vi zh"
@@ -179,7 +178,14 @@ export function CaptionsPanel() {
       {view === "style" ? (
         track && cues.length ? (
           <>
-            <CaptionGallery doc={doc} track={track} onChoose={choose} />
+            <CaptionGallery
+              doc={doc}
+              track={track}
+              onChoose={(look) => {
+                rememberLook(look);
+                choose(look);
+              }}
+            />
             <LookFields track={track} />
           </>
         ) : (
@@ -238,49 +244,11 @@ export function CaptionsPanel() {
 
 /** Files on the timeline whose words are not known yet. */
 function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
-  const editor = useEditorStore();
   const assets = useEditor((s) => s.doc.assets);
-  const [language, setLanguage] = useState<string | null>(null);
-  const waiting = said.missing.filter((m) => !m.active);
-  const spoken = language === AUTOMATIC ? undefined : (language ?? undefined);
-  const estimates = useQueries({
-    queries: waiting.map(({ assetId }) => ({
-      queryKey: ["transcript-price", assetId, language],
-      queryFn: () =>
-        read(
-          api.generate[":assetId"].transcript.estimate.$post({
-            param: { assetId },
-            json: { language: spoken },
-          }),
-        ),
-      enabled: !!language,
-      retry: false,
-      // A key added in another tab changes who listens, and the price.
-      refetchOnWindowFocus: "always" as const,
-      refetchInterval: ({ state }: { state: { error: Error | null } }) =>
-        (state.error as ApiError | null)?.code === "not_ready" && 2000,
-    })),
-  });
+  const [language, setLanguage] = useSpokenLanguage();
+  const { files, priced, usd, seconds, refused, asking, start } = useWriteDown(said, language);
   if (!said.missing.length) return null;
-
-  const files = waiting.map(({ assetId }, i) => ({ assetId, ...estimates[i]! }));
-  const priced = files.flatMap(({ assetId, data, error }) =>
-    data && !error ? [{ assetId, ...data }] : [],
-  );
-  const usd = priced.reduce((sum, p) => sum + p.usd, 0);
-  const seconds = priced.reduce((sum, p) => sum + p.seconds, 0);
   const listeners = [...new Set(priced.flatMap((p) => p.provider ?? []))].map(providerName);
-  // What holds for every file is said once.
-  const problems = new Set(files.map((f) => f.error?.message));
-  const [problem] = problems;
-  const refused = problems.size === 1 ? problem : undefined;
-  const start = async () => {
-    try {
-      for (const { assetId } of priced) await said.transcribe(assetId, spoken);
-    } catch (error) {
-      editor.getState().say((error as Error).message, "error");
-    }
-  };
   return (
     <section aria-label="Files to write down" className="mx-4 mb-3 rounded-control bg-bg-2 p-3">
       <ul className="flex flex-col gap-2">
@@ -315,24 +283,11 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
           );
         })}
       </ul>
-      {waiting.length > 0 && (
+      {files.length > 0 && (
         <div className="mt-3 flex gap-2">
-          <Select
-            label="Spoken language"
-            size="sm"
-            className="min-w-0 flex-1"
-            value={language}
-            onChange={setLanguage}
-            placeholder="Spoken language"
-            options={LANGUAGES}
-          />
+          <SpokenLanguage value={language} onChange={setLanguage} />
           {/* Nobody pays a price they have not seen. */}
-          <Button
-            size="sm"
-            look="primary"
-            disabled={!priced.length || estimates.some((e) => e.isFetching)}
-            onClick={start}
-          >
+          <Button size="sm" look="primary" disabled={!priced.length || asking} onClick={start}>
             Transcribe
             {usd > 0 && <span className="tabular-nums">{dollars(usd)}</span>}
           </Button>
@@ -351,5 +306,26 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
         )
       )}
     </section>
+  );
+}
+
+/** The one chosen last, or "" as long as nobody chose. */
+export const useSpokenLanguage = () => useKept<string>("picassio.language", "");
+
+export function SpokenLanguage(props: {
+  value: string;
+  disabled?: boolean;
+  onChange(language: string): void;
+}) {
+  return (
+    <Select
+      {...props}
+      label="Spoken language"
+      size="sm"
+      className="min-w-0 flex-1"
+      value={props.value || null}
+      placeholder="Spoken language"
+      options={LANGUAGES}
+    />
   );
 }
