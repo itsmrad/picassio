@@ -57,13 +57,9 @@ export const bars = template({
   draw(s, c) {
     backdrop(s, "plain");
     const room = chartFrame(s, c.title, c.source);
-    const write = writer(
-      c,
-      c.bars.map((bar) => bar.value),
-    );
     const most = Math.max(...c.bars.map((bar) => bar.value)) || 1;
-    if (s.variant === "rows") rows(s, c, room, write, most);
-    else columns(s, c, room, write, most);
+    if (s.variant === "rows") rows(s, c, room, most);
+    else columns(s, c, room, most);
   },
 });
 
@@ -95,11 +91,15 @@ function look(s: Stage, c: Content, i: number) {
   };
 }
 
+const valuesOf = (c: Content) => c.bars.map((bar) => bar.value);
+
 /** Two or three bars are drawn large, so that they fill the frame too. */
 const isFew = (c: Content) => c.bars.length <= 3;
 const FLARE = 0.12;
+/** The smallest a figure over a column may be. */
+const SMALLEST = 24;
 
-function columns(s: Stage, c: Content, room: Box, write: (n: number) => string, most: number) {
+function columns(s: Stage, c: Content, room: Box, most: number) {
   const { u, colors, ctx } = s;
   const count = c.bars.length;
   const few = isFew(c);
@@ -130,7 +130,7 @@ function columns(s: Stage, c: Content, room: Box, write: (n: number) => string, 
   const figures: TextOptions = {
     role: "heading",
     max: few ? s.pick(132, 112, 100) : count > 5 ? 50 : 74,
-    min: 24,
+    min: SMALLEST,
     maxLines: 1,
     align: "center",
     valign: "bottom",
@@ -143,18 +143,22 @@ function columns(s: Stage, c: Content, room: Box, write: (n: number) => string, 
   );
   const tallest = room.h - foot;
   const width = Math.min(cells[0]!.w, (few ? 620 : 300) * u);
-  const size = sameSize(
-    s,
-    c.bars.map((bar) => [
-      write(bar.value),
-      {
-        ...room,
-        w: (width * (count > 5 ? 1 : 0.94)) / (1 + FLARE),
-        h: tallest * 0.36,
-      },
-    ]),
-    figures,
-  );
+  const figureBox = {
+    ...room,
+    w: (width * (count > 5 ? 1 : 0.94)) / (1 + FLARE),
+    h: tallest * 0.36,
+  };
+  const sizeOf = (write: (value: number) => string) =>
+    sameSize(
+      s,
+      c.bars.map((bar) => [write(bar.value), figureBox]),
+      figures,
+    );
+  const whole = writer(c, valuesOf(c));
+  const short = writer(c, valuesOf(c), true);
+  // Many bars leave little room for a figure: 810K is read where 810,000 is too small.
+  const write = sizeOf(whole) < SMALLEST && sizeOf(short) > sizeOf(whole) ? short : whole;
+  const size = sizeOf(write);
   const top = size * 1.4 * u;
   const radius = Math.min(s.theme.shape.radius, 20) * u;
   const bar = (cell: Box, height: number, fill: string) => {
@@ -196,8 +200,9 @@ function columns(s: Stage, c: Content, room: Box, write: (n: number) => string, 
   fillBox(ctx, { x: room.x, y: base, w: room.w * s.grow(0, 700), h: 6 * u }, colors.ink);
 }
 
-function rows(s: Stage, c: Content, room: Box, write: (n: number) => string, most: number) {
+function rows(s: Stage, c: Content, room: Box, most: number) {
   const { u, colors, ctx } = s;
+  const write = writer(c, valuesOf(c));
   const count = c.bars.length;
   const few = isFew(c);
   const wide = s.shape === "wide";
