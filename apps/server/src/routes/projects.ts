@@ -1,4 +1,4 @@
-import { Canvas, Op } from "@picassio/core";
+import { Canvas, MAX_OPS, Op } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
@@ -61,7 +61,10 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
         "json",
         z
           .object({
-            ops: z.array(Op).min(1).max(2000),
+            ops: z
+              .array(Op)
+              .min(1)
+              .max(MAX_OPS, "That is too much for one edit. Do it in smaller parts."),
             label: z.string().min(1).max(200),
             clientId,
             /** Stays the same when an edit is sent again, so that it is saved once. */

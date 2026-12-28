@@ -50,6 +50,12 @@ const Overwrite = z
   .default(false)
   .describe("Cut away whatever is in the way. Otherwise a collision is an error");
 
+/**
+ * One edit must not keep the server busy for long. An hour with captions needs about 5000 operations,
+ * and the pauses of a talk of two hours about 2400.
+ */
+export const MAX_OPS = 10_000;
+
 export const Op = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("project.update"),
