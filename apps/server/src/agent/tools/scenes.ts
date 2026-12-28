@@ -10,6 +10,7 @@ import { toldIn, usualPace, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
+import { whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest } from "../../generate/request.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
@@ -36,10 +37,11 @@ import type { Scene } from "../../scenes/store.ts";
 import { type Heard, listenTo } from "../../scenes/voices.ts";
 import { newWork } from "../../work.ts";
 import { Draft } from "../draft.ts";
-import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
+import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
-import { findVoice } from "./making.ts";
+import { findVoice, refuseWithoutKey, voicesOf as voicesToChoose } from "./making.ts";
+import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, patienceMs } from "./waiting.ts";
 
@@ -224,14 +226,18 @@ export const sceneVoices = defineTool({
   does: "generate",
   async run(session, input) {
     const { generate, scenes } = session.services;
-    const { ownerId, projectId, groupId } = session.options;
+    const { ownerId, projectId } = session.options;
     const { film, name } = await sceneCalled(session, input.scene);
     const ask = (prompt: string, title: string) =>
       GenerateRequest.parse({ kind: "voice", prompt, name: title, model: input.model, projectId });
+    const ready = (await whatIsReady(session.services, ownerId)).voice;
     if (!Object.keys(input.voices).length) {
-      const found = await findVoice(session, ask("Hello", "voice"), "list");
-      return { text: "list" in found ? found.list : "" };
+      const { text } = voicesToChoose(ready, input.model);
+      return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
+    refuseWhileClosed(session);
+    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
+    refuseWithoutKey(ready, input.model);
     const wanted = linesOf(film).filter(
       (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
     );
@@ -239,28 +245,35 @@ export const sceneVoices = defineTool({
       return {
         text: "Every line of these speakers has a voice already. To make them anew, send again: true.",
       };
-    const requests = [];
-    let usd = 0;
-    for (const line of wanted) {
+    const priced = async (line: (typeof wanted)[number]) => {
       const text = spokenText(line.text);
       const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
       const pace = film.pace ?? (film.way && usualPace(film.way));
       if (pace) request.params = { speed: speedOf(pace) };
-      const found = await findVoice(session, request, input.voices[speakerOf(line)]!);
-      if ("list" in found) return { text: found.list };
-      Object.assign(request, found);
-      usd += (await generate.estimate(request, ownerId)).usd;
-      requests.push({ line, request });
-    }
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `These ${wanted.length} lines would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Make the story shorter.`;
-      throw new AppError(402, "too_expensive", text);
-    }
+      Object.assign(request, findVoice(ready, input.model, input.voices[speakerOf(line)]!));
+      return { line, request, price: await generate.estimateMost(request, ownerId) };
+    };
+    const requests: Awaited<ReturnType<typeof priced>>[] = [];
+    for (const line of wanted) requests.push(await priced(line));
+    /** Refuses when these cost more than is left, with a button to go on. */
+    const limited = (some: typeof requests) => {
+      const sum = (of: "usd" | "mostUsd") => some.reduce((all, { price }) => all + price[of], 0);
+      const what = `${some.length === 1 ? "1 voice" : `${some.length} voices`} for ${quoted(film.title)}`;
+      const model = some[0]!.price.model;
+      const next = { kind: "voice" as const, count: some.length, what, usd: sum("usd"), model };
+      return checkLimit(session, next, sum("mostUsd"));
+    };
+    await limited(requests);
+    const usd = requests.reduce((all, { price }) => all + price.usd, 0);
     try {
-      for (const { line, request } of requests) {
-        const context = { ownerId, projectId, purpose: "voice" };
-        const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
-        const asset = await generate.start({ ...context, ...run }, request);
+      for (const [i, { line, request }] of requests.entries()) {
+        const spend = { ...{ ownerId, projectId, purpose: "voice" }, ...session.mediaSpend };
+        const asset = await generate.start(spend, request).catch(async (error) => {
+          // Another order at the same moment took what was left.
+          if (error instanceof AppError && error.code === "run_limit")
+            await limited(requests.slice(i));
+          throw error;
+        });
         session.library.unshift(asset);
         line.voice = asset.id;
       }
@@ -758,11 +771,7 @@ function planText({ plan }: Checked) {
 const silentLines = (film: FilmInput) => linesOf(film).filter((line) => !line.voice);
 
 async function canSpeak({ services, options }: EditSession) {
-  const providers = new Set(services.generate.models("voice").map((model) => model.provider));
-  const has = await Promise.all(
-    [...providers].map((p) => p !== "server" && services.ai.hasKey(options.ownerId, p)),
-  );
-  return has.includes(true);
+  return !(await whatIsReady(services, options.ownerId)).voice.problem;
 }
 
 const next = ({ film }: Scene, speaks: boolean) =>

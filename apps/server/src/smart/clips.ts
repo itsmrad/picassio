@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { CaptionLook } from "@picassio/core";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import type { SpendLimit } from "../ai/spending.ts";
 import { jobs as jobTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { allUnlessFinished, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -38,14 +39,9 @@ export const ClipsRequest = Wishes.extend({
 });
 export type ClipsRequest = z.output<typeof ClipsRequest>;
 
-/** The message of the chat that pays for it, and the most that all its tools may cost together. */
-export interface PaidBy {
-  runId: string;
-  runLimitUsd: number;
-}
 export type Clip = Highlight & { projectId?: string; note?: string; problem?: string };
 
-interface Work extends ClipsRequest, Partial<PaidBy> {
+interface Work extends ClipsRequest, SpendLimit {
   /** What is done or on its way, so that a worker that takes over does not pay for it again. */
   listening?: string;
   found?: Highlight[];
@@ -83,7 +79,7 @@ export async function startClips(
   services: Services,
   ownerId: string,
   request: ClipsRequest,
-  run?: PaidBy,
+  run?: SpendLimit,
 ): Promise<Job> {
   const { ai, assets } = services;
   // First, so that a viewer is not told what else is missing.
@@ -110,7 +106,7 @@ export async function makeClips(services: Services, context: JobContext) {
   // The worker that had this job before may have died in the middle of a call.
   if (job.attempts > 1) await spending.closeJobs(job.id);
   const work = job.payload as unknown as Work;
-  const { assetId, aspect, captionStyle, runId, runLimitUsd } = work;
+  const { assetId, aspect, captionStyle, runId, runLimitUsd, budgetId } = work;
   try {
     if (!work.found) {
       await listen(services, context);
@@ -118,7 +114,7 @@ export async function makeClips(services: Services, context: JobContext) {
       const asset = await assets.get(assetId, job.ownerId);
       const found = await findHighlights(services, asset, {
         ...{ job, signal, wishes: Wishes.parse(work) },
-        run: { runId, runLimitUsd },
+        run: { runId, runLimitUsd, budgetId },
       });
       await remember(services, job, { found });
     }
@@ -137,7 +133,7 @@ const workOf = (job: Job) => job.payload as unknown as Work;
 async function listen(services: Services, { job, signal, progress }: JobContext) {
   const { assets, jobs, speech } = services;
   const { ownerId } = job;
-  const { assetId, language, runId, runLimitUsd, listening } = workOf(job);
+  const { assetId, language, runId, runLimitUsd, budgetId, listening } = workOf(job);
   if ((await assets.get(assetId, ownerId)).transcript) return;
   const theirs = { type: "asset.transcribe", ownerId, payload: { assetId } };
   const known = listening ? await jobs.get(listening, ownerId) : await jobs.unfinished(theirs);
@@ -145,7 +141,7 @@ async function listen(services: Services, { job, signal, progress }: JobContext)
     known ??
     (await speech.transcribe(assetId, ownerId, {
       language: language ?? undefined,
-      ...{ runId, runLimitUsd },
+      ...{ runId, runLimitUsd, budgetId },
     }));
   if (!known) await remember(services, job, { listening: started.id });
   const done = await ended(services, started, signal, (part) =>
