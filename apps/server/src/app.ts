@@ -209,6 +209,11 @@ export function createApp(services: Services) {
   const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
+    const only = c.get("grant")?.projectId;
+    if (only && type === CLIPS_JOB) {
+      const text = `This API key works only in project ${only}. Clips become projects of their own, so use a key for all projects.`;
+      throw new AppError(403, "one_project", text);
+    }
     if ([TURN_JOB, CLIPS_JOB, TRANSLATE].includes(type)) return ["edit", "generate"];
     if (type.startsWith("webhook.") && c.get("grant")) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");

@@ -141,8 +141,9 @@ export class Speech {
         .where(eq(assetTable.id, assetId))
         .for("no key update");
       const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId));
-      if (onItsWay && onItsWay.ownerId !== ownerId) {
-        const text = "Someone else is already writing this down. Wait for it to finish.";
+      // Asked for by somebody else, or in another project, it is not this request's to follow.
+      if (onItsWay && (onItsWay.ownerId !== ownerId || onItsWay.projectId !== projectId)) {
+        const text = "This is already being written down. Wait for it to finish.";
         throw new AppError(409, "already_running", text);
       }
       if (onItsWay) {

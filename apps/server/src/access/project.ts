@@ -1,7 +1,8 @@
 import { and, eq, inArray, type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.ts";
-import { assets, projectAssets, projectMembers, projects } from "../db/schema.ts";
+import { apiKeys, assets, projectAssets, projectMembers, projects } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
+import { currentKeyId } from "./current.ts";
 
 /** A project has one owner. Everyone else in it was invited. */
 export type Role = "owner" | "editor" | "viewer";
@@ -93,6 +94,7 @@ export async function placeToEdit(
 ): Promise<string | null> {
   if (!asset.projectId && asset.ownerId === userId) return null;
   const home = sql`${projects.id} = ${asset.projectId}`;
+  const keyId = currentKeyId();
   const [place] = await db
     .select({ id: projects.id })
     .from(projects)
@@ -101,6 +103,11 @@ export async function placeToEdit(
         sql`(${home} or exists (select 1 from project_assets g
           where g.project_id = ${projects.id} and g.asset_id = ${asset.id}))`,
         may(userId, "edit", projects.id),
+        // A key for one project spends in no other.
+        keyId
+          ? sql`not exists (select 1 from ${apiKeys} where ${apiKeys.id} = ${keyId}
+            and ${apiKeys.projectId} <> ${projects.id})`
+          : undefined,
       ),
     )
     .orderBy(sql`(${home}) is true desc`)

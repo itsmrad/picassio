@@ -95,6 +95,10 @@ const lease = fromNow(LEASE_MS);
 const ofKind = (type: string) =>
   or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`);
 
+/** One's own work, but not what was done in a project that one cannot see any more. */
+const mayReadJob = (userId: string) =>
+  and(eq(jobs.ownerId, userId), or(isNull(jobs.projectId), may(userId, "read", jobs.projectId)));
+
 export class Jobs {
   private readonly database: Database;
   private readonly events: Events;
@@ -182,13 +186,7 @@ export class Jobs {
     const [job] = await this.db
       .select()
       .from(jobs)
-      .where(
-        and(
-          eq(jobs.id, jobId),
-          eq(jobs.ownerId, ownerId),
-          or(isNull(jobs.projectId), may(ownerId, "read", jobs.projectId)),
-        ),
-      );
+      .where(and(eq(jobs.id, jobId), mayReadJob(ownerId)));
     if (!job) throw notFound("Job");
     return job;
   }
@@ -198,7 +196,7 @@ export class Jobs {
     return this.db
       .select()
       .from(jobs)
-      .where(and(eq(jobs.ownerId, ownerId), eq(jobs.type, type)))
+      .where(and(mayReadJob(ownerId), eq(jobs.type, type)))
       .orderBy(desc(jobs.createdAt), desc(jobs.id))
       .limit(limit);
   }
@@ -242,7 +240,7 @@ export class Jobs {
       .from(jobs)
       .where(
         and(
-          eq(jobs.ownerId, ownerId),
+          mayReadJob(ownerId),
           sql`${jobs.payload} ->> 'assetId' = ${assetId}`,
           projectId ? eq(jobs.projectId, projectId) : undefined,
           type ? ofKind(type) : undefined,
