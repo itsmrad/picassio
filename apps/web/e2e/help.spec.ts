@@ -27,6 +27,19 @@ test("finds and reads a guide from the editor and the start page, also on a phon
   await expect(help.getByRole("heading", { level: 1 })).toContainText(/captions/i);
   await help.getByRole("button", { name: "All guides" }).click();
   await expect(search).toHaveValue("first video");
+
+  // Tables keep their height, and closing Help does not lose the guide.
+  await search.fill("editing on the timeline");
+  await help.getByRole("button", { name: /^Editing on the timeline/ }).click();
+  const table = help.getByRole("table").first();
+  expect(await table.evaluate((t) => t.clientHeight)).toBeGreaterThan(50);
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox", { name: "Find an action" }).fill("help");
+  await page.keyboard.press("Enter");
+  await expect(help.getByRole("heading", { level: 1 })).toContainText("Editing on the timeline");
+  await help.getByRole("button", { name: "All guides" }).click();
   await page.keyboard.press("Escape");
   await expect(help).toBeHidden();
 
