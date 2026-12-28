@@ -498,8 +498,8 @@ function shareOut(beats: Seen["format"]["beats"], durationMs: number) {
       atMs: clamp(startsAtSecond * 1000, 0, durationMs),
     }))
     .sort((a, b) => a.atMs - b.atMs)
-    // Two that start together would give one of them no time at all.
-    .filter((part, i, all) => i === 0 || part.atMs - all[i - 1]!.atMs > durationMs / 200);
+    // One that starts together with the next, or at the very end, would get no time at all.
+    .filter((part, i, all) => (all[i + 1]?.atMs ?? durationMs) - part.atMs > durationMs / 200);
   if (!parts.length) return [{ name: "The whole video", share: 1 }];
   return parts.map(({ name, atMs }, i) => {
     const from = i ? atMs : 0;

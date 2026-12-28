@@ -471,7 +471,7 @@ test("a recipe that could not be read is read later without the video, and can b
   expect(material.sheets.length).toBe(recipe.shots.length);
 
   const wrong = await ann("PATCH", `${url}/recipe`, { places: [], medium: "steam" });
-  expect(wrong.status).toBe(422);
+  expect(wrong.status).toBe(400);
   const gone = await ann("PATCH", `${url}/recipe`, { kind: "A ball.", cast: [] });
   expect(gone.body.shots[0].cast).toEqual([]);
   expect((await shown()).analysis.recipe).toMatchObject({
