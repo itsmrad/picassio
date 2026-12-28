@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
-import { availableParallelism, freemem } from "node:os";
+import { availableParallelism, freemem, totalmem } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
+import { isHuge } from "./export-settings.ts";
 import { FfmpegError } from "./ffmpeg.ts";
 import type { Size } from "./picture.ts";
 import type { FromWorker, Part, RenderWork } from "./render-worker.ts";
@@ -8,19 +10,58 @@ import type { FromWorker, Part, RenderWork } from "./render-worker.ts";
 /** Each thread also keeps a decoder and an encoder busy, so there are fewer threads than cores. */
 export const mostThreads = () => Math.min(6, Math.max(1, Math.floor(availableParallelism() / 3)));
 
-/** Measured, with its decoder and encoder: 0.7 GB for a thread at 1080p, and 2.3 GB at 4K. */
+/** Measured, with its decoder and encoder: 0.7 GB for a thread at 1080p, 2.3 GB at 4K, 5.1 GB at 8K. */
 const THREAD_BYTES = 200_000_000;
-const PIXEL_BYTES = 250;
+const pixelBytes = (size: Size) => (isHuge(size) ? 150 : 250);
+
+export class NoMemory extends Error {
+  override message =
+    "The server has too little free memory for a video this large. Try again later, or choose a smaller size.";
+}
 
 /** Large frames get fewer threads, so that an export takes at most half of the free memory. */
-export function renderThreads({ width, height }: Size, free = freeMemory()): number {
-  const each = THREAD_BYTES + PIXEL_BYTES * width * height;
+export function renderThreads(size: Size, free = freeMemory()): number {
+  const each = THREAD_BYTES + pixelBytes(size) * size.width * size.height;
+  if (free < each) throw new NoMemory();
   return Math.max(1, Math.min(mostThreads(), Math.floor(free / 2 / each)));
 }
 
-/** What this machine, or the container with a limit of its own, can still give. */
+const MEMORY_WAIT_MS = 10 * 60_000;
+const LOOK_AGAIN_MS = 3000;
+
+/** `renderThreads`, once other work has given back enough memory. */
+export async function threadsWhenFree(
+  size: Size,
+  options: { signal: AbortSignal; onWait: () => void; free?: () => number },
+): Promise<number> {
+  const { signal, onWait, free = freeMemory } = options;
+  // On a machine that never has that much, waiting cannot help.
+  renderThreads(size, allMemory());
+  for (const until = Date.now() + MEMORY_WAIT_MS; ; ) {
+    try {
+      return renderThreads(size, free());
+    } catch (error) {
+      if (!(error instanceof NoMemory) || Date.now() >= until) throw error;
+    }
+    onWait();
+    await sleep(LOOK_AGAIN_MS, undefined, { signal });
+  }
+}
+
+/** Of a container with a limit of its own. */
+const read = (name: string) => readFileSync(`/sys/fs/cgroup/${name}`, "utf8");
+
+function allMemory(): number {
+  try {
+    // "max" means no limit.
+    return Math.min(totalmem(), Number(read("memory.max")) || Number.POSITIVE_INFINITY);
+  } catch {
+    return totalmem();
+  }
+}
+
+/** What this machine, or the container, can still give. */
 function freeMemory(): number {
-  const read = (name: string) => readFileSync(`/sys/fs/cgroup/${name}`, "utf8");
   try {
     // Files that were only read count as used, but are dropped when the room is needed.
     const cached = Number(/^inactive_file (\d+)/m.exec(read("memory.stat"))?.[1] ?? 0);

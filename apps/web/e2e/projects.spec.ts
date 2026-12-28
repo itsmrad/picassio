@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./base.ts";
 import { addTitle, newProject, PASSWORD, renameTo, signUp } from "./helpers.ts";
 
 test("an account: short password, sign up, sign out, wrong password, sign in", async ({ page }) => {

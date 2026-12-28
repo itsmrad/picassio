@@ -242,9 +242,9 @@ export class Stage {
     return Object.assign(Object.create(this), { ctx });
   }
 
-  /** The mirror image of a box, for words that are read from right to left. */
-  along(box: Box): Box {
-    return this.rtl ? { ...box, x: this.w - box.x - box.w } : box;
+  /** The mirror image of a box, for words that are read from right to left. In the frame, or `within` a part. */
+  along(box: Box, within: Pick<Box, "x" | "w"> = { x: 0, w: this.w }): Box {
+    return this.rtl ? { ...box, x: within.x * 2 + within.w - box.x - box.w } : box;
   }
 
   image(id: string | undefined): Picture | null {

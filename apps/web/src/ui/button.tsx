@@ -5,9 +5,9 @@ import { Spinner } from "./spinner.tsx";
 const LOOKS = {
   /** One per screen. */
   primary: "bg-primary text-on-primary font-semibold hover:opacity-90",
-  secondary: "bg-bg-3 text-text-1 font-medium hover:brightness-115",
+  secondary: "bg-bg-3 text-text-1 font-medium hover:bg-bg-4",
   quiet: "text-text-2 font-medium hover:bg-bg-3 hover:text-text-1",
-  danger: "bg-bg-3 text-danger font-semibold hover:brightness-115",
+  danger: "bg-bg-3 text-danger font-semibold hover:bg-bg-4",
 };
 /** On a phone every button is as tall as a fingertip. */
 const SIZES = {

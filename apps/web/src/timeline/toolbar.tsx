@@ -5,6 +5,7 @@ import {
   Plus,
   SquareSplitHorizontal,
   Trash2,
+  Type,
   UnfoldHorizontal,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -59,13 +60,24 @@ export function Toolbar() {
       aria-label="Timeline"
       className="flex h-9 shrink-0 items-center gap-0.5 bg-bg-1 px-2"
     >
+      <Tooltip label="Add text at the playhead" shortcut="t">
+        <Button
+          look="quiet"
+          onClick={() => act.addText(editor)}
+          className="px-2! text-sm! [&_svg]:size-3.5!"
+        >
+          <Type aria-hidden /> Text
+        </Button>
+      </Tooltip>
+      <span className="mx-1 h-4 w-px bg-line" />
       <IconButton label="Split at playhead" shortcut="s" onClick={() => act.split(editor)}>
         <SquareSplitHorizontal />
       </IconButton>
       <IconButton
         label="Delete"
         shortcut="delete"
-        disabled={!some}
+        aria-disabled={!some}
+        className="aria-disabled:opacity-45"
         onClick={() => act.remove(editor)}
       >
         <Trash2 />

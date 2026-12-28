@@ -5,10 +5,10 @@ import {
   type APIRequestContext,
   type APIResponse,
   type BrowserContextOptions,
-  test as base,
   expect,
   type Page,
 } from "@playwright/test";
+import { test as base } from "./base.ts";
 import { PASSWORD } from "./helpers.ts";
 import { makeImage, makeSound, makeVideo } from "./media.ts";
 
@@ -126,6 +126,8 @@ export const test = base.extend<{ project: TestProject }, { account: Account }>(
         await commit(all, "Prepare");
         await page.goto(`/project/${projectId}`);
         await page.getByRole("grid", { name: "Tracks" }).waitFor();
+        // It loads beside the timeline, and answers to Space once it is there.
+        await page.getByTestId("picture").waitFor();
         // The timeline zooms to fit once it knows its size.
         await page.waitForTimeout(200);
       },

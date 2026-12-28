@@ -88,6 +88,35 @@ it("ignores a muted voice, and is silent for muted and finished clips", () => {
   expect(gain("voice", 6000)).toBe(0);
 });
 
+it("lowers music under the loudest need when many people speak, near and over each other", () => {
+  const speech = Array.from({ length: 40 }, (_, i) => {
+    return { startMs: i * 450, durationMs: 100 + ((i * 37) % 700) };
+  });
+  const words = [{ text: "hi", startMs: 0, endMs: 50 }];
+  const gain = gains([
+    { type: "clip.remove", clipIds: ["voice"] },
+    ...speech.map((at, i): OpInput => {
+      const clip = { id: `c${i}`, ...at };
+      return i % 2
+        ? { type: "clip.add", trackId: "trk_captions", clip: { ...clip, type: "caption", words } }
+        : {
+            type: "clip.add",
+            trackId: "trk_voice",
+            clip: { ...clip, type: "audio", assetId: "v" },
+          };
+    }),
+  ]);
+  const { attackMs, releaseMs, amountDb } = emptyProject().audio.ducking;
+  for (let time = 0; time < 20_000; time += 13) {
+    const needs = speech.map(({ startMs, durationMs }) => {
+      const falling = (time - (startMs - attackMs)) / attackMs;
+      const rising = (startMs + durationMs + releaseMs - time) / releaseMs;
+      return Math.max(0, Math.min(1, falling, rising));
+    });
+    expect(gain("music", time)).toBeCloseTo(10 ** ((amountDb * Math.max(...needs)) / 20), 6);
+  }
+});
+
 const pieces = (clips: Array<[id: string, startMs: number, inMs: number, extra?: object]>) =>
   applyOps(
     emptyProject(),

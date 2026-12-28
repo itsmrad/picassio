@@ -66,39 +66,45 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
 
   return (
     <li className="group relative min-w-0">
-      {/* biome-ignore lint/a11y/useSemanticElements: it holds other buttons, which a button may not */}
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={`Add ${asset.name} to the timeline`}
-        title={asset.name}
-        draggable
-        className="rounded-clip"
-        onDragStart={(event) => {
-          event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
-          event.dataTransfer.effectAllowed = "copy";
-        }}
-        onDoubleClick={() => add(asset)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.target !== event.currentTarget) return;
-          event.preventDefault();
-          add(asset);
-        }}
-      >
-        <Frame>
-          {audio ? <SoundPicture asset={asset} /> : <Picture asset={asset} />}
-          <span className="absolute right-1 bottom-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
-            <IconButton
-              size="sm"
-              className="bg-bg-1"
-              label="Add to timeline"
-              onClick={() => add(asset)}
-            >
-              <Plus />
-            </IconButton>
-          </span>
-        </Frame>
-      </div>
+      <Frame>
+        {/* biome-ignore lint/a11y/useSemanticElements: it can be dragged, which a button cannot everywhere */}
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={`Add ${asset.name} to the timeline`}
+          title={asset.name}
+          draggable
+          className="peer h-full outline-none"
+          onDragStart={(event) => {
+            event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
+            event.dataTransfer.effectAllowed = "copy";
+          }}
+          onDoubleClick={() => add(asset)}
+          // A screen reader sends a click that no pointer made. One of a pointer counts from 1.
+          onClick={(event) => event.detail === 0 && add(asset)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            add(asset);
+          }}
+        >
+          {audio ? <Waves asset={asset} /> : <Picture asset={asset} />}
+        </div>
+        {audio && <ListenTo asset={asset} />}
+        <span className="absolute right-1 bottom-1 opacity-0 group-hover:opacity-100">
+          {/* For a pointer. The picture does the same for keys and screen readers. */}
+          <IconButton
+            size="sm"
+            tabIndex={-1}
+            aria-hidden
+            className="bg-bg-1"
+            label="Add to timeline"
+            onClick={() => add(asset)}
+          >
+            <Plus />
+          </IconButton>
+        </span>
+      </Frame>
       <Caption
         name={asset.name}
         detail={
@@ -163,7 +169,9 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
 }
 
 const Frame = ({ children }: { children: ReactNode }) => (
-  <div className="relative aspect-video overflow-hidden rounded-clip bg-bg-0">{children}</div>
+  <div className="relative aspect-video overflow-hidden rounded-clip bg-bg-0 outline-focus outline-offset-1 has-[>[role=button]:focus-visible]:outline-2">
+    {children}
+  </div>
 );
 
 const Caption = ({
@@ -213,7 +221,10 @@ export function Picture({ asset }: { asset: Asset }) {
               backgroundPositionX: strip.tiles > 1 ? `${(tile / (strip.tiles - 1)) * 100}%` : 0,
             }}
           />
-          <span className="absolute inset-y-0 w-px bg-playhead" style={{ left: `${at * 100}%` }} />
+          <span
+            className="absolute inset-y-0 w-px bg-(--playhead) shadow-[0_0_0_1px_var(--playhead-case)]"
+            style={{ left: `${at * 100}%` }}
+          />
           <span className="absolute bottom-1 left-1 rounded-clip bg-bg-1 px-1 text-xs">
             {clock(at * durationMs!)}
           </span>
@@ -233,16 +244,26 @@ export function Picture({ asset }: { asset: Asset }) {
   );
 }
 
-export const SoundPicture = ({ asset }: { asset: Asset }) => (
+const Waves = ({ asset }: { asset: Asset }) => (
   <div className="h-full px-2 py-3 text-text-3">
     <Waveform asset={asset} />
-    <span className="absolute bottom-1 left-1">
-      <Listen
-        name={asset.name}
-        src={fileUrl(asset.id, asset.files.includes("proxy") ? "proxy" : "original")}
-      />
-    </span>
   </div>
+);
+
+const ListenTo = ({ asset }: { asset: Asset }) => (
+  <span className="absolute bottom-1 left-1">
+    <Listen
+      name={asset.name}
+      src={fileUrl(asset.id, asset.files.includes("proxy") ? "proxy" : "original")}
+    />
+  </span>
+);
+
+export const SoundPicture = ({ asset }: { asset: Asset }) => (
+  <>
+    <Waves asset={asset} />
+    <ListenTo asset={asset} />
+  </>
 );
 
 /** Being uploaded or prepared. */
@@ -330,7 +351,7 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
             Try again
           </Button>
         )}
-        <Button size="sm" look="quiet" onClick={remove}>
+        <Button size="sm" look="quiet" className="first:-ml-2" onClick={remove}>
           Remove
         </Button>
       </div>

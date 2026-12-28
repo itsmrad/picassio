@@ -52,6 +52,16 @@ or the project when the clip could be either, because the same letter looks diff
 Rare letters are left out to keep the files small, and `missingFonts(doc)` names them.
 The script pins its sources by checksum, and `fonts/noto-sans-east.sha256` says what it must make.
 
+## Loading
+
+The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
+Files in `/assets` have their content in their name and are kept for a year; the page is asked for each
+time. `index.html` asks for the session, and at a project's address for the editor, before the app runs.
+The side panels follow once the project is open, so import a panel in `dock.tsx` as the others are.
+
+`npm run size --workspace @picassio/web` fails when a page is more than a tenth over
+`apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
+
 ## Sound library
 
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
@@ -99,7 +109,11 @@ and in the export.
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
-from them. The result is an asset with the source `export`.
+from them. Exports of one person run one after the other. The result is an asset with the source `export`.
+
+A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
+editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
+document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
 
 ## Styles
 
@@ -148,6 +162,12 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
 
+## Pages
+
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
+picture of a stock library, is refused by the browser until it is added there. The browser tests fail
+when a page asks for something that is not allowed.
+
 ## Connected programs
 
 `/mcp` (`agent/mcp.ts`) gives the chat's tools to a program that a person connects with an API key, such
@@ -170,6 +190,10 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.
+If a model cannot answer, the person's fallback models are tried, but never once it has begun to.
+Addresses that people type go through `public-fetch.ts`, which reaches only the public internet.
 
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
@@ -212,6 +236,13 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
+- Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
+  session and API key, pauses webhooks, and removes an AI service at an address of their own. Public links
+  to videos stay. Whatever outlives a request, such as a new key, is saved under `lockAsker`, because a
+  request can be held open until after the reset. Opening a confirm link changes nothing until its button is
+  pressed, because programs that check email open links. Google never joins an account that has a password,
+  because whoever made it may not own the address. Asking for a link gets the same answer with and without
+  an account.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

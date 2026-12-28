@@ -195,6 +195,7 @@ export const webhooks = pgTable(
     ownerId,
     url: text("url").notNull(),
     events: jsonb("events").$type<WebhookEvent[]>().notNull(),
+    paused: boolean("paused").notNull().default(false),
     lastSentAt: time("last_sent_at"),
     /** Why the last attempt failed, or null if it worked. */
     lastError: text("last_error"),
@@ -206,8 +207,11 @@ export const webhooks = pgTable(
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
-/** `reference`: a video to learn a style from. It never appears in the library or in a project. */
-export type AssetSource = "upload" | "generated" | "stock" | "export" | "reference";
+/**
+ * `edited`: made from another asset, named in `generation.from`.
+ * `reference`: a video to learn a style from. It never appears in the library or in a project.
+ */
+export type AssetSource = "upload" | "generated" | "stock" | "export" | "edited" | "reference";
 /** Files derived from the original. Values are storage keys. */
 export interface AssetFiles {
   original?: string;
@@ -240,6 +244,8 @@ export const assets = pgTable(
     fps: real("fps"),
     hasAudio: boolean("has_audio").notNull().default(false),
     files: jsonb("files").$type<AssetFiles>().notNull().default({}),
+    /** Of the original. null for older files until someone asks, see `Assets.contentHash`. */
+    sha256: text("sha256"),
     transcript: jsonb("transcript").$type<{ language: string; words: TranscriptWord[] }>(),
     /** For generated media: what made it, so it can be repeated or varied. */
     generation: jsonb("generation").$type<Record<string, unknown>>(),
@@ -571,6 +577,42 @@ export const usage = pgTable(
     index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
   ],
 );
+
+/** Keys people saved for AI providers. Only `lastFour` is ever shown. */
+export const providerKeys = pgTable(
+  "provider_keys",
+  {
+    ownerId,
+    provider: text("provider").notNull(),
+    /** Encrypted, and only readable for this owner and provider. See ai/seal.ts. */
+    sealedKey: text("sealed_key").notNull(),
+    lastFour: text("last_four").notNull(),
+    /** For a service of the user's own choice: where it is and what it offers. */
+    baseUrl: text("base_url"),
+    models: jsonb("models").$type<CustomModel[]>(),
+    /** When the provider last accepted the key. */
+    checkedAt: time("checked_at"),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.provider] })],
+);
+export interface CustomModel {
+  name: string;
+  contextTokens?: number;
+  /** Dollars per million tokens. Missing: counted as free. */
+  inputUsd?: number;
+  outputUsd?: number;
+}
+
+export const aiSettings = pgTable("ai_settings", {
+  // Its own column: `primaryKey()` on the shared one would change every table that uses it.
+  ownerId: text("owner_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  /** Language models to try, in this order, when the chosen one cannot answer. */
+  fallbacks: jsonb("fallbacks").$type<string[]>().notNull().default([]),
+});
 
 /** What browsers are told. Kept for a day so a reconnecting browser can catch up. */
 export const events = pgTable(

@@ -23,3 +23,15 @@ export function length(ms: number): string {
   const seconds = String(s).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${seconds}` : `${m}:${seconds}`;
 }
+
+const IN_FULL: Record<string, string> = { lat: "Latitude", lon: "Longitude" };
+
+/** "endFrame" becomes "End frame". */
+export const labelOf = (name: string) => {
+  if (Object.hasOwn(IN_FULL, name)) return IN_FULL[name]!;
+  const spaced = name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+};
+
+/** "beach.mp4" becomes "beach". */
+export const withoutEnding = (name: string) => name.replace(/\.[a-z0-9]{2,4}$/i, "") || name;

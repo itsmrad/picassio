@@ -13,13 +13,46 @@ const EVERYTHING = "everything";
 const keyOf = (projectId: string | null) => ["assets", projectId ?? EVERYTHING] as const;
 
 // shortcut: the server lists the newest 500 files. Add paging when someone has more.
-/** Media added in one project, or with `null` everything the person has. */
+/** Media added or used in one project, or with `null` everything the person has. */
 export const useAssets = (projectId: string | null) =>
   useQuery({
     queryKey: keyOf(projectId),
     queryFn: (): Promise<Asset[]> =>
       read(api.assets.$get({ query: projectId ? { projectId } : {} })),
   });
+
+/**
+ * Waits until an asset is ready or has failed. null when it was removed, or when `signal` says that
+ * nobody waits any more.
+ */
+export function whenReady(
+  queries: QueryClient,
+  projectId: string,
+  assetId: string,
+  signal: AbortSignal,
+): Promise<Asset | null> {
+  const cache = queries.getQueryCache();
+  let listed = false;
+  return new Promise((resolve) => {
+    const done = (asset: Asset | null) => {
+      stop();
+      signal.removeEventListener("abort", check);
+      resolve(asset);
+    };
+    const check = () => {
+      if (signal.aborted) return done(null);
+      const list = queries.getQueryData<Asset[]>(keyOf(projectId));
+      if (!list) return;
+      const asset = list.find((a) => a.id === assetId);
+      if (asset?.status === "ready" || asset?.status === "failed") return done(asset);
+      if (listed && !asset) return done(null);
+      listed ||= !!asset;
+    };
+    const stop = cache.subscribe(check);
+    signal.addEventListener("abort", check);
+    check();
+  });
+}
 
 /** Puts a new or changed asset into every list it belongs to. */
 export function applyAsset(queries: QueryClient, asset: Asset) {
@@ -51,6 +84,27 @@ export const applyAssetEvent = (queries: QueryClient, event: ServerEvent) =>
 
 export const fileUrl = (assetId: string, file: PreviewFile) =>
   `/api/assets/${assetId}/files/${file}`;
+
+/** What `useAssets` knows about the files of a project. */
+export interface Known {
+  data?: Asset[];
+  isPending: boolean;
+}
+
+/**
+ * The first of these files that can be asked for now. An asset can be used before all its previews
+ * are made: the list then says when each one arrives. Assets that are not in it are from elsewhere,
+ * and complete.
+ */
+export function madeFile(
+  { data, isPending }: Known,
+  assetId: string,
+  wanted: PreviewFile[],
+): PreviewFile | undefined {
+  if (isPending) return undefined;
+  const listed = data?.find((asset) => asset.id === assetId);
+  return listed ? wanted.find((name) => listed.files.includes(name)) : wanted[0];
+}
 
 export const refOf = (asset: Asset): AssetRef => {
   const { id, kind, name, durationMs, width, height, hasAudio } = asset;
