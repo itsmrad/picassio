@@ -137,3 +137,25 @@ test("the gallery leaves room between its cards for a click or a key", async ({
   await expect.poll(() => count.evaluate((c) => c.drawn.size)).toBeGreaterThan(20);
   expect(await count.evaluate((c) => c.most)).toBeLessThanOrEqual(3);
 });
+
+test("a graphic of a newer version is named on its clip and before an export", async ({
+  page,
+  project,
+}) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add List" }).click();
+  await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
+  const warning = page.getByText("The graphic at 0:00 can't be shown and will be missing");
+  const clip = page.getByRole("gridcell").first();
+  await expect(clip).not.toHaveAccessibleName(/Can't be shown/);
+
+  const [added] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+  const graphic = { ...added!.graphic, template: "from-later" };
+  await project.edit({ type: "clip.update", clipId: added!.id, patch: { graphic } });
+  await expect(clip).toHaveAccessibleName(/Can't be shown/);
+  await expect(clip).toContainText("Can't be shown");
+  await expect(warning).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Export" }).locator(warning)).toBeVisible();
+  await page.keyboard.press("Escape");
+});
