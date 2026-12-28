@@ -1,7 +1,7 @@
 import { faceOf, isFourLegged } from "./animals.ts";
 import { goesAlong, goesUp, type Spot, spotFor } from "./deeds/aims.ts";
 import { climbed } from "./deeds/body.ts";
-import { shoulderOf } from "./deeds/limbs.ts";
+import { roomBelow, shoulderOf } from "./deeds/limbs.ts";
 import { arms, eyesOn, handDeeds } from "./deeds/moves.ts";
 import { contactsOf, isHandDeed } from "./deeds/table.ts";
 import { type HeldNow, Things } from "./deeds/things.ts";
@@ -570,8 +570,9 @@ export class Acting {
     }
     if (low) {
       pose.squash *= 1 - 0.2 * low;
-      pose.legL = mix(pose.legL, 1.1, low);
-      pose.legR = mix(pose.legR, 0.5, low);
+      const [left, right] = isFourLegged(figure) ? [1.1, 0.5] : [1.35, -1.4];
+      pose.legL = mix(pose.legL, left, low);
+      pose.legR = mix(pose.legR, right, low);
       pose.at[1] -= 0.42 * low * figure.size;
       pose.lean += 0.12 * low;
       blend(pose, low, [0.15, -0.6, 0.7], [-0.15, -0.6, 0.7]);
@@ -583,6 +584,12 @@ export class Acting {
     this.gestures(pose, id, deeds, t);
     this.speak(pose, id, t);
     handDeeds(this, pose, id, t);
+    if (figure.kind === "person" && !deeds.some((d) => d.do === "hide" && d.at < t)) {
+      // Nobody's shoes go into the floor. Whoever sits, lies, or falls is not on them.
+      const isUp = (1 - seat) * (1 - ease((Math.abs(pose.lean) - 0.4) / 0.4));
+      const room = roomBelow(figure, pose.legL, pose.legR) * figure.size * pose.size;
+      pose.at[1] += Math.max(0, now.up - room - pose.at[1]) * isUp;
+    }
     if (!flat) this.brace(pose, deeds, t);
     this.startle(pose, id, own, deeds, t);
     this.gaze(pose, id, own, deeds, t, eye, flat);

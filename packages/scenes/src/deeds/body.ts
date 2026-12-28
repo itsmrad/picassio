@@ -56,8 +56,8 @@ export function wholeBody(acting: Acting, pose: Pose, d: PlannedDeed, t: number)
       if (!isAnimal && typeof d.to === "string" && acting.shot.cast[d.to]?.kind === "animal") {
         // On one knee, as low as the neck of an animal.
         pose.at[1] -= 0.6 * k * size;
-        pose.legL = mix(pose.legL, 1.15, k);
-        pose.legR = mix(pose.legR, -1.15, k);
+        pose.legL = mix(pose.legL, 1.4, k);
+        pose.legR = mix(pose.legR, -1.5, k);
       }
       embrace(pose, k, 1);
       return;

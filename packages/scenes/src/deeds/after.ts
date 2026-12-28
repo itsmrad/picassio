@@ -26,10 +26,15 @@ export function carryOn(
   const given = new Set<string>();
   /** Whoever grew or shrank stays so, everywhere. */
   const sizes = new Map<string, number>();
+  /** What the first place that says it makes of somebody. They are so before they come there too. */
+  const firstSizes = new Map<string, number>();
+  for (const [i, { people }] of shots.entries())
+    for (const [who, { size }] of Object.entries(people))
+      if (size && !own[i]?.[who]?.size && !firstSizes.has(who)) firstSizes.set(who, size);
 
   const goOn = (shot: PlannedShot, i: number) => {
     for (const who of Object.keys(shot.cast)) {
-      const times = own[i]?.[who]?.size ?? sizes.get(who) ?? shot.people[who]?.size;
+      const times = own[i]?.[who]?.size ?? sizes.get(who) ?? firstSizes.get(who);
       if (times === undefined) continue;
       sizes.set(who, times);
       const figure = shot.cast[who]!;

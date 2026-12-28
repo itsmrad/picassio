@@ -36,7 +36,7 @@ export function touch(
   { left, right }: { left?: Way; right?: Way },
 ) {
   if (k <= 0) return;
-  const { size } = figure;
+  const size = figure.size * pose.size;
   const own = (point?: Way) => {
     const [x, y, z] = point ? seenBy(pose.at, pose.yaw, point) : [0, 0, 0];
     return point && ([x / size, y / size, z / size] as Way);
@@ -54,11 +54,10 @@ export function touch(
   }
   // Who bends still looks ahead, and shows a face.
   pose.head[1] -= 0.6 * reach.bend * k;
-  const kneel = reach.kneel * k;
-  if (kneel) {
+  if (reach.kneel) {
     pose.legL = mix(pose.legL, reach.kneel, k);
     pose.legR = mix(pose.legR, -reach.kneel, k);
-    pose.at[1] -= 0.98 * (1 - Math.cos(kneel)) * size;
+    pose.at[1] -= reach.drop * k * size;
   }
   arms(pose, k, l ? reach.left : null, r ? reach.right : null);
 }
