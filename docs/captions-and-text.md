@@ -37,9 +37,17 @@ Before you press **Transcribe**, you see what it costs: the price is on the butt
 says **Free.** (English without a key). It also says about how long it takes. When you make a voice
 with AI, open the list of voices and press the play button beside one to hear it before you choose.
 
+If the words are wrong because another language was chosen, open the **⋯** menu, choose **Transcribe
+again**, and choose the language that is spoken. It costs the same as the first time. Captions stay as they
+are until you make them again.
+
+A recording can be up to three hours long. With an ElevenLabs key, three hours cost about $0.60 and should
+take under 20 minutes. Without a key, English is free and three hours take about an hour and a half.
+
 ## Subtitle files
 
 This is free. In **Captions**, choose **Import subtitles** and pick an `.srt` or `.vtt` file.
+Two lines at the same time become one caption.
 **Download subtitles**, in the **⋯** menu, saves your captions as `captions.srt`.
 
 ## Correct and cut by the words

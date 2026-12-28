@@ -1,4 +1,4 @@
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,7 +15,7 @@ import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
-import { AppError, inQuotes } from "../errors.ts";
+import { AppError, inQuotes, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
@@ -29,6 +29,7 @@ import {
   soundEncoder,
 } from "./export-settings.ts";
 import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
+import { type Chip, chipEncoder, isWorthChip } from "./hardware.ts";
 import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
 import { mostThreads, NoMemory, renderParts, threadsWhenFree } from "./render-pool.ts";
@@ -65,7 +66,7 @@ export async function requestExport(
   if (FORMATS[format].kind === "audio" && !hasSound(doc)) {
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
-  await sources(services, doc, ownerId);
+  await sources(services, partOf(doc, plan), ownerId);
   const bytes = expectedBytes(plan, settings);
   const checkRoom = async (tx: Db | Tx) =>
     assets.checkRoom(ownerId, bytes + (await unfinishedBytes(tx, ownerId)), tx);
@@ -112,11 +113,22 @@ async function unfinishedBytes(db: Db | Tx, ownerId: string): Promise<number> {
   return row!.bytes;
 }
 
+/** Clips this close may still be needed, because one fades into the other. */
+const NEAR_MS = 5000;
+const isNear = (clip: Clip, fromMs: number, toMs: number) =>
+  clip.startMs < toMs + NEAR_MS && clipEnd(clip) > fromMs - NEAR_MS;
+
+/** The project with only the clips that an export of these frames may need, to find their files. */
+function partOf(doc: ProjectDoc, { fps, from, to }: ExportPlan): ProjectDoc {
+  const near = (clip: Clip) => isNear(clip, (from * 1000) / fps, (to * 1000) / fps);
+  return { ...doc, tracks: doc.tracks.map((t) => ({ ...t, clips: t.clips.filter(near) })) };
+}
+
 /** The files a project plays. Fails when one of them cannot be used. */
 async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): Promise<Asset[]> {
   const used = new Set<string>();
   for (const track of doc.tracks) {
-    if (track.hidden && track.muted) continue;
+    if (track.muted && (track.hidden || track.kind === "audio")) continue;
     for (const clip of track.clips) {
       if (isSourced(clip) || clip.type === "image") used.add(clip.assetId);
       const graphic = clip.type === "graphic" && readGraphic(clip.graphic);
@@ -157,7 +169,11 @@ async function resultOf(db: Db | Tx, job: Job): Promise<Asset | undefined> {
 }
 
 /** Renders a project into one file. Finished parts stay on disk, so a second try goes on from there. */
-export async function runExport(services: Services, context: JobContext) {
+export async function runExport(
+  services: Services,
+  context: JobContext,
+  chip: Promise<Chip | null>,
+) {
   const { storage, ffmpeg, projects, assets, jobs, database } = services;
   const { job, signal, progress } = context;
   const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
@@ -168,9 +184,9 @@ export async function runExport(services: Services, context: JobContext) {
     const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
     const plan = planExport(doc, settings);
     progress(0, "Getting files");
-    const files = await fetchFiles(services, doc, job.ownerId, work, signal);
+    const files = await fetchFiles(services, partOf(doc, plan), job.ownerId, work, signal);
     const output = join(work, `result.${settings.format}`);
-    await renderFile(context, { doc, plan, settings, files, work, output, services });
+    await renderFile(context, { doc, plan, settings, files, work, output, services, chip });
 
     progress(0.98, "Saving");
     const info = await ffmpeg.probe(output, { signal });
@@ -238,22 +254,22 @@ export async function runExport(services: Services, context: JobContext) {
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (/No space left/i.test(String(error))) {
-      throw new Error("The server has run out of disk space. Try again later.");
+      // Its finished parts would leave no room for anyone, not even for the next try.
+      await rm(work, { recursive: true, force: true });
+      throw new PlainError("The server has run out of disk space. Try again later.");
     }
     if (error instanceof FfmpegError) {
       services.log.warn({ err: error, job: job.id }, "export failed in FFmpeg");
-      throw new Error("The video could not be made. Try again, or export a shorter part.");
+      throw new PlainError("The video could not be made. Try again, or export a shorter part.");
     }
     // The message is shown to people, and this one may hold a path or a storage key.
     services.log.error({ err: error, job: job.id }, "export failed");
-    throw new Error("Something went wrong on our side. Please try again.");
+    throw new PlainError("Something went wrong on our side. Please try again.");
   }
 }
 
 /** Shorter side of the pictures from `lookAt`. Enough to see faces and read titles. */
 const LOOK_SIZE = 480;
-/** Clips this close may still be needed, because one fades into the other. */
-const NEAR_MS = 5000;
 
 /** Small JPEGs of the timeline at some moments, each drawn as an export would. */
 export async function lookAt(
@@ -266,16 +282,15 @@ export async function lookAt(
   const plans = times.map((startMs) => {
     // The very end shows the last frame, not what comes after it.
     const last = Math.max(0, projectDurationMs(doc) - 1000 / doc.canvas.fps);
-    const settings = { format: "png", startMs: Math.floor(Math.min(startMs, last)), resolution };
+    const settings = { format: "png", startMs: Math.round(Math.min(startMs, last)), resolution };
     return planExport(doc, ExportSettings.parse(settings));
   });
-  const isNear = (clip: Clip) =>
-    times.some((ms) => clip.startMs < ms + NEAR_MS && clipEnd(clip) > ms - NEAR_MS);
+  const isSeen = (clip: Clip) => times.some((ms) => isNear(clip, ms, ms));
   const seen: ProjectDoc = {
     ...doc,
     tracks: doc.tracks
       .filter((t) => t.kind === "visual" && !t.hidden)
-      .map((t) => ({ ...t, clips: t.clips.filter(isNear) })),
+      .map((t) => ({ ...t, clips: t.clips.filter(isSeen) })),
   };
   const work = await newWork(config.DATA_DIR, "look", ownerId);
   try {
@@ -364,7 +379,7 @@ export async function eraseExport(
   const { database, storage } = services;
   const { snapshot } = job.payload as Partial<ExportPayload>;
   await rm(workFolder(services, job), { recursive: true, force: true });
-  const made = ["original", "thumb"].map((name) => `exports/${job.id}/${name}`);
+  const made = Object.values(madeBy(job));
   await storage.remove(snapshot ? [snapshot, ...made] : made);
   await database.db.delete(jobTable).where(eq(jobTable.id, job.id));
 }
@@ -406,6 +421,8 @@ interface RenderInput {
   files: Record<string, SourceFile>;
   work: string;
   output: string;
+  /** The encoder in this machine's graphics chip, if it has one. */
+  chip: Promise<Chip | null>;
 }
 
 async function renderFile({ signal: jobSignal, progress }: JobContext, input: RenderInput) {
@@ -456,8 +473,8 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     return;
   }
 
-  const makePictures = async () => {
-    const parts = split(plan, work);
+  const makeParts = async (encoder: string[], name: string) => {
+    const parts = split(plan, work, name);
     const missing: Part[] = [];
     for (const part of parts) if (!(await exists(part.path))) missing.push(part);
     let done = missing.reduce((left, p) => left - (p.to - p.from), to - from);
@@ -465,10 +482,12 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     report();
     const { threads, done: over } = await threadsWhenFree(size, {
       signal,
-      onWait: () => progress(done / (to - from), "Waiting for free memory"),
+      onWait: () =>
+        progress(
+          done / (to - from),
+          "Waiting for free memory. To go on now, cancel and choose a smaller size.",
+        ),
     });
-    const perThread = Math.ceil(availableParallelism() / mostThreads());
-    const encoder = pictureEncoder(settings, plan, perThread);
     await renderParts({ ...renderWork, encoder }, missing, {
       ...{ signal, threads },
       onFrames: (count) => {
@@ -477,6 +496,25 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
       },
     }).finally(over);
     return parts;
+  };
+  const makePictures = async () => {
+    const chip = isWorthChip(settings, size) && (await input.chip);
+    if (chip) {
+      try {
+        return await makeParts(chipEncoder(chip, settings.quality, fps), `-${chip}`);
+      } catch (err) {
+        signal.throwIfAborted();
+        // It has waited long enough, and software needs as much.
+        if (err instanceof NoMemory) throw err;
+        services.log.warn({ err, chip }, "hardware encoding failed, using software");
+        // Software makes all parts again, and the disk may be what was full.
+        for (const name of await readdir(work)) {
+          if (name.includes(chip)) await rm(join(work, name), { force: true });
+        }
+      }
+    }
+    const perThread = Math.ceil(availableParallelism() / mostThreads());
+    return makeParts(pictureEncoder(settings, plan, perThread), "");
   };
 
   const [loudness, parts] = await together<[Loudness | null, Part[]]>([
@@ -505,7 +543,8 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
   });
 }
 
-function split({ from, to, fps }: ExportPlan, work: string): Part[] {
+/** `name` keeps parts of different encoders apart, because those cannot be joined. */
+function split({ from, to, fps }: ExportPlan, work: string, name: string): Part[] {
   // Short videos get smaller parts, so that every thread has something to do. One thread
   // gets two, so that a second try has a finished part to go on from. Free memory has no say
   // here, or a second try would cut other parts.
@@ -515,7 +554,7 @@ function split({ from, to, fps }: ExportPlan, work: string): Part[] {
   for (let start = from; start < to; start += length) {
     const end = Math.min(to, start + length);
     // VP9 fits in MP4 too, and MP4 keeps exact times.
-    parts.push({ from: start, to: end, path: join(work, `part-${start}-${end}.mp4`) });
+    parts.push({ from: start, to: end, path: join(work, `part-${start}-${end}${name}.mp4`) });
   }
   return parts;
 }

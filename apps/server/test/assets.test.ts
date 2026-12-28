@@ -304,6 +304,19 @@ test("serves files whole and in ranges", async () => {
   expect((await ana("GET", `/api/assets/${id}/files/proxy`)).status).toBe(404);
   expect((await ana("GET", `/api/assets/${id}/files/constructor`)).status).toBe(404);
 
+  // A browser keeps its copy, and asks each time whether this person may still use it.
+  const etag = whole.headers.get("etag")!;
+  expect(whole.headers.get("cache-control")).toBe("private, no-cache");
+  const ask = (cookie: string, headers: Record<string, string>) =>
+    server.app.request(`/api/assets/${id}/files/original`, { headers: { cookie, ...headers } });
+  expect((await ask(ana.cookie, { "if-none-match": `"other", W/${etag}` })).status).toBe(304);
+  expect((await ask(ana.cookie, { "if-none-match": '"other"' })).status).toBe(200);
+  const bob = await server.signUp("bob");
+  expect((await ask(bob.cookie, { "if-none-match": etag })).status).toBe(404);
+  const rest = { range: "bytes=2-4", "if-range": etag };
+  expect((await ask(ana.cookie, rest)).status).toBe(206);
+  expect((await ask(ana.cookie, { ...rest, "if-range": '"other"' })).status).toBe(200);
+
   await ana("DELETE", `/api/assets/${id}`);
   expect((await ana("GET", `/api/assets/${id}`)).status).toBe(404);
   expect((await get()).status, "clips made with it still play").toBe(200);

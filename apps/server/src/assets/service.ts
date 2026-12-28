@@ -187,7 +187,7 @@ export class Assets {
       throw new AppError(
         413,
         "storage_full",
-        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
+        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media that no project uses. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
       );
     }
   }

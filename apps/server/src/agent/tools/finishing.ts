@@ -1,4 +1,6 @@
 import {
+  CAPTION_LANGUAGES,
+  type CaptionLanguage,
   CaptionLook,
   CaptionStyle,
   Color,
@@ -9,6 +11,7 @@ import {
   isSourced,
   isTall,
   isVisual,
+  languageName,
   newCaptionStyle,
   newId,
   type OpInput,
@@ -16,21 +19,35 @@ import {
   plain,
   SAFE,
   tallCaptions,
+  translationOn,
 } from "@picassio/core";
 import { z } from "zod";
+import { currentKeyId } from "../../access/current.ts";
 import { AppError } from "../../errors.ts";
+import {
+  captionsToTranslate,
+  checkNumbers,
+  estimateTranslation,
+  refuseIfLocked,
+  sentencesOf,
+  TRANSLATE_MODEL,
+  Translated,
+  translateSentences,
+  translationOps,
+} from "../../smart/translate.ts";
 import { Draft } from "../draft.ts";
+import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec, Time } from "../time.ts";
 import { quoted } from "../view.ts";
-import { defineTool } from "./tool.ts";
+import { defineTool, refuseInReview } from "./tool.ts";
 
 export const captions = defineTool({
   name: "captions",
   title: "Working on captions",
   description:
-    'Subtitles of what is said. create: make them from the transcript, replacing any there. style: change how they look. fix: correct a word or name everywhere it appears ("find" to "write"). remove: take them all away. Cutting the video keeps captions in step, so never create them again after a cut.',
+    'Subtitles of what is said. create: make them from the transcript, replacing any there. style: change how they look. fix: correct a word or name everywhere it appears ("find" to "write"). remove: take them all away. translate: put them into another "language" with the same times. It costs the user a little money, so only when asked. Cutting the video keeps captions in step, so never create them again after a cut.',
   input: z.object({
-    action: z.enum(["create", "style", "fix", "remove"]),
+    action: z.enum(["create", "style", "fix", "remove", "translate"]),
     look: CaptionLook.optional(),
     words_at_once: z.number().int().min(1).max(12).optional(),
     height: z.number().min(0.05).max(0.95).optional().describe("0 top to 1 bottom"),
@@ -47,11 +64,21 @@ export const captions = defineTool({
     uppercase: z.boolean().optional(),
     find: z.string().max(200).optional(),
     write: z.string().max(200).optional(),
+    language: z.enum(CAPTION_LANGUAGES).optional().describe("For translate"),
+    keep_original: z.boolean().optional().describe("For translate: show both languages"),
   }),
   does: "edit",
-  async run(session, input) {
+  async run(session, input, signal) {
+    if (input.action === "translate") {
+      if (!input.language) throw new AppError(422, "missing", "Give the language.");
+      return translate(session, input.language, !!input.keep_original, signal);
+    }
     const { doc } = session;
-    const track = doc.tracks.find((t) => t.role === "captions" && !t.locked);
+    // There can be two: the original, and a translation above it.
+    const open = doc.tracks.filter((t) => t.role === "captions" && !t.locked);
+    const full = open.filter((t) => t.clips.length);
+    const track =
+      (input.action === "create" ? open.find((t) => !translationOn(t)) : full[0]) ?? open[0];
     const draft = new Draft(doc);
     if (!track || (input.action !== "create" && !track.clips.length)) {
       if (input.action !== "create") {
@@ -87,8 +114,18 @@ export const captions = defineTool({
       case "create": {
         const cues = captionCues(session.needWords(), style.wordsPerCue);
         draft.do(
-          { type: "track.update", trackId, patch: { captionStyle: style, hidden: false } },
+          {
+            ...{ type: "track.update", trackId },
+            patch: {
+              ...{ captionStyle: style, hidden: false },
+              ...(translationOn(target) && { name: "Captions" }),
+            },
+          },
           { type: "captions.set", trackId, clips: cues },
+          // A translation of the captions that were there before.
+          ...open
+            .filter((t) => t.id !== trackId && translationOn(t))
+            .map((t) => ({ type: "track.remove" as const, trackId: t.id })),
         );
         return say(`Add ${cues.length} captions`, `Added ${cues.length} captions.`);
       }
@@ -101,14 +138,16 @@ export const captions = defineTool({
         return say("Restyle captions", "Changed how the captions look.");
       }
       case "remove": {
-        draft.do({ type: "captions.set", trackId, clips: [] });
-        return say("Remove captions", `Removed ${track!.clips.length} captions.`);
+        draft.do(...full.map((t) => ({ type: "captions.set" as const, trackId: t.id, clips: [] })));
+        const count = full.reduce((sum, t) => sum + t.clips.length, 0);
+        return say("Remove captions", `Removed ${count} captions.`);
       }
       case "fix": {
         if (!input.find || input.write === undefined) {
           throw new AppError(422, "missing", "Give find and write.");
         }
-        const count = fixWords(draft, trackId, input.find, input.write);
+        const { find, write } = input;
+        const count = full.reduce((sum, t) => sum + fixWords(draft, t.id, find, write), 0);
         if (!count) return { text: `"${input.find}" is not in the captions.` };
         return say(
           `Fix "${input.find}"`,
@@ -118,6 +157,52 @@ export const captions = defineTool({
     }
   },
 });
+
+async function translate(
+  session: EditSession,
+  language: CaptionLanguage,
+  both: boolean,
+  signal = new AbortController().signal,
+) {
+  refuseInReview(session);
+  const { doc, services, options } = session;
+  const { ownerId, projectId, groupId, jobId, isProgram } = options;
+  const keyId = currentKeyId();
+  // A key may ask for edits without being allowed to spend.
+  if (keyId && !(await services.access.allows(keyId, "generate"))) {
+    const text = "This API key may not spend money, so it cannot translate. Tell the user.";
+    throw new AppError(403, "missing_scope", text);
+  }
+  const show = both ? ("both" as const) : ("replace" as const);
+  const input = { language, model: TRANSLATE_MODEL, show };
+  const { track, cues } = captionsToTranslate(doc);
+  refuseIfLocked(track, show);
+  const { mostUsd, seconds } = await estimateTranslation(services, ownerId, doc, input);
+  if (mostUsd > MEDIA_LIMIT_USD || (isProgram && seconds > PROGRAM_SECONDS)) {
+    const text =
+      "These captions are too long to translate here. The user can do it under Captions.";
+    throw new AppError(422, "too_long", text);
+  }
+  const done = session.translated.get(language) ?? new Translated();
+  session.translated.set(language, done);
+  await translateSentences(services, sentencesOf(cues), done, input, {
+    signal,
+    progress: () => {},
+    spend: {
+      ...{ ownerId, projectId, purpose: "captions", jobId },
+      runId: mediaRun(groupId),
+      runLimitUsd: MEDIA_LIMIT_USD,
+    },
+  });
+  const { ops, toCheck } = translationOps(doc, done, input);
+  const name = languageName(language);
+  const change = await session.edit(`Translate captions into ${name}`, ops);
+  const check = checkNumbers(toCheck);
+  return { text: `The captions are in ${name} now.${check ? ` ${check}` : ""} ${change}` };
+}
+
+/** Programs give up on a tool after a minute. */
+const PROGRAM_SECONDS = 40;
 
 /** Replaces words inside captions and keeps the time they are shown. Returns how many places. */
 function fixWords(draft: Draft, trackId: string, find: string, write: string) {

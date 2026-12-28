@@ -234,6 +234,7 @@ function Settings({ draft, model }: { draft: Draft; model: MediaModel }) {
           aria-label="Words to sing"
           className="mt-1 max-h-40"
           placeholder="Words to sing. Leave empty for music without singing."
+          maxLength={3500}
           value={draft.lyrics}
           onChange={(event) => change({ lyrics: event.target.value })}
         />

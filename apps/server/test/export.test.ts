@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -12,12 +13,18 @@ import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
-import { forgetSnapshots } from "../src/media/export.ts";
+import { forgetSnapshots, runExport } from "../src/media/export.ts";
 import { ExportSettings, expectedBytes, planExport } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
+import { type Chip, findChip, isWorthChip } from "../src/media/hardware.ts";
 import { registerMediaJobs, sweep } from "../src/media/index.ts";
 import { FrameRenderer } from "../src/media/pictures.ts";
-import { mostThreads, renderThreads, threadsWhenFree } from "../src/media/render-pool.ts";
+import {
+  mostThreads,
+  renderParts,
+  renderThreads,
+  threadsWhenFree,
+} from "../src/media/render-pool.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -250,17 +257,162 @@ test("drawn frames are the same frames, at another size, rate, and format", asyn
   expect(await frameNumbers(part.path)).toEqual([...count(660, 60), ...count(165, 60, 0.25)]);
 }, 60_000);
 
+const colourLabels = (path: string) => {
+  const entries = ["-show_entries", "stream=color_space,color_transfer,color_primaries"];
+  const args = ["-v", "error", "-select_streams", "v", ...entries, "-of", "csv=p=0", path];
+  return execFileSync(server.services.config.FFPROBE_PATH, args).toString().trim();
+};
+
 test("every player is told which colours the video has", async () => {
   const id = await project([cuts(film)], { width: 480, height: 270 });
   for (const format of ["mp4", "webm"]) {
     const { path } = await exported(id, { format, endMs: 500 });
-    const entries = ["-show_entries", "stream=color_space,color_transfer,color_primaries"];
-    const found = execFileSync(server.services.config.FFPROBE_PATH, [
-      ...["-v", "error", "-select_streams", "v", ...entries, "-of", "csv=p=0", path],
-    ]);
-    expect(found.toString().trim()).toBe("bt709,bt709,bt709");
+    expect(colourLabels(path)).toBe("bt709,bt709,bt709");
   }
 }, 60_000);
+
+/** Exports once with this encoder in the graphics chip. Says if software made the video instead. */
+async function exportedWith(chip: Chip | null) {
+  const { jobs } = server.services;
+  const useChip = (encoder: Chip | null) =>
+    jobs.handle("export", (job) => runExport(server.services, job, Promise.resolve(encoder)));
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  useChip(chip);
+  const { path, info } = await exported(id, { format: "mp4", quality: "high" }).finally(() =>
+    registerMediaJobs(server.services),
+  );
+  // Our software encoder signs its work.
+  return { path, info, software: readFileSync(path).includes("x264 - core") };
+}
+
+test("the graphics chip makes the same frames, sound, and colours", async (context) => {
+  const chip = await findChip(server.services.ffmpeg, "proven");
+  if (!chip) return context.skip("This machine has no video encoder.");
+  const { path, info, software } = await exportedWith(chip);
+  expect(software).toBe(false);
+  expect(info.video).toMatchObject({ codec: "h264", width: 480, height: 270, rate: "30/1" });
+  expect(await frameNumbers(path)).toEqual(cutFrames);
+  inSync(await beepsOff(path, cutBeeps), 10);
+  expect(colourLabels(path)).toBe("bt709,bt709,bt709");
+}, 60_000);
+
+test("software takes over when the graphics chip fails", async () => {
+  const missing = process.platform === "darwin" ? "h264_nvenc" : "h264_videotoolbox";
+  const { path, software } = await exportedWith(missing);
+  expect(software).toBe(true);
+  expect(await frameNumbers(path)).toEqual(cutFrames);
+}, 60_000);
+
+/**
+ * Exports with a stand-in for the chip's encoder, so that this runs on every machine. Its pictures
+ * are worse than those of software, which shows when any of them end up in the result.
+ * `others`: what the stand-in does for every part but the first, once the first is finished.
+ */
+async function exportedWithStandIn(
+  others: string,
+  run: Parameters<typeof server.services.jobs.handle>[1],
+) {
+  const { config, jobs } = server.services;
+  const real = config.FFMPEG_PATH;
+  const [script, left] = [join(dir, "stand-in"), join(dir, "left-over")];
+  writeFileSync(left, "");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+for out; do :; done
+folder=$(dirname "$out")
+case "$out" in
+  */part-0-*-h264_videotoolbox.*) ;;
+  */part-*-h264_videotoolbox.*)
+    until ls "$folder"/part-0-*-h264_videotoolbox.mp4 >/dev/null 2>&1; do sleep 0.1; done
+    ${others} ;;
+  */part-*) ls "$folder" | grep h264_videotoolbox >> "${left}" ;;
+esac
+count=$#
+while [ $count -gt 0 ]; do
+  case "$1" in
+    h264_videotoolbox) set -- "$@" libx264 -preset ultrafast ;;
+    -q:v) shift; count=$((count - 1)); set -- "$@" -crf 45 ;;
+    *) set -- "$@" "$1" ;;
+  esac
+  shift
+  count=$((count - 1))
+done
+exec "${real}" "$@"
+`,
+    { mode: 0o755 },
+  );
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const settings = { format: "mp4", quality: "high" };
+  config.HARDWARE_ENCODING = "off";
+  try {
+    registerMediaJobs(server.services);
+    const software = await exported(id, settings);
+    config.FFMPEG_PATH = script;
+    jobs.handle("export", run);
+    const mixed = await exported(id, settings);
+    return {
+      mixed: await pictureHash(mixed.path),
+      software: await pictureHash(software.path),
+      left,
+    };
+  } finally {
+    Object.assign(config, { FFMPEG_PATH: real, HARDWARE_ENCODING: "proven" });
+    registerMediaJobs(server.services);
+  }
+}
+const pictureHash = async (path: string) =>
+  (
+    await server.services.ffmpeg.run(["-i", path, "-map", "0:v", "-f", "md5", "pipe:1"])
+  ).stdout.toString();
+const STAND_IN = Promise.resolve<Chip>("h264_videotoolbox");
+
+test("a graphics chip that fails halfway leaves nothing in the video or on the disk", async () => {
+  const { mixed, software, left } = await exportedWithStandIn("exit 1", (job) =>
+    runExport(server.services, job, STAND_IN),
+  );
+  expect(mixed).toBe(software);
+  expect(readFileSync(left, "utf8")).toBe("");
+}, 60_000);
+
+test("an export that began with a graphics chip can go on without one", async () => {
+  const works: string[][] = [];
+  const { mixed, software } = await exportedWithStandIn("exec sleep 60", async (context) => {
+    const work = join(server.services.config.DATA_DIR, "work", `export-${context.job.id}`);
+    const files = () => (existsSync(work) ? readdirSync(work) : []);
+    const finished = () => files().filter((f) => /^part-0-\d+-h264_videotoolbox\.mp4$/.test(f));
+    works.push(finished());
+    if (works.length > 1) return runExport(server.services, context, Promise.resolve(null));
+    const stop = new AbortController();
+    const first = runExport(server.services, { ...context, signal: stop.signal }, STAND_IN);
+    const stopped = until(async () => finished().length).then(() => stop.abort(new Error("stop")));
+    return (await Promise.all([first, stopped]))[0];
+  });
+  // The second try found a part that the chip had made.
+  expect(works.map((parts) => parts.length)).toEqual([0, 1]);
+  expect(mixed).toBe(software);
+}, 60_000);
+
+test("a kind of graphics chip that nobody has tested is used only when asked for", async () => {
+  // A machine where everything but Apple's encoder works.
+  const run = async (args: string[]) => {
+    if (args.includes("h264_videotoolbox")) throw new Error("No such encoder");
+    return { stdout: Buffer.alloc(0), log: "" };
+  };
+  expect(server.services.config.HARDWARE_ENCODING).toBe("proven");
+  expect(await findChip({ run }, "proven")).toBe(null);
+  expect(await findChip({ run }, "all")).toBe("h264_nvenc");
+  expect(await findChip({ run }, "off")).toBe(null);
+});
+
+test("the graphics chip is used only where it is faster", () => {
+  const worth = (format: "mp4" | "webm", quality: "standard" | "high", height: number) =>
+    isWorthChip(ExportSettings.parse({ format, quality }), { width: (height * 16) / 9, height });
+  expect(worth("mp4", "standard", 1080)).toBe(false);
+  expect(worth("mp4", "high", 1080)).toBe(true);
+  expect(worth("mp4", "standard", 2160)).toBe(true);
+  expect(worth("webm", "high", 2160)).toBe(false);
+});
 
 test("a video inside a graphic has the colours of a video", async () => {
   // Without a note about its colours, as many files are.
@@ -401,15 +553,44 @@ test("an export waits until there is memory for it", async () => {
   expect(onWait).toHaveBeenCalledTimes(1);
 }, 20_000);
 
+test("an export waits long only for the memory of another export", async () => {
+  const hd = { width: 1920, height: 1080 };
+  const { signal } = new AbortController();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  /** Never enough, looked at after each of these minutes. Gives how often it went on waiting. */
+  const waits = async (...minutes: number[]) => {
+    const [start, onWait] = [Date.now(), vi.fn()];
+    const free = () => {
+      vi.setSystemTime(start + minutes.shift()! * 60_000);
+      return 1e8;
+    };
+    await expect(threadsWhenFree(hd, { signal, onWait, free })).rejects.toThrow("Choose a smaller");
+    return onWait.mock.calls.length;
+  };
+  try {
+    expect(await waits(0.9, 1.1)).toBe(1);
+    const other = await threadsWhenFree(hd, { signal, onWait: vi.fn(), free: () => 64e9 });
+    expect(await waits(9, 10.1).finally(other.done)).toBe(1);
+    expect(await waits(1.1)).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
 test("two exports that begin together share the memory", async () => {
   const hd = { width: 1920, height: 1080 };
   const { signal } = new AbortController();
-  const ask = () => threadsWhenFree(hd, { signal, onWait: vi.fn(), free: () => 6e9 });
+  // Just enough for the first to use every thread it may.
+  const most = mostThreads();
+  let free = 1e9;
+  while (renderThreads(hd, free) < most || free < 2e9) free += 1e8;
+  const ask = () => threadsWhenFree(hd, { signal, onWait: vi.fn(), free: () => free });
   const [first, second] = [await ask(), await ask()];
-  expect(first.threads).toBe(Math.min(3, mostThreads()));
-  expect(second.threads).toBe(1);
+  // Others wait for this memory until it is given back.
   first.done();
   second.done();
+  expect(first.threads).toBe(most);
+  expect(second.threads).toBe(Math.max(1, Math.floor(most / 2)));
   const after = await ask();
   expect(after.threads).toBe(first.threads);
   after.done();
@@ -561,6 +742,46 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
   expect(truePeakDb).toBeLessThanOrEqual(-0.9);
 }, 60_000);
 
+test("a picture is the frame that the preview shows, and no size is refused too late", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { doc } = await server.services.projects.get(id, ana.userId);
+  const frame = (startMs: number) =>
+    planExport(doc, ExportSettings.parse({ format: "png", startMs })).from;
+  // Frame 31 begins at 1033.3 ms, and the editor rounds that to 1033.
+  expect([1000, 1020, 1032, 1033, 1034].map(frame)).toEqual([30, 30, 30, 31, 31]);
+
+  const sized = (width: number, height: number, resolution: number) =>
+    planExport(
+      { ...doc, canvas: { ...doc.canvas, width, height } },
+      ExportSettings.parse({ format: "mp4", resolution }),
+    ).size;
+  expect(sized(64, 64, 64)).toEqual({ width: 64, height: 64 });
+  expect(() => sized(1920, 100, 1080)).toThrow("That is too large. Pick a smaller size.");
+});
+
+test("a short part needs only the files near it", async () => {
+  const { assets } = server.services;
+  const lost = await assets.create({
+    ...{ ownerId: ana.userId, status: "failed", source: "upload" },
+    ...{ kind: "video", name: "lost.mp4", mime: "video/mp4" },
+  });
+  const near = { type: "video", assetId: film, startMs: 0, durationMs: 2000 } as const;
+  const far = { type: "video", assetId: lost.id, startMs: 20_000, durationMs: 2000 } as const;
+  const id = await project([{ role: "main", clips: [near, far] }], { width: 480, height: 270 });
+  const { path } = await exported(id, { format: "mp4", endMs: 1000 });
+  expect(await frameNumbers(path)).toEqual(Array.from({ length: 30 }, (_, i) => i));
+  const whole = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  expect([whole.status, whole.body.error.code]).toEqual([422, "missing_file"]);
+
+  const music = { type: "audio", assetId: lost.id, startMs: 0, durationMs: 2000 } as const;
+  const silent = { role: "music", kind: "audio", muted: true, clips: [music] };
+  const quiet = await project([{ role: "main", clips: [near] }, silent], {
+    width: 480,
+    height: 270,
+  });
+  await exported(quiet, { format: "png" });
+}, 60_000);
+
 test("a still picture, and captions as files", async () => {
   const words = [
     { text: "Hello", startMs: 0, endMs: 400 },
@@ -680,6 +901,53 @@ test("a second try goes on from the finished parts", async () => {
   expect(seen[1]).toEqual(seen[0]);
 }, 60_000);
 
+test("an export that fills the disk gives the room back", async () => {
+  const { ffmpeg, config } = server.services;
+  const run = ffmpeg.run.bind(ffmpeg);
+  let work = "";
+  const spy = vi.spyOn(ffmpeg, "run").mockImplementation(async (args, options) => {
+    const list = args.find((arg) => arg.endsWith("parts.txt"));
+    if (!list?.startsWith(config.DATA_DIR)) return run(args, options);
+    work = dirname(list);
+    expect(readdirSync(work).some((name) => name.startsWith("part-"))).toBe(true);
+    throw new FfmpegError("No space left on device", "disk-full");
+  });
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  const error = await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.error);
+  const left = existsSync(work);
+  await ana("POST", `/api/jobs/${job.id}/cancel`);
+  spy.mockRestore();
+  expect(error).toBe("The server has run out of disk space. Try again later.");
+  expect([work.includes(job.id), left]).toEqual([true, false]);
+}, 60_000);
+
+test("a part that is not finished leaves no file", async () => {
+  const { config, projects } = server.services;
+  const minute = { type: "text", text: "Hi", startMs: 0, durationMs: 60_000 } as const;
+  const id = await project([{ role: "overlay", clips: [minute] }]);
+  const { doc } = await projects.get(id, ana.userId);
+  const folder = join(dir, "parts");
+  mkdirSync(folder);
+  const stop = new AbortController();
+  let begun = 0;
+  const work = {
+    programs: { FFMPEG_PATH: config.FFMPEG_PATH, FFPROBE_PATH: config.FFPROBE_PATH },
+    ...{ doc, files: {}, size: { width: 320, height: 180 }, fps: 30, encoder: ["-c:v", "mjpeg"] },
+  };
+  const parts = [{ from: 0, to: 1800, path: join(folder, "part.mp4") }];
+  const rendering = renderParts(work, parts, {
+    ...{ signal: stop.signal, threads: 1 },
+    onFrames: () => {
+      begun ||= readdirSync(folder).length;
+      if (begun) stop.abort("cancelled");
+    },
+  });
+  await expect(rendering).rejects.toBe("cancelled");
+  expect(begun).toBe(1);
+  expect(readdirSync(folder)).toEqual([]);
+}, 60_000);
+
 const ffmpegProcesses = () =>
   execFileSync("ps", ["-eo", "args"], { encoding: "utf8" })
     .split("\n")
@@ -690,7 +958,7 @@ const ffmpegProcesses = () =>
 test("cancel stops everything within a second and leaves nothing behind", async () => {
   const id = await project(
     [{ role: "main", clips: [{ type: "video", assetId: film, startMs: 0, durationMs: 40_000 }] }],
-    { width: 3840, height: 2160 },
+    { width: 1920, height: 1080 },
   );
   const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
   await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.progress > 0.01, 30_000);
