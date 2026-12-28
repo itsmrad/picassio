@@ -19,3 +19,10 @@ export function holdsZero(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(holdsZero);
   return !!value && typeof value === "object" && Object.entries(value).some((e) => holdsZero(e));
 }
+
+/**
+ * The name of an uploaded file, without what could make it look like another one: line breaks, and
+ * marks that turn the reading direction around ("gpj.exe" for "exe.jpg").
+ */
+export const plainName = (name: string) =>
+  name.replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, "").trim() || "File";
