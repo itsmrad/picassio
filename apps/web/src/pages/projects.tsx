@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { Link } from "wouter";
 import { ACCEPT } from "../dock/uploads.ts";
 import { ago, length } from "../lib/format.ts";
+import { inkOn } from "../lib/ink.ts";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -69,7 +70,7 @@ export function ProjectsPage() {
           target.value = "";
         }}
       />
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2 max-md:-mt-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Projects
         </h1>
@@ -85,7 +86,7 @@ export function ProjectsPage() {
         )}
         <Link
           href="/bin"
-          className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Bin
         </Link>
@@ -247,7 +248,8 @@ function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) 
       ) : (
         <Film
           aria-hidden
-          className="size-5 text-[#fff]/40 mix-blend-difference"
+          className="size-5 opacity-40"
+          color={inkOn(canvas.background)}
           strokeWidth={1.5}
         />
       )}

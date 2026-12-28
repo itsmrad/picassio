@@ -40,12 +40,18 @@ export function Dock() {
           value: "graphics",
           label: "Graphics",
           // What was added holds example words, so its form comes next.
-          content: later(<Graphics onAdded={() => openTab("inspect")} />),
+          content: later(<Graphics onAdded={showForm} />),
         },
         { value: "generate", label: "Generate", content: later(<Generate />) },
       ]}
     />
   );
+}
+
+function showForm() {
+  // The button that was pressed goes away with its tab.
+  document.activeElement?.closest<HTMLElement>("[data-region]")?.focus();
+  openTab("inspect");
 }
 
 const later = (panel: ReactNode) => (

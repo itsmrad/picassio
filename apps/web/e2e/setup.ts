@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { OpInput, ProjectDoc } from "@picassio/core";
-import { test as base, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { test as base } from "./base.ts";
 import { FFMPEG } from "./ffmpeg.ts";
 
 /** Emptied before every run, with the server's own files. */

@@ -22,12 +22,12 @@ test("sizes keep the project's shape, and offer its own size once", () => {
 test("the likely size grows with quality and length, and is exact for WAV", () => {
   const size = pixels(tall, 1080);
   const of = (quality: "small" | "high", seconds: number) =>
-    likelyBytes({ format: "mp4", quality }, size, 30, seconds)!;
+    likelyBytes({ format: "mp4", quality }, size, 30, seconds)!.usual;
   expect(of("small", 10)).toBeLessThan(of("high", 10));
   expect(of("high", 20)).toEqual(2 * of("high", 10));
   const film = likelyBytes({ format: "mp4", quality: "standard" }, size, 30, 26)!;
-  expect(fileSize(film)).toBe("11 MB");
-  expect(likelyBytes({ format: "wav" }, size, 30, 1)).toEqual(192_000);
+  expect([film.usual, film.busy].map(fileSize)).toEqual(["13 MB", "48 MB"]);
+  expect(likelyBytes({ format: "wav" }, size, 30, 1)).toEqual({ usual: 192_000, busy: 192_000 });
   expect(likelyBytes({ format: "png" }, size, 30, 1)).toEqual(null);
 });
 

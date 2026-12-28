@@ -27,6 +27,8 @@ curl --fail --silent --show-error "$APP_URL/" | grep --quiet '<div id="root"'
 # Runs under the same limits as the worker, such as a /tmp that programs cannot run from.
 compose exec -T worker yt-dlp --version
 compose exec -T worker test -s /opt/yt-dlp/_internal/THIRD_PARTY_LICENSES.txt
+# The image keeps only the part of this package that is for its own kind of processor.
+compose exec -T worker node -e 'import("onnxruntime-node").then(() => console.log("models can run"))'
 
 compose exec -T worker ffmpeg -v error -f lavfi -i testsrc2=duration=5:size=640x360 \
   -f lavfi -i sine=duration=5 -shortest -movflags frag_keyframe+empty_moov -f mp4 - >"$work/test.mp4"
