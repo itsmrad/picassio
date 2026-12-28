@@ -78,7 +78,13 @@ function Row({ sound }: { sound: Sound }) {
           {sound.tempo && ` · ${Math.round(sound.tempo)} BPM`}
         </span>
       </p>
-      <Button size="sm" busy={busy} aria-label={`Add ${sound.name} to the timeline`} onClick={add}>
+      <Button
+        size="sm"
+        className="touch:min-w-11"
+        busy={busy}
+        aria-label={`Add ${sound.name} to the timeline`}
+        onClick={add}
+      >
         Add
       </Button>
     </li>
