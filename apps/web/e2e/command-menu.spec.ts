@@ -266,6 +266,10 @@ test("finds the actions of the pages outside the editor", async ({ page, project
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
   }
+  await find(page, "from my files");
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await chooser;
   await find(page, "new project wide");
   await expect(picked(page)).toContainText("New project: Wide, 16:9");
   await page.keyboard.press("Enter");
