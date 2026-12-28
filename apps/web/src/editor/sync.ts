@@ -68,7 +68,11 @@ const isTemporary = (error: unknown) => {
 };
 /** After leaving, waits that would be longer than this are given up: about 15 seconds of waiting. */
 const LONGEST_WAIT_AFTER_LEAVING_MS = 8000;
-/** Undo changes nothing on the screen until it is answered, so it gives up after 3.5 seconds. */
+/**
+ * Undo changes nothing on the screen until it is answered, so it gives up after 3.5 seconds.
+ * shortcut: if the server did it and the answer stays lost for longer, pressing again undoes a
+ * second edit, when that happens in practice read the changes before the next undo.
+ */
 const LONGEST_WAIT_OF_UNDO_MS = 2000;
 
 /** Tells windows from agents and programs, which also save edits. */
