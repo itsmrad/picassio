@@ -55,9 +55,10 @@ const LANGUAGES = [
 export function CaptionsPanel() {
   const editor = useEditorStore();
   const projectId = useEditor((s) => s.projectId);
-  const doc = useEditor((s) => s.doc);
-  const said = useTranscripts(projectId, doc);
   const [view, setView] = useState<"words" | "style" | "clean">("words");
+  // Finding every word again for each step of a drag would hold it up. A look does show at once.
+  const doc = useEditor((s) => (view === "style" ? s.doc : s.settled));
+  const said = useTranscripts(projectId, doc);
   const file = useRef<HTMLInputElement>(null);
 
   const track = captionsOf(doc);
