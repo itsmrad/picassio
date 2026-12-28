@@ -45,10 +45,9 @@ export const makeClips = defineTool({
         "The API key in use may not make projects, which clips need. Tell the user to use a key that may edit in all projects.";
       throw new AppError(403, "missing_scope", text);
     }
-    const request = ClipsRequest.parse({
-      ...{ ...wish, captionStyle: captions, assetId: session.assets.find(file) },
-    });
-    const name = quoted(session.library.find((a) => a.id === request.assetId)!.name);
+    const video = await session.file(file);
+    const request = ClipsRequest.parse({ ...wish, captionStyle: captions, assetId: video.id });
+    const name = quoted(video.name);
     const { usd } = await estimateClips(session.services, ownerId, request);
     if (usd > MEDIA_LIMIT_USD) {
       const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to use "Make clips from a long video" on the projects page.`;
@@ -65,12 +64,16 @@ export const makeClips = defineTool({
       return { text: `${price} ${clipsState(session, job)}`, said };
     }
     if (isUnfinished(job)) {
-      const text = `${clipsState(session, job)} ${price} It takes some minutes, and goes on without you. Call progress with the file to wait for the links.`;
+      const text = `${clipsState(session, job)} ${price} It takes some minutes, and goes on without you. Call progress with file ${refOf(session, video.id)} to wait for the links.`;
       return { text, said: `Making clips from ${name}, about ${dollars(usd)}` };
     }
     throw new AppError(502, "no_clips", job.error ?? "Making the clips was stopped.");
   },
 });
+
+/** A file from outside the project has no short name here. */
+const refOf = ({ assets, library }: EditSession, id: string) =>
+  library.some((a) => a.id === id) ? assets.of(id) : id;
 
 /** The newest times that clips were made from these files. */
 export async function clipsFrom(session: EditSession, assetIds: string[]): Promise<Job[]> {
@@ -80,19 +83,15 @@ export async function clipsFrom(session: EditSession, assetIds: string[]): Promi
 }
 
 /** Clips that these answers paid for, in words for the model. */
-export async function clipsPaidIn(
-  { services, options, assets, library }: EditSession,
-  groupIds: string[],
-) {
+export async function clipsPaidIn(session: EditSession, groupIds: string[]) {
   const runs = groupIds.map(mediaRun);
-  const jobs = runs.length ? await newestClips(services, options.ownerId) : [];
+  const jobs = runs.length ? await newestClips(session.services, session.options.ownerId) : [];
   return jobs
     .filter((job) => runs.includes(job.payload.runId as string))
     .filter((job) => job.status === "succeeded" || isUnfinished(job))
-    .filter((job) => library.some((a) => a.id === job.payload.assetId))
     .map(
       (job) =>
-        `${whatOf(library, job)}: call progress with file ${assets.of(job.payload.assetId as string)} for the links`,
+        `${whatOf(session.library, job)}: call progress with file ${refOf(session, job.payload.assetId as string)} for the links`,
     );
 }
 
@@ -112,8 +111,8 @@ const inLink = (title: string) => quoted(title.replace(/[[\]\\<>`]/g, "")).slice
 
 function whatOf(library: EditSession["library"], { payload }: Job) {
   const { assetId, about } = payload as { assetId: string; about?: string };
-  const name = library.find((a) => a.id === assetId)?.name ?? "a file";
-  return `clips from ${quoted(name)}${about ? ` about ${quoted(about)}` : ""}`;
+  const file = library.find((a) => a.id === assetId);
+  return `clips from ${file ? quoted(file.name) : assetId}${about ? ` about ${quoted(about)}` : ""}`;
 }
 
 export function clipsState({ services, library }: EditSession, job: Job) {

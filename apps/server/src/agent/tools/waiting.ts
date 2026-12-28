@@ -5,7 +5,7 @@ import type { EditSession, SessionOptions } from "../session.ts";
 /** Most that media may cost for one message, besides the answer itself. */
 export const MEDIA_LIMIT_USD = 1;
 
-/** Programs give up on a tool after a minute. The chat waits longer, which saves steps. */
+/** Programs give up on a tool after a minute, and a model's answer after two. */
 export const patienceMs = ({ isProgram }: SessionOptions) => (isProgram ? 45_000 : 100_000);
 export const ASK_EVERY_MS = 1000;
 export const dollars = (usd: number) => (usd < 0.01 ? "less than $0.01" : `$${usd.toFixed(2)}`);

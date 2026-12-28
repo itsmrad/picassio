@@ -257,6 +257,9 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   is what holds it back.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same $1.
+- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same $1. Clips
+  become projects of their own, so a key needs `generate` and `edit`, and may not be limited to one
+  project. `progress` with the video waits for the links.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.

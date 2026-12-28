@@ -10,9 +10,7 @@ import {
 } from "../../smart/index.ts";
 import type { EditSession } from "../session.ts";
 import { defineTool } from "./tool.ts";
-
-/** Programs give up on a tool after a minute, and a model's answer after two. */
-const PATIENCE_MS = { program: 45_000, chat: 100_000 };
+import { patienceMs } from "./waiting.ts";
 
 interface Work {
   key: string;
@@ -71,12 +69,12 @@ export async function smartEdit(
   name: SmartEditName,
   input: object,
   signal?: AbortSignal,
-  patienceMs = session.options.isProgram ? PATIENCE_MS.program : PATIENCE_MS.chat,
+  waitMs = patienceMs(session.options),
 ) {
   const { title } = SMART_EDITS[name];
   const { ownerId } = session.options;
   const key = keyOf(session, name, input);
-  const until = Date.now() + patienceMs;
+  const until = Date.now() + waitMs;
   let work = working.get(ownerId);
   while (work && work.key !== key) {
     if (!(await finished(work, until, signal))) {

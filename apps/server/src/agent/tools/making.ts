@@ -277,7 +277,7 @@ export const progress = defineTool({
   async run(session, input, signal) {
     const { services, options } = session;
     const { ownerId, projectId, actor } = options;
-    const ids = input.files.map((file) => session.assets.find(file));
+    const ids = (await Promise.all(input.files.map((file) => session.file(file)))).map((a) => a.id);
     const until = Date.now() + patienceMs(options);
     const isBusy = (a: Asset) => a.status === "processing" || a.status === "uploading";
     const beingWritten = async () => {
