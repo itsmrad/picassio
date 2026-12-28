@@ -75,7 +75,13 @@ no steady difference.
 
 `apps/server/scripts/load/trouble.ts` plays these.
 
-<!-- trouble -->
+| What | What happened | Machine load |
+|---|---|---|
+| 100,000 edits in 12 minutes, 16 people | Memory in use stayed at 67 MB in the web process and 59 MB in the worker from 10,000 edits to the end. No leak | 30 to 130 |
+| The database is away for 30 seconds, 5 people edit | Every edit was saved once and every open page heard of it. Edits work again 6 seconds after the return, because the editor waits longer between attempts. A picture sent meanwhile was ready 4 seconds after it | 91 to 107 |
+| The worker is killed while it imports a video | Another worker took over after 30 seconds, when the lease ended, and finished 18 seconds later | 32 to 48 |
+| The disk is full, 64 MB | An upload is refused with a general error, edits are still saved, and the upload goes on once there is room | 52 |
+| 500 pictures of one person, then one of another | The other person waited 57 seconds before the fix, behind all 500, and 3.4 seconds after it, behind 1 | 43 to 67 |
 
 ## Run it
 

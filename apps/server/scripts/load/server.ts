@@ -31,7 +31,7 @@ export async function openLab(options: { dataDir?: string; proxy?: boolean } = {
   const wire = options.proxy ? await openWire(url) : undefined;
   if (wire) url.host = `127.0.0.1:${wire.port}`;
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), "picassio-load-"));
-  const log = openSync(join(tmpdir(), "picassio-load.log"), "w");
+  const log = openSync(join(tmpdir(), `picassio-load-${PORT}.log`), "w");
   const running = new Set<ChildProcess>();
   const settings = {
     ...{ NODE_ENV: "production", ENCRYPTION_KEY: randomBytes(32).toString("base64") },

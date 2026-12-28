@@ -115,17 +115,21 @@ test("lets go of a browser that stopped reading, which then catches up", async (
   await again.stop();
 });
 
-test("a stream that fails to start leaves no listener behind", async () => {
+test("a stream that fails to start leaves no listener behind, and prints nothing past the log", async () => {
   const { events } = server.services;
   const { listeners } = events as unknown as { listeners: Set<unknown> };
   const before = listeners.size;
-  vi.spyOn(console, "error").mockImplementationOnce(() => {});
+  // Not filtered like the log, and a failed query holds the person's session.
+  const printed = vi.spyOn(console, "error");
   vi.spyOn(events, "latestId").mockImplementationOnce(async () => {
     expect(listeners.size).toBe(before + 1);
     throw new Error("The database is away.");
   });
   await listen(ana);
   await until(async () => listeners.size === before);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(printed).not.toHaveBeenCalled();
+  printed.mockRestore();
 });
 
 test("passes events on in order, and survives a failed read", async () => {
