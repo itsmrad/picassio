@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { jobs, assets as rows } from "../src/db/schema.ts";
+import { jobs, assets as rows, styleExamples, styles } from "../src/db/schema.ts";
 import { parseRange } from "../src/routes/send-file.ts";
 import { S3Storage } from "../src/storage.ts";
 import { testServer, until } from "./helpers.ts";
@@ -117,6 +117,66 @@ test("clears away uploads nobody finished", async () => {
   expect(existsSync(assets.uploadPath(old.id))).toBe(false);
   expect(existsSync(assets.uploadPath(fresh.id))).toBe(true);
   expect((await ana("GET", `/api/assets/${old.id}`)).status).toBe(404);
+});
+
+test("clears away videos that no style learned from, which nobody can see or remove", async () => {
+  const { assets, database } = server.services;
+  const cleo = await server.signUp("cleo");
+  const upload = async () => {
+    const about = { name: "a.mp4", mime: "video/mp4", sizeBytes: 10, reference: true };
+    const { id } = (await cleo("POST", "/api/assets", about)).body.asset;
+    await cleo("PUT", `/api/assets/${id}/upload?offset=0`, bytes("0123456789"));
+    const done = await cleo("POST", `/api/assets/${id}/upload/finish`);
+    expect(done.body.status).toBe("ready");
+    return id as string;
+  };
+  const [forgotten, used, fresh] = [await upload(), await upload(), await upload()];
+  const ownerId = cleo.userId;
+  await database.db.insert(styles).values({ id: "sty_kept", ownerId, name: "Kept" });
+  await database.db.insert(styleExamples).values({
+    ...{ id: "exm_kept", ownerId, styleId: "sty_kept", name: "a.mp4", assetId: used },
+    ...{ keep: true, status: "ready" },
+  });
+  const createdAt = new Date(Date.now() - 7 * 24 * 3600_000);
+  for (const id of [forgotten, used])
+    await database.db.update(rows).set({ createdAt }).where(eq(rows.id, id));
+  await assets.removeAbandoned();
+  const left = await assets.getMany([forgotten, used, fresh], ownerId);
+  expect(left.map(({ id }) => id).sort()).toEqual([used, fresh].sort());
+  expect(existsSync(assets.uploadPath(forgotten))).toBe(false);
+  expect(await assets.usedBytes(ownerId)).toBe(20);
+});
+
+test("deleting media also deletes what a job stored just before it was stopped", async () => {
+  const { assets, storage, config } = server.services;
+  const file = join(config.DATA_DIR, "stored");
+  writeFileSync(file, "0123456789");
+  const about = { ownerId: ana.userId, kind: "video", name: "a", mime: "video/mp4" } as const;
+  const failed = await assets.create({ ...about, status: "failed", source: "upload" });
+  const learned = await assets.create({ ...about, status: "processing", source: "reference" });
+  // The rows do not name these yet.
+  const keys = [`${failed.id}/proxy.mp4`, `${failed.id}/proxy.webm`, `${learned.id}/original`].map(
+    (key) => `assets/${key}`,
+  );
+  for (const key of keys) await storage.putFile(key, file, "video/mp4");
+  await assets.erase(failed);
+  await assets.discardReference(learned);
+  expect(await Promise.all(keys.map((key) => storage.size(key)))).toEqual([null, null, null]);
+});
+
+test("a file that could not be stored leaves no half behind", async () => {
+  const { storage, config } = server.services;
+  const file = join(config.DATA_DIR, "whole");
+  writeFileSync(file, "0123456789");
+  const stored = (key: string) => join(config.DATA_DIR, "files", key);
+  // Something is in the way of the last step.
+  mkdirSync(stored("half/original/x"), { recursive: true });
+  await expect(storage.putFile("half/original", file, "video/mp4")).rejects.toThrow();
+  expect(existsSync(stored("half/original.partial"))).toBe(false);
+  // Left by a server that was killed.
+  writeFileSync(stored("half/proxy.mp4.partial"), "01234");
+  await storage.remove(["half/proxy.mp4"]);
+  expect(existsSync(stored("half/proxy.mp4.partial"))).toBe(false);
 });
 
 test("does not clear away an upload that is finished at that moment", async () => {

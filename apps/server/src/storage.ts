@@ -52,8 +52,14 @@ export class DiskStorage implements Storage {
     await mkdir(dirname(target), { recursive: true });
     // Written beside the target first, so a reader never sees half a file.
     const partial = `${target}.partial`;
-    await pipeline(createReadStream(path), createWriteStream(partial));
-    await rename(partial, target);
+    try {
+      await pipeline(createReadStream(path), createWriteStream(partial));
+      await rename(partial, target);
+    } catch (error) {
+      // Otherwise a full disk stays full.
+      await rm(partial, { force: true });
+      throw error;
+    }
   }
 
   async getFile(key: string, path: string, signal?: AbortSignal) {
@@ -89,7 +95,9 @@ export class DiskStorage implements Storage {
   }
 
   async remove(keys: string[]) {
-    await Promise.all(keys.map((key) => rm(this.path(key), { force: true })));
+    // With half a file, if the server was killed while it stored one.
+    const paths = keys.map((key) => this.path(key)).flatMap((path) => [path, `${path}.partial`]);
+    await Promise.all(paths.map((path) => rm(path, { force: true })));
   }
 }
 
