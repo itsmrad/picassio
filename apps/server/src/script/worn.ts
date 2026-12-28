@@ -13,6 +13,9 @@ export const POINTING =
 /** Phrases that everybody has heard in a hundred videos. The user's own words may have them. */
 export const WORN: RegExp[] = [
   /did you know/iu,
+  /great question/iu,
+  /\bintroducing\b/iu,
+  /(^|[.!?] )worth it\b/iu,
   /(let's|let us) (dive|jump|get) (in|into|started|right in)\b/iu,
   /buckle up/iu,
   /game[- ]chang(er|ing)/iu,

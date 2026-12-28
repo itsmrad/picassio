@@ -15,6 +15,14 @@ test("each kind says how it opens and ends with a last test", () => {
   }
 });
 
+test("videos of one kind do not all begin alike", () => {
+  const { openings } = GUIDES.explainer;
+  expect(guideText("explainer", 0)).toContain(openings![0]);
+  expect(guideText("explainer", 0.999)).toContain(openings!.at(-1));
+  expect(guideText("explainer", 0)).not.toContain(openings![1]);
+  expect(guideText("talk")).not.toContain("THE OPENING");
+});
+
 test("an opening before anything has happened is refused", () => {
   for (const first of [
     "Have you ever wondered why bread rises?",
@@ -81,13 +89,12 @@ test("the words fit the length of the video", () => {
   expect(secondsOf(said)).toBe(41);
   expect(check("explainer", said, { seconds: 41 })).toBe("");
   expect(check("explainer", said, { seconds: 20 })).toContain("Take out");
-  expect(check("explainer", said, { seconds: 90 })).toContain("Add a step");
+  expect(check("explainer", said, { seconds: 90 })).toContain("Make the video about 41s long");
 });
 
-test("texts on the picture are few and short, and do not repeat the voice", () => {
+test("texts on the picture are short, and do not repeat the voice", () => {
   const shown = ["He said it was a short walk", "Hour three"];
   expect(check("photos", [], { shown, given: "3 hours, lost" })).toBe("");
-  expect(check("photos", [], { shown: ["One"] })).toContain("Take 2 to 4");
   const long = "one two three four five six seven eight nine";
   expect(check("facts", ["Bread sings."], { shown: [long] })).toContain("has 9 words");
   const said = ["A loaf sings when it cools."];

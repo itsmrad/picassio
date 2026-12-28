@@ -1,6 +1,6 @@
 import { type Figure, figuresIn, overlap, sameUnit } from "../studio/numbers.ts";
 import { countWords, spokenWords, WORDS_PER_MINUTE } from "../studio/plan.ts";
-import { GUIDES, type Kind } from "./index.ts";
+import { GUIDES, type Guide, type Kind } from "./index.ts";
 import { CLAIMS, EMPTY_OPENING, LEANING, POINTING, WORN } from "./worn.ts";
 
 export interface Words {
@@ -33,7 +33,7 @@ const CUT_OUT = 6;
 
 /** What is wrong with the words of a video, as far as it can be counted. Each line says what to change. */
 export function checkWords(kind: Kind, { said, shown, seconds }: Words, known: Known): string[] {
-  const { limits } = GUIDES[kind];
+  const { limits }: Guide = GUIDES[kind];
   const sentences = said.flatMap(sentencesOf);
   const all = [...sentences, ...shown.map((text) => text.trim()).filter(Boolean)];
   const found: string[] = [];
@@ -83,12 +83,6 @@ export function checkWords(kind: Kind, { said, shown, seconds }: Words, known: K
       `The voice says "${text}" too. Show the one word or number of it, or something the voice does not say.`,
     );
   }
-  const [least, most] = limits.texts ?? [0, Number.POSITIVE_INFINITY];
-  say(
-    shown.length < least || shown.length > most,
-    `There are ${shown.length} texts on the pictures. Take ${least} to ${most}.`,
-  );
-
   const strange = numbersNobodyGave(all, known);
   say(
     strange.length && limits.numbers === "given",
@@ -123,8 +117,10 @@ function length(said: string[], seconds: number | undefined, [slow, fast]: [numb
   const most = Math.round((seconds * fast) / 60);
   if (words >= least * (1 - LEEWAY) && words <= most * (1 + LEEWAY)) return [];
   const change =
-    words > most ? "Take out the weakest sentences" : "Add a step, not more adjectives";
-  return [`It has ${words} spoken words, and ${seconds}s need ${least} to ${most}. ${change}.`];
+    words > most
+      ? "Take out the weakest sentences."
+      : `Make the video about ${secondsOf(said)}s long. Only if the user named the length, add a step that is needed.`;
+  return [`It has ${words} spoken words, and ${seconds}s need ${least} to ${most}. ${change}`];
 }
 
 function againstRecording(sentences: string[], transcript = ""): string[] {
