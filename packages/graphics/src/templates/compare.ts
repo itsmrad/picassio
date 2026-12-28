@@ -129,15 +129,20 @@ const nameSize = (s: Stage, c: Content, rooms: Box[], max: number) =>
 
 const VALUE: TextOptions = { role: "heading", min: 34, align: "center", valign: "middle" };
 
-/** One look for all answers: on one line where that stays large, so that "11 hours" is not torn apart. */
-function answerLook(s: Stage, c: Content, max: number, boxOf: (k: number, i: number) => Box) {
+/** One size for all answers: on one line where that stays large, so that "11 hours" is not torn apart. */
+function answerSize(s: Stage, c: Content, max: number, boxOf: (k: number, i: number) => Box) {
   const answers = c.rows.flatMap(({ left, right }, i): [string, Box][] =>
     [left, right].map((value, k) => [value, boxOf(k, i)]),
   );
   const sizeOn = (maxLines: number) => commonSize(s, answers, { ...VALUE, max, maxLines });
   const single = sizeOn(1);
-  // At this size only an answer much longer than the others needs its second line.
-  return { ...VALUE, maxLines: 2, max: single >= 60 ? single : sizeOn(2) };
+  return single >= 60 ? single : sizeOn(2);
+}
+
+/** An answer a little too long gets a little smaller. Only a much longer one needs a second line. */
+function answerLook(s: Stage, value: string, box: Box, max: number): TextOptions {
+  const single = { ...VALUE, max, maxLines: 1 };
+  return sameSize(s, [[value, box]], single) >= max * 0.7 ? single : { ...single, maxLines: 2 };
 }
 
 function clash(s: Stage, c: Content) {
@@ -189,7 +194,9 @@ function clash(s: Stage, c: Content) {
   const row = bodies[0]!.h;
   const chipHeight = Math.min((wide ? 100 : 84) * u, row * (wide ? 0.5 : 0.34));
   const chipWidth = Math.min(safe.w * 0.62, 440 * u);
-  const chipText = { x: 0, y: 0, w: chipWidth - 32 * u, h: chipHeight };
+  // The dots under some Arabic letters need room inside the chip.
+  const dots = c.rows.some((row) => isJoinedScript(row.label)) ? chipHeight * 0.16 : 0;
+  const chipText = { x: 0, y: 0, w: chipWidth - 32 * u, h: chipHeight - dots };
   names.max = sameSize(
     s,
     c.rows.map(({ label }) => [label, chipText]),
@@ -205,7 +212,7 @@ function clash(s: Stage, c: Content) {
       : { x, y: y + 14 * u + chipHeight, w, h: h - chipHeight - 18 * u };
   };
   const nameMax = nameSize(s, c, halves, s.pick(96, 76, 72));
-  const answer = answerLook(s, c, s.pick(170, 130, 120), (k, i) => inset(cell(k, i), 0, 10 * u));
+  const size = answerSize(s, c, s.pick(170, 130, 120), (k, i) => inset(cell(k, i), 0, 10 * u));
   sidesOf(c).forEach((side, k) => {
     const stage = sides[k]!;
     const { colors } = stage;
@@ -224,12 +231,13 @@ function clash(s: Stage, c: Content) {
       if (s.t < at) return;
       const lost = win && win > 0 === (k === 1) ? verdict : 0;
       const focus = s.attention(i, count, 900);
+      const value = k === 0 ? row.left : row.right;
       text(
         stage,
-        k === 0 ? row.left : row.right,
+        value,
         cell(k, i),
         {
-          ...answer,
+          ...answerLook(stage, value, cell(k, i), size),
           color: mix(mix(colors.muted, colors.ink, focus), colors.muted, lost),
         },
         { at: at + s.after(100 + k * 140), enter: k ? "slide" : "mask" },
@@ -302,7 +310,7 @@ function table(s: Stage, c: Content) {
   };
   const heads = columns(head!);
   const nameMax = nameSize(s, c, heads, s.pick(96, 76, 72));
-  const answer = answerLook(s, c, s.pick(150, 116, 104), (k, i) =>
+  const size = answerSize(s, c, s.pick(150, 116, 104), (k, i) =>
     inset(tile(rows[i]!, k), 26 * u, 14 * u),
   );
   sidesOf(c).forEach((side, k) => {
@@ -326,12 +334,13 @@ function table(s: Stage, c: Content) {
       const shown = s.grow(120 + i * 90 + k * 60, 420);
       if (shown > 0) panel(s, { ...box, h: box.h * shown }, fill);
       if (s.t < at) return;
+      const space = inset(box, 26 * u, 14 * u);
       text(
         s,
         value,
-        inset(box, 26 * u, 14 * u),
+        space,
         {
-          ...answer,
+          ...answerLook(s, value, space, size),
           on: fill,
           color: mix(mix(colors.muted, colors.ink, focus), colors.onAccent, won),
         },
