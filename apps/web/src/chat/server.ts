@@ -131,6 +131,10 @@ const toTurn = (question: Message, answer: Message): Turn => ({
   errorCode: answer.errorCode,
   groupId: answer.groupId ?? "",
   proposal: answer.proposal as Turn["proposal"],
+  waitsFor: answer.waitsFor ?? [],
+  goesOn: question.context?.finished
+    ? "The files are ready, so I go on."
+    : question.context?.missing && "It is not finished, so I go on.",
   costUsd: answer.costUsd,
   onSubscription: answer.model?.startsWith("local/") ?? false,
   // Both start with one time, and a new try gives the answer its own.
@@ -150,13 +154,14 @@ function toParts(parts: Message["parts"]): Part[] {
     .toReversed()
     .map((part): Part => {
       if (part.type === "text") return part;
-      const { id, name, status, title, said, why, offer } = part;
+      const { id, name, status, title, said, why, offer, file } = part;
       if (status === "done") worked.add(name);
       const corrected = status === "failed" && worked.has(name);
       return {
         ...{ type: "step", id, status: corrected ? "corrected" : status, text: said ?? title },
         ...(why && !corrected && { why }),
         ...(offer && { offer }),
+        ...(file && { file }),
       };
     })
     .toReversed();
@@ -172,5 +177,11 @@ export function useEngines() {
     // A key added in another tab brings models.
     refetchOnWindowFocus: "always",
   });
-  return data ?? { default: undefined, models: [] };
+  return data ?? { default: undefined, defaultOutsideChat: undefined, models: [] };
+}
+
+/** Models that write texts, scripts, and translations, and which of them to start with. */
+export function useWriters() {
+  const { defaultOutsideChat, models } = useEngines();
+  return { default: defaultOutsideChat, models: models.filter((m) => m.alsoOutsideChat) };
 }

@@ -4,7 +4,7 @@ import { addStep, addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts
 import { type ChatRemote, type Message, toTurns } from "../src/chat/server.ts";
 import { createChat, type Request } from "../src/chat/store.ts";
 import { suggestions } from "../src/chat/suggestions.ts";
-import { clock, dollars, readClock, tooLong, tooMany } from "../src/chat/words.ts";
+import { beingMade, clock, dollars, readClock, tooLong, tooMany } from "../src/chat/words.ts";
 import { timecode } from "../src/timeline/view.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -23,6 +23,7 @@ const message = (more: Partial<Message> & Pick<Message, "id">): Message => ({
   jobId: null,
   groupId: "run_1",
   proposal: null,
+  waitsFor: null,
   costUsd: null,
   durationMs: null,
   sentId: null,
@@ -522,4 +523,16 @@ test("an empty project gets no suggestions that need footage", () => {
   expect(suggestions(emptyProject(), false)).toEqual([]);
   // Uploaded, and not on the timeline yet.
   expect(suggestions(emptyProject(), true)).toContain("Make a first cut from my files");
+});
+
+test("what is being made is counted by its kind", () => {
+  const file = (kind: string, status = "processing") => ({ kind, status });
+  const clips = [file("video", "ready"), file("video")];
+  expect(beingMade(1, [file("image")])).toBe(
+    "1 picture is being made. I go on by myself when it is ready.",
+  );
+  expect(beingMade(2, clips)).toBe("1 of 2 clips are ready. I go on by myself when all are ready.");
+  // One kind is not known yet.
+  expect(beingMade(3, clips)).toMatch(/^1 of 3 files are ready/);
+  expect(beingMade(2, [])).toMatch(/^2 files are being made/);
 });

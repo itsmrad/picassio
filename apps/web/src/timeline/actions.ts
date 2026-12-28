@@ -273,6 +273,9 @@ const TRANSITION_NAMES: Record<TransitionType, string> = {
   wipe: "Wipe",
   zoom: "Zoom",
   blur: "Blur",
+  iris: "Opening circle",
+  dots: "Growing dots",
+  ink: "Spreading ink",
 };
 export const TRANSITIONS = TransitionType.options.length + 1;
 const LENGTHS = [250, 500, 1000, 2000];

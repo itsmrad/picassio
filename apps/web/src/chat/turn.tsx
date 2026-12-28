@@ -1,17 +1,18 @@
 import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil, RotateCcw } from "lucide-react";
-import { memo, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { fileUrl } from "../dock/assets.ts";
 import { KeyMessage, saysSettings } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import { useAttachmentName } from "./attach.tsx";
+import { useAttachmentName, useFiles } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
 import { OfferCard } from "./offer.tsx";
 import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
-import { countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
+import { beingMade, countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
 
 export interface TurnActions {
   stop(turn: Turn): void;
@@ -46,7 +47,7 @@ export const TurnView = memo(function TurnView(props: Props) {
   const priced = offerIn(turn);
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
-      <Prompt {...props} />
+      {turn.goesOn ? <GoesOn why={turn.goesOn} /> : <Prompt {...props} />}
       <Progress turn={turn} />
       {!isActive(turn) && edits.length > 0 && <Summary {...props} />}
       {turn.proposal && <Proposal {...props} />}
@@ -66,6 +67,13 @@ export const TurnView = memo(function TurnView(props: Props) {
 /** The last price in an answer. */
 export const offerIn = ({ parts }: Turn): Step | undefined =>
   parts.findLast((part) => part.type === "step" && part.offer) as Step | undefined;
+
+const GoesOn = ({ why }: { why: string }) => (
+  <p className="flex items-center gap-2 text-sm text-text-2">
+    <Check size={14} className="text-ok" aria-hidden />
+    {why}
+  </p>
+);
 
 function Prompt({ turn, edits, actions }: Props) {
   const nameOf = useAttachmentName();
@@ -168,7 +176,10 @@ function Progress({ turn }: { turn: Turn }) {
     <>
       {groups.map((group) =>
         "steps" in group ? (
-          <Steps key={group.key} steps={group.steps} open={running} />
+          <Fragment key={group.key}>
+            <Steps steps={group.steps} open={running} />
+            <Made ids={group.steps.flatMap((step) => step.file ?? [])} />
+          </Fragment>
         ) : (
           <Prose key={group.key} text={group.text} />
         ),
@@ -248,6 +259,27 @@ const Why = ({ children }: { children: string }) => (
     <KeyMessage>{children}</KeyMessage>
   </span>
 );
+
+/** What was made for the plan, as soon as it was looked at. */
+function Made({ ids }: { ids: string[] }) {
+  const { data = [] } = useFiles();
+  const files = data.filter((file) => ids.includes(file.id) && file.files.includes("thumb"));
+  if (!files.length) return null;
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {files.map(({ id, name }) => (
+        <li key={id}>
+          <img
+            src={fileUrl(id, "thumb")}
+            alt={name}
+            title={name}
+            className="h-28 rounded-control bg-bg-3"
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function StepIcon({ status, open }: { status: Step["status"]; open: boolean }) {
   if (status === "running")
@@ -368,7 +400,14 @@ function Ending({ turn, edits, last, actions }: Props) {
       </Line>
     );
   }
-  if (turn.status === "done") return <Line text={spent} />;
+  if (turn.status === "done") {
+    return (
+      <>
+        {last && turn.waitsFor.length > 0 && <Waiting turn={turn} actions={actions} />}
+        <Line text={spent} />
+      </>
+    );
+  }
   const failed = turn.status === "failed";
   const settings = [
     "no_key",
@@ -408,6 +447,23 @@ function Ending({ turn, edits, last, actions }: Props) {
         )}
       </Line>
     </>
+  );
+}
+
+/** Under an answer that is done, while files for the plan are being made. */
+function Waiting({ turn, actions }: Pick<Props, "turn" | "actions">) {
+  const { data = [] } = useFiles();
+  const files = data.filter((file) => turn.waitsFor.includes(file.id));
+  return (
+    <div className="flex items-center gap-2 text-sm text-text-2">
+      <LoaderCircle size={14} className="flex-none animate-spin" aria-hidden />
+      <p role="status" className="flex-1">
+        {beingMade(turn.waitsFor.length, files)}
+      </p>
+      <Button size="sm" onClick={() => actions.stop(turn)}>
+        Stop
+      </Button>
+    </div>
   );
 }
 

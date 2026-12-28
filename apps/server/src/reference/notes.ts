@@ -526,12 +526,23 @@ const ChatMessage = z.strictObject({
     })
     .nullable()
     .describe("Edits that wait for a yes."),
+  waitsFor: z
+    .array(z.string())
+    .nullable()
+    .describe(
+      "Files that are being made for a plan. The chat goes on by itself when they are ready.",
+    ),
   costUsd: z.number().nullable(),
   durationMs: z.int().nullable(),
   createdAt: date,
 });
 const ChatModels = z.strictObject({
   default: z.string(),
+  defaultOutsideChat: z
+    .string()
+    .describe(
+      "The usual one for texts, translations, and scripts. Without a key, a linked program.",
+    ),
   models: z.array(
     z.strictObject({
       id: z.string(),
@@ -561,6 +572,7 @@ const ChatModels = z.strictObject({
         })
         .nullable()
         .describe("How much of a subscription was used at its last answer."),
+      alsoOutsideChat: z.boolean().describe("Also writes texts, translations, and scripts."),
     }),
   ),
 });

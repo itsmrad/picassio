@@ -1,6 +1,7 @@
 import type { TransitionType } from "@picassio/core";
 import { ease, mix } from "./animate.ts";
 import { type Ctx, drawBlurred, onLayer, stamp } from "./layers.ts";
+import { SHAPES, type Shape } from "./shapes.ts";
 
 type Size = { width: number; height: number };
 type Draw = (ctx: Ctx) => void;
@@ -98,6 +99,10 @@ export function drawTransition(
       };
       return blend(blurred(from), blurred(clips.to), p);
     }
+    case "iris":
+    case "dots":
+    case "ink":
+      return opened(ctx, canvas, from, clips.to, SHAPES[type], progress, clips.toIsSolid);
   }
 }
 
@@ -122,6 +127,51 @@ function mixed(ctx: Ctx, from: Draw, to: Draw, amount: number, toIsSolid: boolea
     (sum) => {
       onLayer(sum, from, (layer) => stamp(sum, layer, 1 - amount));
       onLayer(sum, to, (layer) => stamp(sum, layer, amount, "lighter"));
+    },
+    (sum) => stamp(ctx, sum),
+  );
+}
+
+/** The new picture is seen through a shape that grows until it covers the frame. */
+function opened(
+  ctx: Ctx,
+  { width, height }: Size,
+  from: Draw,
+  to: Draw,
+  shape: Shape,
+  progress: number,
+  toIsSolid: boolean,
+) {
+  if (progress <= 0) return from(ctx);
+  if (progress >= 1) return to(ctx);
+  const fill = (layer: Ctx) => {
+    layer.fillStyle = "#000000";
+    layer.beginPath();
+    shape(layer, width, height, progress);
+    layer.fill();
+  };
+  const through = (target: Ctx, operation: GlobalCompositeOperation) =>
+    onLayer(
+      target,
+      (hole) => {
+        fill(hole);
+        onLayer(hole, to, (layer) => stamp(hole, layer, 1, "source-in"));
+      },
+      (hole) => stamp(target, hole, 1, operation),
+    );
+  if (toIsSolid) {
+    from(ctx);
+    return through(ctx, "source-over");
+  }
+  onLayer(
+    ctx,
+    (sum) => {
+      from(sum);
+      sum.save();
+      sum.globalCompositeOperation = "destination-out";
+      fill(sum);
+      sum.restore();
+      through(sum, "lighter");
     },
     (sum) => stamp(ctx, sum),
   );

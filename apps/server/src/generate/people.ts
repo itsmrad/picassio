@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { type Ai, estimateTokens } from "../ai/ai.ts";
 import { LANGUAGE_MODELS, type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
@@ -71,23 +72,43 @@ export interface StartsFrom {
 const wordsOf = ({ kind, prompt, params, from }: Words) =>
   JSON.stringify({ kind, words: prompt, lyrics: params.lyrics, ...from });
 
-/** The cheap models that this person can use, at least one. Each is tried when those before it cannot answer. */
-export async function findCheckers(ai: Ai, ownerId: string): Promise<LanguageModelInfo[]> {
+/** The cheap models that this person has a key for. Each is tried when those before it cannot answer. */
+async function withKeys(ai: Ai, ownerId: string): Promise<LanguageModelInfo[]> {
   const usable = await Promise.all(
     CHECKERS.map((model) => ai.hasKey(ownerId, model.id.split("/")[0] as ProviderId)),
   );
-  const found = CHECKERS.filter((_, i) => usable[i]);
-  if (found.length) return found;
-  throw new AppError(
-    422,
-    "no_key",
-    "Everything is checked first, so that no real person is imitated. Add a key for Anthropic, OpenAI, or Google Gemini in Settings for this check.",
-  );
+  return CHECKERS.filter((_, i) => usable[i]);
 }
+
+/**
+ * Why nobody can check what this person asks for, with the one thing to do about it, or null when
+ * somebody can: a model that they have a key for, or else the Claude Code that they linked.
+ */
+export async function whyUnchecked(ai: Ai, ownerId: string): Promise<string | null> {
+  if ((await withKeys(ai, ownerId)).length) return null;
+  const problem = await ai.linkedProblem(ownerId);
+  if (problem === null) return null;
+  const why = "Everything is checked first, so that no real person is imitated.";
+  if (problem) return `${why} ${problem}`;
+  return `${why} Add a key for Anthropic, OpenAI, or Google Gemini in Settings for this check.`;
+}
+
+/** Those who may check, at least one. Without any: Claude Code does it. */
+export async function findCheckers(ai: Ai, ownerId: string): Promise<LanguageModelInfo[]> {
+  const why = await whyUnchecked(ai, ownerId);
+  if (why) throw new AppError(422, "no_key", why);
+  return withKeys(ai, ownerId);
+}
+
+/** Before anything is paid for that could not be finished without the check. */
+export const requireChecker = async (ai: Ai, ownerId: string) => {
+  await findCheckers(ai, ownerId);
+};
 
 /** What one check usually costs, by the model that is asked first, and the most, by the dearest. */
 export async function priceOfCheck(ai: Ai, request: Words, ownerId?: string) {
   const models = ownerId ? await findCheckers(ai, ownerId) : CHECKERS.slice(0, 1);
+  if (!models.length) return { usualUsd: 0, mostUsd: 0 };
   const cacheWrite = estimateTokens({
     prompt: [
       { role: "system", content: RULES, providerOptions: CACHED },
@@ -104,8 +125,33 @@ export async function priceOfCheck(ai: Ai, request: Words, ownerId?: string) {
 
 /** Refuses a request for a real person. When nobody can tell, it is refused too. */
 export async function refuseRealPeople(ai: Ai, context: SpendContext, request: Words) {
-  const [model, ...fallbacks] = (await findCheckers(ai, context.ownerId)).map((m) => m.id);
-  const verdict = await ask(
+  const models = (await findCheckers(ai, context.ownerId)).map((m) => m.id);
+  const verdict = models.length
+    ? await askModels(models, ai, context, request)
+    : await askLinked(ai, context.ownerId, request);
+  if (!verdict) {
+    const message = "We could not check this for real people. Try again, or change the words.";
+    throw new AppError(502, "not_checked", message);
+  }
+  const { realPerson, who } = verdict;
+  if (!realPerson) return;
+  const name = who.trim() && ` (${who.trim().slice(0, 80)})`;
+  throw new AppError(
+    422,
+    "real_person",
+    request.kind === "voice"
+      ? `This text speaks as a real person${name}. Write about them, not as them.`
+      : `This asks for a real person${name}. Describe an invented person instead, without the name.`,
+  );
+}
+
+async function askModels(
+  [model, ...fallbacks]: string[],
+  ai: Ai,
+  context: SpendContext,
+  request: Words,
+) {
+  const answer = await ask(
     {
       ...{ ai, model: model!, fallbacks, effort: "low", rules: RULES },
       spend: { ...context, purpose: "check" },
@@ -120,18 +166,39 @@ export async function refuseRealPeople(ai: Ai, context: SpendContext, request: W
     if (known && known.code !== "declined") throw known;
     return null;
   });
-  if (!verdict?.value) {
-    const message = "We could not check this for real people. Try again, or change the words.";
-    throw new AppError(502, "not_checked", message);
+  return answer?.value;
+}
+
+/**
+ * Asks the Claude Code that the person linked, in a run of its own: the assistant in the chat may have
+ * written the words, so it never judges them. The code is new each time and no request can know it, so
+ * an answer that was copied out of the request does not count.
+ */
+async function askLinked(ai: Ai, ownerId: string, request: Words) {
+  const { id: model } = ai.linked!.models.find((m) => m.tier === "fast")!;
+  const code = randomBytes(8).toString("hex");
+  const rules = `${RULES}
+
+Put this code in the answer too, or it does not count: {"code": "${code}", "realPerson": false, "who": ""}
+Write nothing before or after it.`;
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const question = { model, rules, request: [wordsOf(request)], effort: "low" as const, signal };
+  const answer = await ai.linked!.answer(ownerId, question).catch((error) => {
+    // Such as a limit that was reached. Nothing is made then either, and the person hears why.
+    if (error instanceof AppError) throw error;
+    return "";
+  });
+  return verdictIn(answer, code);
+}
+
+/** The verdict, if the whole answer is exactly one. Nothing is repaired or picked out of other words. */
+export function verdictIn(answer: string, code: string): z.infer<typeof Verdict> | null {
+  const text = answer.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, "$1");
+  // JSON takes the last of two equal names, so one could hide the other.
+  if (text.split('"realPerson"').length !== 2) return null;
+  try {
+    return z.strictObject({ ...Verdict.shape, code: z.literal(code) }).parse(JSON.parse(text));
+  } catch {
+    return null;
   }
-  const { realPerson, who } = verdict.value;
-  if (!realPerson) return;
-  const name = who.trim() && ` (${who.trim().slice(0, 80)})`;
-  throw new AppError(
-    422,
-    "real_person",
-    request.kind === "voice"
-      ? `This text speaks as a real person${name}. Write about them, not as them.`
-      : `This asks for a real person${name}. Describe an invented person instead, without the name.`,
-  );
 }

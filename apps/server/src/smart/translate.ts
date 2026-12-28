@@ -22,7 +22,6 @@ import { captionStyleOf, characters, joinWords, splitWords } from "@picassio/ren
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { tokenCost } from "../ai/catalog.ts";
-import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext } from "../ai/spending.ts";
 import { projects as projectTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
@@ -427,7 +426,7 @@ export async function estimateTranslation(
   { language, model }: z.output<typeof TranslationPrice>,
 ) {
   const parts = partsOf(sentencesOf(captionsToTranslate(doc).cues));
-  const info = await services.ai.describe(ownerId, model);
+  const info = await services.ai.describe(ownerId, await services.ai.standIn(ownerId, model));
   // About a token for each letter outside the Latin alphabet, half as many inside it, 12 for the
   // JSON around each line, and some for thinking.
   const perLetter = /^(en|nl|fr|de|id|it|pl|pt|es|tr|vi)$/.test(language) ? 0.5 : 1;
@@ -446,7 +445,13 @@ export async function estimateTranslation(
     }
     seconds += 3 + output / 100;
   }
-  return { model, usd, mostUsd, seconds: Math.round(seconds), priceUnknown: !!info.priceUnknown };
+  return {
+    model: info.id,
+    usd,
+    mostUsd,
+    seconds: Math.round(seconds),
+    priceUnknown: !!info.priceUnknown,
+  };
 }
 
 /** Starts a translation, or answers with the one that is already doing the same. */
@@ -454,13 +459,12 @@ export async function startTranslation(
   { ai, database, jobs, projects }: Services,
   ownerId: string,
   projectId: string,
-  input: Translation,
+  asked: Translation,
 ): Promise<Job> {
   const { doc } = await projects.get(projectId, ownerId, "edit");
-  refuseIfLocked(captionsToTranslate(doc).track, input.show);
-  await ai.describe(ownerId, input.model);
-  // Says at once that a key is missing, instead of in a failed job.
-  await ai.keyFor(ownerId, input.model.split("/")[0] as ProviderId);
+  refuseIfLocked(captionsToTranslate(doc).track, asked.show);
+  await ai.describe(ownerId, asked.model);
+  const input = { ...asked, model: await ai.ready(ownerId, asked.model) };
   // The project is in it, because a job is found again by this.
   const work = { type: TRANSLATE, ownerId, projectId, payload: { projectId, ...input } };
   return database.db.transaction(async (tx) => {

@@ -37,15 +37,18 @@
         "@picassio/graphics": "workspace:*",
         "@picassio/render": "workspace:*",
         "@picassio/scenes": "workspace:*",
+        "@picassio/shots": "workspace:*",
         "ai": "^7.1.21",
         "better-auth": "^1.7.32",
         "client-zip": "2.6.0",
         "drizzle-orm": "^0.45.4",
+        "esbuild": "^0.28.2",
         "hono": "^5.0.6",
         "ipaddr.js": "^2.5.0",
         "nodemailer": "10.6.7",
         "onnxruntime-node": "^1.31.1",
         "pg": "^8.23.1",
+        "phonon-tts": "0.10.2",
         "pino": "^10.4.0",
         "playwright-core": "1.66.0",
         "request-filtering-agent": "3.3.2",
@@ -149,6 +152,21 @@
         "zod": "^4.6.0",
       },
       "devDependencies": {
+        "@types/three": "0.187.0",
+      },
+    },
+    "packages/shots": {
+      "name": "@picassio/shots",
+      "version": "0.0.0",
+      "dependencies": {
+        "@picassio/graphics": "workspace:*",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "three": "0.187.0",
+      },
+      "devDependencies": {
+        "@types/react": "^19.3.4",
+        "@types/react-dom": "^19.3.0",
         "@types/three": "0.187.0",
       },
     },
@@ -455,6 +473,8 @@
     "@picassio/scenes": ["@picassio/scenes@workspace:packages/scenes"],
 
     "@picassio/server": ["@picassio/server@workspace:apps/server"],
+
+    "@picassio/shots": ["@picassio/shots@workspace:packages/shots"],
 
     "@picassio/web": ["@picassio/web@workspace:apps/web"],
 
@@ -1129,6 +1149,8 @@
     "pg-types": ["pg-types@2.2.0", "", { "dependencies": { "pg-int8": "1.0.1", "postgres-array": "~2.0.0", "postgres-bytea": "~1.0.0", "postgres-date": "~1.0.4", "postgres-interval": "^1.1.0" } }, "sha512-qTAAlrEsl8s4OiEQY69wDvcMIdQN6wdz5ojQiOy6YRMuynxenON0O5oCpJI6lshc6scgAY8qvJ2On/p+CXY0GA=="],
 
     "pgpass": ["pgpass@1.0.5", "", { "dependencies": { "split2": "^4.1.0" } }, "sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug=="],
+
+    "phonon-tts": ["phonon-tts@0.10.2", "", {}, "sha512-qb86pUVU0WB/gvSys4WlsIqSUU0ofagTtl2nEk8VWsiUhf1IttdVEl82SkVDH09qazh2Vj97lltIrXjFVQ2Geg=="],
 
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 

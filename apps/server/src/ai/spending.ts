@@ -114,7 +114,7 @@ export class Spending {
         const mine = and(eq(usage.ownerId, context.ownerId), eq(usage.provider, call.provider));
         const lately = gte(usage.createdAt, sql`now() - interval '1 day'`);
         if ((await tx.$count(usage, and(mine, lately))) >= call.mostPerDay) {
-          const message = `You can make ${call.mostPerDay} free pictures in 24 hours. Try again later, or choose another model.`;
+          const message = `You can make ${call.mostPerDay} free ${call.provider === "server" ? "pictures" : "voices"} in 24 hours. Try again later, or choose another model.`;
           throw new AppError(429, "daily_limit", message);
         }
       }
@@ -235,6 +235,12 @@ export class Spending {
 
   budgetTotal(budgetId: string) {
     return total(this.database.db, eq(usage.budgetId, budgetId));
+  }
+
+  /** Without what is only set aside, or still being worked on. */
+  spentIn(runIds: string[]) {
+    const over = inArray(usage.status, ["spent", "unknown"]);
+    return total(this.database.db, and(inArray(usage.runId, runIds), over)!);
   }
 
   /** Whether calls are under way whose real price is not known yet. */

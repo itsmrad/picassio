@@ -10,6 +10,7 @@ import { toldIn, usualPace, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
+import { priceOfCheck } from "../../generate/people.ts";
 import { whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest } from "../../generate/request.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
@@ -40,10 +41,10 @@ import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
-import { findVoice, refuseWithoutKey, voicesOf as voicesToChoose } from "./making.ts";
+import { findVoice, voicesOf as voicesReadyIn } from "./making.ts";
 import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
-import { ASK_EVERY_MS, dollars, patienceMs } from "./waiting.ts";
+import { ASK_EVERY_MS, dollars, forPrice, patienceMs } from "./waiting.ts";
 
 const NEVER = new AbortController().signal;
 /** In characters. */
@@ -198,7 +199,7 @@ export const scene = defineTool({
         !problems.length &&
           !checked.problems.length &&
           !checked.faults.length &&
-          `Next: ${next(saved, await canSpeak(session))}`,
+          `Next: ${await next(session, saved)}`,
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -211,7 +212,7 @@ export const sceneVoices = defineTool({
   name: "scene_voices",
   title: "Making the voices",
   description:
-    'Let a connected voice service speak the lines of a scene that have no voice yet. The mouths move with it, and shots without "seconds" become as long as their lines. It costs the user money, a few cents for a short film, so tell them the price. Give each speaker a voice of their own that fits their age and temper. Let them speak, also in secret: a whisper turns into hiss. Without a voice service the film has captions only.',
+    'Speak the lines of a scene that have no voice yet. The mouths move with it, and shots without "seconds" become as long as their lines. The voices of this server are free and speak English only. A connected voice service costs the user a few cents for a short film, so tell them the price. Give each speaker a voice of their own that fits their age and temper. Let them speak, also in secret: a whisper turns into hiss. Without voices the film has captions only.',
   input: z.object({
     scene: SceneName,
     voices: z
@@ -230,14 +231,9 @@ export const sceneVoices = defineTool({
     const { film, name } = await sceneCalled(session, input.scene);
     const ask = (prompt: string, title: string) =>
       GenerateRequest.parse({ kind: "voice", prompt, name: title, model: input.model, projectId });
-    const ready = (await whatIsReady(session.services, ownerId)).voice;
-    if (!Object.keys(input.voices).length) {
-      const { text } = voicesToChoose(ready, input.model);
-      return { text: [ready.problem, text].filter(Boolean).join("\n") };
-    }
+    const ready = await voicesNow(session);
+    if (!Object.keys(input.voices).length) return { text: voicesReadyIn(ready, input.model).text };
     refuseWhileClosed(session);
-    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
-    refuseWithoutKey(ready, input.model);
     const wanted = linesOf(film).filter(
       (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
     );
@@ -245,30 +241,41 @@ export const sceneVoices = defineTool({
       return {
         text: "Every line of these speakers has a voice already. To make them anew, send again: true.",
       };
-    const priced = async (line: (typeof wanted)[number]) => {
+    const why = await whyMute(session, film);
+    if (why && !input.model) throw new AppError(422, "no_key", why);
+    // Read whole, because one line alone does not tell whose words it quotes.
+    const script = wanted.map((line) => `${speakerOf(line)}: ${spokenText(line.text)}`);
+    const whole = { kind: "voice" as const, prompt: script.join("\n\n"), params: {} };
+    const check = (await priceOfCheck(session.services.ai, whole, ownerId)).mostUsd;
+    const requests: {
+      line: (typeof wanted)[number];
+      request: GenerateRequest;
+      price: Awaited<ReturnType<typeof generate.estimateMost>>;
+    }[] = [];
+    for (const line of wanted) {
       const text = spokenText(line.text);
       const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
       const pace = film.pace ?? (film.way && usualPace(film.way));
       if (pace) request.params = { speed: speedOf(pace) };
       Object.assign(request, findVoice(ready, input.model, input.voices[speakerOf(line)]!));
-      return { line, request, price: await generate.estimateMost(request, ownerId) };
-    };
-    const requests: Awaited<ReturnType<typeof priced>>[] = [];
-    for (const line of wanted) requests.push(await priced(line));
+      requests.push({ line, request, price: await generate.estimateMost(request, ownerId) });
+    }
     /** Refuses when these cost more than is left, with a button to go on. */
     const limited = (some: typeof requests) => {
-      const sum = (of: "usd" | "mostUsd") => some.reduce((all, { price }) => all + price[of], 0);
+      const sum = (of: "usd" | "mostUsd") =>
+        some.reduce((all, { price }) => all + price[of], check);
       const what = `${some.length === 1 ? "1 voice" : `${some.length} voices`} for ${quoted(film.title)}`;
       const model = some[0]!.price.model;
       const next = { kind: "voice" as const, count: some.length, what, usd: sum("usd"), model };
       return checkLimit(session, next, sum("mostUsd"));
     };
     await limited(requests);
-    const usd = requests.reduce((all, { price }) => all + price.usd, 0);
+    const usd = requests.reduce((all, { price }) => all + price.usd, check);
+    const spend = { ownerId, projectId, purpose: "voice", ...session.mediaSpend };
+    await generate.checkScript(spend, requests[0]!.request, whole.prompt);
     try {
       for (const [i, { line, request }] of requests.entries()) {
-        const spend = { ...{ ownerId, projectId, purpose: "voice" }, ...session.mediaSpend };
-        const asset = await generate.start(spend, request).catch(async (error) => {
+        const asset = await generate.start(spend, request, undefined, true).catch(async (error) => {
           // Another order at the same moment took what was left.
           if (error instanceof AppError && error.code === "run_limit")
             await limited(requests.slice(i));
@@ -282,11 +289,14 @@ export const sceneVoices = defineTool({
       await scenes.save(ownerId, projectId, name, film);
     }
     return {
-      text: `Making ${wanted.length} voices for about ${dollars(usd)}. film_scene waits for them and fits the shots to them.`,
-      said: `Making ${wanted.length} voices, about ${dollars(usd)}`,
+      text: `Making ${wanted.length} voices ${forPrice(usd)}. film_scene waits for them and fits the shots to them.`,
+      said: `Making ${wanted.length} voices ${forPrice(usd)}`,
     };
   },
 });
+
+const voicesNow = async ({ services, options }: EditSession) =>
+  (await whatIsReady(services, options.ownerId)).voice;
 
 /** People with a scene being drawn to look at. */
 const looking = new Set<string>();
@@ -391,7 +401,10 @@ export const filmScene = defineTool({
   input: z.object({
     scene: SceneName,
     saw,
-    captions_only: z.boolean().default(false).describe("Only if the user wants no voices"),
+    captions_only: z
+      .boolean()
+      .default(false)
+      .describe("Only if the user wants no voices, or none speaks the language"),
   }),
   does: "edit",
   async run(session, input, signal = NEVER) {
@@ -403,8 +416,9 @@ export const filmScene = defineTool({
     const { film, name } = found;
     const answers = input.saw?.length ? await keepAnswers(session, found, input.saw) : undefined;
     const mute = silentLines(film).length;
-    if (mute && !input.captions_only && (await canSpeak(session))) {
-      const text = `${mute} lines have no voice yet, and a voice service is connected. Make them with scene_voices.`;
+    const why = input.captions_only ? null : await whyMute(session, film);
+    if (mute && !input.captions_only && !why) {
+      const text = `${mute} lines have no voice yet. Make them with scene_voices. Only if no voice there speaks their language, use captions_only, and tell the user that a voice service added in Settings can speak them.`;
       throw new AppError(409, "no_voice", text);
     }
     if (!(await voicesReady(session, found, signal))) {
@@ -462,7 +476,11 @@ export const filmScene = defineTool({
     });
     await scenes.filmed(projectId, name, asset.id, placed);
     const file = session.assets.of(asset.id);
-    const silent = mute ? " Some lines have no voice, only captions." : "";
+    const silent = why
+      ? ` ${toldWhy(why)}`
+      : mute
+        ? " Some lines have no voice, only captions."
+        : "";
     const text = isSame
       ? `Its pictures are the same as before, so only sound and words were changed.`
       : `Filming ${plan.shots.length} shots, ${sec(plan.seconds * 1000)}s, as file ${file}. It is on the timeline already, and shows its pictures as soon as they are there: a small draft first, all in about ${minutes(session, plan.seconds)}. progress with this file waits for the draft. Then check it with look.`;
@@ -770,11 +788,18 @@ function planText({ plan }: Checked) {
 
 const silentLines = (film: FilmInput) => linesOf(film).filter((line) => !line.voice);
 
-async function canSpeak({ services, options }: EditSession) {
-  return !(await whatIsReady(services, options.ownerId)).voice.problem;
-}
+/** What the user lacks for voices. Null: nothing, or every line has one. */
+const whyMute = async ({ services, options }: EditSession, film: FilmInput) => {
+  const said = silentLines(film).map(({ text }) => text);
+  return said.length ? services.generate.whyNoVoice(options.ownerId, said.join(" ")) : null;
+};
+const toldWhy = (why: string) =>
+  `No voice can be made, so the film has captions only. Tell the user why: ${why}`;
 
-const next = ({ film }: Scene, speaks: boolean) =>
-  speaks && silentLines(film).length
-    ? "scene_look. Then scene_voices, because a voice service is connected: {} lists the voices. Then film_scene."
+async function next(session: EditSession, { film }: Scene) {
+  const why = await whyMute(session, film);
+  if (why) return `scene_look, then film_scene. ${toldWhy(why)}`;
+  return silentLines(film).length
+    ? "scene_voices with {} for the list of voices. Then scene_look and film_scene."
     : "scene_look, then film_scene.";
+}

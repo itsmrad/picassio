@@ -102,6 +102,9 @@ export const TransitionType = z.enum([
   "wipe",
   "zoom",
   "blur",
+  "iris",
+  "dots",
+  "ink",
 ]);
 export type TransitionType = z.infer<typeof TransitionType>;
 
