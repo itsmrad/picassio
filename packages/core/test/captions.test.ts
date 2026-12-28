@@ -52,3 +52,17 @@ it("keeps the words of two people apart when they talk at once", () => {
     "no way at all",
   ]);
 });
+
+it("puts a small word with what comes after it, not at the end of a caption", () => {
+  const said = "high resolution images of the full disk and it is new".split(" ");
+  const cues = captionCues(
+    said.map((text, i) => word(text, i * 300, i * 300 + 280)),
+    3,
+  );
+  expect(cues.map((cue) => cue.words.map((w) => w.text).join(" "))).toEqual([
+    "high resolution images",
+    "of the full",
+    "disk and it",
+    "is new",
+  ]);
+});
