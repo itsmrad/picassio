@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { setPriority } from "node:os";
+import { existsSync } from "node:fs";
+import { setPriority, totalmem } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type { Config } from "../env.ts";
@@ -12,6 +13,16 @@ const UPLOAD_FORMATS =
 const MAX_PIXELS = 120_000_000;
 /** Every decoding thread keeps whole frames in memory, which adds up for 8K. */
 const DECODER_THREADS = "8";
+/** A film with many languages and fonts has fewer. Each can take a decoder of its own. */
+const MAX_STREAMS = 200;
+/** The largest picture we accept, at 8 bytes a pixel, needs 960 MB in one piece. */
+const MAX_BLOCK_BYTES = 1_000_000_000;
+/** Ordinary files need a few kB. A small picture can hold gigabytes of packed text. */
+const MAX_PROBE_BYTES = 32_000_000;
+/** More than 8K video with bright colours needs. */
+const MAX_MEMORY_BYTES = 8 * 1024 ** 3;
+/** Starts a program with a limit on its memory. Every Linux has it, and macOS does not. */
+const PRLIMIT = "/usr/bin/prlimit";
 /** Silence is made in memory: about 20 minutes of stereo. A tiny file can ask for days of it. */
 const MAX_SILENCE_BYTES = 500_000_000;
 const GAP_FOUND = "Failed to compensate for timestamp";
@@ -42,6 +53,8 @@ export interface RunOptions {
   write?: (stdin: Writable) => Promise<void>;
   /** Reads standard output (`pipe:1`). Without it, output is returned as a buffer. */
   read?: (stdout: Readable) => Promise<void>;
+  /** The process is killed when it returns more bytes than this. */
+  maxBytes?: number;
 }
 
 export interface Output {
@@ -69,7 +82,7 @@ export class Ffmpeg {
     if (!options.write) common.push("-nostdin");
     if (options.onProgress) common.push("-progress", "pipe:3");
     const fillsGaps = args.some((arg) => arg.includes("aresample=async=1"));
-    if (fillsGaps) common.push("-max_alloc", String(MAX_SILENCE_BYTES));
+    common.push("-max_alloc", String(fillsGaps ? MAX_SILENCE_BYTES : MAX_BLOCK_BYTES));
     return start(this.ffmpeg, [...common, ...guardInputs(args)], options);
   }
 
@@ -113,8 +126,11 @@ export class Ffmpeg {
     const read = async (...entries: string[]) => {
       const { stdout, log } = await start(
         this.ffprobe,
-        ["-v", "level+error", ...guardInputs(["-of", "json", ...entries, "-i", path])],
-        { ...options, timeoutMs: MINUTE },
+        // One thread, because ffprobe starts a decoder for every track.
+        ["-v", "level+error", "-max_alloc", String(MAX_BLOCK_BYTES)].concat(
+          guardInputs(["-of", "json", ...entries, "-i", path], "1"),
+        ),
+        { ...options, timeoutMs: MINUTE, maxBytes: MAX_PROBE_BYTES },
       );
       // Not an error to ffprobe, which then reports a picture without a size.
       if (log.includes("Invalid image size")) throw new FfmpegError("Invalid image size");
@@ -136,7 +152,8 @@ export class Ffmpeg {
     return info;
   }
 
-  private async measureDuration(path: string, signal?: AbortSignal) {
+  /** Reads the whole file, because the length that a file states can be wrong. */
+  async measureDuration(path: string, signal?: AbortSignal) {
     let length = 0;
     await this.run(["-i", path, "-map", "0:V?", "-map", "0:a?", "-c", "copy", "-f", "null", "-"], {
       signal,
@@ -198,26 +215,36 @@ export const seconds = (ms: number) => (ms / 1000).toFixed(6);
  * Limits what an input may open. Uploads may only be formats we accept. An input with its own `-f`
  * is one we made, so only the protocol is limited.
  */
-export function guardInputs(args: string[]): string[] {
+export function guardInputs(args: string[], threads = DECODER_THREADS): string[] {
   let ours = false;
   return args.flatMap((arg) => {
     if (arg === "-f") ours = true;
     if (arg !== "-i") return [arg];
     const formats = ours ? [] : ["-format_whitelist", UPLOAD_FORMATS];
     ours = false;
-    return ["-protocol_whitelist", "file,pipe", "-max_pixels", String(MAX_PIXELS)].concat([
-      "-threads",
-      DECODER_THREADS,
-      ...formats,
-      "-i",
-    ]);
+    return ["-protocol_whitelist", "file,pipe", "-max_pixels", String(MAX_PIXELS)].concat(
+      ["-max_streams", String(MAX_STREAMS), "-threads", threads],
+      [...formats, "-i"],
+    );
   });
 }
 
+/**
+ * A program that reads an uploaded file may use half of the memory here. A file made to take more
+ * then ends that program, and not the server beside it.
+ */
+function limitMemory(program: string, args: string[]): [string, string[]] {
+  if (!args.includes("-format_whitelist") || !existsSync(PRLIMIT)) return [program, args];
+  const here = Math.min(totalmem(), process.constrainedMemory() || Number.POSITIVE_INFINITY);
+  const bytes = Math.floor(Math.min(MAX_MEMORY_BYTES, here / 2));
+  return [PRLIMIT, [`--data=${bytes}`, program, ...args]];
+}
+
 async function start(program: string, args: string[], options: RunOptions) {
-  const { signal, timeoutMs = 10 * MINUTE, onProgress, write, read } = options;
+  const { signal, timeoutMs = 10 * MINUTE, onProgress, write, read, maxBytes } = options;
   signal?.throwIfAborted();
-  const child = spawn(program, args, {
+  const [command, given] = limitMemory(program, args);
+  const child = spawn(command, given, {
     env: { PATH: process.env.PATH },
     stdio: ["pipe", "pipe", "pipe", "pipe"],
   });
@@ -256,6 +283,12 @@ async function start(program: string, args: string[], options: RunOptions) {
   child.stdin.on("error", () => {});
 
   const stdout: Buffer[] = [];
+  let bytes = 0;
+  const keep = (chunk: Buffer) => {
+    bytes += chunk.length;
+    if (maxBytes && bytes > maxBytes) stop(new FfmpegError("The file has too much to say."));
+    else stdout.push(chunk);
+  };
   const closed = new Promise<void>((resolve, reject) => {
     child.on("error", (error) =>
       reject(new FfmpegError(`Could not start ${program}: ${error.message}`, "not-started")),
@@ -263,6 +296,8 @@ async function start(program: string, args: string[], options: RunOptions) {
     child.on("close", (code, killedBy) => {
       if (stopped) reject(stopped);
       else if (code === 0) resolve();
+      else if (command === PRLIMIT && (code === 126 || code === 127))
+        reject(new FfmpegError(`Could not start ${program}.`, "not-started"));
       else if (killedBy) reject(new FfmpegError(`FFmpeg was killed by ${killedBy}.`, "killed"));
       else {
         const reason = log.includes("No space left on device") ? "disk-full" : "failed";
@@ -272,7 +307,7 @@ async function start(program: string, args: string[], options: RunOptions) {
   });
   try {
     const input = write ? write(child.stdin) : Promise.resolve(void child.stdin.end());
-    if (!read) child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    if (!read) child.stdout.on("data", keep);
     // A failing reader or writer must not leave the process waiting for it forever.
     const pipes = Promise.all([input, read?.(child.stdout)]).catch(async (error) => {
       kill();

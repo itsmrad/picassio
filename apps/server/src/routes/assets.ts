@@ -9,6 +9,7 @@ import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { shownAsset } from "../shown.ts";
+import { plainName } from "../text.ts";
 import type { AppEnv } from "./context.ts";
 import { sendFile } from "./send-file.ts";
 import { before, valid } from "./valid.ts";
@@ -107,7 +108,9 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       ),
       async (c) => {
         await assets.get(c.req.param("id"), c.get("userId"));
-        return c.json(shownAsset(await assets.update(c.req.param("id"), c.req.valid("json"))));
+        const { name, tags } = c.req.valid("json");
+        const change = { ...(name && { name: plainName(name) }), ...(tags && { tags }) };
+        return c.json(shownAsset(await assets.update(c.req.param("id"), change)));
       },
     )
     .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {
