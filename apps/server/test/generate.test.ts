@@ -2,6 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { currentAsker } from "../src/access/current.ts";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
 import { gptImageTokens } from "../src/generate/catalog.ts";
@@ -9,6 +10,7 @@ import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
 import { localWhisper } from "../src/speech/whisper.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
+import { findsNobody } from "./provider.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -41,11 +43,14 @@ beforeAll(async () => {
   server = await testServer();
   const { config, jobs, assets } = server.services;
   config.FAL_KEY = "fal-secret";
+  config.ANTHROPIC_API_KEY = "claude-secret";
   config.ELEVENLABS_API_KEY = "eleven-secret";
   ana = await server.signUp("ana");
   vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
     const method = init.method ?? "GET";
+    const checked = findsNobody(url, init);
+    if (checked) return checked;
     const file = init.body instanceof Blob ? init.body : null;
     calls.push({ method, url, body: String(init.body ?? ""), file });
     const answer = answers[`${method} ${url.split("?")[0]}`];
@@ -320,13 +325,16 @@ function standstill() {
   };
   return { pass, takeOver, goOn };
 }
-/** Stands still right before the money is marked as sent, which is right before sending. */
+/** Stands still in a job, right before the money is marked as sent, which is right before sending. */
 function stallBeforeSending(pass: () => Promise<void>) {
   const { spending } = server.services;
   const resume = spending.resume.bind(spending);
   return vi.spyOn(spending, "resume").mockImplementation((id) => {
     const reservation = resume(id);
-    return { ...reservation, sent: () => pass().then(reservation.sent) };
+    return {
+      ...reservation,
+      sent: () => (currentAsker() ? reservation.sent() : pass().then(reservation.sent)),
+    };
   });
 }
 
@@ -434,7 +442,8 @@ test("two retries at once start one try and set money aside once", async () => {
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = refused;
   const { id } = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
   const { db } = server.services.database;
-  const before = (await db.select().from(usage)).length;
+  const pictures = () => db.select().from(usage).where(eq(usage.purpose, "image"));
+  const before = (await pictures()).length;
   answers = falPicture();
   calls = [];
   const tries = await Promise.all(
@@ -443,7 +452,7 @@ test("two retries at once start one try and set money aside once", async () => {
   expect(tries.map((t) => t.status).sort()).toEqual([200, 409, 409, 409, 409]);
   expect((await settled(id)).status).toBe("ready");
   expect(posts()).toHaveLength(1);
-  const rows = await db.select().from(usage);
+  const rows = await pictures();
   expect(rows).toHaveLength(before + 1);
   expect(rows.some((r) => r.status === "reserved")).toBe(false);
 });

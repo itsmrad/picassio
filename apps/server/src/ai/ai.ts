@@ -152,10 +152,12 @@ export class Ai {
 
   /**
    * A model for the AI SDK's `generateText` and `streamText`. If it cannot answer, the user's
-   * fallback models are tried, but never once it has started to answer.
+   * fallback models are tried, but never once it has started to answer. `fallbacks: false` is for
+   * an answer that must come from this model.
    */
-  async model(context: SpendContext, modelId: string) {
-    const others = (await this.fallbacks(context.ownerId)).filter((id) => id !== modelId);
+  async model(context: SpendContext, modelId: string, { fallbacks = true } = {}) {
+    const chosen = fallbacks ? await this.fallbacks(context.ownerId) : [];
+    const others = chosen.filter((id) => id !== modelId);
     const queue = [modelId, ...others];
     const next = async (): Promise<Connected> => {
       for (let problem: unknown; ; ) {

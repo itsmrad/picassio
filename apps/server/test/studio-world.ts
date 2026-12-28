@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, expect, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
-import { streamed, streamedChat } from "./provider.ts";
+import { findsNobody, streamed, streamedChat } from "./provider.ts";
 
 /** Whole runs of the studio. Only the providers are replaced, by some that answer from here. */
 
@@ -160,6 +160,8 @@ export function studioWorld() {
     person = await server.signUp("ana");
     vi.stubGlobal("fetch", async (address: string | URL, init: RequestInit = {}) => {
       const url = String(address);
+      const checked = findsNobody(url, init);
+      if (checked) return checked;
       if (url.startsWith("https://api.elevenlabs.io")) {
         const { text } = JSON.parse(String(init.body));
         provider.voices.push(text);
