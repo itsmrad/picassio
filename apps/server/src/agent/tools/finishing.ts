@@ -291,12 +291,13 @@ function reshape(draft: Draft, width: number, height: number, fit: "cover" | "co
   const textScale = Math.min(1.7, Math.max(0.6, shrink));
   for (const track of draft.doc.tracks) {
     if (track.locked) continue;
-    if (track.captionStyle) {
+    // Without captions the style waits: the first ones get what suits the picture by then.
+    if (track.captionStyle && track.clips.length) {
       const style = tall
         ? { ...track.captionStyle, ...tallCaptions(track.captionStyle) }
         : { ...track.captionStyle, y: 0.85 };
       draft.do({ type: "track.update", trackId: track.id, patch: { captionStyle: style } });
-      if (style.wordsPerCue !== track.captionStyle.wordsPerCue && track.clips.length) {
+      if (style.wordsPerCue !== track.captionStyle.wordsPerCue) {
         const clips = captionCues(captionWords(draft.doc, track.id), style.wordsPerCue);
         draft.do({ type: "captions.set", trackId: track.id, clips });
       }

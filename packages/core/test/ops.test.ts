@@ -14,6 +14,8 @@ import {
   type ProjectDoc,
   projectDurationMs,
   revertEffects,
+  SAFE,
+  safeCaptionY,
 } from "../src/index.ts";
 
 const run = (doc: ProjectDoc, ...ops: OpInput[]) =>
@@ -1013,6 +1015,23 @@ describe("the first captions of a track", () => {
     const more: OpInput = { type: "clip.add", trackId: "trk_captions", clip: clip("d", 500) };
     const again: OpInput = { ...set, clips: [clip("e")] };
     for (const op of [more, again]) expect(style(run(placed, op)).y).toBe(0.8);
+  });
+
+  it("suit the picture again after its shape changed while there were none", () => {
+    const shape = (width: number, height: number): OpInput => ({
+      type: "project.update",
+      canvas: { width, height },
+    });
+    const none: OpInput = { ...set, clips: [] };
+    const wide = run(emptyProject(TALL), set, none, shape(1920, 1080), set);
+    expect(style(wide)).toEqual(captionLook({ canvas: wide.canvas }, "classic"));
+    const tall = run(emptyProject(), set, none, shape(1080, 1920), set);
+    expect(style(tall)).toEqual(captionLook({ canvas: TALL }, "classic"));
+  });
+
+  it("move into the free area, also when they are too large for it", () => {
+    const large = { ...captionLook({ canvas: TALL }, "classic").text, size: 0.6 };
+    expect(safeCaptionY({ y: 0.8, text: large })).toBe(SAFE.top);
   });
 
   it("give the old style back when they are undone", () => {

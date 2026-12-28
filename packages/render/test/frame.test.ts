@@ -493,15 +493,19 @@ describe("a picture that fills the frame", () => {
   });
 });
 
-it.each(CaptionLook.options)(
-  "keeps two lines of %s captions clear of what phone apps show",
-  (look) => {
-    const canvas = { width: 1080, height: 1920 };
-    const style = captionStyle(captionLook({ canvas }, look));
-    const doc = project({ trk_captions: [caption("Pour the water slowly")] }, canvas, [style]);
+it.each(
+  CaptionLook.options.flatMap((look) => ["water", "गरम"].map((word) => [look, word] as const)),
+)("keeps two lines of %s captions clear of what phone apps show: %s", (look, word) => {
+  const canvas = { width: 1080, height: 1920 };
+  const style = captionStyle({ ...captionLook({ canvas }, look), wordsPerCue: 12 });
+  const boxOf = (count: number) => {
+    const words = Array(count).fill(word).join(" ");
+    const doc = project({ trk_captions: [caption(words)] }, canvas, [style]);
     const [clip] = doc.tracks.find((t) => t.id === "trk_captions")!.clips;
-    const box = clipBox(ctx, doc, clip!, 300)!;
-    expect(box.y + box.height / 2).toBeLessThanOrEqual(SAFE.bottom * canvas.height + 1);
-    expect(box.x + box.width / 2).toBeLessThanOrEqual(SAFE.right * canvas.width + 1);
-  },
-);
+    return clipBox(ctx, doc, clip!, 300)!;
+  };
+  const counts = Array.from({ length: 12 }, (_, i) => i + 1);
+  const box = counts.map(boxOf).find(({ height }) => height > boxOf(1).height * 1.2)!;
+  expect(box.y + box.height / 2).toBeLessThanOrEqual(SAFE.bottom * canvas.height + 1);
+  expect(box.x + box.width / 2).toBeLessThanOrEqual(SAFE.right * canvas.width + 1);
+});

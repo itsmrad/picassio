@@ -617,9 +617,10 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Before the first captions of a tall project, which must not lie under the buttons of phone apps. */
+/** Before the first captions of a track: on a phone they must not lie under the buttons of apps. */
 function suitPicture(doc: ProjectDoc, track: Track) {
-  if (!track.clips.length && isTall(doc.canvas)) track.captionStyle = newCaptionStyle(doc, track);
+  if (track.clips.length || (!track.captionStyle && !isTall(doc.canvas))) return;
+  track.captionStyle = newCaptionStyle(doc, track);
 }
 
 function apply(doc: ProjectDoc, op: Op): void {

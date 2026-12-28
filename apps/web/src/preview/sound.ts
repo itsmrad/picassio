@@ -150,7 +150,8 @@ class Voice {
     if (this.closed) return;
     const pace = speed * timing.rate;
     const fromMs = inMs + (startMs - this.run.startMs) * speed - earlierMs(pace);
-    const joined = new Joined(file.sound(Math.max(0, fromMs)), fromMs);
+    const opensMs = pace < 1 ? inMs : undefined;
+    const joined = new Joined(file.sound(Math.max(0, fromMs)), fromMs, opensMs);
     this.sound = pace === 1 ? joined : new Stretched(joined, pace);
     const count = Math.round(((endMs - startMs) / 1000 / timing.rate) * RATE);
 

@@ -102,24 +102,20 @@ export function captionLook(
   return { ...style, ...tallCaptions(style) };
 }
 
-const PLAIN = CaptionStyle.parse({});
-
-/** The style for the first captions of a track: the chosen one, or one that suits the picture. */
-export function newCaptionStyle(doc: ProjectDoc, { captionStyle }: Track): CaptionStyle {
-  if (captionStyle && !same(captionStyle, PLAIN)) return captionStyle;
-  return captionLook(doc, "classic");
-}
-
 export const isTall = (canvas: { width: number; height: number }) =>
   canvas.height > canvas.width * 1.3;
 
 /** On a phone, buttons and descriptions cover the bottom third and the right edge. */
 export const SAFE = { top: 0.15, bottom: 0.65, left: 0.08, right: 0.82 };
 
+/** Lines of Hindi, Tamil, and other tall scripts are this much higher. */
+export const TALL_SCRIPT = 1.25;
+
 /** The nearest height at which two lines of captions stay clear of what phone apps show. */
 export function safeCaptionY({ y, text }: Pick<CaptionStyle, "y" | "text">): number {
-  const room = text.size * (text.lineHeight + 0.6 * (text.background?.padding ?? 0));
-  const inside = Math.min(SAFE.bottom - room, Math.max(SAFE.top + room, y));
+  const room = text.size * (text.lineHeight * TALL_SCRIPT + 0.6 * (text.background?.padding ?? 0));
+  // Text too large for the free area starts from its top.
+  const inside = Math.max(SAFE.top, Math.min(SAFE.bottom - room, Math.max(SAFE.top + room, y)));
   return Math.round(inside * 1000) / 1000;
 }
 
@@ -134,6 +130,18 @@ export function tallCaptions(style: CaptionStyle): Partial<CaptionStyle> {
     wordsPerCue: Math.min(style.wordsPerCue, 4),
     text,
   };
+}
+
+/** What captions get when nobody chose a style, on a wide and on a tall picture. */
+const NOT_CHOSEN = [
+  { width: 16, height: 9 },
+  { width: 9, height: 16 },
+].map((canvas) => captionLook({ canvas }, "classic"));
+
+/** The style for the first captions of a track: the chosen one, or one that suits the picture. */
+export function newCaptionStyle(doc: ProjectDoc, { captionStyle }: Track): CaptionStyle {
+  const chosen = captionStyle && !NOT_CHOSEN.some((style) => same(captionStyle, style));
+  return chosen ? captionStyle : captionLook(doc, "classic");
 }
 
 /**

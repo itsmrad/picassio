@@ -95,7 +95,8 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     else take(clip.id);
     if (track.locked) return;
     const start = { doc, box: clipBox(measuring, doc, clip, ms)!, ms };
-    const ids = selection.includes(clip.id) ? chosen.map((c) => c.clip.id) : [clip.id];
+    const free = chosen.filter((c) => !c.track.locked);
+    const ids = selection.includes(clip.id) ? free.map((c) => c.clip.id) : [clip.id];
     const drag =
       clip.type === "caption" ? captionDrag(start, track.id) : placeDrag(start, ids, part);
     cancelDrag.current = follow(

@@ -238,36 +238,62 @@ test("a graphic can be dragged on the picture, and one undo brings it back", asy
   await expect.poll(place).toEqual([0.4, 0.4]);
 });
 
-test("arrow keys move everything that is selected", async ({ project }) => {
+test("arrow keys and dragging move everything that is selected and not locked", async ({
+  project,
+}) => {
   const { page, open, saved } = project;
-  const title = (id: string, y: number): OpInput => ({
-    type: "clip.add",
-    trackId: id === "a" ? "trk_overlay" : "trk_more",
-    clip: { type: "text", id, text: id, startMs: 0, durationMs: 4000, transform: { x: 0.5, y } },
-  });
+  const heights = { a: 0.3, b: 0.6, locked: 0.85 };
   await open([
-    {
-      type: "track.add",
-      track: { id: "trk_more", kind: "visual", role: "overlay", name: "More", clips: [] },
-    },
-    title("a", 0.3),
-    title("b", 0.6),
+    ...Object.entries(heights).flatMap(([id, y]): OpInput[] => [
+      {
+        type: "track.add",
+        track: { id: `trk_${id}`, kind: "visual", role: "overlay", name: id, clips: [] },
+      },
+      {
+        type: "clip.add",
+        trackId: `trk_${id}`,
+        clip: {
+          type: "text",
+          id,
+          text: id,
+          startMs: 0,
+          durationMs: 4000,
+          transform: { x: 0.5, y },
+        },
+      },
+    ]),
+    { type: "track.update", trackId: "trk_locked", patch: { locked: true } },
   ]);
   const picture = (await page.getByTestId("picture").boundingBox())!;
   const at = (y: number) =>
     [picture.x + picture.width / 2, picture.y + y * picture.height] as const;
-  await page.mouse.click(...at(0.3));
+  await page.mouse.click(...at(heights.locked));
   await page.keyboard.down("Shift");
-  await page.mouse.click(...at(0.6));
+  await page.mouse.click(...at(heights.b));
+  await page.mouse.click(...at(heights.a));
   await page.keyboard.up("Shift");
-  await expect(page.getByTestId("stage-frame")).toHaveCount(2);
-  await page.getByTestId("stage-frame").first().focus();
-  await page.keyboard.press("Shift+ArrowRight");
+  await expect(page.getByTestId("stage-frame")).toHaveCount(3);
   const places = async () => {
     const clips = (await saved()).tracks.flatMap((t) => t.clips);
-    return clips.map((c) => "transform" in c && Math.round(c.transform.x * 1920));
+    const x = (id: string) => {
+      const clip = clips.find((c) => c.id === id)!;
+      return "transform" in clip && Math.round(clip.transform.x * 1920);
+    };
+    return [x("a"), x("b"), x("locked")];
   };
-  await expect.poll(places).toEqual([970, 970]);
+  await page.locator('[data-framed="a"]').focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(places).toEqual([970, 970, 960]);
+
+  const [x, y] = at(heights.a);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 80, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await places())[0]).toBeGreaterThan(1000);
+  const [a, b, locked] = await places();
+  expect(b).toBe(a);
+  expect(locked).toBe(960);
 });
 
 test("on a phone the corners of a small title leave it free to drag", async ({ project }) => {

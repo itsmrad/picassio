@@ -51,6 +51,17 @@ test("a hole in the file becomes silence, and what follows stays in place", asyn
   expect(joined[9700]).toBeCloseTo(tone(440, 1)[9700]!, 6);
 });
 
+test("a slowed sound lets nothing in from before the cut", async () => {
+  // Loud until the cut at one second, quiet after it.
+  const sound = tone(440, 2).map((v, i) => (i < RATE ? v : v * 0.1));
+  const speed = 0.25;
+  const from = 1000 - earlierMs(speed);
+  const joined = new Joined(pieces(sound, 1024), from, 1000);
+  const played = await readAll(new Stretched(joined, speed));
+  expect(Math.max(...played.subarray(0, RATE).map(Math.abs))).toBeLessThan(0.12);
+  expect(Math.max(...played.subarray(RATE / 2, RATE).map(Math.abs))).toBeGreaterThan(0.09);
+});
+
 test.each([0.5, 1.5, 2, 4])(
   "at %s times the speed the pitch and the length are right",
   async (speed) => {
