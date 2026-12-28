@@ -536,8 +536,8 @@ const vary = (style: StyleValues, n: number) =>
   1 + [0, 1, -0.8, 0.4, -1.1, 0.6][n % 6]! * clamp(style["pace.variety"] ?? 0.2, 0, 0.6);
 
 function setSlowZooms(edit: Edit) {
-  const share = edit.style["zoom.driftShare"];
-  if (share === undefined) return;
+  // Without it, only the slow zooms of an earlier style go.
+  const share = edit.style["zoom.driftShare"] ?? 0;
   const speed = clamp(edit.style["zoom.drift"] ?? 2, -FASTEST_ZOOM, FASTEST_ZOOM);
   const zooms: Op[] = [];
   let due = 0.5;

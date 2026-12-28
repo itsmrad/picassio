@@ -169,6 +169,20 @@ describe("applying a style", () => {
     expect(main(same).length).toBe(main(once).length);
   });
 
+  test("slow zooms go when the next style has none", () => {
+    const parts = ["shots"] as const;
+    const zooms = (doc: ProjectDoc) =>
+      main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length).length;
+    for (const { id, values } of PRESETS) {
+      const first = planStyle(project(), values, { ...context, parts });
+      const { "zoom.driftShare": _, ...still } = fast;
+      const { made } = first;
+      const next = planStyle(first.doc, still, { ...context, parts, made });
+      expect(next.parts[0]!.result, id).not.toBe("left");
+      expect(zooms(next.doc), id).toBe(0);
+    }
+  });
+
   test("a silent demonstration stays, and so does what someone placed in a pause", () => {
     const quiet = spoken.filter((w) => w.endMs < 10_000 || w.startMs > 25_000);
     const transcripts = new Map([["talk", quiet]]);
