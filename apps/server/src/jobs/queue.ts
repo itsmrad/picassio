@@ -23,6 +23,11 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
+  /**
+   * The handler waits for jobs that it starts. These have places of their own, because in the
+   * places of those jobs they would wait for each other.
+   */
+  waitsForJobs?: boolean;
   /** It takes most of the machine, so these run one at a time, beside the other jobs. */
   alone?: boolean;
   /** How many of one person's jobs run at once, so that slow ones do not hold up other people. */
@@ -267,10 +272,14 @@ export class Jobs {
     this.lanes = [
       this.lane(
         (handler) =>
-          !handler.waits && !handler.alone && (!handler.long || this.roomForLong(concurrency)),
+          !handler.waits &&
+          !handler.waitsForJobs &&
+          !handler.alone &&
+          (!handler.long || this.roomForLong(concurrency)),
         concurrency,
       ),
       this.lane((handler) => !!handler.waits, MAX_WAITING_JOBS),
+      this.lane((handler) => !!handler.waitsForJobs, MAX_WAITING_JOBS),
       this.lane((handler) => !!handler.alone, 1),
     ];
   }

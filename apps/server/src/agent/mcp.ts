@@ -3,7 +3,7 @@ import { newId } from "@picassio/core";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { actAs } from "../access/current.ts";
-import { type Limits, limitCaller } from "../access/limits.ts";
+import { type Limits, limitCaller, takeWork, tooMany } from "../access/limits.ts";
 import type { Grant, Scope } from "../access/service.ts";
 import { notFound } from "../errors.ts";
 import type { AppEnv } from "../routes/context.ts";
@@ -32,7 +32,7 @@ ${HOW_TO_EDIT}`;
 export function mcpRoutes(services: Services, limits: Limits) {
   const handler = createMcpHandler(
     ({ authInfo, requestInfo }) =>
-      serverFor(services, authInfo!.extra!.grant as Grant, programName(requestInfo)),
+      serverFor(services, limits, authInfo!.extra!.grant as Grant, programName(requestInfo)),
     { onerror: (error) => services.log.warn(forLog(error), "mcp request failed") },
   );
   return new Hono<AppEnv>()
@@ -89,7 +89,7 @@ function programName(request?: Request) {
   return "Connected program";
 }
 
-function serverFor(services: Services, grant: Grant, actor: string) {
+function serverFor(services: Services, limits: Limits, grant: Grant, actor: string) {
   const { projects, access } = services;
   const ownerId = grant.userId;
   const server = new McpServer(
@@ -115,6 +115,8 @@ function serverFor(services: Services, grant: Grant, actor: string) {
       async (input, signal) => {
         // An id can hide anywhere in the input, and none may lead out of the key's project.
         await access.requireInProject(grant, access.idsIn(input), { alsoUsed: true });
+        const wait = takeWork(limits, ownerId, tool.needs);
+        if (wait) throw tooMany(wait);
         return run(input as z.output<Input>, signal);
       },
     );
@@ -197,12 +199,13 @@ async function runTool(
 ): Promise<ToolResult> {
   const versionName = `Before edits by ${on.actor}`;
   const versions =
-    tool.does === "read" ? [] : await services.projects.listVersions(on.projectId, on.ownerId);
+    tool.does !== "edit" ? [] : await services.projects.listVersions(on.projectId, on.ownerId);
   const recent = versions.some(
     (v) => v.name === versionName && v.createdAt.getTime() > Date.now() - VERSION_EVERY_MS,
   );
   const session = await EditSession.open(services, {
     ...on,
+    isProgram: true,
     groupId: newId("run"),
     ...(!recent && { versionName }),
   });

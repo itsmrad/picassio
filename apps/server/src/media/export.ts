@@ -1,7 +1,14 @@
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { isSourced, newId, type ProjectDoc } from "@picassio/core";
+import {
+  type Clip,
+  clipEnd,
+  isSourced,
+  newId,
+  type ProjectDoc,
+  projectDurationMs,
+} from "@picassio/core";
 import { imagesIn, readGraphic } from "@picassio/graphics";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
@@ -11,7 +18,7 @@ import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import {
   type ExportPlan,
-  type ExportSettings,
+  ExportSettings,
   expectedBytes,
   FORMATS,
   pictureEncoder,
@@ -36,15 +43,17 @@ interface ExportPayload {
   snapshot: string;
   /** About how large the file gets. */
   bytes: number;
+  /** The answer in the chat that asked for it. */
+  runId?: string;
 }
 
 /** Queues an export of the project as it is now. Later edits do not change it. */
 export async function requestExport(
   services: Services,
-  input: { projectId: string; ownerId: string; settings: ExportSettings },
+  input: { projectId: string; ownerId: string; settings: ExportSettings; runId?: string },
 ) {
   const { projects, jobs, storage, config } = services;
-  const { projectId, ownerId, settings } = input;
+  const { projectId, ownerId, settings, runId } = input;
   const project = await projects.get(projectId, ownerId);
   const plan = planExport(project.doc, settings);
   if (FORMATS[settings.format].kind === "audio" && !hasSound(project.doc)) {
@@ -64,7 +73,7 @@ export async function requestExport(
   } finally {
     await rm(file, { force: true });
   }
-  const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes };
+  const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes, runId };
   return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } });
 }
 
@@ -208,6 +217,58 @@ export async function runExport(services: Services, context: JobContext) {
   }
 }
 
+/** Shorter side of the pictures from `lookAt`. Enough to see faces and read titles. */
+const LOOK_SIZE = 480;
+/** Clips this close may still be needed, because one fades into the other. */
+const NEAR_MS = 5000;
+
+/** Small JPEGs of the timeline at some moments, each drawn as an export would. */
+export async function lookAt(
+  services: Services,
+  { doc, ownerId, times }: { doc: ProjectDoc; ownerId: string; times: number[] },
+  signal: AbortSignal,
+): Promise<Buffer[]> {
+  const { config, ffmpeg } = services;
+  const resolution = Math.min(LOOK_SIZE, doc.canvas.width, doc.canvas.height);
+  const plans = times.map((startMs) => {
+    // The very end shows the last frame, not what comes after it.
+    const last = Math.max(0, projectDurationMs(doc) - 1000 / doc.canvas.fps);
+    const settings = { format: "png", startMs: Math.floor(Math.min(startMs, last)), resolution };
+    return planExport(doc, ExportSettings.parse(settings));
+  });
+  const isNear = (clip: Clip) =>
+    times.some((ms) => clip.startMs < ms + NEAR_MS && clipEnd(clip) > ms - NEAR_MS);
+  const seen: ProjectDoc = {
+    ...doc,
+    tracks: doc.tracks
+      .filter((t) => t.kind === "visual" && !t.hidden)
+      .map((t) => ({ ...t, clips: t.clips.filter(isNear) })),
+  };
+  await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
+  const work = await mkdtemp(join(config.DATA_DIR, "work", "look-"));
+  try {
+    const files = await fetchFiles(services, seen, ownerId, work, signal, true);
+    const parts = plans.map(({ from }, i) => ({
+      from,
+      to: from + 1,
+      path: join(work, `${i}.png`),
+    }));
+    const { size, fps } = plans[0]!;
+    const programs = { FFMPEG_PATH: config.FFMPEG_PATH, FFPROBE_PATH: config.FFPROBE_PATH };
+    await renderParts({ programs, doc: seen, files, size, fps, encoder: [] }, parts, {
+      ...{ signal, threads: 1, onFrames: () => {} },
+    });
+    return await Promise.all(
+      parts.map(async ({ path }) => {
+        const jpeg = ["-vf", TO_JPEG, "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1"];
+        return (await ffmpeg.run(["-i", path, ...jpeg], { signal })).stdout;
+      }),
+    );
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
 const workFolder = ({ config }: Services, job: Job) =>
   join(config.DATA_DIR, "work", `export-${job.id}`);
 
@@ -250,11 +311,15 @@ async function fetchFiles(
   ownerId: string,
   work: string,
   signal: AbortSignal,
+  /** Takes the small copies of videos, where there are any. */
+  small = false,
 ): Promise<Record<string, SourceFile>> {
   const files: Record<string, SourceFile> = {};
   for (const asset of await sources(services, doc, ownerId)) {
     const path = join(work, asset.id);
-    await services.storage.getFile(asset.files.original!, path, signal);
+    const { original, proxy } = asset.files;
+    const key = small && asset.kind === "video" && proxy ? proxy : original!;
+    await services.storage.getFile(key, path, signal);
     const info = await services.ffmpeg.probe(path, { signal });
     // The import may have left out sound that cannot be used.
     if (!asset.hasAudio) info.audio = null;
