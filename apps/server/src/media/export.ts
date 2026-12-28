@@ -379,7 +379,7 @@ export async function eraseExport(
   const { database, storage } = services;
   const { snapshot } = job.payload as Partial<ExportPayload>;
   await rm(workFolder(services, job), { recursive: true, force: true });
-  const made = ["original", "thumb"].map((name) => `exports/${job.id}/${name}`);
+  const made = Object.values(madeBy(job));
   await storage.remove(snapshot ? [snapshot, ...made] : made);
   await database.db.delete(jobTable).where(eq(jobTable.id, job.id));
 }
