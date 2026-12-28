@@ -1,10 +1,11 @@
 import { SOUNDS } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
 import { type Scope, Scope as ScopeList } from "../src/access/service.ts";
-import { apiKeys, runs } from "../src/db/schema.ts";
+import { apiKeys, runs, usage } from "../src/db/schema.ts";
 import { checkedBy } from "../src/routes/valid.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -371,6 +372,24 @@ test("a key spends up to its monthly limit, and nothing without the scope or aft
   await ana("DELETE", `/api/api-keys/${free.id}`);
   await expect(spend(free.id)).rejects.toMatchObject({ code: "invalid_key" });
   await spending.reserve(context, call);
+});
+
+test("a call that waited in the queue is not sent once its key is revoked", async () => {
+  const { spending } = server.services;
+  const context = { ownerId: ana.userId, purpose: "test" };
+  const key = await makeKey({ scopes: ["generate"] });
+  const [before, after] = await actAs(key.id, async () => [
+    await spending.reserve(context, call),
+    await spending.reserve(context, call),
+  ]);
+  await before!.sent();
+  await ana("DELETE", `/api/api-keys/${key.id}`);
+  await expect(after!.sent()).rejects.toMatchObject({ code: "stopped" });
+  await after!.close();
+  // Only the one that had left still counts.
+  const { db } = server.services.database;
+  const rows = await db.select().from(usage).where(eq(usage.keyId, key.id));
+  expect(rows).toMatchObject([{ id: before!.id, status: "sent" }]);
 });
 
 test("work a key starts still belongs to that key in the worker", async () => {
