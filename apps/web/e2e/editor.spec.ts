@@ -41,6 +41,25 @@ test("shortcuts are listed, and stay quiet while typing", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("Undo");
 });
 
+test("undo and redo are off when there is nothing, and say so", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  const undo = page.getByRole("button", { name: "Undo" });
+  const redo = page.getByRole("button", { name: "Redo" });
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+  await undo.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Nothing to undo");
+  await addTitle(page, "Hello");
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect.poll(() => titles(page)).toEqual([]);
+  await expect(undo).toBeDisabled();
+  await redo.click();
+  await expect.poll(() => titles(page)).toEqual(["Hello"]);
+  await expect(redo).toBeDisabled();
+});
+
 test("a change in one window reaches the other", async ({ page }) => {
   await signUp(page);
   await newProject(page);

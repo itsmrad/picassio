@@ -45,7 +45,13 @@ The server listens on this machine only. Put a proxy with HTTPS in front of it, 
   one sign-in limit. The proxy must add the caller's address to `X-Forwarded-For`.
 - Let requests of 16 MB through, and do not hold back answers from `/api/events`: they stay open.
 
-Anyone who can open the page can sign up. Emails are not verified yet.
+Anyone who can open the page can sign up.
+
+### Email
+
+To confirm addresses and reset forgotten passwords, set `SMTP_URL` and `MAIL_FROM` to those of any mail
+server. People can work without confirming their address. Without a mail server nobody can reset a
+password, and the page says so. If an email could not be sent, the log says `email was not sent`.
 
 ### Update
 
