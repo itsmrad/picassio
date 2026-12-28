@@ -167,6 +167,8 @@ export class Acting {
 
   /** Follows what goes from hand to hand. */
   readonly things: Things;
+  /** Before that, where somebody stands can still change, and nothing is kept. */
+  private isFollowed = false;
 
   constructor(shot: PlannedShot) {
     this.shot = shot;
@@ -177,6 +179,7 @@ export class Acting {
     }
     this.things = new Things(this);
     this.things.follow();
+    this.isFollowed = true;
   }
 
   of(id: string) {
@@ -299,9 +302,27 @@ export class Acting {
     return target ? Math.atan2(target[0] - x, target[2] - z) : 0;
   }
 
+  /** Kept, because the camera asks for the same few moments a thousand times. */
+  private readonly stands = new Map<string, Stand>();
+  private readonly asking = new Set<string>();
+  private circles = 0;
   stand(id: string, t: number, withFacing = true): Stand {
+    const key = `${id}/${t}/${withFacing}`;
+    const known = this.stands.get(key);
+    if (known) return known;
+    if (this.asking.has(key)) {
+      // Where they are hangs on itself, as for somebody who turns to what they hold.
+      this.circles++;
+      const { x, z, up } = this.home(id, false);
+      return { x, z, up, yaw: 0, pace: 0, walked: 0 };
+    }
+    this.asking.add(key);
+    const before = this.circles;
     const { free: _, ...now } = this.path(id, t, withFacing);
     if (withFacing) now.yaw = this.facesPartner(id, now.x, now.z, now.yaw, t);
+    this.asking.delete(key);
+    if (this.stands.size > MOST_KEPT) this.stands.clear();
+    if (this.isFollowed && this.circles === before) this.stands.set(key, now);
     return now;
   }
 
@@ -949,6 +970,7 @@ export class Acting {
   }
 }
 
+const MOST_KEPT = 20_000;
 /** A moment at which every deed is over. */
 const AFTER_ALL = 1e6;
 const isTravel = (deed: PlannedDeed["do"]) => ["walk", "run", "sneak", "carry"].includes(deed);
@@ -1012,4 +1034,12 @@ function glance(t: number, name: string): [number, number] {
     [x, y] = [(random() - 0.5) * 0.3, (random() - 0.5) * 0.16];
   }
   return [x, y];
+}
+
+/** Kept for each shot, because who asks about one moment of it asks about many. Only for shots that `planFilm` has finished. */
+const actings = new WeakMap<PlannedShot, Acting>();
+export function actingOf(shot: PlannedShot) {
+  const acting = actings.get(shot) ?? new Acting(shot);
+  actings.set(shot, acting);
+  return acting;
 }

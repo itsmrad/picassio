@@ -1,4 +1,4 @@
-import { Acting } from "./act.ts";
+import { type Acting, actingOf } from "./act.ts";
 import { faceOf } from "./animals.ts";
 import { armsBefore, personBetween, posed, type View, viewAt } from "./camera.ts";
 import { headsAt } from "./effects/room.ts";
@@ -47,7 +47,7 @@ export const seenIn = ({ shots, shape }: Pick<FilmPlan, "shots" | "shape">): See
   shots.map((shot) => seenOf(shot, shape));
 
 export function seenOf(shot: PlannedShot, shape: Film["shape"]): Seen {
-  const acting = new Acting(shot);
+  const acting = actingOf(shot);
   const aspect = SHAPES[shape].width / SHAPES[shape].height;
   const { on } = shot.camera;
   const spoken = shot.says.filter((l) => l.at < shot.seconds && l.at + l.seconds > 0);

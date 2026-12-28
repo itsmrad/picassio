@@ -1,4 +1,4 @@
-import { Acting } from "./act.ts";
+import { actingOf } from "./act.ts";
 import { facesAt, READABLE_FACE } from "./check.ts";
 import type { FilmPlan } from "./plan.ts";
 import { ONLY_FACE } from "./told.ts";
@@ -166,7 +166,7 @@ export function paceOf(plan: FilmPlan): Pace {
     silence: longestSilence(lines, seconds),
     together: share(
       shots.map((shot) => {
-        const seen = facesAt(shot, new Acting(shot), shape, shot.seconds / 2);
+        const seen = facesAt(shot, actingOf(shot), shape, shot.seconds / 2);
         return seen.filter(({ fault }) => fault?.kind !== "out").length > 1;
       }),
     ),
@@ -185,7 +185,7 @@ function firstFace({ shots, shape }: FilmPlan): Pace["face"] {
   let from = 0;
   for (const shot of shots) {
     if (from > LOOKED_AT) return;
-    const acting = new Acting(shot);
+    const acting = actingOf(shot);
     for (let t = 0.05; t < shot.seconds; t += 0.1) {
       const seen = facesAt(shot, acting, shape, t).filter(({ fault }) => !fault);
       const high = Math.max(0, ...seen.map((one) => one.high));

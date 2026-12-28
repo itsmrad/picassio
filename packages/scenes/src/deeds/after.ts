@@ -73,13 +73,13 @@ export function carryOn(
     const holes = grounds.get(shot.placeId) ?? [];
     if (Object.keys(things).length || holes.length) shot.before = { things, grounds: holes };
 
-    const changes = shot.does.some(
-      (d) => isHandDeed(d) || ["move", "tip", "fall", "vanish"].includes(d.do),
-    );
+    const changes =
+      shot.does.some((d) => isHandDeed(d) || ["move", "tip", "fall", "vanish"].includes(d.do)) ||
+      Object.values(things).some(({ by }) => by);
     if (!changes) continue;
     problems.push(...missing(shot));
     const acting = new Acting(shot);
-    problems.push(...acting.rushed);
+    problems.push(...acting.rushed, ...goesToOwn(shot, acting));
     const end = shot.seconds;
     for (const prop of shot.place.props) {
       if (!prop.id || acting.things.has(prop.id)) continue;
@@ -114,6 +114,23 @@ export function carryOn(
     grounds.set(shot.placeId, acting.things.grounds(end));
   }
   return problems;
+}
+
+/** Whoever turns or goes to what is in their own hand, which goes along with them. */
+function goesToOwn({ id, does, people, cast }: PlannedShot, acting: Acting): string[] {
+  const own = (who: string, to: unknown, t: number) =>
+    !!cast[who] && typeof to === "string" && acting.things.held(who, t)?.id === to;
+  return [
+    ...Object.entries(people)
+      .filter(([who, { facing }]) => own(who, facing, 0))
+      .map(([who, { facing }]) => `${who} faces "${facing}"`),
+    ...does
+      .filter((d) => ["turn", "walk", "run", "sneak"].includes(d.do) && own(d.who, d.to, d.at))
+      .map((d) => `${d.who} does ${d.do} to "${d.to}"`),
+  ].map(
+    (what) =>
+      `shot ${id}: ${what}, which is in their own hand. Use somebody, another thing, or a point.`,
+  );
 }
 
 /** Deeds that speak of things that are nowhere. */

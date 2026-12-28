@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Acting } from "./act.ts";
+import { type Acting, actingOf } from "./act.ts";
 import { faceOf } from "./animals.ts";
 import { personBetween, propBetween, propBounds, type View, viewAt } from "./camera.ts";
 import { thingOf } from "./deeds/table.ts";
@@ -29,7 +29,7 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
   for (const [i, shot] of shots.entries()) {
     const say = (what: string) => found!.push(`shot ${shot.id}: ${what}`);
     const refuse = (what: string) => faults!.push(`shot ${shot.id}: ${what}`);
-    const acting = new Acting(shot);
+    const acting = actingOf(shot);
     checkFaces(shot, acting, shape, refuse, say);
     // What the camera itself finds, unless the faces told it already.
     const { wrong, isHidden, before, who } = seenOf(shot, shape);
@@ -265,7 +265,7 @@ export function clearOfFaces<B extends Box>(
   const faces = times.flatMap((time) => {
     const shot = shots.findLast((one) => one.from / FPS <= time);
     if (!shot) return [];
-    const acting = new Acting(shot);
+    const acting = actingOf(shot);
     const t = time - shot.from / FPS;
     const written = letteringOf(acting, shape).filter(({ effect }) =>
       isWith(effect, { at: t, for: 0.01 }),
@@ -573,8 +573,8 @@ function movesSoon(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"]) 
 }
 
 function sameView(one: PlannedShot, two: PlannedShot, shape: FilmPlan["shape"]) {
-  const a = viewAt(new Acting(one), one.seconds, shape);
-  const b = viewAt(new Acting(two), 0, shape);
+  const a = viewAt(actingOf(one), one.seconds, shape);
+  const b = viewAt(actingOf(two), 0, shape);
   const way = (v: typeof a) => new THREE.Vector3(...v.look).sub(new THREE.Vector3(...v.eye));
   const [p, q] = [way(a), way(b)];
   const size =

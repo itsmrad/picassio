@@ -1,4 +1,4 @@
-import { Acting } from "./act.ts";
+import { type Acting, actingOf } from "./act.ts";
 import { posed, type View, viewAt } from "./camera.ts";
 import { dot } from "./fit.ts";
 import type { PlannedShot } from "./plan.ts";
@@ -50,20 +50,17 @@ export function varied(shots: PlannedShot[], shape: Film["shape"]): PlannedShot[
 
 function unlike(last: PlannedShot, shot: PlannedShot, shape: Film["shape"]): PlannedShot {
   const { camera } = shot;
-  const before = viewAt(new Acting(last), last.seconds, shape);
-  const startOf = (one: PlannedShot) => {
-    const acting = new Acting(one);
-    return { acting, view: viewAt(acting, 0, shape) };
-  };
-  if (camera.from || !isAlike(before, startOf(shot).view)) return shot;
+  const before = viewAt(actingOf(last), last.seconds, shape);
+  const acting = actingOf(shot);
+  if (camera.from || !isAlike(before, viewAt(acting, 0, shape))) return shot;
   const tries: Partial<Camera>[] = [
     ...(camera.over ? [] : SIDES.map((by) => ({ angle: camera.angle + by }))),
     ...OTHER_SIZE[camera.size].map((size) => ({ size })),
   ];
   for (const change of tries) {
-    const next = { ...shot, camera: { ...camera, ...change } };
-    const { acting, view } = startOf(next);
-    if (!isAlike(before, view) && showsFace(acting, view)) return next;
+    const next = { ...camera, ...change };
+    const view = viewAt(acting, 0, shape, next);
+    if (!isAlike(before, view) && showsFace(acting, view)) return { ...shot, camera: next };
   }
   return shot;
 }
