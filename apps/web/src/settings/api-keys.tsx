@@ -6,12 +6,13 @@ import { ago } from "../lib/format.ts";
 import { useProjects } from "../pages/project-list.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
+import { CopyText } from "../ui/copy-text.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { Select } from "../ui/select.tsx";
-import { Confirm, CopyText, Facts, Loaded, Problem, Rows, Section, TextLink } from "./parts.tsx";
+import { Confirm, Facts, Loaded, Problem, Rows, Section, TextLink } from "./parts.tsx";
 import { day, dollars, readDollars } from "./words.ts";
 
 const SCOPES = [

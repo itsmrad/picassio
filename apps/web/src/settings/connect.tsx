@@ -3,9 +3,10 @@ import type { InferResponseType } from "hono/client";
 import { useState } from "react";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
+import { CopyText } from "../ui/copy-text.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { useCreateKey } from "./api-keys.tsx";
-import { CopyText, Loaded, Problem, Rows, Section } from "./parts.tsx";
+import { Loaded, Problem, Rows, Section } from "./parts.tsx";
 
 type Program = InferResponseType<typeof api.connections.$get, 200>["programs"][number];
 
