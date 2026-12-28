@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import type { Assets } from "../assets/service.ts";
+import type { Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
-import type { Asset, Generation, Order } from "./service.ts";
+import type { Generation, Order } from "./service.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
