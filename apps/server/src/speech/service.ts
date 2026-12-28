@@ -117,7 +117,15 @@ export class Speech {
             sql`${jobTable.payload}->>'assetId' = ${assetId}`,
           ),
         );
-      if (onItsWay) return onItsWay;
+      if (onItsWay) {
+        const { language } = onItsWay.payload as { language?: string };
+        if (!options.language || options.language === language) return onItsWay;
+        throw new AppError(
+          409,
+          "already_running",
+          "A transcript is being made. Stop it first to change the language.",
+        );
+      }
       return jobs.enqueue(
         {
           type: provider ? "asset.transcribe" : "asset.transcribe.local",

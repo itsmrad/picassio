@@ -926,6 +926,15 @@ test("without a key, English is written down here for free, and other languages 
     await until(async () => heard.length > 0);
     presses.push(await ask({ language: "en" }));
     expect(new Set(presses.map((press) => press.body.id)).size).toBe(1);
+    // With a key other languages are possible, but not while this one is being written down.
+    config.ELEVENLABS_API_KEY = "test";
+    const other = await ask({ language: "hi" });
+    expect(other.status).toBe(409);
+    expect(other.body.error.message).toBe(
+      "A transcript is being made. Stop it first to change the language.",
+    );
+    expect((await ask({})).body.id).toBe(body.id);
+    config.ELEVENLABS_API_KEY = undefined;
     // The editor asks for this after a reload, to show what is still running.
     const list = (type: string) => ana("GET", `/api/projects/${project.id}/jobs?type=${type}`);
     expect((await list("asset.transcribe")).body).toMatchObject([{ id: body.id, assetId: id }]);
