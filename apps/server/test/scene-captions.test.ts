@@ -1,14 +1,15 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { applyOps, emptyProject } from "@picassio/core";
 import { clipBox } from "@picassio/render";
-import { Film, type FilmInput, planFilm, type SaidWord, type Voices } from "@picassio/scenes";
-import { expect, test } from "vitest";
+import { Film, type FilmInput, FPS, planFilm, type SaidWord, type Voices } from "@picassio/scenes";
+import { expect, test, vi } from "vitest";
 import { Draft } from "../src/agent/draft.ts";
 import type { Asset } from "../src/assets/service.ts";
 import { captionStyle, filmCaptions, groupWords, stressed } from "../src/scenes/captions.ts";
 import { changed, check } from "../src/scenes/change.ts";
 import { arrange } from "../src/scenes/place.ts";
 import { wordTimes } from "../src/scenes/voices.ts";
+import { elevenlabsVoice } from "../src/speech/elevenlabs.ts";
 
 const said = (text: string, each = 0.3): SaidWord[] =>
   text.split(" ").map((word, i) => ({ text: word, from: i * each, to: (i + 1) * each - 0.02 }));
@@ -189,4 +190,40 @@ test("a narration that is sent again keeps the voices of the parts that are the 
   expect(bad.problems.join()).toContain("there is no loud here");
   expect(bad.film.narration).toEqual(old.narration);
   expect(check(old, {}).problems).toEqual([]);
+});
+
+test("the voice service tells the times of the letters with the sound, and the picture cuts on them", async () => {
+  // A made-up answer: nothing is sent, and nothing is paid. The second sentence comes late.
+  const text = "Everyone wears a hat. Not May.";
+  const from = [...text].map((_, i) => i * 0.05 + (i < 22 ? 0 : 1));
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string | URL) => {
+    asked.push(String(url));
+    return Response.json({
+      audio_base64: Buffer.from("sound").toString("base64"),
+      alignment: {
+        characters: [...text],
+        character_start_times_seconds: from,
+        character_end_times_seconds: from.map((at) => at + 0.05),
+      },
+    });
+  });
+  const input = { text, voice: "v", model: "m" } as Parameters<typeof elevenlabsVoice.speak>[1];
+  const { words } = await elevenlabsVoice.speak("key", input).finally(() => vi.unstubAllGlobals());
+  expect(asked).toEqual([expect.stringContaining("/text-to-speech/v/with-timestamps")]);
+
+  const spans = wordTimes({ transcript: { language: "en", words } }, text)!;
+  const film = Film.parse({
+    title: "Hats",
+    cast: { may: { kind: "person" } },
+    places: { here: { ground: "grass", people: { may: { at: [0, 0] } } } },
+    narration: [{ text, voice: "sound", pause: 0 }],
+    shots: [
+      { id: "a", place: "here", on: "Everyone" },
+      { id: "b", place: "here", on: "Not May" },
+    ],
+  });
+  const { plan } = planFilm(film, { sound: { seconds: 2.5, loud: "5".repeat(60), words: spans } });
+  // "Not" is heard at 2.1 seconds.
+  expect(Math.abs(plan.shots[1]!.from / FPS - 2.1)).toBeLessThan(0.1);
 });
