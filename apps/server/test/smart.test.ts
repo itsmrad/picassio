@@ -1,5 +1,5 @@
 import { copyFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Op } from "@picassio/core";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
@@ -11,6 +11,7 @@ import type { Job } from "../src/jobs/queue.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { planSmartEdit, registerSmartJobs } from "../src/smart/index.ts";
+import { lookKey } from "../src/smart/stored.ts";
 import { cleanFileJob } from "../src/smart/voice.ts";
 import { testServer, until, VOICE } from "./helpers.ts";
 
@@ -87,6 +88,7 @@ it("reframes an imported video in the background, and undoes it in one step", as
   });
   const job = await run("reframe", project.id, { aspect: "9:16" });
   expect(job).toMatchObject({ status: "succeeded", result: { changed: true } });
+  expect(job.result.note).toContain("We found nobody in this clip");
 
   const { doc } = (await ana("GET", `/api/projects/${project.id}`)).body;
   expect(doc.canvas).toMatchObject({ width: 1080, height: 1920 });
@@ -461,6 +463,10 @@ it("finds clips in a long video and makes each one its own vertical project", as
   const [highlight] = result.highlights;
   expect(highlight).toMatchObject({ title: "The one trick", score: 80 });
 
+  // Seen before, so that this test does not look at a minute of video.
+  const seen = join(server.services.config.DATA_DIR, "seen.json");
+  await writeFile(seen, JSON.stringify({ sights: [], cuts: [] }));
+  await server.services.storage.putFile(lookKey(asset, 0), seen, "application/json");
   const made = await ana("POST", "/api/smart/highlights/projects", {
     assetId: asset.id,
     clips: [highlight],
