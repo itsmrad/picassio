@@ -22,7 +22,13 @@ export const useAssets = (projectId: string | null) =>
     queryKey: keyOf(projectId),
     queryFn: (): Promise<Asset[]> =>
       read(api.assets.$get({ query: projectId ? { projectId } : {} })),
+    // The news that a file is ready can get lost, and nobody should wait for it for ever.
+    refetchInterval: ({ state }) => !!state.data?.some(isPreparing) && 5000,
   });
+
+/** An upload that has arrived. Unlike what is generated or fetched, it is ready within seconds. */
+export const isPreparing = ({ status, source, sizeBytes }: Asset) =>
+  status === "processing" && source === "upload" && sizeBytes > 0;
 
 /**
  * Waits until an asset is ready or has failed. null when it was removed, or when `signal` says that
