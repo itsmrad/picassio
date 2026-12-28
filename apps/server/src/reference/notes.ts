@@ -268,6 +268,7 @@ const VideoEstimate = z.strictObject({
   highUsd: z.number(),
   minutes: z.number(),
   budgetUsd: z.number().describe("The limit the run gets when you name none."),
+  leastUsd: z.number().describe("A lower limit is refused: the script could not be written."),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({
@@ -604,7 +605,7 @@ export const NOTES: Record<string, Note> = {
   "POST /runs/:id/scenes": {
     title: "Make scenes again",
     about:
-      "Once a run has finished. Send new words for the narrator, or a note about the picture. This costs money.",
+      "Once the video is on the timeline. Send new words for the narrator, or a note about the picture. Clips you moved or added stay where they are. If it does not work, the video stays as it was. This costs money.",
     answer: Run,
   },
   "GET /runs/:id": { title: "Read a run and its steps", answer: Run },
@@ -621,12 +622,13 @@ export const NOTES: Record<string, Note> = {
   "POST /runs/:id/resume": {
     title: "Continue a run",
     about:
-      "After a review, a spending limit, a failure, or a stop. After a review, send the version of the plan you read: it is refused if the plan has changed since. Send budgetUsd to change the limit for the whole run.",
+      "After a review, a spending limit, a failure, or a stop. You can have three runs going at a time. After a review, send the version of the plan you read: it is refused if the plan has changed since. Send budgetUsd to change the limit for the whole run.",
     answer: Run,
   },
   "POST /runs/:id/redo": {
     title: "Do steps again",
-    about: "Name them by key. Steps that build on them are done again too. This can cost money.",
+    about:
+      "Name them by key. Steps that build on them are done again too. Once the video is on the timeline, only voices, drawings, pictures, or the review can be done again. This can cost money.",
     answer: Run,
   },
   "GET /chats/models": { title: "List models for chats", answer: ChatModels },

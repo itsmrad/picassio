@@ -188,7 +188,7 @@ export class Assets {
   }
 
   async create(
-    values: Omit<typeof assets.$inferInsert, "id">,
+    values: Omit<typeof assets.$inferInsert, "id"> & { id?: string },
     tx: Db | Tx = this.db,
   ): Promise<Asset> {
     const [asset] = await tx

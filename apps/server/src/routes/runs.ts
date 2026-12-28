@@ -23,7 +23,7 @@ export const runRoutes = ({ runs, studio }: Services) =>
     )
     .post(
       "/",
-      requireScope("generate", { body: "projectId" }),
+      requireScope(["edit", "generate"], { body: "projectId" }),
       valid("json", StudioRequest),
       async (c) =>
         c.json(
@@ -50,7 +50,7 @@ export const runRoutes = ({ runs, studio }: Services) =>
     )
     .post(
       "/:id/scenes",
-      requireScope("generate", { param: "id" }),
+      requireScope(["edit", "generate"], { param: "id" }),
       valid(
         "json",
         z.strictObject({
@@ -76,7 +76,7 @@ export const runRoutes = ({ runs, studio }: Services) =>
     )
     .post(
       "/:id/resume",
-      requireScope("generate", { param: "id" }),
+      requireScope(["edit", "generate"], { param: "id" }),
       valid("json", z.object({ version: z.int().optional(), budgetUsd: budgetUsd.optional() })),
       async (c) =>
         c.json(
@@ -85,7 +85,7 @@ export const runRoutes = ({ runs, studio }: Services) =>
     )
     .post(
       "/:id/redo",
-      requireScope("generate", { param: "id" }),
+      requireScope(["edit", "generate"], { param: "id" }),
       valid(
         "json",
         z.object({
@@ -94,5 +94,7 @@ export const runRoutes = ({ runs, studio }: Services) =>
         }),
       ),
       async (c) =>
-        c.json(shownRun(await runs.redo(c.req.param("id"), c.get("userId"), c.req.valid("json")))),
+        c.json(
+          shownRun(await studio.redo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
+        ),
     );

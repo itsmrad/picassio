@@ -7,6 +7,7 @@ import {
   findClip,
   Op,
   type OpInput,
+  overlaps,
   type ProjectDoc,
   projectDurationMs,
   type Sound,
@@ -194,64 +195,102 @@ class Draft {
   }
 
   place(piece: Piece, startMs: number, look: Look, transitionIn: Transition | null) {
-    const { scene, voiced, picture } = piece;
-    const { words, durationMs } = timingOf(voiced, piece.graphic);
-    const base = { id: this.id(scene.id, "picture"), name: scene.headline, startMs, durationMs };
+    const { durationMs } = timingOf(piece.voiced, piece.graphic);
+    this.show(piece, this.track("main"), { startMs, durationMs, transitionIn });
+    this.speak(piece, startMs, look);
+    this.hit(piece, startMs, durationMs);
+    return durationMs;
+  }
+
+  show(
+    piece: Piece,
+    trackId: string,
+    at: { startMs: number; durationMs: number; transitionIn: Transition | null },
+  ) {
+    const { scene, picture } = piece;
     if (picture) this.asset(picture);
-    this.add({
-      type: "clip.add",
-      trackId: this.track("main"),
-      clip: { ...pictureClip(piece, durationMs), ...base, transitionIn } as Clip,
-    });
+    const base = { id: this.id(scene.id, "picture"), name: scene.headline };
+    const clip = { ...pictureClip(piece, at.durationMs), ...base, ...at } as Clip;
+    this.add({ type: "clip.add", trackId, clip });
+  }
+
+  /** The voice and the captions. A person's own clips that are in the way stay where they are. */
+  speak({ scene, voiced, graphic }: Piece, startMs: number, look: Look) {
+    const { words, durationMs } = timingOf(voiced, graphic);
     if (voiced.asset) {
       this.asset(voiced.asset);
+      const from = startMs + HEAD_MS;
+      const length = Math.max(1, Math.min(durationMs - HEAD_MS, voiced.asset.durationMs!));
       this.add({
         type: "clip.add",
-        trackId: this.track("voice"),
+        trackId: this.trackWithRoom("voice", from, length),
         clip: {
           type: "audio",
           id: this.id(scene.id, "voice"),
           name: scene.headline,
           assetId: voiced.asset.id,
-          startMs: startMs + HEAD_MS,
-          durationMs: Math.max(1, Math.min(durationMs - HEAD_MS, voiced.asset.durationMs!)),
+          startMs: from,
+          durationMs: length,
         },
       });
     }
-    const landsAt = piece.hit && landingMs(piece.graphic, durationMs);
-    if (piece.hit && landsAt) {
-      const { asset, sound } = piece.hit;
-      this.asset(asset);
-      this.add({
-        type: "clip.add",
-        trackId: this.track("sfx"),
-        clip: {
-          type: "audio",
-          id: this.id(scene.id, "hit"),
-          name: sound.name,
-          assetId: asset.id,
-          startMs: Math.round(startMs + landsAt),
-          durationMs: Math.min(sound.durationMs, asset.durationMs ?? sound.durationMs),
-          gainDb: HIT_GAIN_DB,
-        },
-      });
-    }
-    if (!look.captions) return durationMs;
+    if (!look.captions) return;
     for (const [i, line] of captionLines(words).entries()) {
       const from = line[0]!.startMs;
+      const length = Math.max(1, line.at(-1)!.endMs - from);
+      const trackId = this.track("captions");
+      if (!this.isFree(trackId, startMs + from, length)) continue;
       this.add({
         type: "clip.add",
-        trackId: this.track("captions"),
+        trackId,
         clip: {
           type: "caption",
           id: this.id(scene.id, `caption${i + 1}`),
           startMs: startMs + from,
-          durationMs: Math.max(1, line.at(-1)!.endMs - from),
+          durationMs: length,
           words: line.map((w) => ({ ...w, startMs: w.startMs - from, endMs: w.endMs - from })),
         },
       });
     }
-    return durationMs;
+  }
+
+  hit({ scene, graphic, hit }: Piece, startMs: number, durationMs: number) {
+    const landsAt = hit && landingMs(graphic, durationMs);
+    if (!hit || !landsAt) return;
+    const { asset, sound } = hit;
+    const from = Math.round(startMs + landsAt);
+    const length = Math.min(sound.durationMs, asset.durationMs ?? sound.durationMs);
+    const trackId = this.track("sfx");
+    if (!this.isFree(trackId, from, length)) return;
+    this.asset(asset);
+    this.add({
+      type: "clip.add",
+      trackId,
+      clip: {
+        type: "audio",
+        id: this.id(scene.id, "hit"),
+        name: sound.name,
+        assetId: asset.id,
+        startMs: from,
+        durationMs: length,
+        gainDb: HIT_GAIN_DB,
+      },
+    });
+  }
+
+  private isFree(trackId: string, startMs: number, durationMs: number) {
+    const { clips } = this.doc.tracks.find((t) => t.id === trackId)!;
+    return !clips.some((c) => overlaps(startMs, startMs + durationMs, c.startMs, clipEnd(c)));
+  }
+
+  private trackWithRoom(role: TrackRole, startMs: number, durationMs: number): string {
+    const first = this.track(role);
+    const mine = this.doc.tracks.filter((t) => t.role === role && !t.locked).map((t) => t.id);
+    const free = [first, ...mine].find((id) => this.isFree(id, startMs, durationMs));
+    if (free) return free;
+    const id = `${this.runId}_${role}_${this.doc.tracks.length}`;
+    this.add({ type: "track.add", track: { id, role, ...TRACKS[role]! } });
+    return id;
   }
 }
 
@@ -361,37 +400,88 @@ function layMusic(draft: Draft, { asset, sound }: LibrarySound, from: number, to
 /** Moves in one operation, at most. */
 const MOVES = 1000;
 
+/** Why a scene cannot be made again where it is, or null. `spoken`: its words change as well. */
+export function blockedScene(doc: ProjectDoc, runId: string, scene: string, spoken: boolean) {
+  const mine = `${runId}_${scene}_`;
+  const isMine = ({ id }: Clip) => id.startsWith(mine) && (spoken || id === `${mine}picture`);
+  if (!findClip(doc, `${mine}picture`)) return "is not on the timeline any more";
+  return doc.tracks.some((t) => t.locked && t.clips.some(isMine)) ? "is on a locked track" : null;
+}
+
 /**
- * Exchanges scenes that were made again. Later clips move by the difference in length, and
- * everything a person changed elsewhere stays. Scenes that a person removed are left out.
+ * Exchanges scenes that were made again. Everything a person changed stays: where the pictures and
+ * voices are, and every clip of their own. Scenes with new words (`spoken`) may get another length,
+ * and then what comes after them moves. Scenes that a person removed or locked are left out.
  */
 export function replaceScenes(
   doc: ProjectDoc,
   runId: string,
   pieces: Piece[],
   look: Look,
+  spoken: string[] = [],
 ): { ops: Op[]; missing: string[] } {
   const draft = new Draft(doc, runId);
   const missing: string[] = [];
   for (const piece of pieces) {
     const { id } = piece.scene;
-    const old = findClip(draft.doc, draft.id(id, "picture"));
-    if (!old || old.track.locked) {
-      missing.push(id);
-      continue;
-    }
-    const { startMs } = old.clip;
-    const endMs = clipEnd(old.clip);
-    const transitionIn = "transitionIn" in old.clip ? old.clip.transitionIn : null;
-    const parts = clipsOf(draft.doc, draft.id(id, ""));
-    draft.add({ type: "clip.remove", clipIds: parts.map((c) => c.id) });
-    const { durationMs } = timingOf(piece.voiced, piece.graphic);
-    shift(draft, endMs, startMs + durationMs - endMs);
-    draft.place(piece, startMs, look, transitionIn);
+    const words = spoken.includes(id);
+    if (blockedScene(draft.doc, runId, id, words)) missing.push(id);
+    else exchange(draft, piece, look, words);
   }
   endMusic(draft, projectDurationMs(doc));
   return { ops: draft.ops, missing };
 }
+
+function exchange(draft: Draft, piece: Piece, look: Look, words: boolean) {
+  const { id } = piece.scene;
+  const { track, clip } = findClip(draft.doc, draft.id(id, "picture"))!;
+  const { startMs } = clip;
+  const endMs = clipEnd(clip);
+  const said = saidIn(draft, id);
+  // A person may have moved the picture away from its words. Then each stays in its own place.
+  const together = !said[0] || (said[0].startMs >= startMs && said[0].startMs < endMs);
+  const whole = words && together;
+  const old = clipsOf(draft.doc, draft.id(id, "")).filter((c) => whole || !said.includes(c));
+  draft.add({ type: "clip.remove", clipIds: old.map((c) => c.id) });
+  const wantedMs = whole
+    ? timingOf(piece.voiced, piece.graphic).durationMs
+    : Math.max(clip.durationMs, shortestMs(piece.graphic));
+  // A clip of the person's can keep the next scene from moving up. Then the picture stays longer.
+  const durationMs = endMs - startMs + shift(draft, endMs, startMs + wantedMs - endMs);
+  const transitionIn = "transitionIn" in clip ? clip.transitionIn : null;
+  draft.show(piece, track.id, { startMs, durationMs, transitionIn });
+  draft.hit(piece, startMs, durationMs);
+  if (whole) draft.speak(piece, startMs, look);
+  else if (words) sayAgain(draft, piece, look, track.id);
+}
+
+/** New words where the old ones are, away from their picture. */
+function sayAgain(draft: Draft, piece: Piece, look: Look, pictures: string) {
+  const old = saidIn(draft, piece.scene.id);
+  const startMs = Math.max(0, old[0]!.startMs - HEAD_MS);
+  const endMs = Math.max(...old.map(clipEnd));
+  draft.add({ type: "clip.remove", clipIds: old.map((c) => c.id) });
+  const longerMs = startMs + HEAD_MS + Math.round(piece.voiced.durationMs) - endMs;
+  if (longerMs > 0) {
+    const shown = draft.doc.tracks
+      .find((t) => t.id === pictures)!
+      .clips.find((c) => c.startMs < endMs && clipEnd(c) >= endMs);
+    shift(draft, endMs, longerMs);
+    // Whatever is shown there goes on until the words end.
+    if (shown?.type === "graphic" || shown?.type === "image")
+      draft.add({
+        ...{ type: "clip.trim", clipId: shown.id, edge: "end" },
+        toMs: clipEnd(shown) + longerMs,
+      });
+  }
+  draft.speak(piece, startMs, look);
+}
+
+/** The voice and the captions of a scene, first one first. */
+const saidIn = (draft: Draft, scene: string) =>
+  ["voice", "caption"]
+    .flatMap((part) => clipsOf(draft.doc, draft.id(scene, part)))
+    .sort((a, b) => a.startMs - b.startMs);
 
 /**
  * Ends the music with the video again. Music that did not end there was changed by a person.
@@ -419,9 +509,19 @@ const unlocked = (doc: ProjectDoc) => doc.tracks.filter((t) => !t.locked);
 const clipsOf = (doc: ProjectDoc, prefix: string) =>
   unlocked(doc).flatMap((t) => t.clips.filter((c) => c.id.startsWith(prefix)));
 
-/** Moves everything that starts at or after a time, except music, which does not follow scenes. */
-function shift(draft: Draft, fromMs: number, byMs: number) {
-  if (!byMs) return;
+/**
+ * Moves everything that starts at or after a time, except music, which does not follow scenes.
+ * Says how far: clips that start earlier stay, so there may be less room than wanted.
+ */
+function shift(draft: Draft, fromMs: number, wantedMs: number): number {
+  const room = unlocked(draft.doc)
+    .filter((t) => t.role !== "music")
+    .map(({ clips }) => {
+      const next = Math.min(...clips.filter((c) => c.startMs >= fromMs).map((c) => c.startMs));
+      return next - Math.max(0, ...clips.filter((c) => c.startMs < fromMs).map(clipEnd));
+    });
+  const byMs = Math.max(wantedMs, -Math.min(...room));
+  if (!byMs) return 0;
   const move = (track: Track) =>
     track.clips
       .filter((c) => c.startMs >= fromMs)
@@ -437,4 +537,5 @@ function shift(draft: Draft, fromMs: number, byMs: number) {
     m.atMs >= fromMs ? { ...m, atMs: m.atMs + byMs } : m,
   );
   draft.add({ type: "markers.set", markers });
+  return byMs;
 }
