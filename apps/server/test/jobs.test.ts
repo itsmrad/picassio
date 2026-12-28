@@ -71,7 +71,9 @@ test("runs jobs once each, with their result", async () => {
 });
 
 test("heavy jobs run one at a time, and hold up nothing else", async () => {
-  const heavy = await Promise.all(Array.from({ length: 4 }, () => enqueue("heavy")));
+  // One after another, so that the last of them is also the last in line.
+  const heavy = [];
+  for (let i = 0; i < 4; i++) heavy.push(await enqueue("heavy"));
   await reach((await enqueue("ok")).id, "succeeded");
   // One that still waits in line can be cancelled, and never starts.
   const last = heavy.at(-1)!;
