@@ -131,11 +131,11 @@ export class ProviderKeys {
     await this.database.db.delete(providerKeys).where(whose(ownerId, provider));
   }
 
-  /** `fetch` for a service at an address the user typed. */
+  /** `fetch` for a service at an address the user typed. A redirect would pass the prompt on. */
   get customFetch(): typeof fetch {
     const get = this.config.ALLOW_LOCAL_MODELS ? fetch : publicFetch;
     return async (input, init) => {
-      const response = await get(input, init);
+      const response = await get(input, { ...init, redirect: "error" });
       return cutShort(response, response.ok ? 50e6 : undefined);
     };
   }
