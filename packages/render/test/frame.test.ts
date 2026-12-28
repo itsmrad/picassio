@@ -413,11 +413,13 @@ describe("graphics", () => {
     const words = caption("hello there", { startMs: 5000, durationMs: 900 });
     const without = project({ trk_overlay: [clip] });
     const withCaptions = project({ trk_overlay: [clip], trk_captions: [words] });
-    const asked = project({
-      trk_overlay: [{ ...clip, graphic: { ...clip.graphic, captions: true } }],
-    });
     expect(frame(withCaptions, 4000).equals(frame(without, 4000))).toBe(false);
-    expect(frame(withCaptions, 4000).equals(frame(asked, 4000))).toBe(true);
+    // What a clip once saved about captions does not matter. They may have come or gone since.
+    const saved = (captions: boolean) => ({ ...clip, graphic: { ...clip.graphic, captions } });
+    const added = project({ trk_overlay: [saved(false)], trk_captions: [words] });
+    expect(frame(added, 4000).equals(frame(withCaptions, 4000))).toBe(true);
+    const removed = project({ trk_overlay: [saved(true)] });
+    expect(frame(removed, 4000).equals(frame(without, 4000))).toBe(true);
   });
 });
 
