@@ -283,6 +283,23 @@ test("an edit sent again after its answer got lost is saved once", async () => {
   expect((await open(id)).doc.tracks[1].clips[1].startMs).toBe(4000);
 });
 
+test("an undo or redo that is sent again is done once", async () => {
+  const id = await newProject();
+  await after(id, commit(id, [text("clp_a", 0)]));
+  await after(id, commit(id, [text("clp_b", 5000)]));
+  const send = (what: "undo" | "redo", commitId: string) =>
+    ana("POST", `/api/projects/${id}/${what}`, { commitId });
+  for (const [what, commitId, left] of [
+    ["undo", "undo_1", ["clp_a"]],
+    ["undo", "undo_1", ["clp_a"]],
+    ["undo", "undo_2", []],
+    ["redo", "redo_1", ["clp_a"]],
+    ["redo", "redo_1", ["clp_a"]],
+  ] as const) {
+    expect(clipIds(await after(id, send(what, commitId)))).toEqual(left);
+  }
+});
+
 test("refuses an empty id for an edit, however often it is sent", async () => {
   const id = await newProject();
   for (const start of [0, 5000]) {
