@@ -1,3 +1,4 @@
+import { CAPTION_LANGUAGES } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
@@ -80,17 +81,26 @@ export const exportRoutes = (services: Services) =>
       "/:id/captions/:format",
       requireScope("export", { param: "id" }),
       valid("param", z.object({ id: z.string(), format: z.enum(["srt", "vtt"]) })),
-      valid("query", z.object({ startMs: optionalMs, endMs: optionalMs })),
+      valid(
+        "query",
+        z.object({
+          ...{ startMs: optionalMs, endMs: optionalMs },
+          language: z.enum(CAPTION_LANGUAGES).optional(),
+        }),
+      ),
       async (c) => {
         const { id, format } = c.req.valid("param");
         const project = await services.projects.get(id, c.get("userId"));
-        const text = captionFile(project.doc, format, c.req.valid("query"));
+        const query = c.req.valid("query");
+        const text = captionFile(project.doc, format, query);
         if (!text.includes("-->")) {
           throw new AppError(422, "no_captions", "There are no captions here. Add captions first.");
         }
         return c.body(text, 200, {
           "content-type": `${format === "srt" ? "application/x-subrip" : "text/vtt"}; charset=utf-8`,
-          "content-disposition": contentDisposition(`${project.name}.${format}`),
+          "content-disposition": contentDisposition(
+            [project.name, query.language, format].filter(Boolean).join("."),
+          ),
         });
       },
     );

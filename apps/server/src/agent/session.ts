@@ -1,5 +1,6 @@
 import {
   applyOps,
+  type CaptionLanguage,
   isSourced,
   type Op,
   type ProjectDoc,
@@ -11,6 +12,7 @@ import {
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
+import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
@@ -58,6 +60,8 @@ export class EditSession {
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
+  /** Translated captions that are paid for, also when the edit with them clashed. */
+  readonly translated = new Map<CaptionLanguage, Translated>();
   /** Every edit so far, in words for people. */
   readonly made: string[] = [];
   private transcripts: Transcripts = new Map();

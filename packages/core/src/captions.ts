@@ -16,6 +16,11 @@ export type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
 const languageNames = new Intl.DisplayNames("en", { type: "language" });
 export const languageName = (code: string) => languageNames.of(code) ?? code;
 
+/** The track that a translation is on when both languages are shown is found again by its name. */
+export const translationName = (language: CaptionLanguage) => `${languageName(language)} captions`;
+export const translationOn = (track: Track): CaptionLanguage | undefined =>
+  CAPTION_LANGUAGES.find((language) => track.name === translationName(language));
+
 const MAX_WORD = 80;
 const segmentsOf = (text: string, granularity: "word" | "grapheme") =>
   Array.from(new Intl.Segmenter("en", { granularity }).segment(text), (s) => s.segment);

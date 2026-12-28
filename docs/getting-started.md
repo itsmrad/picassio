@@ -49,7 +49,8 @@ password, open **Account**, then **Settings**.
 
 To take a project out, open its menu in the list, or **Download project** in the export window.
 **Download with media (zip)** holds the project (`project.json`), your original files, the timeline
-for other editors (`.otio` and `.fcpxml`), captions (`captions.srt`, if there are any), and
+for other editors (`.otio` and `.fcpxml`), captions (`captions.srt`, and one more file for a
+translation that is shown beside them), and
 `notes.txt`, which says what the timeline files leave out. **Download project file** is the project
 alone. To open either one again, choose **New project**, then **Open a project file**; media that your
 account does not have must be in the zip, or chosen together with the file.

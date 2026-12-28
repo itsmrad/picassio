@@ -1,4 +1,12 @@
-import { clipEnd, findClip, frameMs, projectDurationMs } from "@picassio/core";
+import {
+  type CaptionLanguage,
+  clipEnd,
+  findClip,
+  frameMs,
+  projectDurationMs,
+  translationName,
+  translationOn,
+} from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { clock } from "../dock/clock.ts";
@@ -82,7 +90,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const size = pixels(canvas, short);
   const fps = choice.fps ?? canvas.fps;
   const bytes = likelyBytes(choice, size, fps, (endMs - startMs) / 1000);
-  const captions = doc.tracks.some((t) => t.role === "captions" && !t.hidden && t.clips.length > 0);
+  const captions = doc.tracks.filter((t) => t.role === "captions" && !t.hidden && t.clips.length);
+  const translated = [...new Set(captions.flatMap((t) => translationOn(t) ?? []))];
+  // One file has one language: the original, if it is shown, and each translation.
+  const files = captions.some((t) => !translationOn(t)) ? [undefined, ...translated] : translated;
   const chosen = selection.flatMap((id) => findClip(doc, id)?.clip ?? []);
 
   const start = async () => {
@@ -114,9 +125,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     setBusy(false);
   };
 
-  const saveCaptions = async (kind: "srt" | "vtt") => {
+  const saveCaptions = async (kind: "srt" | "vtt", language?: CaptionLanguage) => {
     try {
-      const query = part ? { startMs: String(startMs), endMs: String(endMs) } : {};
+      const times = part ? { startMs: String(startMs), endMs: String(endMs) } : {};
+      const query = { ...times, ...(language && { language }) };
       const param = { id: projectId, format: kind };
       const request = api.projects[":id"].captions[":format"].$get({ param, query });
       const file = await read(
@@ -126,7 +138,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           json: () => (answer.ok ? answer.blob() : answer.json()) as Promise<Blob>,
         })),
       );
-      saveFile(`${name}.${kind}`, file);
+      saveFile([name, language, kind].filter(Boolean).join("."), file);
     } catch (error) {
       setProblem((error as Error).message);
     }
@@ -258,15 +270,25 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               onChange={(evenLoudness) => change({ evenLoudness })}
             />
           )}
-          {captions && (
-            <Row label="Captions file">
+          {files.map((language) => (
+            <Row
+              key={language ?? "original"}
+              label={language ? translationName(language) : "Captions file"}
+            >
               {(["srt", "vtt"] as const).map((kind) => (
-                <Button key={kind} size="sm" onClick={() => saveCaptions(kind)}>
+                <Button
+                  key={kind}
+                  size="sm"
+                  aria-label={
+                    language && `Download ${translationName(language)} as ${kind.toUpperCase()}`
+                  }
+                  onClick={() => saveCaptions(kind, language)}
+                >
                   Download {kind.toUpperCase()}
                 </Button>
               ))}
             </Row>
-          )}
+          ))}
           {!isSound(format) && <MissingLetters doc={doc} />}
           <div className="mt-2 flex items-center gap-3">
             <p className="min-w-0 flex-1 text-sm text-text-2">{about.join(", ")}</p>

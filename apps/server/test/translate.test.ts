@@ -3,6 +3,7 @@ import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
+import { projectFiles } from "../src/projects/package.ts";
 import { registerSmartJobs } from "../src/smart/index.ts";
 import { figures, placeSentence, sentencesOf } from "../src/smart/translate.ts";
 import { testServer, until } from "./helpers.ts";
@@ -57,9 +58,22 @@ describe("placing a translation", () => {
     });
   });
 
+  it("does not flash up parts of a caption that was stretched by hand", () => {
+    const words = ["Subscribe", "now"].map((text, i) => ({
+      ...{ text, startMs: i * 250, endMs: i * 250 + 250 },
+    }));
+    const cue = { ...said("now")[0]!, durationMs: 10_000, words };
+    const text = "अभी सब्सक्राइब करें और हर नया वीडियो सबसे पहले देखें";
+    const cues = placeSentence({ cues: [cue], text: "Subscribe now" }, text, 12);
+    expect(shown(cues)).toEqual([[0, 10_000, text]]);
+  });
+
   it("knows a number in any digits and with any separators", () => {
-    expect(figures("१०,००० और ২৫, ٣٫٥")).toEqual(["10000", "25", "35"]);
-    expect(figures("1.234,50 € in 2024, 30 mal")).toEqual(["123450", "2024", "30"]);
+    expect(figures("१०,००० और ২৫, ٣٫٥")).toEqual(["10000", "25", "3.5"]);
+    expect(figures("1.234,50 € in 2024, 30 mal")).toEqual(["1234.50", "2024", "30"]);
+    const many = "in 2024 30 people, 10 000 and 1,00,000 or 1,234,567";
+    expect(figures(many)).toEqual(["2024", "30", "10000", "100000", "1234567"]);
+    expect(figures("3.5 is not 35")).toEqual(["3.5", "35"]);
   });
 });
 
@@ -100,6 +114,20 @@ async function talk(...answers: (() => Stream | Promise<Stream>)[]) {
 const captionsOf = (doc: ProjectDoc) => doc.tracks.filter((t) => t.role === "captions");
 const HINDI = ["हम 10,000 पाठकों तक पहुँचे।", "हर चिट्ठी आशा ने लिखी।"];
 
+const INTO_HINDI = { action: "translate", language: "hi" };
+
+/** The chat's captions tool, on this project. */
+async function chat(projectId: string, options: { propose?: boolean } = {}) {
+  const { services } = server;
+  const session = await EditSession.open(services, {
+    ...{ ownerId: ana.userId, projectId, groupId: crypto.randomUUID() },
+    ...options,
+  });
+  const tool = agentTools(services).find((t) => t.name === "captions")!;
+  const use = async (input: object) => (await tool.run(session, tool.input.parse(input))).text;
+  return { session, use };
+}
+
 describe("translating captions", () => {
   it("replaces them with the same times, asks again for a lost number, and undoes in one step", async () => {
     const { path, translate, doc, asked } = await talk(
@@ -111,6 +139,8 @@ describe("translating captions", () => {
     expect(price.body).toMatchObject({ priceUnknown: false, seconds: expect.any(Number) });
     expect(price.body.usd).toBeGreaterThan(0);
     expect(price.body.usd).toBeLessThan(0.01);
+    // Two corrections can follow, and each pays for a whole answer again at most.
+    expect(price.body.mostUsd).toBeGreaterThan(2.5 * price.body.usd);
 
     const job = await translate({ language: "hi" });
     expect(job).toMatchObject({ status: "succeeded", result: { language: "hi" } });
@@ -128,7 +158,7 @@ describe("translating captions", () => {
 
   it("shows both languages, the new one above, and swaps it for the next language", async () => {
     const urdu = ["ہم 10,000 قارئین تک پہنچے۔", "ہر خط آشا نے لکھا۔"];
-    const { translate, doc, asked } = await talk(
+    const { id, path, edit, translate, doc, asked } = await talk(
       () => says(lines(...HINDI)),
       () => says(lines(...urdu)),
     );
@@ -143,6 +173,20 @@ describe("translating captions", () => {
     expect(added).toMatchObject({ name: "Urdu captions", captionStyle: { highlight: "none" } });
     expect(added!.captionStyle!.y).toBeLessThan(0.8);
     expect(JSON.stringify(added!.clips)).toContain("قارئین");
+
+    // A subtitle file has one language.
+    const file = async (query = "") => (await ana("GET", `${path}/captions/srt${query}`)).body;
+    const [english, translated] = [await file(), await file("?language=ur")];
+    expect(english).toContain("readers.");
+    expect(english).not.toContain("قارئین");
+    expect(translated).toContain("قارئین");
+    expect(translated).not.toContain("readers.");
+    expect((await ana("GET", `${path}/captions/srt?language=hi`)).status).toBe(422);
+    const { projects } = server.services;
+    const { texts } = await projectFiles(server.services, await projects.get(id, ana.userId));
+    expect(texts).toMatchObject({ "captions.srt": english, "captions.ur.srt": translated });
+    await edit({ type: "track.update", trackId: kept!.id, patch: { hidden: true } });
+    expect(await file()).toBe(translated);
   });
 
   it("makes only a file, and says where a number has to be checked", async () => {
@@ -196,14 +240,59 @@ describe("translating captions", () => {
 
   it("can be done by the chat, as a part of its one undo", async () => {
     const { id, doc } = await talk(() => says(lines(...HINDI)));
-    const { services } = server;
-    const session = await EditSession.open(services, {
-      ...{ ownerId: ana.userId, projectId: id, groupId: "run_translate" },
-    });
-    const tool = agentTools(services).find((t) => t.name === "captions")!;
-    const input = tool.input.parse({ action: "translate", language: "hi" });
-    expect((await tool.run(session, input)).text).toContain("The captions are in Hindi now.");
+    const { session, use } = await chat(id);
+    expect(await use(INTO_HINDI)).toContain("The captions are in Hindi now.");
     expect(JSON.stringify(captionsOf(await doc())[0]!.clips)).toContain("पाठकों");
     expect(session.made).toEqual(["Translate captions into Hindi"]);
+  });
+
+  it("is not paid for by the chat while the person wants to review first", async () => {
+    const { id, model } = await talk(() => says(lines(...HINDI)));
+    const { use } = await chat(id, { propose: true });
+    await expect(use(INTO_HINDI)).rejects.toThrow("review first");
+    expect(model.doStreamCalls).toHaveLength(0);
+  });
+
+  it("is not paid for twice by the chat after a clash", async () => {
+    const { id, edit, model, asked, doc } = await talk(
+      async () => {
+        const clips = said(`${SAID} Thank you.`);
+        await edit({ type: "captions.set", trackId: "trk_captions", clips });
+        return says(lines(...HINDI));
+      },
+      () => says(lines("धन्यवाद।")),
+    );
+    const { use } = await chat(id);
+    await expect(use(INTO_HINDI)).rejects.toThrow("changed the project just now");
+    expect(await use(INTO_HINDI)).toContain("The captions are in Hindi now.");
+    expect(model.doStreamCalls).toHaveLength(2);
+    expect(asked(1)).toContain("1 | max 24 | Thank you.");
+    expect(asked(1)).not.toContain("| Asha wrote");
+    expect(JSON.stringify(captionsOf(await doc())[0]!.clips)).toContain("धन्यवाद।");
+  });
+
+  it("lets the chat fix and remove both languages, but not a locked one", async () => {
+    const { id, edit, translate, doc } = await talk(() => says(lines(...HINDI)));
+    await translate({ language: "hi", show: "both" });
+    const sizes = async () => captionsOf(await doc()).map((t) => t.clips.length);
+    const [original, hindi] = await sizes();
+    const { use } = await chat(id);
+    expect(await use({ action: "fix", find: "10,000", write: "20,000" })).toContain("2 places");
+
+    const lock = (locked: boolean) =>
+      edit({ type: "track.update", trackId: "trk_captions", patch: { locked } });
+    await lock(true);
+    expect(await (await chat(id)).use({ action: "remove" })).toContain(
+      `Removed ${hindi} captions.`,
+    );
+    expect(await sizes()).toEqual([original, 0]);
+
+    await lock(false);
+    const [, second] = captionsOf(await doc());
+    await edit({ type: "captions.set", trackId: second!.id, clips: said("Thank you.") });
+    const { use: again } = await chat(id);
+    expect(await again({ action: "remove" })).toContain(`Removed ${original! + 1} captions.`);
+    expect(await sizes()).toEqual([0, 0]);
+    expect(await again({ action: "remove" })).toContain("no captions yet");
   });
 });

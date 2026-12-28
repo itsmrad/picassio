@@ -230,7 +230,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project, and spend what one message may.
 - `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
-  job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
+  job and returns, and `progress` waits. When suggestions are asked for, nothing is made, translated,
+  or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
@@ -313,7 +314,8 @@ English has to be chosen, and other languages ask for a provider's key.
 between languages, and then shares the translation out over the captions the sentence was in, so the
 times stay. Code checks that no line or number is lost and that there is time to read each line. If the
 project changes meanwhile, only new sentences are asked for. With both languages, the translation is on
-a track of its own, called "Hindi captions", which the next translation replaces.
+a track of its own, called "Hindi captions", which the next translation replaces. A subtitle file has one
+language.
 
 `speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
 before anything is paid for.

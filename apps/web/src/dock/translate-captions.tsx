@@ -175,7 +175,10 @@ export function TranslateCaptions({ version, onBack }: { version: unknown; onBac
             price.data && (
               <p className="text-sm text-text-2">
                 Takes {aboutHowLong(price.data.seconds)}. The times stay the same.
-                {price.data.priceUnknown && " We do not know what this model costs."}
+                {price.data.priceUnknown
+                  ? " We do not know what this model costs."
+                  : dollars(price.data.mostUsd) !== dollars(price.data.usd) &&
+                    ` Can cost up to about ${dollars(price.data.mostUsd)} if the model has to correct mistakes.`}
               </p>
             )
           )}

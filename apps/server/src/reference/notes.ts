@@ -545,7 +545,7 @@ export const NOTES: Record<string, Note> = {
   "GET /projects/:id/package": {
     title: "Download a project with its files",
     about:
-      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, the original media, and notes.txt, which says what the timeline files leave out.",
+      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, a file such as captions.hi.srt for a translation that is shown beside them, the original media, and notes.txt, which says what the timeline files leave out.",
     answers: "file",
   },
   "GET /projects/:id/package/:file": {
@@ -570,6 +570,9 @@ export const NOTES: Record<string, Note> = {
     title: "Ask what translating captions would cost",
     about: "About what it costs in dollars, and how many seconds it takes. Nothing is charged.",
     answer: Estimate.extend({
+      mostUsd: z
+        .number()
+        .describe("About the most: mistakes are sent back to be corrected up to twice."),
       priceUnknown: z
         .boolean()
         .describe("The model is your own and has no price, so its cost is not known here."),
@@ -577,7 +580,8 @@ export const NOTES: Record<string, Note> = {
   },
   "GET /projects/:id/captions/:format": {
     title: "Download captions",
-    about: "format is srt or vtt.",
+    about:
+      "format is srt or vtt. One file has one language: the original, or with language, such as hi, the translation that is shown beside it.",
     answers: "file",
   },
   "GET /assets": {

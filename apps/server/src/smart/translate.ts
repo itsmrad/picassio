@@ -15,6 +15,8 @@ import {
   SAFE,
   TALL_SCRIPT,
   Track,
+  translationName,
+  translationOn,
 } from "@picassio/core";
 import { captionStyleOf, characters, joinWords, splitWords } from "@picassio/render";
 import { eq } from "drizzle-orm";
@@ -77,13 +79,10 @@ export function sentencesOf(cues: Cue[]): Sentence[] {
   return found;
 }
 
-const isOurs = (track: Track) =>
-  CAPTION_LANGUAGES.some((code) => track.name === `${languageName(code)} captions`);
-
 /** The captions to translate. Not those that were put above them by an earlier translation. */
 export function captionsToTranslate(doc: ProjectDoc): { track: Track; cues: Cue[] } {
   const full = doc.tracks.filter((t) => t.role === "captions" && t.clips.length);
-  const own = full.filter((t) => !isOurs(t));
+  const own = full.filter((t) => !translationOn(t));
   const among = own.length ? own : full;
   const track = among.find((t) => !t.locked) ?? among[0];
   if (!track) {
@@ -110,14 +109,21 @@ function mostLetters({ cues, text }: Sentence) {
   return Math.max(1.4 * lettersIn(text) + 10, 20 * seconds);
 }
 
-/** The numbers in a text, whatever its digits and separators. */
+/** The numbers in a text, whatever its digits and separators: "1.234,50" is 1234.50. */
 export function figures(text: string): string[] {
   const ascii = text.replace(/\p{Nd}/gu, (digit) => {
     const code = digit.codePointAt(0)!;
     const first = code - (code % 16);
     return String((code % 16) - (/\p{Nd}/u.test(String.fromCodePoint(first)) ? 0 : 6));
   });
-  return ascii.replace(/(?<=\d)[.,٫٬’'\s](?=\d)/g, "").match(/\d+/g) ?? [];
+  // A space only joins groups of three, so "in 2024 30 people" has two numbers.
+  const joined = ascii.replace(/(?<![\d.,٫٬’'])\d{1,3}(?:\s\d{3})+(?!\d)/g, (n) =>
+    n.replace(/\s/g, ""),
+  );
+  return (joined.match(/\d+(?:[.,٫٬’']\d+)*/g) ?? []).map((n) =>
+    // Before groups that end in three digits, also as in 1,00,000, it separates thousands.
+    n.replace(/[.,٫٬’'](?=(?:\d\d[,٬])*\d{3}(?!\d))/g, "").replace(/[,٫٬’']/g, "."),
+  );
 }
 const lostFigures = (from: string, to: string) => {
   const kept = figures(to);
@@ -147,6 +153,8 @@ Answer with JSON only:
 const PART_LINES = 50;
 const PART_LETTERS = 4000;
 const MAX_OUTPUT = 16_000;
+/** How often an answer with mistakes is sent back. Each time costs money again. */
+const REPAIRS = 2;
 
 function partsOf(sentences: Sentence[]): Sentence[][] {
   const parts: Sentence[][] = [];
@@ -163,7 +171,10 @@ function partsOf(sentences: Sentence[]): Sentence[][] {
   return parts;
 }
 
-/** What was translated so far, so that nothing is paid for twice when the project changes meanwhile. */
+/**
+ * What was translated so far, so that nothing is paid for twice when the project changes meanwhile.
+ * shortcut: only in memory, so a failed or restarted job pays again. Save it when talks of an hour are usual.
+ */
 export class Translated {
   readonly texts = new Map<string, string>();
   readonly names = new Map<string, string>();
@@ -210,7 +221,7 @@ export async function translateSentences(
         },
         maxOutputTokens: MAX_OUTPUT,
       },
-      2,
+      REPAIRS,
     ).catch((error) => {
       if (signal.aborted) throw error;
       const known = appErrorIn(error);
@@ -326,7 +337,7 @@ function cuesFor(
     return { text, startMs: from, endMs: now() };
   });
   // Parts that only flash up cannot be read, so a very short caption stays whole.
-  const room = Math.max(1, Math.floor(durationMs / SHORTEST_MS));
+  const room = Math.max(1, Math.floor(spokenMs / SHORTEST_MS));
   const parts = Math.min(words.length, room, Math.ceil(count(words) / most));
   const groups: (typeof timed)[] = [];
   for (const word of timed) {
@@ -363,13 +374,13 @@ export function translationOps(
     return placeSentence(sentence, text, 2 * lineLetters(doc, style, text));
   });
   const ops: OpInput[] = [];
-  const earlier = doc.tracks.find((t) => t !== track && isOurs(t) && !t.locked);
+  const earlier = doc.tracks.find((t) => t !== track && translationOn(t) && !t.locked);
   if (show === "replace") {
     ops.push({ type: "captions.set", trackId: track.id, clips: cues });
     if (earlier) ops.push({ type: "track.remove", trackId: earlier.id });
   }
   if (show === "both") {
-    const name = `${languageName(language)} captions`;
+    const name = translationName(language);
     const captionStyle = beside(doc, style, before, cues);
     if (earlier) {
       const patch = { name, captionStyle, hidden: false };
@@ -408,7 +419,7 @@ function beside(doc: ProjectDoc, style: CaptionStyle, one: Cue[], other: Cue[]):
   return { ...style, highlight: "none", y: Math.min(1, Math.round(y * 1000) / 1000) };
 }
 
-/** What a translation would cost. Nothing is started. */
+/** What a translation usually costs, and the most when every answer is corrected. Nothing is started. */
 export async function estimateTranslation(
   services: Services,
   ownerId: string,
@@ -420,15 +431,22 @@ export async function estimateTranslation(
   // About a token for each letter outside the Latin alphabet, half as many inside it, 12 for the
   // JSON around each line, and some for thinking.
   const perLetter = /^(en|nl|fr|de|id|it|pl|pt|es|tr|vi)$/.test(language) ? 0.5 : 1;
-  let [usd, seconds] = [0, 0];
+  let [usd, mostUsd, seconds] = [0, 0, 0];
   for (const part of parts) {
     const text = part.map((s) => s.text).join("\n");
     const output = 1.2 * perLetter * lettersIn(text) + 12 * part.length + 500;
     const input = Buffer.byteLength(RULES + text) / 2.5;
-    usd += tokenCost(info, { input: 0, cacheRead: 0, cacheWrite: input, output });
+    const first = tokenCost(info, { input: 0, cacheRead: 0, cacheWrite: input, output });
+    usd += first;
+    mostUsd += first;
+    for (let i = 0; i < REPAIRS; i++) {
+      // The answer before it is sent back too.
+      const cacheRead = input + i * output;
+      mostUsd += tokenCost(info, { input: 0, cacheRead, cacheWrite: output, output });
+    }
     seconds += 3 + output / 100;
   }
-  return { model, usd, seconds: Math.round(seconds), priceUnknown: !!info.priceUnknown };
+  return { model, usd, mostUsd, seconds: Math.round(seconds), priceUnknown: !!info.priceUnknown };
 }
 
 /** Starts a translation, or answers with the one that is already doing the same. */
