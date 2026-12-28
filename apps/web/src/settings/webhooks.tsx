@@ -147,7 +147,7 @@ function WebhookRow({ webhook }: { webhook: Webhook }) {
         aria-expanded={open}
         aria-label={`Last messages to ${url}`}
         onClick={() => setOpen(!open)}
-        className="flex min-h-6 items-center gap-1 justify-self-start rounded-clip font-medium text-sm text-text-2 hover:text-text-1 max-md:min-h-11"
+        className="flex min-h-6 items-center gap-1 justify-self-start rounded-clip font-medium text-sm text-text-2 hover:text-text-1 touch:min-h-11"
       >
         <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
         Last messages

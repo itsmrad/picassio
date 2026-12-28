@@ -8,6 +8,7 @@ import { inkOn } from "../lib/ink.ts";
 import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Menu, menuItem } from "../ui/menu.tsx";
 import { useActions } from "../ui/shortcuts.ts";
@@ -16,7 +17,6 @@ import { Handles } from "./handles.tsx";
 import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
-import { useStopped } from "./stopped.ts";
 
 const MARGIN = 16;
 const LEAST_ZOOM = 0.1;
@@ -44,11 +44,7 @@ export function Preview() {
 
   const projectId = useEditor((s) => s.projectId);
   const { data, isPending } = useAssets(projectId);
-  const stopped = useStopped(projectId, data);
-  useEffect(
-    () => player.current!.know({ data, isPending, stopped }),
-    [editor, data, isPending, stopped],
-  );
+  useEffect(() => player.current!.know({ data, isPending }), [editor, data, isPending]);
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {
@@ -204,10 +200,14 @@ function Transport(props: { vertical: boolean; full: boolean }) {
     <div
       role="toolbar"
       aria-label="Playback"
-      className="@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3"
+      className={cx(
+        "@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3 touch:h-11 touch:gap-0 touch:pr-0",
+        // On the smallest phones the seven buttons share what the time leaves.
+        "touch:@max-[23.5rem]:[&_button]:w-[calc((100cqw-5rem)/7)] touch:@max-[23.5rem]:[&_button]:min-w-0 touch:@max-[23.5rem]:[&_button]:px-0!",
+      )}
     >
       <Clock />
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 touch:gap-0">
         <IconButton label="Previous cut" shortcut="up" onClick={() => jumpToCut(editor, -1)}>
           <SkipBack />
         </IconButton>
@@ -218,9 +218,14 @@ function Transport(props: { vertical: boolean; full: boolean }) {
           <SkipForward />
         </IconButton>
       </div>
-      <div className="flex items-center justify-end gap-1">
+      <div className="flex items-center justify-end gap-1 touch:gap-0">
         <Menu side="top" align="end" items={speeds.map(menuItem)}>
-          <Button look="quiet" size="sm" className="px-1.5!" aria-label={`Speed: ${speed}×`}>
+          <Button
+            look="quiet"
+            size="sm"
+            className="px-1.5! touch:min-w-11"
+            aria-label={`Speed: ${speed}×`}
+          >
             {speed}×
           </Button>
         </Menu>
@@ -238,7 +243,7 @@ function Transport(props: { vertical: boolean; full: boolean }) {
             <Button
               look="quiet"
               size="sm"
-              className="px-1.5!"
+              className="px-1.5! touch:min-w-11"
               aria-label={`Size of the picture: ${size}`}
             >
               {size}

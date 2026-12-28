@@ -1,3 +1,4 @@
+import { type Region, regionOf } from "@picassio/render/east";
 import { z } from "zod";
 import { texture, veil } from "./art.ts";
 import { beatsFromCues, MIN_GAP_MS, type SpokenWord } from "./cues.ts";
@@ -29,6 +30,7 @@ import { rank } from "./templates/rank.ts";
 import { share } from "./templates/share.ts";
 import { timeline } from "./templates/timeline.ts";
 import { title } from "./templates/title.ts";
+import { travel } from "./templates/travel.ts";
 import { trend } from "./templates/trend.ts";
 import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
@@ -46,6 +48,7 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     number,
     bars,
     trend,
+    travel,
     share,
     rank,
     map,
@@ -193,6 +196,8 @@ export interface DrawOptions {
   height: number;
   /** The video shows captions during this clip, so the graphic leaves room for them. */
   captions?: boolean;
+  /** Whose Han letters to draw. Found from the content if not given. */
+  region?: Region;
   image?: (id: string) => Picture | null;
 }
 
@@ -247,6 +252,7 @@ function drawInto(
     variant: chooseVariant(template, spec),
     captions: options.captions ?? spec.captions ?? false,
     rtl: readsRightToLeft(spec.content),
+    region: options.region ?? regionOf(JSON.stringify(spec.content)),
     beats: spec.beats,
     speech: spec.speech,
     image: options.image,
