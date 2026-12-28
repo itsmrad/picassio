@@ -9,6 +9,7 @@ import {
   type Track,
   type Transition,
 } from "@picassio/core";
+import { speedOps } from "../dock/clip-edits.ts";
 import { typeInto } from "../dock/open.ts";
 import { placeClip } from "../dock/place.ts";
 import { playback } from "../editor/playback.ts";
@@ -24,7 +25,6 @@ import {
   mainTrack,
   moveClips,
   removeClips,
-  setSpeeds,
   splitClips,
   trimClip,
 } from "./edit.ts";
@@ -302,7 +302,7 @@ export function changeTrack(editor: Editor, direction: 1 | -1) {
 
 export function changeSpeed(editor: Editor, speed: number) {
   const { selection, doc, commit } = editor.getState();
-  const ops = setSpeeds(doc, selection, speed, closeGaps());
+  const ops = speedOps(doc, selection, speed, closeGaps());
   if (ops.length) commit("Change speed", ops);
 }
 

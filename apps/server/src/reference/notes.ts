@@ -26,6 +26,10 @@ export const Problem = z.strictObject({
   error: z.object({
     code: z.string().describe("For programs. Does not change."),
     message: z.string().describe("For people. May change."),
+    files: z
+      .array(z.string())
+      .optional()
+      .describe("Importing a project: names of the files to upload first."),
   }),
 });
 const Ok = z.strictObject({ ok: z.literal(true) });
@@ -81,6 +85,9 @@ const Version = z.strictObject({
 });
 const Comment = z.strictObject({
   id: z.string(),
+  name: nullableText.describe(
+    "What somebody who watched through a public link calls themselves. null: the owner wrote it.",
+  ),
   atMs: z.int().describe("Where on the timeline."),
   text: z.string(),
   done: z.boolean(),
@@ -321,6 +328,7 @@ const Share = z.strictObject({
   id: z.string(),
   assetId: z.string(),
   title: z.string(),
+  comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
 });
 const StyleValues = z.strictObject(
@@ -839,7 +847,8 @@ export const NOTES: Record<string, Note> = {
   "GET /shares": { title: "Read a video's public link", answer: Share.nullable() },
   "POST /shares": {
     title: "Make a public link to a video",
-    about: "Anyone with the link can watch.",
+    about:
+      "Anyone with the link can watch. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change either; without comments, that stays as it is.",
     answer: Share,
   },
   "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },
