@@ -217,7 +217,11 @@ export function spotFor(acting: Acting, d: PlannedDeed, x: number, z: number): S
       break;
     case "hug":
       return whom
-        ? person(whom, 0.39 * (mine + theirs) + front * size, isAnimal ? 0 : 0.36 * size)
+        ? person(
+            whom,
+            (cast[whom]!.kind === "animal" ? 0.65 : 0.39) * (mine + theirs) + front * size,
+            isAnimal ? 0 : 0.36 * size,
+          )
         : undefined;
     case "hit":
     case "kick": {

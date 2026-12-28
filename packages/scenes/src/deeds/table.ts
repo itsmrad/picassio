@@ -38,7 +38,7 @@ export const DEED_KINDS = {
   bury: {
     about: 'puts "thing" into a hole at "to" and closes it. A small mound stays',
     seconds: 3,
-    contacts: every(0.7, 0.22, 0.85),
+    contacts: every(0.7, 0.22, 0.74),
     needs: "thing",
   },
   "pick-up": {

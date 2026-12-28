@@ -45,9 +45,18 @@ export function wholeBody(acting: Acting, pose: Pose, d: PlannedDeed, t: number)
   const end = d.at + d.for;
   if (l < 0) return;
   switch (d.do) {
-    case "hug":
-      if (t <= end) embrace(pose, ease(l / (c - d.at)) * (1 - ease((t - end + 0.3) / 0.3)), 1);
+    case "hug": {
+      if (t > end) return;
+      const k = ease(l / (c - d.at)) * (1 - ease((t - end + 0.3) / 0.3));
+      if (!isAnimal && typeof d.to === "string" && acting.shot.cast[d.to]?.kind === "animal") {
+        // On one knee, as low as the neck of an animal.
+        pose.at[1] -= 0.6 * k * size;
+        pose.legL = mix(pose.legL, 1.15, k);
+        pose.legR = mix(pose.legR, -1.15, k);
+      }
+      embrace(pose, k, 1);
       return;
+    }
     case "climb": {
       if (t > end) return;
       const on = during(t, d.at, d.for, 0.18);
