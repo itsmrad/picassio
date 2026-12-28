@@ -58,7 +58,8 @@ export function Dialog({
           // An open tooltip takes the first Escape for itself. A menu in the dialog may have it.
           onKeyDown={(event) => {
             const inside = event.currentTarget.contains(event.target as Node);
-            if (event.key === "Escape" && inside) onClose?.();
+            const composing = event.nativeEvent.isComposing;
+            if (event.key === "Escape" && inside && !composing) onClose?.();
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
