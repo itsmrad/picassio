@@ -12,10 +12,11 @@ import {
   snapToFrame,
   Track,
   type TrackRole,
+  topIndex,
 } from "@picassio/core";
 import { withoutEnding } from "../lib/format.ts";
 import { reach } from "./clip-edits.ts";
-import { picturesEnd } from "./fit.ts";
+import { picturesEnd, takeShape } from "./fit.ts";
 
 const PICTURE_MS = 4000;
 /** A picture put on top at the end of the video starts this long before it. */
@@ -62,9 +63,7 @@ export function placeClip(
       role,
       name: TRACK_NAMES[role],
     });
-    // Over other pictures, under captions.
-    const top = doc.tracks.findLastIndex((t) => t.kind === "visual" && t.role !== "captions");
-    ops.push({ type: "track.add", track, ...(role === "overlay" && { index: top + 1 }) });
+    ops.push({ type: "track.add", track, ...(role === "overlay" && { index: topIndex(doc) }) });
   }
 
   const clipId = newId("clip");
@@ -139,5 +138,5 @@ export function placeOnTop(doc: ProjectDoc, asset: AssetRef, atMs: number, isSti
     op.clip.durationMs = Math.min(op.clip.durationMs, end - op.clip.startMs);
     if (isSticker) op.clip.transform = { scale: STICKER_SCALE };
   }
-  return { ops, clipId };
+  return { ...takeShape(doc, asset, ops), clipId };
 }

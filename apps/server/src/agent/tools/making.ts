@@ -76,12 +76,26 @@ export const transcribe = defineTool({
   }),
   does: "generate",
   async run(session, { file, language }, signal) {
-    const { speech } = session.services;
+    const { assets, speech } = session.services;
     const { ownerId, groupId } = session.options;
-    const id = session.assets.find(file);
-    const asset = session.library.find((a) => a.id === id)!;
+    const wanted = session.assets.find(file);
+    const chosen = session.library.find((a) => a.id === wanted)!;
+    // A copy with a cleaned voice says the same, and gets its words from the original.
+    const original =
+      chosen.source === "edited" &&
+      !chosen.transcript &&
+      session.library.find(
+        // A deleted one can still give its words, but nobody can write them down any more.
+        (a) => a.id === chosen.generation?.from && (a.transcript || !a.deletedAt),
+      );
+    const asset = original || chosen;
+    const { id } = asset;
     const name = quoted(asset.name);
-    if (asset.transcript) return { text: `${name} has a transcript already.` };
+    if (asset.transcript) {
+      await assets.giveWordsToCopies(asset, asset.transcript);
+      await session.reloadFiles();
+      return { text: `${name} has a transcript already.` };
+    }
     const { usd, seconds } = await speech.estimate(id, ownerId, language);
     if (usd > MEDIA_LIMIT_USD) {
       const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to transcribe it in the editor.`;
@@ -97,7 +111,7 @@ export const transcribe = defineTool({
       return { text, said: `Wrote down what is said in ${name}` };
     }
     if (isUnfinished(job)) {
-      const text = `Still writing down what is said in ${name}, which usually takes ${seconds}s. ${price} Call progress with the file to wait.`;
+      const text = `Still writing down what is said in ${name}, which usually takes ${seconds}s. ${price} Call progress with file ${session.assets.of(id)} to wait.`;
       return { text, said: `Writing down what is said in ${name}` };
     }
     throw new AppError(502, "no_transcript", job.error ?? "The transcript was stopped.");

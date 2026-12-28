@@ -79,6 +79,7 @@ test("a program finds a project, edits it, and its edits carry its name", async 
   expect(await names()).toEqual([
     "list_projects",
     "create_project",
+    "list_files",
     // This key may not generate or export.
     ...agentTools(server.services).flatMap((t) =>
       t.does === "read" || t.does === "edit" ? [t.name] : [],
@@ -233,6 +234,7 @@ test("a key that may only read cannot edit", async () => {
   const { names, use } = await connect((await newKey(ana, ["read"])).key);
   expect(await names()).toEqual([
     "list_projects",
+    "list_files",
     ...agentTools(server.services).flatMap((t) => (t.does === "read" ? [t.name] : [])),
   ]);
   for (const tool of agentTools(server.services).filter((t) => t.does !== "read")) {
@@ -328,4 +330,58 @@ test("the setup page gives commands for this server's address", async () => {
     expect(program.command).toContain("YOUR_KEY");
   }
   expect((await server.anonymous("GET", "/api/connections")).status).toBe(401);
+});
+
+test("a program finds the user's other files and adds one, and a narrower key does not", async () => {
+  const [from, to] = [await talk(ana, "lemon"), await talk(ana, "tart")];
+  const theirs = await talk(eve, "secret");
+  const { assets } = server.services;
+  const about = {
+    ownerId: ana.userId,
+    kind: "image",
+    mime: "image/png",
+    status: "ready",
+    source: "upload",
+  } as const;
+  await assets.create({ ...about, name: "half.png", status: "processing" });
+  await assets.create({ ...about, name: "lesson.png", source: "reference" });
+  for (const projectId of [from.id, to.id])
+    await assets.create({ ...about, projectId, name: "two.png" });
+  const add = (file: string, revision = 1) => ({ project: to.id, revision, file, how: "end" });
+
+  const { use } = await connect((await newKey(ana, ["read", "edit"])).key);
+  const { text } = await use("list_files");
+  expect(text).toContain(`${from.asset.id} video "lemon.mp4" 10s`);
+  expect(text).not.toMatch(/secret|half|lesson/);
+  expect((await use("list_files", { search: "lem", kind: "video" })).text.split("\n")).toHaveLength(
+    1,
+  );
+  expect((await use("list_files", { search: "nothing" })).text).toBe("There are no such files.");
+
+  expect(await use("add_media", add(from.asset.id))).toMatchObject({ failed: false });
+  expect(await to.seconds()).toBe(20);
+  // By its name too, unless there are two.
+  await use("undo", { project: to.id, revision: 2 });
+  expect(await use("add_media", add("lemon.mp4", 3))).toMatchObject({ failed: false });
+  const { id: other } = await server.services.projects.create(ana.userId, "Empty");
+  const two = await use("add_media", { ...add("two.png", 0), project: other });
+  expect(two).toMatchObject({ failed: true, text: expect.stringContaining("2 files") });
+  for (const file of [theirs.asset.id, "secret.mp4", "half.png", "lesson.png"]) {
+    const refused = await use("add_media", add(file, 4));
+    expect([file, refused.failed]).toEqual([file, true]);
+    expect(refused.text).toContain("list_files");
+  }
+
+  // A key for one project, or without read, learns nothing about files elsewhere.
+  const third = await talk(ana, "cream");
+  const inOne = await connect((await newKey(ana, ["read", "edit"], third.id)).key);
+  const blind = await connect((await newKey(ana, ["edit"])).key);
+  for (const { use, names } of [inOne, blind]) {
+    expect(await names()).not.toContain("list_files");
+    for (const file of [from.asset.id, "lemon.mp4"]) {
+      const refused = await use("add_media", { ...add(file), project: third.id });
+      expect(refused.failed).toBe(true);
+    }
+  }
+  expect(await third.seconds()).toBe(10);
 });
