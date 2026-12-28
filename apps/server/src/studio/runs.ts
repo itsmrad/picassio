@@ -113,7 +113,7 @@ const STEPS_PER_PERSON = 8;
 const RUNS_PER_PERSON = 3;
 /** Stands in `spawnedBy` for steps that change a finished run. The run stays finished without them. */
 /** Why a run waits for its person when no limit was reached. */
-const FIRST_PART = "first_part";
+const FIRST_PART = "first_part" as const;
 const LATER = "later";
 
 export class Runs {

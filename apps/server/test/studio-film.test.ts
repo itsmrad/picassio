@@ -288,17 +288,22 @@ test("the price is known before, and holds", async () => {
 async function readVideo(recipe: Recipe | undefined) {
   const { body: style } = await ana("POST", "/api/styles", { name: "Blocky" });
   const { database } = world.services;
-  const [{ ownerId }] = (await database.db
-    .select()
-    .from(styles)
-    .where(eq(styles.id, style.id))) as [{ ownerId: string }];
+  const [row] = await database.db.select().from(styles).where(eq(styles.id, style.id));
   const id = newId("exm");
   const analysis = {
     recipe,
     measured: {},
   } as unknown as typeof styleExamples.$inferSelect.analysis;
   await database.db.insert(styleExamples).values({
-    ...{ id, ownerId, styleId: style.id, name: "Joke", keep: false, status: "ready", analysis },
+    ...{
+      id,
+      ownerId: row!.ownerId,
+      styleId: style.id,
+      name: "Joke",
+      keep: false,
+      status: "ready",
+      analysis,
+    },
   });
   return `/api/styles/${style.id}/examples/${id}/make`;
 }
