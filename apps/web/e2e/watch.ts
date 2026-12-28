@@ -24,10 +24,7 @@ export interface Level {
 export const levels = (page: Page): Promise<Level[]> =>
   page.evaluate(() => (window as unknown as { levels: Level[] }).levels);
 
-/** Call before the page opens. */
-export const listenIn = (page: Page) =>
-  page.addInitScript(() => {
-    const listener = `registerProcessor("beeps", class extends AudioWorkletProcessor {
+const LISTENER = `registerProcessor("beeps", class extends AudioWorkletProcessor {
       quiet = 1e9;
       peak = 0;
       count = 0;
@@ -48,6 +45,21 @@ export const listenIn = (page: Page) =>
         return true;
       }
     });`;
+
+/** Call before the page opens. */
+export async function listenIn(page: Page) {
+  // Only the listener below comes from a blob. The rest of the page's policy stays as it is.
+  await page.route("**/project/*", async (route) => {
+    if (route.request().resourceType() !== "document") return route.fallback();
+    const response = await route.fetch();
+    const policy = response.headers()["content-security-policy"]!;
+    const headers = {
+      ...response.headers(),
+      "content-security-policy": policy.replace("script-src", "script-src blob:"),
+    };
+    await route.fulfill({ response, headers });
+  });
+  await page.addInitScript((listener) => {
     const page = window as unknown as { heard: number[]; levels: Level[]; audio: AudioContext };
     page.heard = [];
     page.levels = [];
@@ -72,7 +84,8 @@ export const listenIn = (page: Page) =>
       }
       return connect.call(this, to as never, ...(rest as []));
     } as typeof connect;
-  });
+  }, LISTENER);
+}
 
 /** The number that the test video shows, read from the squares along its bottom edge. */
 export const readNumber = (page: Page) =>

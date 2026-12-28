@@ -413,6 +413,29 @@ test("an answer tried again is known by its own time", () => {
   expect(toTurns([question, again])[0]!.retried).toBe(true);
 });
 
+test("a failed step is quiet when a later one of its kind worked", () => {
+  const step = (id: string, name: string, status: "done" | "failed") => ({
+    ...{ type: "tool" as const, id, name, title: name, status },
+  });
+  const [turn] = toTurns([
+    message({ id: "q", role: "user" }),
+    message({
+      id: "a",
+      status: "done",
+      parts: [
+        step("1", "add_text", "done"),
+        step("2", "add_text", "failed"),
+        text("Once more."),
+        step("3", "add_text", "done"),
+        step("4", "add_text", "failed"),
+        step("5", "cut", "failed"),
+      ],
+    }),
+  ]);
+  const shown = turn!.parts.map((p) => (p.type === "step" ? p.status : p.text));
+  expect(shown).toEqual(["done", "corrected", "Once more.", "done", "failed", "failed"]);
+});
+
 test("a turn that did not change stays the same object, so it is not drawn again", () => {
   const messages = [
     message({ id: "q", role: "user", parts: [text("Cut it")] }),

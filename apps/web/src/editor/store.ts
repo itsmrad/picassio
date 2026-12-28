@@ -12,11 +12,16 @@ export interface EditorState {
   /** The same without the drag in progress. Changes under a drag when someone else edits. */
   settled: ProjectDoc;
   revision: number;
+  /** The revision that the last undo made. Redo is possible while it is the newest. */
+  undoneAt: number | null;
   status: SyncStatus;
   /** Selected clips, in the order they were picked. */
   selection: string[];
   /** Shown once, then cleared with `dismiss`. */
   notice: { text: string; kind: "info" | "error" } | null;
+
+  /** The last thing that happened, for screen readers. The count tells two equal ones apart. */
+  told: { text: string; count: number };
 
   /** Edits the project. Returns false, and says why, when the edit is not possible. */
   commit(label: string, ops: OpInput[]): boolean;
@@ -30,6 +35,8 @@ export interface EditorState {
   redo(): Promise<boolean>;
   select(ids: string[], mode?: "replace" | "toggle"): void;
   say(text: string, kind?: "info" | "error"): void;
+  /** For what can be seen but not heard. */
+  tell(text: string): void;
   dismiss(): void;
   setName(name: string): void;
   /** Call when an event says the project has a newer revision. */
@@ -63,10 +70,11 @@ export function createEditor(
       onRefused: (text, label) => get().say(`"${label}" was not saved. ${text}`, "error"),
     });
 
-    const step = async (run: () => Promise<{ kept?: number }>) => {
+    const step = async (done: string, run: () => Promise<{ kept?: number }>) => {
       try {
         const { kept } = await run();
         if (kept) get().say("Undone. Parts you changed later were kept.");
+        else get().tell(done);
         return true;
       } catch (error) {
         get().say((error as Error).message);
@@ -80,14 +88,17 @@ export function createEditor(
       doc: project.doc,
       settled: project.doc,
       revision: project.revision,
+      undoneAt: null,
       status: "saved",
       selection: [],
       notice: null,
+      told: { text: "", count: 0 },
       commit(label, ops) {
         dragging = false;
         skip = false;
         try {
           sync.commit(get().settled, label, ops);
+          get().tell(label);
           return true;
         } catch (error) {
           set((s) => ({ doc: s.settled }));
@@ -119,9 +130,11 @@ export function createEditor(
         }
       },
       undo: (groupId) =>
-        step(async () => {
+        step("Undone.", async () => {
           try {
-            return await sync.undo(groupId, !groupId && skip);
+            const result = await sync.undo(groupId, !groupId && skip);
+            set((s) => ({ undoneAt: s.revision }));
+            return result;
           } catch (error) {
             const { code, message } = error as { code?: string; message: string };
             if (code !== "undo_blocked") throw error;
@@ -130,7 +143,7 @@ export function createEditor(
             throw new Error(`${message} Undo again to skip it.`);
           }
         }),
-      redo: () => step(sync.redo),
+      redo: () => step("Done again.", sync.redo),
       select: (ids, mode = "replace") =>
         set((s) => {
           if (mode === "replace") return { selection: ids };
@@ -138,6 +151,7 @@ export function createEditor(
           return { selection: [...kept, ...ids.filter((id) => !s.selection.includes(id))] };
         }),
       say: (text, kind = "info") => set({ notice: { text, kind } }),
+      tell: (text) => set((s) => ({ told: { text, count: s.told.count + 1 } })),
       dismiss: () => set({ notice: null }),
       setName: (name) => set({ name }),
       catchUp: (revision) => sync.catchUp(revision),
