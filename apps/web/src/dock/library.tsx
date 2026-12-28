@@ -217,7 +217,7 @@ export function Library({ onUpload }: { onUpload(): void }) {
   const source = useShown((s) => s.source);
   return (
     <div className="flex h-full flex-col">
-      <div className="px-4 pt-1 pb-2">
+      <div className="px-4 pt-1.5 pb-2">
         <Segmented
           label="Where from"
           className="w-full"

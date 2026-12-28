@@ -47,6 +47,31 @@ test("controls change the selected clip, and one drag is one saved edit", async 
   await expect.poll(async () => (await clips())[1]!.transform.scale).toBe(1);
 });
 
+test("the heading names the file, and the panel does not jump with the selection", async ({
+  page,
+  project,
+}) => {
+  await upload(page, media("beach.mp4", "testsrc2=s=320x180:r=30:d=2", "sine=440:d=2"));
+  const card = page.getByRole("button", { name: /^Add .*beach\.mp4 to the timeline$/ });
+  await card.dblclick();
+  await card.press("Enter");
+  const clips = async () => (await project.doc()).tracks[0]!.clips;
+  await expect.poll(async () => (await clips()).length).toBe(2);
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  const top = async () =>
+    (await page.getByRole("tabpanel").getByRole("region").first().boundingBox())!.y;
+  const name = page.getByRole("textbox", { name: "Clip name" });
+
+  // Nothing is selected in a project that was just opened.
+  await page.reload();
+  await expect(page.locator("[data-clip]")).toHaveCount(2);
+  await expect(name).toHaveCount(0);
+  const none = await top();
+  await page.locator("[data-clip]").first().click();
+  await expect(name).toHaveAttribute("placeholder", /beach\.mp4$/);
+  expect(await top()).toBe(none);
+});
+
 test("project settings are saved", async ({ page, project }) => {
   await page.getByRole("tab", { name: "Inspect" }).click();
   await page.getByRole("combobox", { name: "Format" }).click();
@@ -80,7 +105,7 @@ test("a clip deleted by someone else while its text is typed leaves the panel up
   await choose(page, "Hello");
   await page.getByRole("textbox", { name: "Text", exact: true }).fill("Hello there");
   await project.edit({ type: "clip.remove", clipIds: ["Hello"] });
-  await expect(page.getByText("0:00 long")).toBeVisible();
+  await expect(page.getByText("Nothing on the timeline yet")).toBeVisible();
   await project.edit(title("Later", 3000));
   await expect(page.getByText("0:05 long")).toBeVisible();
 });

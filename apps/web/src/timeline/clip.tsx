@@ -25,7 +25,7 @@ const clipKind = (clip: Clip, track: Track) =>
 
 const KIND_NAMES = {
   video: "Video",
-  image: "Image",
+  image: "Picture",
   text: "Text",
   voice: "Voice",
   music: "Music",
