@@ -26,8 +26,6 @@ test("a slider ends its drag when it stops where it began, or is interrupted", a
   await page.mouse.down();
   await page.mouse.move(x + 60, y, { steps: 3 });
   await page.mouse.move(x, y, { steps: 3 });
-  // Not before the last move has arrived.
-  await expect(calls(page)).toHaveText(/volume drag 50$/);
   await page.mouse.up();
   await expect(calls(page)).toHaveText(/volume drag null$/);
   await page.getByRole("button", { name: "Volume to 10" }).click();
@@ -38,6 +36,26 @@ test("a slider ends its drag when it stops where it began, or is interrupted", a
   await slider.dispatchEvent("pointercancel", { pointerId: 1 });
   await expect(calls(page)).toHaveText(/volume drag null$/);
   await expect(slider).toHaveAttribute("aria-valuenow", "10");
+});
+
+test("a slider follows moves that come faster than the page draws", async ({ page }) => {
+  const slider = page.getByRole("slider", { name: "Volume" });
+  const box = (await slider.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await slider.evaluate(
+    (thumb, [x, y]) => {
+      for (const clientX of [x! + 60, x!]) {
+        const at = { bubbles: true, pointerId: 1, clientX, clientY: y! };
+        thumb.dispatchEvent(new PointerEvent("pointermove", at));
+      }
+    },
+    [x, y],
+  );
+  await page.mouse.up();
+  await expect(calls(page)).toHaveText("volume drag 72, volume drag 50, volume drag null");
+  await expect(slider).toHaveAttribute("aria-valuenow", "50");
 });
 
 test("a slider saves once per key press and still follows its value", async ({ page }) => {
