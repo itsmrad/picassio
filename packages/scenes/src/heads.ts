@@ -10,7 +10,7 @@ import {
   living,
   shiningEyes,
 } from "./faces.ts";
-import { group, mesh, paint } from "./parts.ts";
+import { group, mesh, paint, put } from "./parts.ts";
 import type { Pose } from "./pose.ts";
 import type { HEADS } from "./schema.ts";
 import { sheet, solid } from "./sculpt.ts";
@@ -369,11 +369,6 @@ function robotHead({ fur: metal, belly: ink, eyes }: BeastLooks) {
     hand: put(new THREE.Group(), 0, 0, 0.6),
   };
 }
-
-const put = <T extends THREE.Object3D>(it: T, x: number, y: number, z: number) => {
-  it.position.set(x, y, z);
-  return it;
-};
 
 export function beastHead(looks: BeastLooks, hasHat = false) {
   if (looks.kind === "robot") return robotHead(looks);

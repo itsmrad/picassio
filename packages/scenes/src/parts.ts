@@ -249,3 +249,10 @@ export function group(...kids: THREE.Object3D[]) {
   if (kids.length) made.add(...kids);
   return made;
 }
+
+export const box = (size: number[], at: number[], m: THREE.Material, round?: number) =>
+  mesh("box", size, at, m, round);
+export const put = <T extends THREE.Object3D>(it: T, x: number, y: number, z: number) => {
+  it.position.set(x, y, z);
+  return it;
+};
