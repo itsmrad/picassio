@@ -1,5 +1,6 @@
 import { freeze, produce } from "immer";
 import { z } from "zod";
+import { isTall, newCaptionStyle } from "./captions.ts";
 import {
   AssetRef,
   Canvas,
@@ -623,6 +624,12 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Before the first captions of a track: on a phone they must not lie under the buttons of apps. */
+function suitPicture(doc: ProjectDoc, track: Track) {
+  if (track.clips.length || (!track.captionStyle && !isTall(doc.canvas))) return;
+  track.captionStyle = newCaptionStyle(doc, track);
+}
+
 function apply(doc: ProjectDoc, op: Op): void {
   switch (op.type) {
     case "project.update": {
@@ -702,6 +709,7 @@ function apply(doc: ProjectDoc, op: Op): void {
         insertGap(doc, clip.startMs, clip.durationMs, op.ripple === "track" ? track : undefined);
       }
       if (op.overwrite) carve(track.clips, clip.startMs, clipEnd(clip), new PieceNames(doc));
+      if (clip.type === "caption") suitPicture(doc, track);
       track.clips.push(clip);
       assertNoOverlap(track);
       return;
@@ -939,6 +947,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       if (track.role !== "captions") {
         throw new OpError("wrong_track", `Track "${track.name}" is not a captions track.`);
       }
+      if (op.clips.length) suitPicture(doc, track);
       track.clips = [];
       assertNewClipIds(doc, op.clips);
       for (const clip of op.clips) {

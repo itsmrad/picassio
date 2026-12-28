@@ -135,6 +135,7 @@ const Model = z.looseObject({
 });
 const usd = z.number();
 const calls = z.int();
+const unpricedCalls = calls.describe("Calls to your own service without a price. They count as 0.");
 const Usage = z.strictObject({
   total: z.strictObject({
     usd,
@@ -144,6 +145,7 @@ const Usage = z.strictObject({
     serverKeysUsd: usd.describe("Paid with the keys of this server."),
     unknownUsd: usd.describe("For calls that were cut off: the most they could cost."),
     unknownCalls: calls,
+    unpricedCalls,
   }),
   serverKeys: z
     .array(
@@ -154,8 +156,10 @@ const Usage = z.strictObject({
       }),
     )
     .describe("Keys that this server lets you use."),
-  byProvider: z.array(z.strictObject({ provider: z.string(), usd, calls })),
-  byProject: z.array(z.strictObject({ projectId: nullableText, name: nullableText, usd, calls })),
+  byProvider: z.array(z.strictObject({ provider: z.string(), usd, calls, unpricedCalls })),
+  byProject: z.array(
+    z.strictObject({ projectId: nullableText, name: nullableText, usd, calls, unpricedCalls }),
+  ),
   byRun: z.array(
     z.strictObject({ runId: z.string(), purpose: z.string(), startedAt: date, usd, calls }),
   ),
@@ -388,7 +392,10 @@ const ChatModels = z.strictObject({
       id: z.string(),
       label: z.string(),
       tier: z.string(),
-      typicalUsd: z.number().describe("What an ordinary answer costs."),
+      typicalUsd: z
+        .number()
+        .nullable()
+        .describe("What an ordinary answer costs. null when you gave no price for your own model."),
     }),
   ),
 });
