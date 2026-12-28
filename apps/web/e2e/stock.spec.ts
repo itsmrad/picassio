@@ -67,6 +67,27 @@ test("a stock picture is found with its author, copied, and put on the timeline"
   );
 });
 
+test("more results leave the focus with a person who went on", async ({ page, project: _ }) => {
+  await openStock(page);
+  await search(page, "hill");
+  const results = page.getByRole("tabpanel", { name: "Library" }).getByRole("listitem");
+  await expect(results).toHaveCount(20);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(/\/api\/stock\?.*page=2/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Show more" }).click();
+  const field = page.getByRole("searchbox", { name: "Search stock media" });
+  await field.fill("coin");
+  answer();
+  await expect(results).toHaveCount(21);
+  await expect(field).toBeFocused();
+});
+
 test("two pictures of one page are two pictures", async ({ page, project }) => {
   await openStock(page);
   await search(page, "coin");

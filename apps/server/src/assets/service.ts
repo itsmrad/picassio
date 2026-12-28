@@ -406,7 +406,8 @@ export class Assets {
   async erase(asset: Asset) {
     const { id } = asset;
     // An import that stopped halfway may have stored files that the row does not name yet.
-    const files = FILES.map((name) => `assets/${id}/${name}`);
+    const names = [...FILES, "proxy.mp4", "proxy.webm"];
+    const files = names.map((name) => `assets/${id}/${name}`);
     // What was seen in a copy is stored with its original, which may have gone before the copy.
     const from = asset.source === "edited" && (asset.generation?.from as string | undefined);
     const last = from && !(await this.db.$count(assets, eq(assets.id, from)));

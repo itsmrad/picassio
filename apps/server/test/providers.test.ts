@@ -297,6 +297,18 @@ describe("when a model cannot answer", () => {
     expect(rows).toMatchObject([{ provider: "custom", model: "org/local", status: "spent" }]);
     expect(rows[0]!.costUsd).toBeCloseTo((10 * 1 + 5 * 2) / 1e6, 8);
   });
+  test("a service that does not say what it used is not taken for free", async () => {
+    answers[MESSAGES] = () => json({ error: { type: "overloaded_error", message: "Busy" } }, 500);
+    answers[`${OWN}/chat/completions`] = () => {
+      const message = { role: "assistant", content: "hello" };
+      return json({ id: "c", model: "m", choices: [{ index: 0, message, finish_reason: "stop" }] });
+    };
+    expect((await ask(ana)).text).toBe("hello");
+    const rows = await books(ana);
+    expect(rows).toMatchObject([{ provider: "custom", status: "unknown" }]);
+    // The longest answer it was allowed to give, and more for the prompt.
+    expect(rows[0]!.costUsd).toBeGreaterThan((100 * 2) / 1e6);
+  });
   test("refused content is not tried elsewhere", async () => {
     answers[MESSAGES] = () => json({ error: { message: "blocked by content filter" } }, 400);
     await expect(ask(ana)).rejects.toMatchObject({ code: "refused" });
@@ -501,6 +513,12 @@ describe("when something goes wrong with a call", () => {
 
     answers[`${OWN}/models`] = () => json({ data: [] });
     expect((await ana("POST", "/api/providers/custom/test")).body.note).toBeUndefined();
+
+    for (const other of [null, [], { data: {} }, { data: ["org/local"] }]) {
+      answers[`${OWN}/models`] = () => json(other);
+      const { status, body } = await ana("POST", "/api/providers/custom/test");
+      expect([status, body.error.code], JSON.stringify(other)).toEqual([422, "no_list"]);
+    }
   });
 
   test("one key that cannot be read hides nothing else, and is named", async () => {
@@ -573,6 +591,13 @@ test("long prompts have their own price", () => {
     [32_000, 3],
     [256_000, 4],
   ]);
+
+  // As some models are listed: the price of storing alone, without that of the prompt.
+  const stored = openrouterPrice({
+    ...{ prompt: "0.00000075", completion: "0.00000375" },
+    input_cache_write: "0.0000000416666666666667",
+  });
+  expect(stored.price.cacheWrite).toBeCloseTo(0.75);
 });
 
 test("a huge answer is cut short", async () => {
