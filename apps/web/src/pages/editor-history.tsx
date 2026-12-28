@@ -103,8 +103,9 @@ function Versions() {
   const save = useMutation({
     mutationFn: (json: { name: string }) =>
       read(api.projects[":id"].versions.$post({ param: { id }, json })),
-    onSuccess: () => {
-      setName("");
+    onSuccess: (_, saved) => {
+      // Another name may have been typed while this one was being saved.
+      setName((typed) => (typed.trim() === saved.name ? "" : typed));
       void queries.invalidateQueries({ queryKey: key });
     },
     onError: complain,
@@ -112,9 +113,15 @@ function Versions() {
   const restore = useMutation({
     mutationFn: async (version: { id: string; name: string }) => {
       const param = { id, versionId: version.id };
-      await read(api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }));
+      const { effects } = await read(
+        api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }),
+      );
       await catchUp();
-      toast(`Back to "${version.name}". Undo brings back what you had.`);
+      toast(
+        effects.length
+          ? `Back to "${version.name}". Undo brings back what you had.`
+          : `Nothing changed. The project is the same as "${version.name}".`,
+      );
     },
     onError: complain,
   });
