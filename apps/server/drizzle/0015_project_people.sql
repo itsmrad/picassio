@@ -32,4 +32,5 @@ ALTER TABLE "project_members" ADD CONSTRAINT "project_members_user_id_user_id_fk
 CREATE INDEX "project_assets_asset" ON "project_assets" USING btree ("asset_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "project_invites_email" ON "project_invites" USING btree ("project_id","email");--> statement-breakpoint
 CREATE INDEX "project_members_user" ON "project_members" USING btree ("user_id");--> statement-breakpoint
-ALTER TABLE "revisions" ADD CONSTRAINT "revisions_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
+ALTER TABLE "revisions" ADD CONSTRAINT "revisions_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "revisions_user" ON "revisions" USING btree ("user_id");

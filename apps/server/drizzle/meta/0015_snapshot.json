@@ -1,5 +1,5 @@
 {
-  "id": "dc573413-4e5b-4980-a6b5-2fc8b30c1e5f",
+  "id": "f8053678-10cc-4656-a849-6ccb3c46dabf",
   "prevId": "e1faa0a6-3152-4f06-9657-4f3681bb4674",
   "version": "7",
   "dialect": "postgresql",
@@ -1746,6 +1746,21 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "revisions_user": {
+          "name": "revisions_user",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

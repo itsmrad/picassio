@@ -154,6 +154,7 @@ export const revisions = pgTable(
   (t) => [
     primaryKey({ columns: [t.projectId, t.revision] }),
     uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+    index("revisions_user").on(t.userId),
   ],
 );
 
