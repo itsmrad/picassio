@@ -15,13 +15,14 @@ import {
   isNull,
   lt,
   ne,
+  notExists,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { type AssetFiles, assets, projects } from "../db/schema.ts";
+import { type AssetFiles, assets, projects, styleExamples } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -30,6 +31,7 @@ import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
 import { shownAsset } from "../shown.ts";
 import { lookKeys } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
+import { plainName } from "../text.ts";
 
 export async function hashOf(content: Readable): Promise<string> {
   const hash = createHash("sha256");
@@ -74,6 +76,9 @@ const TYPES: Record<string, AssetKind> = {
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
 const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "peaks"];
+/** All that an import can have stored. When it stops halfway, the row does not name them yet. */
+const importedKeys = (assetId: string) =>
+  [...FILES, "proxy.mp4", "proxy.webm"].map((name) => `assets/${assetId}/${name}`);
 const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";
@@ -182,12 +187,14 @@ export class Assets {
       throw new AppError(
         413,
         "storage_full",
-        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
+        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media that no project uses. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
       );
     }
   }
 
   uploadPath = (assetId: string) => join(this.config.DATA_DIR, "uploads", assetId);
+  /** The parts of a preview copy that is still being made. Here, because they are not kept. */
+  partsPath = (assetId: string) => join(this.config.DATA_DIR, "parts", assetId);
 
   async startUpload(
     ownerId: string,
@@ -200,7 +207,7 @@ export class Assets {
     },
   ): Promise<Asset> {
     const { reference, ...file } = input;
-    const kind = TYPES[input.mime];
+    const kind = Object.hasOwn(TYPES, input.mime) ? TYPES[input.mime] : undefined;
     if (!kind) {
       throw new AppError(
         422,
@@ -214,7 +221,8 @@ export class Assets {
     }
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
     const source = reference ? "reference" : "upload";
-    return this.createIfItFits({ ...file, ownerId, kind, status: "uploading", source });
+    const name = plainName(input.name);
+    return this.createIfItFits({ ...file, name, ownerId, kind, status: "uploading", source });
   }
 
   /** Refuses a file for which the person has no space left. */
@@ -335,22 +343,36 @@ export class Assets {
     return started ?? this.get(asset.id, asset.ownerId);
   }
 
-  /** Uploads nobody finished, and the disk space they hold. */
+  /** Uploads nobody finished, videos no style learned from, and the space they hold. */
   async removeAbandoned() {
+    const isOld = lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS));
     // In one step, because an upload can be finished at this very moment.
     const old = await this.db
       .delete(assets)
-      .where(
-        and(
-          eq(assets.status, "uploading"),
-          lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
-        ),
-      )
+      .where(and(eq(assets.status, "uploading"), isOld))
       .returning();
     for (const asset of old) {
       await rm(this.uploadPath(asset.id), { force: true });
       await this.announce({ ...asset, deletedAt: new Date() });
     }
+    // The page was closed between the upload and the style. No list shows these to their owner.
+    const learning = this.db
+      .select({ id: styleExamples.id })
+      .from(styleExamples)
+      .where(eq(styleExamples.assetId, assets.id));
+    const forgotten = await this.db
+      .select()
+      .from(assets)
+      .where(and(eq(assets.source, "reference"), isOld, notExists(learning)));
+    const problems: unknown[] = [];
+    for (const asset of forgotten) {
+      try {
+        await this.discardReference(asset);
+      } catch (error) {
+        problems.push(error);
+      }
+    }
+    if (problems.length) throw new AggregateError(problems, "Some style videos could not go yet.");
   }
 
   /**
@@ -449,15 +471,20 @@ export class Assets {
     });
   }
 
+  /** Deletes what an import stored before it was refused or stopped. */
+  removeImported = (assetId: string) => this.storage.remove(importedKeys(assetId));
+
   /** Deletes an asset and its files at once, for one that no project can be using. */
   async erase(asset: Asset) {
     const { id } = asset;
-    // An import that stopped halfway may have stored files that the row does not name yet.
-    const names = [...FILES, "proxy.mp4", "proxy.webm"];
-    const files = names.map((name) => `assets/${id}/${name}`);
+    // What was seen in a copy is stored with its original, which may have gone before the copy.
+    const from = asset.source === "edited" && (asset.generation?.from as string | undefined);
+    const last = from && !(await this.db.$count(assets, eq(assets.id, from)));
+    const seen = lookKeys(last ? { id: from, durationMs: asset.durationMs } : asset);
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
-    await this.storage.remove([...Object.values(asset.files), ...files, ...lookKeys(asset)]);
+    await rm(this.partsPath(id), { recursive: true, force: true });
+    await this.storage.remove([...Object.values(asset.files), ...importedKeys(id), ...seen]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
   }
@@ -572,7 +599,8 @@ export class Assets {
   async discardReference(asset: Asset) {
     if (asset.source !== "reference") throw new Error("Only references can be discarded.");
     await rm(this.uploadPath(asset.id), { force: true });
-    await this.storage.remove(Object.values(asset.files));
+    // Stored under this name before the row says so, and the server can stop in between.
+    await this.storage.remove([...Object.values(asset.files), `assets/${asset.id}/original`]);
     await this.db.delete(assets).where(eq(assets.id, asset.id));
   }
 

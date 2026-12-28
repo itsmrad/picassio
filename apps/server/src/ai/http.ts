@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { Agent, Dispatcher1Wrapper } from "undici";
 import { AppError } from "../errors.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
 
@@ -198,6 +199,13 @@ export function cutShort(response: Response, longest = LONGEST_TEXT): Response {
   return new Response(body ?? null, { status, headers });
 }
 
+/** By itself, `fetch` gives up when an answer has not begun after this long. */
+const FETCH_WAITS_MS = 300_000;
+/** Leaves it to `timeoutMs` when to give up. Wrapped, because Node's own `fetch` is of an older kind. */
+const patient = new Dispatcher1Wrapper(
+  new Agent({ headersTimeout: 0, bodyTimeout: 0, allowH2: false }),
+);
+
 /** Calls a provider, and waits when it is busy. Never repeats a request it may have taken. */
 export async function callProvider(
   provider: ProviderId,
@@ -215,7 +223,8 @@ export async function callProvider(
         // The key must not travel to wherever a redirect points.
         redirect: "error",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      });
+        ...(timeoutMs > FETCH_WAITS_MS && { dispatcher: patient }),
+      } as RequestInit);
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof AppError) throw error;

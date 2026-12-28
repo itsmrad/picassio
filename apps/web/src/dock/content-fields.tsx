@@ -212,9 +212,15 @@ function ListField(props: Props & { name: string; label: string }) {
   const least = shape.minItems ?? 0;
   const most = shape.maxItems ?? 60;
   const rows = list.map((_, i) => i);
+  const problem = props.problems.find((p) => p.startsWith(`${path}: `));
   return (
     <fieldset className="grid gap-2">
       <legend className="mb-1.5 font-medium">{label}</legend>
+      {problem && (
+        <p role="alert" className="text-danger text-sm">
+          {sayProblem(shape, list, problem.slice(path.length + 2))}
+        </p>
+      )}
       {list.map((value, i) => {
         const at = {
           ...props,

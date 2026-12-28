@@ -43,7 +43,8 @@ Browsers allow all this only at an address that starts with `https`, or on `loca
 
 ## Deleting
 
-A deleted file is kept for 7 days, so that undo can bring it back. Its space is free after that.
+A deleted file is kept for 7 days, so that undo can bring it back. Its space is free
+after that, unless a project or a saved version still uses it.
 
 ## Space
 

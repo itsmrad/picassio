@@ -67,7 +67,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     /** Edits a project in this style, as one step that can be undone. */
     .post(
       "/:id/apply",
-      requireScope("edit"),
+      requireScope("edit", { body: "projectId" }),
       valid(
         "json",
         z.object({ projectId: z.string(), parts: z.array(z.enum(PARTS)).min(1).optional() }),
@@ -81,7 +81,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     /** What was changed by hand since. Send the ones to keep back as `chosen`. */
     .get(
       "/:id/corrections",
-      requireScope("read"),
+      requireScope("read", { query: "projectId" }),
       valid("query", z.object({ projectId: z.string() })),
       async (c) => {
         const { projectId } = c.req.valid("query");
@@ -106,8 +106,8 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       valid(
         "json",
         z.union([
-          z.object({ assetId: z.string(), keep: z.boolean().default(false) }),
-          z.object({ url: z.string().max(2000), keep: z.boolean().default(false) }),
+          z.strictObject({ assetId: z.string(), keep: z.boolean().default(false) }),
+          z.strictObject({ url: z.string().max(2000), keep: z.boolean().default(false) }),
         ]),
       ),
       async (c) => {

@@ -1,7 +1,7 @@
 import { type ProjectDoc, projectDurationMs, type Track } from "@picassio/core";
 
 /** Requests that make sense for the project as it is now. Three at most. */
-export function suggestions(doc: ProjectDoc): string[] {
+export function suggestions(doc: ProjectDoc, hasFiles: boolean): string[] {
   const has = (role: Track["role"]) => doc.tracks.some((t) => t.role === role && t.clips.length);
   const clips = doc.tracks.flatMap((t) => t.clips);
   const speech = clips.some(
@@ -9,9 +9,7 @@ export function suggestions(doc: ProjectDoc): string[] {
       (c.type === "video" || c.type === "audio") && !c.muted && doc.assets[c.assetId]?.hasAudio,
   );
   if (!clips.length) {
-    return Object.keys(doc.assets).length
-      ? ["Make a first cut from my files", "Tell me what is in my files"]
-      : [];
+    return hasFiles ? ["Make a first cut from my files", "Tell me what is in my files"] : [];
   }
   const ideas = [
     speech && "Cut every pause longer than half a second",

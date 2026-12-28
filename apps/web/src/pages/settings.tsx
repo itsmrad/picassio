@@ -4,6 +4,7 @@ import { auth } from "../lib/api.ts";
 import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
 import { ApiKeys } from "../settings/api-keys.tsx";
 import { Connect } from "../settings/connect.tsx";
+import { DeleteAccount } from "../settings/delete-account.tsx";
 import { SETTINGS, type SettingsId } from "../settings/names.ts";
 import { ProviderKeys } from "../settings/provider-keys.tsx";
 import { Spending } from "../settings/spending.tsx";
@@ -102,6 +103,7 @@ function Account() {
       <section>
         <Button onClick={() => void signOut()}>Sign out</Button>
       </section>
+      <DeleteAccount email={data?.user.email} />
     </>
   );
 }

@@ -60,6 +60,10 @@ export function spaced(a: string, b: string): boolean {
   return !((EAST_ASIAN.test(a) || EAST_ASIAN.test(b)) && tight(a) && tight(b));
 }
 
+/** Spoken words as one line of text, with spaces only where their script has them. */
+export const joinWords = (words: readonly string[]) =>
+  words.map((word, i) => (i > 0 && spaced(words[i - 1]!, word) ? " " : "") + word).join("");
+
 export function splitWords(line: string): Word[] {
   return line
     .split(/\s+/)

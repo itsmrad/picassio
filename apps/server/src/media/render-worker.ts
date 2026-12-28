@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { rename, writeFile } from "node:fs/promises";
+import { rename, rm, writeFile } from "node:fs/promises";
 import { parentPort, workerData } from "node:worker_threads";
 import type { ProjectDoc } from "@picassio/core";
 import { registerFonts } from "@picassio/render/node";
@@ -65,6 +65,8 @@ async function render({ from, to, path }: Part) {
     await rename(partial, path);
   } finally {
     await renderer.close();
+    // Another try never uses it.
+    await rm(partial, { force: true });
   }
 }
 

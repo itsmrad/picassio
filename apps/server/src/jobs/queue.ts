@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, notLike, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, notLike, or, type SQL, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { lockAsker } from "../access/asker.ts";
 import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError, reasonFor } from "../errors.ts";
 import type { Events } from "../events.ts";
 
 export type Job = typeof jobs.$inferSelect;
@@ -57,27 +57,16 @@ export interface EnqueueInput {
 const assetOf = ({ payload: { assetId } }: Job) => (typeof assetId === "string" ? { assetId } : {});
 
 /** Throw this from a handler when trying again cannot help. */
-export class PermanentError extends Error {
+export class PermanentError extends PlainError {
   override name = "PermanentError";
-}
-
-const OUR_FAULT = "Something went wrong on our side. Please try again.";
-/** An error that crossed from another thread is a plain one, and only its text tells where it began. */
-const FROM_SYSTEM = /^E[A-Z]+: |\[(error|fatal|panic)\]/;
-/**
- * What a person reads about a failed job. The errors we write are plain ones, or of our own classes.
- * All others name paths, addresses, and queries of this server, and stay in the log.
- */
-function reasonOf(error: unknown): string {
-  if (error instanceof AppError || error instanceof PermanentError) return error.message;
-  const plain = error instanceof Error && error.constructor === Error && !("code" in error);
-  return plain && !FROM_SYSTEM.test(error.message) ? error.message : OUR_FAULT;
 }
 
 const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
 const MAX_WAITING_JOBS = 16;
+/** Waits between tries to save the end of a job, far shorter than what is left of its lease. */
+const END_WAITS_MS = [250, 500, 1000, 2000];
 /** People whose last turn a worker remembers. */
 const MAX_SERVED = 1000;
 const CHANNEL = "picassio_jobs";
@@ -205,6 +194,27 @@ export class Jobs {
       .limit(PAGE.jobs);
   }
 
+  /** The newest work on one file, in one project or whichever it was asked for in. */
+  async ofAsset(
+    ownerId: string,
+    assetId: string,
+    { type, projectId }: { type?: string; projectId?: string | null },
+  ) {
+    return this.db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.ownerId, ownerId),
+          sql`${jobs.payload} ->> 'assetId' = ${assetId}`,
+          projectId ? eq(jobs.projectId, projectId) : undefined,
+          type ? ofKind(type) : undefined,
+        ),
+      )
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(PAGE.jobs);
+  }
+
   async cancel(jobId: string, ownerId: string): Promise<Job> {
     const { type } = await this.get(jobId, ownerId);
     // A job nobody has started ends right here, if this process can clean up after it. Taken first,
@@ -238,17 +248,16 @@ export class Jobs {
   }
 
   /** Cancels all of a person's work that may spend money. */
-  async cancelPaid(ownerId: string) {
+  cancelPaid(ownerId: string) {
+    return this.cancelAll(ownerId, ...FREE.map((free) => notLike(jobs.type, `${free}%`)));
+  }
+
+  /** Cancels all of a person's work, or what of it is `which`. */
+  async cancelAll(ownerId: string, ...which: SQL[]) {
     const rows = await this.db
       .select({ id: jobs.id })
       .from(jobs)
-      .where(
-        and(
-          eq(jobs.ownerId, ownerId),
-          inArray(jobs.status, ["queued", "running"]),
-          ...FREE.map((free) => notLike(jobs.type, `${free}%`)),
-        ),
-      );
+      .where(and(eq(jobs.ownerId, ownerId), inArray(jobs.status, ["queued", "running"]), ...which));
     await allUnlessFinished(rows.map(({ id }) => this.cancel(id, ownerId)));
   }
 
@@ -412,6 +421,7 @@ export class Jobs {
   private async claim(
     takes: (handler: HandlerOptions) => boolean,
     served: string[],
+    skipped: string[] = [],
   ): Promise<Job | null> {
     const types = [...this.handlers].filter(([, h]) => takes(h)).map(([t]) => t);
     if (!types.length) return null;
@@ -427,7 +437,55 @@ export class Jobs {
                  group by owner_id having count(*) >= ${perPerson}))`
         : [],
     );
-    const [job] = await this.db
+    const next = sql`(select id from jobs
+               left join unnest(${sql.param(served)}::text[]) with ordinality as turn(person, place)
+                 on turn.person = owner_id
+               where type in (${list}) and owner_id <> all(${sql.param(skipped)}::text[])
+                 and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
+               order by priority desc, coalesce(turn.place, 0), run_at
+               limit 1 for update of jobs skip locked)`;
+    if (!busy.length) return this.take(next, this.db);
+    let full: string | undefined;
+    const job = await this.db
+      .transaction(async (tx) => {
+        const taken = await this.take(next, tx);
+        if (!taken || (await this.hasPlace(taken, tx))) return taken;
+        full = taken.ownerId;
+        return tx.rollback();
+      })
+      .catch((error) => {
+        if (full === undefined) throw error;
+        return null;
+      });
+    return full === undefined ? job : this.claim(takes, served, [...skipped, full]);
+  }
+
+  /**
+   * Two workers that look at the same moment do not see each other's job, and both would take the
+   * last place of a person. The second one goes on to other people. It does not wait for the first,
+   * which may hang.
+   */
+  private async hasPlace({ type, ownerId }: Job, tx: Tx): Promise<boolean> {
+    const most = this.handlers.get(type)?.perPerson;
+    if (!most) return true;
+    const key = `claim:${type}:${ownerId}`;
+    const [lock] = await tx
+      .select({ free: sql<boolean>`free` })
+      .from(sql`pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as free`);
+    if (!lock!.free) return false;
+    // A statement of its own, so that it sees what was saved before the lock was free.
+    const running = await tx.$count(
+      jobs,
+      and(
+        ...[eq(jobs.type, type), eq(jobs.ownerId, ownerId), eq(jobs.status, "running")],
+        sql`${jobs.leaseUntil} >= now()`,
+      ),
+    );
+    return running <= most;
+  }
+
+  private async take(next: SQL, db: Db | Tx): Promise<Job | null> {
+    const [job] = await db
       .update(jobs)
       .set({
         status: "running",
@@ -437,18 +495,7 @@ export class Jobs {
         leaseUntil: lease,
         startedAt: sql`coalesce(${jobs.startedAt}, now())`,
       })
-      .where(
-        eq(
-          jobs.id,
-          sql`(select id from jobs
-               left join unnest(${sql.param(served)}::text[]) with ordinality as turn(person, place)
-                 on turn.person = owner_id
-               where type in (${list})
-                 and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
-               order by priority desc, coalesce(turn.place, 0), run_at
-               limit 1 for update of jobs skip locked)`,
-        ),
-      )
+      .where(eq(jobs.id, next))
       .returning();
     return job ?? null;
   }
@@ -492,10 +539,11 @@ export class Jobs {
     }, 400);
 
     const started = Date.now();
+    let result: Awaited<ReturnType<JobHandler>>;
     try {
       await this.announce(job);
       controller.signal.throwIfAborted();
-      const result = await actAs(job.keyId, () =>
+      result = await actAs(job.keyId, () =>
         this.handlers.get(job.type)!.run({
           job,
           signal: controller.signal,
@@ -504,30 +552,31 @@ export class Jobs {
           },
         }),
       );
-      clearInterval(beat);
-      await this.finish(job, {
-        status: "succeeded",
-        progress: 1,
-        error: null,
-        result: result ?? {},
-      });
-      log.info({ ms: Date.now() - started }, "job done");
     } catch (error) {
       clearInterval(beat);
       const reason = controller.signal.reason;
       if (reason === "lost") return;
       if (reason === "cancelled") return await this.finish(job, { status: "cancelled" });
       if (reason === "shutdown") return await this.handBack(job);
-      const message = reasonOf(error);
+      const message = reasonFor(error);
       const again = !(error instanceof PermanentError) && job.attempts < job.maxAttempts;
       log.warn({ err: error, again }, "job failed");
       if (again) {
         const wait = 2000 * 4 ** (job.attempts - 1);
         await this.finish(job, { status: "queued", error: message }, wait);
       } else await this.finish(job, { status: "failed", error: message });
+      return;
     } finally {
       clearInterval(beat);
     }
+    // Outside the try, because work that is done and paid for has not failed when this does.
+    await this.finish(job, {
+      status: "succeeded",
+      progress: 1,
+      error: null,
+      result: result ?? {},
+    });
+    log.info({ ms: Date.now() - started }, "job done");
   }
 
   /** The worker is stopping. That is not the job's fault, so it does not use up an attempt. */
@@ -552,23 +601,46 @@ export class Jobs {
       if (!mine) return;
       await this.stopped({ ...mine, ...change });
     }
-    const [row] = await this.db
-      .update(jobs)
-      .set({
-        ...change,
-        ...(final && { finishedAt: sql`now()`, leaseUntil: null }),
-        ...(waitMs !== undefined && { runAt: fromNow(waitMs) }),
-      })
-      .where(this.held(job))
-      .returning();
-    if (!row) return;
-    await this.announce(row);
-    if (!final) return;
+    const save = async (tx: Db | Tx) => {
+      const [saved] = await tx
+        .update(jobs)
+        .set({
+          ...change,
+          ...(final && { finishedAt: sql`now()`, leaseUntil: null }),
+          ...(waitMs !== undefined && { runAt: fromNow(waitMs) }),
+        })
+        .where(this.held(job))
+        .returning();
+      return saved;
+    };
+    const row = await this.saveAndTell(save);
+    if (!row || !final) return;
     // shortcut: a worker that dies right here never calls these, write them in the same
     // transaction when a missed webhook matters.
     for (const listener of this.finishListeners) {
       await listener(row).catch((err) => this.log.error({ err, job: row.id }, "after a job"));
     }
+  }
+
+  /**
+   * Saves together with the news, or a page that is not told of the end would show the job running
+   * for ever. Without the news when that keeps failing, because work that is paid for must not run
+   * again for it.
+   */
+  private async saveAndTell(save: (tx: Db | Tx) => Promise<Job | undefined>) {
+    for (const wait of END_WAITS_MS) {
+      try {
+        return await this.db.transaction(async (tx) => {
+          const saved = await save(tx);
+          if (saved) await this.announce(saved, tx);
+          return saved;
+        });
+      } catch (error) {
+        this.log.warn({ err: error }, "could not save and announce a job, trying again");
+        await sleep(wait);
+      }
+    }
+    return save(this.db);
   }
 
   private async stopped(job: Job) {
