@@ -11,6 +11,7 @@ import { listen } from "../lib/events.ts";
 import { openKeys, saysSettings } from "../settings/key-link.tsx";
 import { useDroppedFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
+import { NOT_PHONE } from "../timeline/view.ts";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
@@ -379,8 +380,6 @@ const Divider = ({ name, across, onReset }: DividerProps) => (
 );
 
 const WIDE = "(min-width: 1024px)";
-/** As `sm`. */
-const NOT_PHONE = "(min-width: 640px)";
 /** Whether the window is at least this wide. */
 function useWindow(width: string) {
   const [fits, setFits] = useState(() => matchMedia(width).matches);

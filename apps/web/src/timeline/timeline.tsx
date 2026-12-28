@@ -25,6 +25,7 @@ import {
   endZoom,
   headerPx,
   MARKERS_PX,
+  NOT_PHONE,
   ROW_GAP_PX,
   RULER_PX,
   rowHeight,
@@ -324,9 +325,6 @@ function skipOnce(grid: HTMLElement) {
   grid.addEventListener("focusout", restore, { once: true });
 }
 
-/** Where `max-sm` ends. */
-const PHONE_PX = 640;
-
 /** Below this the button that says how many there are would cover the ruler or the toolbar. */
 const LEAST_ROOM_PX = TOP_PX + 32;
 const countBelow = (element: HTMLElement, doc: ProjectDoc) => {
@@ -360,7 +358,7 @@ function useSize(scroller: React.RefObject<HTMLDivElement | null>, rows: number)
       // Behind another tab on a phone.
       if (!element.clientWidth) return;
       setSeen(true);
-      view.setState({ phone: window.innerWidth < PHONE_PX });
+      view.setState({ phone: !matchMedia(NOT_PHONE).matches });
       view.setState({
         width: Math.max(100, element.clientWidth - headerPx()),
         moreBelow: countBelow(element, editor.getState().doc),
@@ -436,21 +434,26 @@ function useFollow(scroller: React.RefObject<HTMLDivElement | null>) {
       (s) => s.playing,
       (playing) => playing && view.setState({ following: true }),
     );
-    const moved = playback.subscribe(
-      (s) => s.timeMs,
-      (timeMs) => {
-        const { pxPerMs, scrollLeft, width, following, dragging } = view.getState();
-        const { playing } = playback.getState();
-        if (dragging || (playing && !following)) return;
-        const x = timeMs * pxPerMs - scrollLeft;
-        if (x < 0 || x > width * (playing ? 0.9 : 1)) {
-          scroller.current!.scrollLeft = timeMs * pxPerMs - width * 0.1;
-        }
-      },
-    );
+    const element = scroller.current!;
+    let missed = false;
+    const follow = () => {
+      // Behind another tab on a phone, where nothing can be scrolled.
+      missed = !element.clientWidth;
+      const { pxPerMs, scrollLeft, width, following, dragging } = view.getState();
+      const { playing, timeMs } = playback.getState();
+      if (missed || dragging || (playing && !following)) return;
+      const x = timeMs * pxPerMs - scrollLeft;
+      if (x < 0 || x > width * (playing ? 0.9 : 1)) {
+        element.scrollLeft = timeMs * pxPerMs - width * 0.1;
+      }
+    };
+    const moved = playback.subscribe((s) => s.timeMs, follow);
+    const shown = new ResizeObserver(() => missed && follow());
+    shown.observe(element);
     return () => {
       started();
       moved();
+      shown.disconnect();
     };
   }, [scroller]);
 }

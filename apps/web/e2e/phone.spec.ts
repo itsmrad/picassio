@@ -115,3 +115,31 @@ test("on a phone a moment is found, split, and deleted from any tab", async ({ p
   await edit.getByRole("button", { name: "Add text at playhead" }).tap();
   await expect(page.getByRole("tab", { name: "Inspect" })).toHaveAttribute("aria-selected", "true");
 });
+
+test("on a phone the timeline opens at a moment found from another tab", async ({
+  page,
+  project,
+}) => {
+  await project.edit({
+    type: "clip.add",
+    trackId: "trk_main",
+    clip: { type: "text", id: "a", text: "a", startMs: 0, durationMs: 8000 },
+  });
+  await page.getByRole("tab", { name: "Timeline" }).tap();
+  await expect(page.locator('[data-clip="a"]')).toBeVisible();
+  const before = (await page.locator('[data-clip="a"]').boundingBox())!.width;
+  for (let i = 0; i < 5; i++) await page.keyboard.press("=");
+  await expect
+    .poll(async () => (await page.locator('[data-clip="a"]').boundingBox())!.width)
+    .toBeGreaterThan(before * 2);
+  const playhead = page.getByTestId("playhead");
+  await expect(playhead).toBeInViewport();
+
+  await page.getByRole("tab", { name: "Chat" }).tap();
+  const moment = page.getByRole("toolbar", { name: "Edit" }).getByRole("slider");
+  const bar = (await moment.locator("xpath=../..").boundingBox())!;
+  await page.touchscreen.tap(bar.x + bar.width * 0.9, bar.y + bar.height / 2);
+  await expect(page.getByTestId("time")).toHaveText(/^0:0[67]\./);
+  await page.getByRole("tab", { name: "Timeline" }).tap();
+  await expect(playhead).toBeInViewport();
+});

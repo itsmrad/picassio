@@ -80,6 +80,9 @@ export const endDrag = () =>
     dragging: false,
   });
 
+/** As `sm`. */
+export const NOT_PHONE = "(min-width: 640px)";
+
 /** Width of the track names. */
 export const headerPx = ({ phone } = view.getState()) => (phone ? 76 : 152);
 export const RULER_PX = 22;
