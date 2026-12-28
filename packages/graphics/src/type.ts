@@ -10,7 +10,7 @@ interface RoleStyle {
   line: number;
 }
 
-export const ROLES: Record<Role, RoleStyle> = {
+const ROLES: Record<Role, RoleStyle> = {
   hero: { font: "display", max: 260, min: 84, line: 0.98 },
   title: { font: "display", max: 128, min: 60, line: 1.04 },
   heading: { font: "display", max: 68, min: 42, line: 1.1 },
@@ -20,6 +20,19 @@ export const ROLES: Record<Role, RoleStyle> = {
   caption: { font: "text", max: 30, min: 26, line: 1.25 },
   code: { font: "mono", max: 40, min: 26, line: 1.5 },
 };
+
+/** For every shape: a short text grows until it fills its place, and small print can be read on a phone. */
+const FITTED: Record<Role, RoleStyle> = {
+  ...ROLES,
+  title: { ...ROLES.title, max: 190 },
+  heading: { ...ROLES.heading, max: 84 },
+  quote: { ...ROLES.quote, max: 170 },
+  body: { ...ROLES.body, max: 58 },
+  label: { ...ROLES.label, max: 48 },
+  caption: { ...ROLES.caption, max: 36, min: 28 },
+};
+
+export const roleOf = (role: Role, fitted: boolean) => (fitted ? FITTED : ROLES)[role];
 
 export interface FontStyle {
   family: string;

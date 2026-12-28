@@ -14,7 +14,7 @@ import { clamp01, EASE } from "./ease.ts";
 import { line, roundRect } from "./shapes.ts";
 import type { Box, Stage } from "./stage.ts";
 import type { Enter } from "./theme.ts";
-import { type FontStyle, fontFor, isJoinedScript, ROLES, type Role } from "./type.ts";
+import { type FontStyle, fontFor, isJoinedScript, type Role, roleOf } from "./type.ts";
 
 interface PlacedWord {
   text: string;
@@ -121,13 +121,13 @@ export function layout(s: Stage, value: string, room: Box, options: TextOptions)
   const font = fontWith(s, options);
   // Lint guesses widths, and its guesses must not reach a real canvas.
   const guessed = guessesWidths(s.ctx);
-  const key = JSON.stringify([text, room, options, font, s.u, s.region, guessed]);
+  const key = JSON.stringify([text, room, options, font, s.u, s.region, s.fitted, guessed]);
   return layouts(key, () => fit(s, text, room, options, font));
 }
 
 function fit(s: Stage, text: string, room: Box, options: TextOptions, font: FontStyle): TextLayout {
   const { ctx } = s;
-  const role = ROLES[options.role];
+  const role = roleOf(options.role, s.fitted);
   if (isJoinedScript(text)) Object.assign(font, { tracking: 0, uppercase: false });
   const words = readWords(font.uppercase ? text.toUpperCase() : text);
   ctx.save();
@@ -212,6 +212,29 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
     options,
     source: text,
   };
+}
+
+/** The same text at another height. */
+export const movedTo = (l: TextLayout, y: number): TextLayout => ({
+  ...l,
+  box: { ...l.box, y },
+  room: { ...l.room, y, h: l.box.h },
+});
+
+/** Texts under each other as one block, which stands in the middle of `room`, or at its top. */
+export function stacked(
+  texts: TextLayout[],
+  room: Box,
+  gap: number,
+  at: "top" | "middle" = "middle",
+): TextLayout[] {
+  const height = texts.reduce((sum, l) => sum + l.box.h, gap * (texts.length - 1));
+  let y = room.y + (at === "middle" ? Math.max(0, room.h - height) / 2 : 0);
+  return texts.map((l) => {
+    const placed = movedTo(l, y);
+    y += l.box.h + gap;
+    return placed;
+  });
 }
 
 /** Where line `index` sits. Capitals are centred in the line box. */
@@ -538,7 +561,7 @@ function record(s: Stage, l: TextLayout, color: string, motion: Motion, opacity:
     text: l.source.replaceAll("*", ""),
     role: l.options.role,
     size: l.size / s.u,
-    minSize: l.options.min ?? ROLES[l.options.role].min,
+    minSize: l.options.min ?? roleOf(l.options.role, s.fitted).min,
     box: l.room,
     ink: l.box,
     color,
