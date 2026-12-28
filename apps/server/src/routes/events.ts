@@ -95,8 +95,10 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) =>
             if (open && !queue.length) await stream.write(": ping\n\n");
           }
         } catch (error) {
-          // The key ended. Closing the stream says so; the next connection gets a 401.
-          if (!(error instanceof AppError)) throw error;
+          // The key ended. Closing the stream says so; the next connection gets a 401. Anything else,
+          // such as a database that is away, goes to our log: thrown, it would be printed with the
+          // person's session in it.
+          if (!(error instanceof AppError)) c.get("log").warn({ err: error }, "event stream ended");
         } finally {
           unsubscribe();
         }

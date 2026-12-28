@@ -169,6 +169,21 @@ describe("trim and split", () => {
     }
   });
 
+  it("never starts a slow clip before its file does", () => {
+    const patch = { speed: 0.1, inMs: 0 };
+    const doc = run(base(), { type: "clip.update", clipId: "b", patch });
+    const { startMs } = findClip(doc, "b")!.clip;
+    // Four milliseconds here are less than half a millisecond of the file.
+    const trim = { type: "clip.trim", clipId: "b", edge: "start", toMs: startMs - 4 } as const;
+    expect(() => run(doc, { ...trim, ripple: "all" })).toThrow("at most 0 ms earlier");
+  });
+
+  it("says where a clip starts in whole milliseconds", () => {
+    const patch = { speed: 2, inMs: 58_234.5 };
+    const update = { type: "clip.update", clipId: "b", patch } as const;
+    expect(() => run(base(), update)).toThrow(/From 5823[45] ms/);
+  });
+
   it("ripples a trim across tracks", () => {
     const doc = run(base(), {
       type: "clip.trim",
