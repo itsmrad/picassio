@@ -11,6 +11,7 @@ import { z } from "zod";
 export const MAX_MS = 86_400_000;
 export const MAX_CLIPS = 5000;
 export const MAX_TRACKS = 100;
+export const MAX_MARKERS = 1000;
 
 const id = z.string().min(1).max(64);
 const ms = z.number().int().min(0).max(MAX_MS);
@@ -318,7 +319,7 @@ export const ProjectDoc = z.object({
   /** Drawn first to last: the last track is on top. */
   tracks: z.array(Track).max(MAX_TRACKS),
   assets: z.record(z.string(), AssetRef),
-  markers: z.array(Marker).max(1000),
+  markers: z.array(Marker).max(MAX_MARKERS),
   audio: z.object({ masterGainDb: z.number().min(-60).max(24), ducking: Ducking }),
 });
 export type ProjectDoc = z.infer<typeof ProjectDoc>;

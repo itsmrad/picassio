@@ -72,6 +72,9 @@ export function snapBox(box: ClipBox, canvas: Canvas, reach: number, safe: boole
   return { dx: along("x"), dy: along("y"), guides };
 }
 
+/** The same direction between -180 and 180, so that an animation does not go round the long way. */
+export const shortestTurn = (degrees: number) => ((((degrees + 180) % 360) + 360) % 360) - 180;
+
 /** Straight angles pull a little. `steps` turns in whole steps of 15 degrees. */
 export function snapAngle(degrees: number, steps: boolean): number {
   if (steps) return Math.round(degrees / 15) * 15;
