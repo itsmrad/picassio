@@ -26,7 +26,7 @@ const RECIPE_ABOUT = (() => {
 })();
 
 /** `recipe` also reads what kind of video it is, so that one like it can be made. */
-const HowToRead = z.object({
+const HowToRead = z.strictObject({
   keep: z.boolean().default(false),
   recipe: z.boolean().default(false),
   /** Two-letter code of what is spoken. Only needed without a key for transcripts. */
