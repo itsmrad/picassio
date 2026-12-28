@@ -883,3 +883,53 @@ test("one message starts two exports at most, and knows them after an interrupti
     falIsSlow = false;
   }
 });
+
+test("files can be looked at before they are on the timeline", async () => {
+  const { session, run } = await filmProject({}, true);
+  const names = [photo, film].map((a) => session.assets.of(a.id));
+  const { images, said } = await run("look", { files: names });
+  expect(said).toBe("Looked at your files");
+  expect(images!.map((i) => i.caption)).toEqual([
+    `${names[0]}, "farm.png", 320x180:`,
+    `${names[1]}, "film.mp4", 640x360:`,
+  ]);
+  expect(await colourOf(images![0]!.data)).toBe("green");
+  await expect(run("look", {})).rejects.toThrow("either moments or files");
+});
+
+test("an ad is made from a picture in one call, again in place of itself, and claims nothing new", async () => {
+  const asked = "make a 10 second ad for my handmade candles, 499 rupees";
+  const { session, run, graphics } = await filmProject({ asked }, true);
+  const file = session.assets.of(photo.id);
+  const ad = {
+    pictures: [{ file, product: { x: 0.5, y: 0.5, w: 0.4, h: 0.6 } }],
+    ...{ hook: "Slow evenings", promise: "Lit by hand", price: "₹499", name: "Handmade candles" },
+    ...{ action: "Message to order", seconds: 10, feel: "warm" },
+  };
+  await expect(run("product_ad", { ...ad, promise: "Burns 40 hours" })).rejects.toThrow(
+    "never said this: 40",
+  );
+  const { text, images } = await run("product_ad", ad);
+  expect(text).toContain("Made an ad of 10s");
+  expect(images!.length).toBeGreaterThan(2);
+  expect(session.durationMs).toBe(10_000);
+  const clips = graphics();
+  expect(clips.map((c) => c.name)).toEqual(["First look", "Promise", "Price", "What to do next"]);
+  expect(clips.every((c) => c.role === "main")).toBe(true);
+  const sounds = () => session.doc.tracks.filter((t) => t.kind === "audio").flatMap((t) => t.clips);
+  const [music, ...effects] = sounds();
+  expect(music).toMatchObject({ name: "Looking back", startMs: 0, durationMs: 10_000 });
+  expect(effects.map((c) => c.name).sort()).toEqual(["Bright chime", "Deep hit", "Riser"]);
+
+  await run("product_ad", { ...ad, price: undefined, feel: "bold" });
+  expect(graphics().map((c) => c.name)).toEqual(["First look", "Promise", "What to do next"]);
+  expect(sounds().map((c) => c.name)).toEqual(["Night skate", "Bright chime"]);
+
+  const other = await filmProject({ asked });
+  await expect(other.run("product_ad", ad)).rejects.toThrow("something else on the timeline");
+  await other.run("product_ad", { ...ad, replace: true });
+  expect(other.graphics()).toHaveLength(4);
+  expect(other.session.doc.tracks.flatMap((t) => t.clips).some((c) => c.type === "video")).toBe(
+    false,
+  );
+});

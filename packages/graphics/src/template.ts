@@ -27,6 +27,8 @@ export interface GraphicTemplate<C = unknown> {
   overlay?: boolean;
   /** Puts its own solid block behind its words over footage. Others get a veil over the frame. */
   ownPlate?: boolean;
+  /** Stays whole until the clip ends, for shots that follow each other in hard cuts. */
+  stays?: boolean;
   draw(s: Stage, content: C): void;
 }
 

@@ -31,6 +31,7 @@ export const HOW_TO_EDIT = `How to work
 - For repeated takes, list them first and leave out any that look intended.
 - A YouTube or Instagram link in a request means that video. Get it with video_from_link, wait for it, and then do what was asked. If it cannot be had, pass on the reason and what to do next.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.
+- To sell something, such as "make an ad" or "promote my shop", use product_ad when there are pictures of it. Look at them first with look and files. Claim nothing the user did not say.
 - If one part of an edit needs a file or an ability you do not have, do the rest and say in one sentence what is missing.
 - If the request needs something new to be made and nothing here can make it now, say so before any other work: once, in one sentence, with the one next step you were given. Do not try other models or kinds in turn, and do not put something else in its place without asking.
 - What can be made changes when the user adds or removes a key. Go by what a tool or this message says now, never by what was said earlier.

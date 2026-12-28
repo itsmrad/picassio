@@ -28,6 +28,7 @@ import { number } from "./templates/number.ts";
 import { photo } from "./templates/photo.ts";
 import { post } from "./templates/post.ts";
 import { process } from "./templates/process.ts";
+import { product } from "./templates/product.ts";
 import { quote } from "./templates/quote.ts";
 import { rank } from "./templates/rank.ts";
 import { share } from "./templates/share.ts";
@@ -37,6 +38,7 @@ import { travel } from "./templates/travel.ts";
 import { trend } from "./templates/trend.ts";
 import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
+export { contrast, luminance, readable } from "./color.ts";
 export { beatsFromCues, type SpokenWord } from "./cues.ts";
 export { ICON_NAMES } from "./icons.ts";
 export type { Picture, Speech, TextRecord } from "./stage.ts";
@@ -73,6 +75,7 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     code,
     lowerThird,
     end,
+    product,
   ].map((t) => [t.id, t]),
 );
 
@@ -293,7 +296,9 @@ function drawInto(
     colors: paletteFor(theme, ground),
     localMs: options.localMs,
     durationMs: options.durationMs,
-    leavesAtMs: options.leavesAtMs ?? options.durationMs,
+    leavesAtMs: template.stays
+      ? Number.POSITIVE_INFINITY
+      : (options.leavesAtMs ?? options.durationMs),
     width: options.width,
     height: options.height,
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
