@@ -8,7 +8,7 @@ import {
   newId,
   SAFE,
 } from "@picassio/core";
-import { type FilmPlan, FPS, type SaidWord } from "@picassio/scenes";
+import { type FilmPlan, FPS, plainWord, type SaidWord } from "@picassio/scenes";
 import { CAPTIONS, clearOfFaces } from "@picassio/scenes/check";
 
 const MOST_WORDS = 3;
@@ -96,7 +96,17 @@ export function filmCaptions(
   top: number = SAFE.top,
 ): ClipOf<"caption">[] {
   const cuts = plan.shots.map(({ from }) => from / FPS);
-  const groups = plan.sound.lines.flatMap(({ words }) => groupWords(stressed(words), cuts));
+  // What is drawn large as a sound is not written a second time.
+  const isDrawn = (group: SaidWord[]) =>
+    plan.sound.noises.some(
+      ({ word, from }) =>
+        word &&
+        Math.abs(from - group[0]!.from) < 0.6 &&
+        plainWord(word) === plainWord(group.map(({ text }) => text).join("")),
+    );
+  const groups = plan.sound.lines
+    .flatMap(({ words }) => groupWords(stressed(words), cuts))
+    .filter((group) => !isDrawn(group));
   groups.sort((a, b) => a[0]!.from - b[0]!.from);
   const heights = heightsOf(plan, groups, style, canvas, top);
   const ms = (seconds: number) => Math.round(seconds * 1000);
