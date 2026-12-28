@@ -45,9 +45,7 @@ export function ProjectSettings() {
       <div className="px-4 pt-1.5 pb-2.5">
         <h2 className="truncate font-semibold leading-7 touch:leading-11">{name}</h2>
         {lengthMs > 0 ? (
-          <p className="text-sm text-text-3">
-            {clock(lengthMs)} long. Select a clip to change it.
-          </p>
+          <p className="text-sm text-text-3">{clock(lengthMs)} long. Select a clip to change it.</p>
         ) : (
           <>
             <p className="mb-2 text-sm text-text-3">
