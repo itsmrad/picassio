@@ -351,6 +351,7 @@ export const styleUses = pgTable(
   (t) => [
     primaryKey({ columns: [t.projectId, t.styleId] }),
     index("style_uses_style").on(t.styleId),
+    index("style_uses_owner").on(t.ownerId),
   ],
 );
 
@@ -406,7 +407,7 @@ export const chats = pgTable(
     createdAt,
     updatedAt,
   },
-  (t) => [index("chats_project").on(t.projectId, t.updatedAt)],
+  (t) => [index("chats_project").on(t.projectId, t.updatedAt), index("chats_owner").on(t.ownerId)],
 );
 
 /** What the user pointed at when they wrote a message. */
@@ -634,6 +635,7 @@ export const usage = pgTable(
   (t) => [
     index("usage_owner").on(t.ownerId, t.createdAt),
     index("usage_run").on(t.runId),
+    index("usage_project").on(t.projectId).where(sql`${t.projectId} is not null`),
     index("usage_open").on(t.jobId).where(sql`${t.status} in ('reserved', 'sent')`),
     index("usage_key").on(t.keyId, t.createdAt),
     index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
@@ -687,5 +689,5 @@ export const events = pgTable(
     data: jsonb("data").$type<Record<string, unknown>>().notNull(),
     createdAt,
   },
-  (t) => [index("events_owner").on(t.ownerId, t.id)],
+  (t) => [index("events_owner").on(t.ownerId, t.id), index("events_project").on(t.projectId, t.id)],
 );

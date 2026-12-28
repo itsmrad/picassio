@@ -370,6 +370,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
+| `work/<what>-<person>-*`, which a crash left behind | After the files, on the machine that deletes the account. On a worker with a disk of its own, the daily sweep takes them |
 | `usage` paid with the person's own key | Deleted |
 | `usage` paid with the server's key | Kept without person, project, run, job, or key. `PLATFORM_LIMIT_USD` counts it, or a new account would bring new money |
 
