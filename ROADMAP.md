@@ -16,10 +16,12 @@
 | Your own provider keys, spending limits, and a list of costs | Works |
 | Public API with keys, webhooks, and an MCP server for your own programs | Works |
 | Learning an editing style from videos | Works |
-| Applying a learned style to a project | In review |
-| Runs of many AI tasks, whole videos from a topic | The engine and its benchmarks are in. Its screens are in review |
-| Reframe and clean voice | The engine works. Their panel is in review |
-| Best moments of a long video, animated people and journeys, Chinese, Japanese, and Korean letters | In review |
+| Applying a learned style to a project, as one step to undo | Works |
+| Runs of many AI tasks, whole videos from a topic | Works, with the script to change before the video is made |
+| Reframe, clean voice, and cutting pauses, from the inspector | Works |
+| Animated journeys on maps, drawn people who talk, and Chinese, Japanese, and Korean letters | Works |
+| Your own Claude Code or Codex in the chat | Works on your own computer, off by default: see BLOCKERS |
+| Best moments of a long video, each as its own project | Works through the API. It has no screen yet, and the chat agent cannot use it |
 | Docker image, self-hosting, backup, and restore | Works |
 | A public website | Not deployed |
 
