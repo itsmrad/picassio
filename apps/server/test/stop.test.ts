@@ -3,11 +3,11 @@ import { expect, test } from "vitest";
 import { startProcess } from "./process.ts";
 
 test("a server that is told to stop ends event streams and finishes a request under way", async () => {
-  const { url, server, ended, close } = await startProcess();
+  const { url, origin, server, ended, close } = await startProcess();
   try {
     const signUp = await fetch(`${url}/api/auth/sign-up/email`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin: url },
+      headers: { "content-type": "application/json", origin },
       body: JSON.stringify({ name: "a", email: "a@example.com", password: "a long password" }),
     });
     const cookie = signUp.headers.getSetCookie()[0]!.split(";")[0]!;
@@ -16,7 +16,7 @@ test("a server that is told to stop ends event streams and finishes a request un
 
     const body = JSON.stringify({ name: "Half sent" });
     const headers = {
-      ...{ cookie, origin: url, "content-type": "application/json" },
+      ...{ cookie, origin, "content-type": "application/json" },
       "content-length": body.length,
     };
     const post = request(`${url}/api/projects`, { method: "POST", headers });

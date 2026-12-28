@@ -26,6 +26,7 @@ import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
 import { Sounds, useAddSound } from "./sounds.tsx";
+import { forgetStock, Stock } from "./stock.tsx";
 import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
 
 type Scope = "project" | "all";
@@ -45,9 +46,10 @@ const KINDS: Option<Kind>[] = [
 export const upload = async (projectId: string, files: File[]) =>
   sayProblems(await addFiles(files, projectId));
 
-type Source = "media" | Sound["kind"];
+type Source = "media" | "stock" | Sound["kind"];
 const SOURCES: Option<Source>[] = [
   { value: "media", label: "Your media" },
+  { value: "stock", label: "Stock" },
   { value: "music", label: "Music" },
   { value: "effect", label: "Effects" },
 ];
@@ -105,7 +107,13 @@ export function useLibrary(projectId: string) {
   }, [saved, used, queries, projectId]);
 
   // Another project starts afresh.
-  useEffect(() => () => show(START), []);
+  useEffect(
+    () => () => {
+      show(START);
+      forgetStock();
+    },
+    [],
+  );
 
   useEffect(
     () =>
@@ -209,7 +217,7 @@ export function Library({ onUpload }: { onUpload(): void }) {
   const source = useShown((s) => s.source);
   return (
     <div className="flex h-full flex-col">
-      <div className="px-4 pt-1 pb-3">
+      <div className="px-4 pt-1 pb-2">
         <Segmented
           label="Where from"
           className="w-full"
@@ -218,9 +226,12 @@ export function Library({ onUpload }: { onUpload(): void }) {
           options={SOURCES}
         />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* The space above is for the ring around a field in focus. */}
+      <div className="min-h-0 flex-1 overflow-y-auto pt-1">
         {source === "media" ? (
           <YourMedia onUpload={onUpload} />
+        ) : source === "stock" ? (
+          <Stock />
         ) : (
           <Sounds key={source} kind={source} />
         )}
@@ -301,7 +312,14 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
           <EmptyState
             className="h-full"
             title="Nothing here yet"
-            hint="Drop videos, pictures or sound here, or paste them."
+            hint={
+              <>
+                <span className="touch:hidden">
+                  Drop videos, pictures or sound here, or paste them.
+                </span>
+                <span className="hidden touch:inline">Add videos, pictures or sound.</span>
+              </>
+            }
             action={
               <Button
                 onClick={() => {

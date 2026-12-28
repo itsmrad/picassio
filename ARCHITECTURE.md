@@ -245,9 +245,9 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 
 ## Pages
 
-`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
-picture of a stock library, is refused by the browser until it is added there. The browser tests fail
-when a page asks for something that is not allowed.
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address is refused
+by the browser until it is added there. For search results of stock media that is `STOCK_HOSTS` in
+`stock/sources.ts`. The browser tests fail when a page asks for something that is not allowed.
 
 ## Connected programs
 
