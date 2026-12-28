@@ -14,7 +14,13 @@ test("the pauses of a talk of two hours are one edit, and too many get a plain a
   const commit = (ops: unknown[]) =>
     ana("POST", `/api/projects/${id}/commits`, { label: "Edit", ops });
   const count = 2421;
-  const clip = { id: "clp_end", type: "text", startMs: count * 1000, durationMs: 1000, text: "End" };
+  const clip = {
+    id: "clp_end",
+    type: "text",
+    startMs: count * 1000,
+    durationMs: 1000,
+    text: "End",
+  };
   await commit([{ type: "clip.add", trackId: "trk_overlay", clip }]);
   /** The last part goes first, so the others stay in place. */
   const cuts = Array.from({ length: count }, (_, i) => {

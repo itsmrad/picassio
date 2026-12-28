@@ -10,6 +10,7 @@ const SAID = Array.from({ length: 60 }, (_, i) => ({
 
 test("after a cut of the pauses, the playhead and the transcript are at the same words", async ({
   page,
+  project: _,
 }) => {
   // Listening to a file costs money, so only its answer is made up here.
   await page.route(/\/api\/assets\/ast_\w+$/, async (route) => {
@@ -50,7 +51,7 @@ test("a time can be typed where seconds are counted", async ({ page, project }) 
 });
 
 test("changes older than the newest 200 can be read", async ({ page, project }) => {
-  const canvas = (fps: number) => project.edit({ type: "project.update", canvas: { fps } });
+  const canvas = (fps: 24 | 25 | 30) => project.edit({ type: "project.update", canvas: { fps } });
   await project.edit({
     type: "clip.add",
     trackId: "trk_overlay",

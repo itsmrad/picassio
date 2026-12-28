@@ -1,10 +1,12 @@
 import { applyOps, emptyProject, Op } from "@picassio/core";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { cutVideo } from "../src/dock/clean-up.tsx";
 import { afterCuts } from "../src/dock/cut-time.ts";
 import { cutOps } from "../src/dock/transcript.ts";
 import { playback } from "../src/editor/playback.ts";
 import { createEditor } from "../src/editor/store.ts";
+
+vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem() {} }));
 
 /** An editor with one title. */
 function open(startMs: number, locked = false) {
