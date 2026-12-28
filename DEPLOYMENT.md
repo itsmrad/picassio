@@ -89,7 +89,8 @@ get the values. Add them to `.env`: `DATABASE_URL` (the pooled address), `DATABA
 direct one), `S3_BUCKET`, and the `AWS_*` values. Then leave out the local database:
 
 ```sh
-docker compose up --build --detach --no-deps web worker
+docker compose build
+docker compose up --detach --no-deps web worker
 ```
 
 Any other Postgres 17 or S3-compatible storage works the same way.
