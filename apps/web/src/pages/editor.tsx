@@ -9,6 +9,7 @@ import { createEditor, type Editor, EditorContext, useEditor } from "../editor/s
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { openKeys, saysSettings } from "../settings/key-link.tsx";
+import { useDroppedFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
@@ -123,6 +124,7 @@ function Workspace() {
   const wide = useWide();
   useNotices();
   useRetryAfterSignIn();
+  useDroppedFiles();
   const name = useEditor((s) => s.name);
   return (
     <main className="flex h-full flex-col gap-px">
