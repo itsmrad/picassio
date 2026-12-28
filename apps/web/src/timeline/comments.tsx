@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { Check, MessageCircle } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
@@ -24,6 +24,7 @@ const PIN_BOX = { width: PIN_PX, height: 16, top: MARKERS_PX + ROW_GAP_PX - 16 }
 
 function useComments() {
   const projectId = useEditor((s) => s.projectId);
+  const tell = useEditor((s) => s.tell);
   const queries = useQueryClient();
   const queryKey = ["comments", projectId];
   const { data, error } = useQuery({
@@ -38,10 +39,11 @@ function useComments() {
     if (error) toast(`Your comments did not load. ${error.message}`, { kind: "error" });
   }, [error]);
   /** Saves something and reads the list again. Says so and answers false when it did not work. */
-  const save = async (task: () => Promise<unknown>) => {
+  const save = async (done: string, task: () => Promise<unknown>) => {
     try {
       await task();
       await readAgain(queries, queryKey);
+      tell(done);
       return true;
     } catch (error) {
       toast((error as Error).message, { kind: "error" });
@@ -49,15 +51,19 @@ function useComments() {
     }
   };
   const add = (atMs: number, text: string) =>
-    save(() => read(route.$post({ param: { id: projectId }, json: { atMs, text } })));
+    save("Comment added", () =>
+      read(route.$post({ param: { id: projectId }, json: { atMs, text } })),
+    );
   const param = (commentId: string) => ({ id: projectId, commentId });
   return {
     list: data ?? [],
     add,
     setDone: ({ id }: Comment, done: boolean) =>
-      save(() => read(route[":commentId"].$patch({ param: param(id), json: { done } }))),
+      save(done ? "Marked as done" : "Marked as not done", () =>
+        read(route[":commentId"].$patch({ param: param(id), json: { done } })),
+      ),
     remove: ({ id }: Comment) =>
-      save(() => read(route[":commentId"].$delete({ param: param(id) }))),
+      save("Comment deleted", () => read(route[":commentId"].$delete({ param: param(id) }))),
   };
 }
 
@@ -69,6 +75,15 @@ export function Comments() {
   const open = useView((s) => s.comment);
   // Not in the next project that is opened.
   useEffect(() => close, []);
+  const writing = typeof open === "number";
+  // The button of a new comment goes when its popover closes, so the focus goes to where it was.
+  useLayoutEffect(() => {
+    if (!writing) return;
+    const before = document.activeElement as HTMLElement | null;
+    return () => {
+      if (document.activeElement === document.body) before?.focus({ preventScroll: true });
+    };
+  }, [writing]);
   /** Kept when the popover closes, so that a click beside it loses nothing. */
   const unsent = useRef("");
   useFinder(
@@ -90,7 +105,8 @@ export function Comments() {
   }
   const at = (ms: number) => ({
     ...PIN_BOX,
-    left: ms * pxPerMs - PIN_PX / 2,
+    // Whole at the very beginning, beside the names of the tracks.
+    left: Math.max(0, ms * pxPerMs - PIN_PX / 2),
   });
 
   return (
@@ -212,12 +228,17 @@ const Pin = ({ done }: { done?: boolean }) => (
 
 /** Asks by its second press, because a comment cannot be brought back. */
 function Delete({ onDelete }: { onDelete(): void }) {
+  const tell = useEditor((s) => s.tell);
   const [asked, setAsked] = useState(false);
+  const ask = () => {
+    setAsked(true);
+    tell("Press again to delete for good");
+  };
   return (
     <Button
       size="sm"
       look={asked ? "danger" : "quiet"}
-      onClick={asked ? onDelete : () => setAsked(true)}
+      onClick={asked ? onDelete : ask}
       onBlur={() => setAsked(false)}
     >
       {asked ? "Delete for good" : "Delete"}
