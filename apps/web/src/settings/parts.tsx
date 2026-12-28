@@ -4,6 +4,7 @@ import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { Loading } from "../ui/loading.tsx";
 
 interface SectionProps {
   title: string;
@@ -54,13 +55,7 @@ export function Loaded<T>(props: {
 }) {
   const { query, what, children } = props;
   if (query.data !== undefined) return children(query.data);
-  if (query.isPending) {
-    return (
-      <p role="status" className="text-text-2">
-        Loading {what}
-      </p>
-    );
-  }
+  if (query.isPending) return <Loading what={what} />;
   return (
     <EmptyState
       isError

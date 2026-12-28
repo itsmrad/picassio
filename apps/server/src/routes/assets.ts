@@ -34,7 +34,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
         }),
       ),
       async (c) => {
-        const rows = await assets.list(c.get("userId"), c.req.valid("query"));
+        const rows = await assets.list(c.get("userId"), c.req.valid("query"), { words: false });
         // Transcripts can be long; they are read one at a time.
         return c.json(rows.map(shownAsset));
       },
@@ -126,7 +126,8 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const file = c.req.param("file");
       if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
       const name = file as "original" | keyof typeof DERIVED_TYPES;
-      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
+      // Asked for each piece of a video while it plays.
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"), { words: false });
       const key = assets.fileKey(asset, name);
       const kept = {
         // Files never change under a key.

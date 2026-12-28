@@ -1,6 +1,13 @@
 import { Clip, SAFE } from "@picassio/core";
 import { expect, test } from "vitest";
-import { contains, type PlacedClip, placeOp, snapAngle, snapBox } from "../src/preview/stage.ts";
+import {
+  contains,
+  type PlacedClip,
+  placeOp,
+  shortestTurn,
+  snapAngle,
+  snapBox,
+} from "../src/preview/stage.ts";
 
 const canvas = { width: 1080, height: 1920, fps: 30 as const, background: "#000000" };
 const box = { x: 540, y: 960, width: 400, height: 100, rotation: 0 };
@@ -51,4 +58,11 @@ test("moving an animated clip changes the animation only at that moment", () => 
       transform: { keyframes: { x: [{ atMs: 0 }, { atMs: 500, value: 0.4 }, { atMs: 1000 }] } },
     },
   });
+});
+
+test("a clip is turned the short way, whichever side the pointer passes", () => {
+  // From below the clip to its upper left, where angles jump from 180 to -180.
+  expect(shortestTurn(-170 - 90)).toBe(100);
+  expect(shortestTurn(-90 - 340)).toBe(-70);
+  expect([shortestTurn(190), shortestTurn(45), shortestTurn(-45)]).toEqual([-170, 45, -45]);
 });
