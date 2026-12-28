@@ -320,11 +320,16 @@ function checkScene(
   const honest =
     typeof source === "string" && !shows({ said }, source, language) ? rest : parsed.spec.content;
   const sized = inSaidSize(honest, said, language);
-  const [own, cued] = [sized, cueOnFigure(sized, scene.narration, language)].map((content) =>
-    timeToNarration({ ...parsed.spec, content }, words, durationMs),
-  );
-  // Items come in their order, and the narrator may say their figures in another.
-  const timed = cued!.missedCues.length > own!.missedCues.length ? own! : cued!;
+  const timedWith = (content: GraphicSpec["content"]) =>
+    timeToNarration({ ...parsed.spec, content }, words, durationMs);
+  let timed = timedWith(sized);
+  // Items come in their order. A figure that the narrator says in another keeps the cue it had.
+  cueOnFigure(sized, scene.narration, language, (changed) => {
+    const next = timedWith(changed);
+    if (next.missedCues.length > timed.missedCues.length) return false;
+    timed = next;
+    return true;
+  });
   const { missedCues } = timed;
   const shot = { ...canvas, durationMs };
   const spec = keepWithVoice(fillEarly(timed.spec, shot), scene.narration, language);

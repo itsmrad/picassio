@@ -60,6 +60,8 @@ const LARGE = ["million", "billion", "trillion", "lakh", "crore"];
  * "$24,000", and "$1.5" becomes "$1.5 million". Nothing changes unless every figure is then one that was said.
  */
 export function inSaidSize(content: Content, said: string, language: string): Content {
+  // A unit is there already, and " Cr" or " mn" can be a size.
+  if (/\p{L}/u.test(String(content.suffix ?? ""))) return content;
   const shown = drawnFigures(content).filter((f) => f.values[0] !== 0);
   // One that has its size beside it is right already: "1.5 million".
   if (!shown.length || shown.some((f) => f.values[0] !== f.bare[0])) return content;

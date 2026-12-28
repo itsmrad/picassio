@@ -271,6 +271,28 @@ test("a chart opens with its first item, and then each figure lands as it is sai
   expect(cued.map((bar) => bar.cue)).toEqual(["you've paid in", "122,000", "Keep going"]);
 });
 
+test("one figure that is said out of order does not move the others", () => {
+  const narration = "It began at $10. Later came $20, and then $30 at last.";
+  const words = narration.split(" ").map((text, i) => ({
+    ...{ text, startMs: i * 500, endMs: i * 500 + 400 },
+  }));
+  const content = {
+    prefix: "$",
+    bars: [
+      { label: "Start", value: 10, cue: "It began" },
+      { label: "End", value: 30, cue: "Later came" },
+      { label: "Middle", value: 20, cue: "and then" },
+    ],
+  };
+  const spec = { template: "bars", theme: "newsprint", content };
+  const missed = (changed: object) =>
+    timeToNarration({ ...spec, content: { ...changed } }, words, 7000).missedCues.length;
+  const cued = cueOnFigure(content, narration, "en", (changed) => !missed(changed));
+  const cues = (cued.bars as { cue: string }[]).map((bar) => bar.cue);
+  // "30" would leave no place for the bar after it.
+  expect(cues).toEqual(["It began", "Later came", "20"]);
+});
+
 test("a figure stands on screen in the size in which it is said", () => {
   const cases: [string, Record<string, unknown>, object][] = [
     [
@@ -300,6 +322,8 @@ test("a figure stands on screen in the size in which it is said", () => {
     ["1.5 million people live here.", { value: 1.5, label: "Million people" }],
     ["1.5 million people live here.", { value: 1.5, suffix: "M", label: "People" }],
     ["It took 3 years and $3 million.", { value: 3, suffix: " years", label: "To build" }],
+    ["It cost ₹50 crore.", { value: 50, prefix: "₹", suffix: " Cr", label: "Cost" }],
+    ["It cost $50 million.", { value: 50, prefix: "$", suffix: " mn", label: "Cost, in millions" }],
     ["24 lamps in millions of homes.", { value: 24, label: "Lamps in millions of homes" }],
   ];
   for (const [said, shown] of kept)
