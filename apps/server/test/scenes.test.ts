@@ -76,7 +76,7 @@ test("a story becomes a film on the timeline, and a change films only the shot t
   const { services } = server;
   const wrote = await use("scene", { title: "The cake", label: "PART 1", ...SHOP });
   expect(wrote.text).toContain("3 shots, 2.8s");
-  await expect(use("film_scene", {})).rejects.toThrow("Look at it");
+  await expect(use("film_scene", {})).rejects.toThrow("You have not seen these shots");
   const seen = await use("scene_look", {});
   expect(seen.images).toHaveLength(1);
   if (SCENE_OUT) {
