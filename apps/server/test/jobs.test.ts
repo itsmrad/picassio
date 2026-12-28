@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { jobs as rows } from "../src/db/schema.ts";
 import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { testServer, until } from "./helpers.ts";
@@ -49,6 +49,7 @@ beforeAll(async () => {
   );
   await jobs.start(3);
 });
+afterEach(() => void vi.restoreAllMocks());
 afterAll(() => server.close());
 
 const enqueue = (type: string, extra = {}) =>
@@ -390,7 +391,7 @@ test.each([
   queue.handle("told", async () => ({ run: ++runs }));
   const publish = events.publish.bind(events);
   let tried = 0;
-  const away = vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
+  vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
     const isEnd = event.data.type === "told" && event.data.status === "succeeded";
     if (isEnd && ++tried <= failures) throw new Error("The database is away.");
     return publish(event, tx);
@@ -400,7 +401,6 @@ test.each([
   await until(async () => heard.length > 0);
   const { result } = await reach(job.id, "succeeded");
   await queue.stop();
-  away.mockRestore();
   expect({ runs, tried, heard, result }).toEqual({
     ...{ runs: 1, tried: tries, heard: ["succeeded"], result: { run: 1 } },
   });

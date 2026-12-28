@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { type Asker, lockAsker } from "../access/asker.ts";
 import type { Database } from "../db/client.ts";
 import { type CustomModel, providerKeys } from "../db/schema.ts";
@@ -210,11 +211,11 @@ export class ProviderKeys {
           timeoutMs: 15_000,
           fetch: this.customFetch,
         });
-        const { data } = (await readList(response)) as { data?: { id: string }[] };
+        const { data } = await readList(response);
         const offered = data?.map((model) => model.id) ?? [];
         const missing = models?.filter(({ name }) => !offered.includes(name)) ?? [];
         return {
-          models: data && offered.slice(0, 200),
+          models: data ? offered.slice(0, 200) : undefined,
           // Only a hint: some services answer to more names than they list.
           ...(offered.length &&
             missing.length && {
@@ -226,10 +227,12 @@ export class ProviderKeys {
   }
 }
 
+const ModelList = z.object({ data: z.array(z.object({ id: z.string() })).nullish() });
+
 /** The list of models of somebody's own service, which can send anything. */
-async function readList(response: Response): Promise<unknown> {
+async function readList(response: Response) {
   try {
-    return await cutShort(response).json();
+    return ModelList.parse(await cutShort(response).json());
   } catch {
     throw new AppError(422, "no_list", "This address did not answer with a list of models.");
   }

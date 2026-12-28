@@ -1,8 +1,8 @@
 # Webhooks
 
 A webhook is a message Picassio sends to your server. The events are `export.finished` and
-`run.finished`. An [export](export-and-agent.md) sends `export.finished`. Nothing in the app or the API
-starts a run yet.
+`run.finished`. An [export](export-and-agent.md) sends `export.finished`, and a
+[whole video](whole-videos.md) sends `run.finished`.
 
 ## 1. Receive and check
 
