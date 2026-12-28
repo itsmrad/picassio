@@ -97,7 +97,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
       data-clip={clip.id}
       aria-selected={selected}
       aria-label={`${title}. ${KIND_NAMES[kind]}, ${track.name}. Starts at ${spoken(clip.startMs, fps)}, ${spoken(clip.durationMs, fps)} long.`}
-      title={roomy ? undefined : name}
+      title={roomy ? undefined : title}
       data-lifted={lifted !== null || undefined}
       className="clip group/clip absolute top-px bottom-px select-none overflow-clip rounded-clip text-xs text-on-clip focus-visible:z-10"
       style={

@@ -9,10 +9,12 @@ export function LostGraphics({
   doc,
   clipIds,
   className = "",
+  id,
 }: {
   doc: ProjectDoc;
   clipIds?: readonly string[];
   className?: string;
+  id?: string;
 }) {
   const found = lostGraphics(doc).filter((c) => !clipIds || clipIds.includes(c.id));
   if (!found.length) return null;
@@ -22,8 +24,9 @@ export function LostGraphics({
       ? [`The graphic at ${first}`, "it"]
       : [`${found.length} graphics, the first at ${first},`, "them"];
   return (
-    <p role="status" className={`text-sm text-warn ${className}`}>
-      {what} can't be shown and will be missing from the video. Reload the page, or replace {them}.
+    <p id={id} role="status" className={`text-sm text-warn ${className}`}>
+      {what} can't be shown and will be missing from the video. Reload the page. If that does not
+      help, replace {them}.
     </p>
   );
 }
