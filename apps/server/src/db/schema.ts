@@ -254,6 +254,9 @@ export const assets = pgTable(
     generation: jsonb("generation").$type<Record<string, unknown>>(),
     /** For stock media: who made it and under which licence. */
     attribution: jsonb("attribution").$type<{
+      /** Which item of which source. */
+      source?: string;
+      id?: string;
       title?: string;
       author?: string;
       license: string;
