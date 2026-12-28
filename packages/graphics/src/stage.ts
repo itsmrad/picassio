@@ -227,9 +227,9 @@ export class Stage {
     return Math.max(1 - this.grow(next, 350), this.grow(back, 500));
   }
 
-  enterStyle(offset = 0): Enter {
+  enterStyle(): Enter {
     const { enter } = this.theme.motion;
-    return enter[(this.seed + offset) % enter.length]!;
+    return enter[this.seed % enter.length]!;
   }
 
   /** The palette colour that reads best on a fill. */
