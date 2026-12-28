@@ -7,8 +7,8 @@ concurrency:
   # On main the running one finishes, and of those that wait only the newest runs.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
-  # shortcut: no Node 24 has V8's fix for a crash while it clears old WebAssembly code, which our
-  # embedded Postgres is. So nothing is cleared. Remove this when nodejs/node#66366 is fixed in 24.
+  # Embedded Postgres is WebAssembly, and Node 24 can crash while it clears old code of that kind.
+  # shortcut: nothing is cleared, remove this when a Node 24 has the fix (nodejs/node#66366) or we use 26.
   NODE_OPTIONS: "--import=data:text/javascript,import{setFlagsFromString}from'node:v8';setFlagsFromString('--no-wasm-code-gc')"
 jobs:
   check:
