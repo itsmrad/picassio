@@ -13,7 +13,7 @@ import { Input } from "../ui/input.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { toast } from "../ui/toast.tsx";
 import { LimitField } from "./brief-form.tsx";
-import { draftOf } from "./draft.ts";
+import { askBeforeLeaving, draftOf } from "./draft.ts";
 import {
   changeScene,
   moveScene,
@@ -38,23 +38,29 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
   const [limit, setLimit] = useState(run.budgetUsd);
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  /** Set when the button goes down, so that a script that comes before it is up is not approved. */
+  const seen = useRef<number>(undefined);
+  const press = () => {
+    seen.current = draft.replaced();
+  };
   const guesses = plan.bible.facts.filter((f) => !f.given);
 
   const approve = async () => {
     setStarting(true);
     setRefused(null);
+    const changed =
+      "The script was changed in another window. This is the newest one: read it, then make the video.";
     try {
-      if (await save()) {
+      if (await save(seen.current)) {
         await resume(run.id, { version: version(), budgetUsd: limit });
         await readAgain(queries, runKey(run.id));
-      }
+      } else if (!draft.store.getState().unsaved) setRefused(changed);
     } catch (error) {
       const { message, code } = error as ApiError;
-      const changed =
-        "The script was changed in another window. This is the newest one: read it, then make the video.";
       setRefused(code === "changed_meanwhile" ? changed : message);
       if (isOutdated(error)) await takeNewest().catch(() => {});
     }
+    seen.current = undefined;
     setStarting(false);
   };
   const remove = (scene: Scene, index: number) => {
@@ -68,9 +74,10 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
 
   return (
     // On a phone everything scrolls except the last step, so that the script has room.
+    // The scroll padding keeps a field reached by keyboard above that step.
     <section
       aria-label="Script"
-      className="flex min-h-0 flex-1 flex-col max-md:block max-md:overflow-y-auto"
+      className="flex min-h-0 flex-1 flex-col max-md:block max-md:scroll-pb-60 max-md:overflow-y-auto"
     >
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-1 pb-4">
         <Text
@@ -140,7 +147,13 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
             <KeyMessage>{refused}</KeyMessage>
           </p>
         )}
-        <Button look="primary" busy={starting} onClick={() => void approve()}>
+        <Button
+          look="primary"
+          busy={starting}
+          onPointerDown={press}
+          onKeyDown={press}
+          onClick={() => void approve()}
+        >
           Make the video
         </Button>
       </footer>
@@ -257,18 +270,26 @@ interface TextProps {
   className?: string;
   onSave(text: string): void;
 }
+/** Starts again when the text changes from outside, for example to a newer script. */
+const Text = (props: TextProps) => <TextField key={props.value} {...props} />;
+
 /** Saves when the person leaves the field. Empty text goes back to what it was. */
-function Text({ label, value, max, long, className, onSave }: TextProps) {
+function TextField({ label, value, max, long, className, onSave }: TextProps) {
   const Control = long ? Textarea : Input;
+  const [typing, setTyping] = useState(false);
+  useEffect(() => (typing ? askBeforeLeaving() : undefined), [typing]);
   return (
     <Control
-      key={value}
       aria-label={label}
       title={label}
       defaultValue={value}
       maxLength={max}
       className={className}
+      onChange={(e: React.ChangeEvent<HTMLInputElement & HTMLTextAreaElement>) =>
+        setTyping(e.target.value.trim() !== value)
+      }
       onBlur={(e: React.FocusEvent<HTMLInputElement & HTMLTextAreaElement>) => {
+        setTyping(false);
         const text = e.target.value.trim();
         if (!text) e.target.value = value;
         else if (text !== value) onSave(text);

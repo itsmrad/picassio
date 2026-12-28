@@ -313,10 +313,13 @@ test("a video plays from the original until its copy is made", { tag: "@realtime
   await expect.poll(() => asked).toContain("proxy");
   // The copy is compressed once more, so its pixels are a little different, but not its colours.
   const difference = async () => {
+    // The copy takes over only while the original is not being read, as between a person's presses.
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(300);
     const copy = await goTo20();
     return copy.reduce((sum, value, i) => sum + Math.abs(value - original[i]!), 0) / copy.length;
   };
-  await expect.poll(difference).toBeGreaterThan(0);
+  await expect.poll(difference, { timeout: 15_000 }).toBeGreaterThan(0);
   const off = await difference();
   console.log(`the copy differs by ${off.toFixed(2)} of 255`);
   expect(off).toBeLessThan(2);
