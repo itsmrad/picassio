@@ -62,6 +62,7 @@ export function Loaded<T>(props: {
   }
   return (
     <EmptyState
+      isError
       title={`Your ${what} did not load`}
       hint={query.error?.message}
       action={<Button onClick={() => query.refetch()}>Try again</Button>}
