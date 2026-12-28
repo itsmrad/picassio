@@ -819,11 +819,22 @@ it("undo takes 0 and -0 as the same, because storing as JSON loses the sign", ()
   expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
 });
 
+/** A title with keyframes is still cut in two when time inside it is deleted. */
+const animated = { keyframes: { opacity: [{ atMs: 0, value: 0.5 }] } };
+
 describe("a title cut in two plays its exit once, at the end of the second piece", () => {
   const title: OpInput = {
     type: "clip.add",
     trackId: "trk_overlay",
-    clip: { type: "text", id: "t", text: "Hi", startMs: 0, durationMs: 4000, animateOut: "fade" },
+    clip: {
+      type: "text",
+      id: "t",
+      text: "Hi",
+      startMs: 0,
+      durationMs: 4000,
+      animateOut: "fade",
+      transform: animated,
+    },
   };
   const cover: OpInput = {
     type: "clip.add",
@@ -1137,7 +1148,10 @@ describe("a project that can always be read again", () => {
     }) satisfies OpInput;
 
   it("refuses the clip, the track, and the hour that would be too many", () => {
-    const clips = Array.from({ length: 5000 }, (_, i) => title(`t${i}`, i * 10, 10).clip);
+    const clips = Array.from({ length: 5000 }, (_, i) => ({
+      ...title(`t${i}`, i * 10, 10).clip,
+      transform: animated,
+    }));
     const more = { id: "more", kind: "visual", role: "overlay", name: "More" } as const;
     const full = run(emptyProject(), { type: "track.add", track: { ...more, clips } });
     expect(code(() => run(full, title("last", 90_000, 10, "more")))).toBe("invalid");
