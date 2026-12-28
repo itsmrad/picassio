@@ -76,6 +76,7 @@ test("a turn is a question with its answer, and steps show the line written for 
       id: "a",
       parts: [
         { ...tool, id: "1", title: "Read the project", summary: "Tracks: main" },
+        { ...tool, id: "3", name: "y", status: "failed", title: "Making", why: "Add a key." },
         { ...tool, id: "2", title: "Cutting", summary: "aaa: -1.4", said: "Cut 0:01 to 0:02.4" },
       ],
     }),
@@ -88,7 +89,11 @@ test("a turn is a question with its answer, and steps show the line written for 
       { type: "clips", clipIds: ["clip_a"] },
       { type: "range", startMs: 0, endMs: 10 },
     ],
-    parts: [{ text: "Read the project" }, { text: "Cut 0:01 to 0:02.4" }],
+    parts: [
+      { text: "Read the project" },
+      { text: "Making", status: "failed", why: "Add a key." },
+      { text: "Cut 0:01 to 0:02.4" },
+    ],
   });
 });
 

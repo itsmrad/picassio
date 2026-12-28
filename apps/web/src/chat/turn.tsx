@@ -2,6 +2,7 @@ import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil, RotateCcw } fro
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
@@ -9,7 +10,7 @@ import { Textarea } from "../ui/textarea.tsx";
 import { useAttachmentName } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
 import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
-import { countChanges, dollars, lasted, siteOf, tooLong } from "./words.ts";
+import { countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
 
 export interface TurnActions {
   stop(turn: Turn): void;
@@ -173,7 +174,7 @@ const Prose = memo(({ text }: { text: string }) => (
       components={{
         a: ({ href, children }) => (
           <a href={href} target="_blank" rel="noreferrer">
-            {children} <bdi>({siteOf(href)})</bdi>
+            {children} {!isSettings(href) && <bdi>({siteOf(href)})</bdi>}
           </a>
         ),
         // The text comes from a model: a picture in it could call out to any address.
@@ -198,12 +199,14 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
             {step.status === "failed" && " did not work"}
             {step.status === "corrected" && ", tried again"}
             {step.status === "running" && <span className="sr-only"> (in progress)</span>}
+            {step.why && <Why>{step.why}</Why>}
           </span>
         </li>
       ))}
     </ul>
   );
   if (open || steps.length <= 4) return list;
+  const reasons = [...new Set(steps.flatMap((s) => s.why ?? []))];
   return (
     <div className="flex flex-col gap-1">
       <button
@@ -215,10 +218,17 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
         <ChevronRight size={14} className={shown ? "rotate-90" : ""} aria-hidden />
         {steps.length} steps{failed ? `, ${failed} did not work` : ""}
       </button>
-      {shown && list}
+      {shown ? list : reasons.map((why) => <Why key={why}>{why}</Why>)}
     </div>
   );
 }
+
+/** What went wrong and what to do, with the way to Settings in it. */
+const Why = ({ children }: { children: string }) => (
+  <span className="block break-words text-sm text-text-1">
+    <KeyMessage>{children}</KeyMessage>
+  </span>
+);
 
 function StepIcon({ status, open }: { status: Step["status"]; open: boolean }) {
   if (status === "running")

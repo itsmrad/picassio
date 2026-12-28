@@ -1,8 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { currentKeyId } from "../../access/current.ts";
+import { PROVIDERS } from "../../ai/providers.ts";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
+import { noKeyFor, type Ready, whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
@@ -123,6 +125,8 @@ export const generateMedia = defineTool({
   title: "Making something new",
   description:
     "Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Files that are there and library_sound are free. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.",
+  outside:
+    'Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Before you plan work around new media, call it with model "list": it says what can be made now, and what is missing. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.',
   input: z.object({
     kind: MediaKind,
     prompt: z
@@ -140,16 +144,24 @@ export const generateMedia = defineTool({
       .describe("Files: pictures to change or start from, or one clip to change"),
     voice: z.string().max(100).optional().describe('Its name. "list" says which there are'),
     lyrics: z.string().max(3500).optional().describe("Music: words to sing"),
-    model: z.string().max(100).optional().describe('Only if the user names one. "list" lists them'),
+    model: z
+      .string()
+      .max(100)
+      .optional()
+      .describe('Only if the user names one. "list" lists them, and says which can be used now'),
   }),
   does: "generate",
   async run(session, input) {
     const { generate } = session.services;
     const { ownerId, projectId, groupId } = session.options;
-    if (input.model === "list") {
-      const models = generate.models(input.kind).filter((m) => !m.old);
-      return { text: models.map((m) => `${m.id}: ${m.note} ${m.price}`).join("\n") };
+    const ready = (await whatIsReady(session.services, ownerId))[input.kind];
+    if (input.model === "list") return { text: modelList(ready) };
+    if (input.kind === "voice" && input.voice === "list") {
+      const { text } = voicesOf(ready, input.model);
+      return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
+    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
+    refuseWithoutKey(ready, input.model);
     const request = GenerateRequest.parse({
       ...{ kind: input.kind, prompt: input.prompt, name: input.name, model: input.model },
       ...{ projectId, aspect: input.shape },
@@ -158,16 +170,15 @@ export const generateMedia = defineTool({
       params: { lyrics: input.lyrics },
     });
     if (input.kind === "voice" && input.voice) {
-      const found = await findVoice(session, request, input.voice);
-      if ("list" in found) return { text: found.list };
-      Object.assign(request, found);
+      Object.assign(request, findVoice(ready, input.model, input.voice));
     }
-    const { usd, seconds } = await generate.estimate(request, ownerId);
+    const { model, usd, seconds } = await generate.estimate(request, ownerId);
+    refuseWithoutKey(ready, model);
     if (usd > MEDIA_LIMIT_USD) {
       throw new AppError(
         402,
         "too_expensive",
-        `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or tell the user to make it in the editor.`,
+        `This would cost about ${dollars(usd)}. One message may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or make it in the editor.`,
       );
     }
     const asset = await generate.start(
@@ -187,31 +198,42 @@ export const generateMedia = defineTool({
   },
 });
 
-/** A voice by its name or id, with the model that has it. Or the list, to choose from. */
-async function findVoice(
-  session: EditSession,
-  request: GenerateRequest,
-  wanted: string,
-): Promise<{ list: string } | { model: string; voice: string }> {
-  const { generate } = session.services;
-  const usual = (await generate.estimate(request, session.options.ownerId)).model;
-  const models = generate.models("voice").filter((m) => !request.model || m.id === request.model);
-  // The one that would be used anyway comes first.
-  models.sort((a, b) => Number(b.id === usual) - Number(a.id === usual));
-  for (const model of models) {
-    const voice = model.voices!.find(
-      (v) => v.id === wanted || v.name.toLowerCase() === wanted.toLowerCase(),
-    );
-    if (voice) return { model: model.id, voice: voice.id };
-  }
-  const list = models[0]!.voices!.map((v) => {
-    const isOnlyOne = models[0]!.voices!.filter((other) => other.name === v.name).length === 1;
+function modelList({ models, problem }: Ready): string {
+  const lines = models.map(({ id, note, price, provider, ready }) => {
+    const needs = ready ? "ready" : `needs a key for ${PROVIDERS[provider].label}`;
+    return `${id} (${needs}): ${note} ${price}`;
+  });
+  return [problem, ...lines].filter(Boolean).join("\n");
+}
+
+/** Before anything is sent or paid. A name that is not known is refused later, with its own words. */
+function refuseWithoutKey(ready: Ready, id: string | undefined) {
+  const model = ready.models.find((m) => m.id === id);
+  if (model && !model.ready) throw new AppError(422, "no_key", noKeyFor(model, ready));
+}
+
+/** The models that may speak, the one that would be used anyway first, and the voices of that one. */
+function voicesOf({ models }: Ready, wanted: string | undefined) {
+  const able = models.filter((m) => m.voices && (!wanted || m.id === wanted));
+  const voices = able[0]?.voices ?? [];
+  const list = voices.map((v) => {
+    const isOnlyOne = voices.filter((other) => other.name === v.name).length === 1;
     const speaks = v.languages ? `, speaks ${v.languages.join(" and ")}` : "";
     return `${isOnlyOne ? v.name : v.id}: ${v.description}${speaks}`;
   });
-  const text = `Voices:\n${list.join("\n")}`;
-  if (wanted === "list") return { list: text };
-  throw new AppError(404, "not_found", `There is no voice "${wanted}". ${text}`);
+  return { able, text: `Voices:\n${list.join("\n")}` };
+}
+
+/** A voice by its name or id, with the model that has it. */
+function findVoice(ready: Ready, model: string | undefined, wanted: string) {
+  const { able, text } = voicesOf(ready, model);
+  for (const { id, voices } of able) {
+    const voice = voices!.find(
+      (v) => v.id === wanted || v.name.toLowerCase() === wanted.toLowerCase(),
+    );
+    if (voice) return { model: id, voice: voice.id };
+  }
+  throw new AppError(404, "not_found", `There is no voice "${wanted}".\n${text}`);
 }
 
 export const exportVideo = defineTool({

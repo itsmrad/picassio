@@ -575,6 +575,8 @@ export type ChatPart =
       summary?: string;
       /** What it did, in one line for people. */
       said?: string;
+      /** Why it failed, for people. */
+      why?: string;
     };
 
 /** Edits that wait for the user's yes. */

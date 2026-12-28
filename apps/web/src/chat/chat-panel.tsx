@@ -113,7 +113,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const [chosen, setModel] = useKept("picassio.chat.model", "");
   const [mode, setMode] = useKept<Mode>("picassio.chat.mode", "edit");
   const field = useRef<HTMLTextAreaElement>(null);
-  const model = engines.models.some((e) => e.id === chosen) ? chosen : engines.default;
+  const model = engines.models.some((e) => e.id === chosen) ? chosen : usualModel(engines);
   const busy = turns.some(isActive);
   useEffect(() => {
     if (focused) field.current?.focus();
@@ -215,6 +215,12 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
       />
     </>
   );
+}
+
+/** The first that can answer, when the usual one has no key. */
+function usualModel({ default: usual, models }: ReturnType<typeof useEngines>) {
+  const able = models.filter((m) => !m.unavailable);
+  return able.some((m) => m.id === usual) ? usual : (able[0]?.id ?? usual);
 }
 
 /** Tells people who cannot see it that the answer they waited for is complete. */

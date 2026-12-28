@@ -133,10 +133,13 @@ function toParts(parts: Message["parts"]): Part[] {
     .toReversed()
     .map((part): Part => {
       if (part.type === "text") return part;
-      const { id, name, status, title, said } = part;
+      const { id, name, status, title, said, why } = part;
       if (status === "done") worked.add(name);
       const corrected = status === "failed" && worked.has(name);
-      return { type: "step", id, status: corrected ? "corrected" : status, text: said ?? title };
+      return {
+        ...{ type: "step", id, status: corrected ? "corrected" : status, text: said ?? title },
+        ...(why && !corrected && { why }),
+      };
     })
     .toReversed();
 }

@@ -102,6 +102,49 @@ test("a refused key says so, with the way to Settings next to it", async ({ page
   await expect(failed.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
+test("what cannot be made says why under its step, and leads to the right key", async ({
+  page,
+}) => {
+  await say(page, "Make a clip of a toy car");
+  const done = turn(page, "done");
+  await expect(done.getByText("Nothing here can make video clips yet.")).toBeVisible();
+  const links = done.getByRole("link", { name: "Settings" });
+  // One under the step, and one in the answer, which names no other site.
+  await expect(links).toHaveCount(2);
+  for (const link of await links.all())
+    await expect(link).toHaveAttribute("href", "/settings/your-keys#fal");
+  await expect(done.getByText("(localhost")).toHaveCount(0);
+});
+
+test("a model that cannot answer says why before it is chosen, and after", async ({ page }) => {
+  const model = page.getByRole("button", { name: /^Model:/ });
+  // The usual model has a key here, so nothing is in the way.
+  await expect(page.getByText("This model cannot answer now.")).toHaveCount(0);
+  await model.press("Enter");
+  const row = page.getByRole("menuitemradio").filter({ hasText: "for OpenAI" }).first();
+  await expect(row).toContainText("Not ready. Add a key for OpenAI in Settings.");
+  await row.press("Enter");
+  const note = page.getByRole("status").filter({ hasText: "This model cannot answer now." });
+  await expect(note.getByRole("link", { name: "Settings" })).toHaveAttribute(
+    "href",
+    "/settings/your-keys#openai",
+  );
+});
+
+test("without a key for the usual model, one that can answer is picked", async ({ page }) => {
+  await page.route("**/api/chats/models", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const models = body.models.map((m: { id: string }) => ({
+      ...m,
+      unavailable: m.id.startsWith("openai/") ? null : "Add a key for Anthropic in Settings.",
+    }));
+    await route.fulfill({ response, json: { ...body, models } });
+  });
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Model: .*GPT/ })).toBeVisible();
+});
+
 const SEND = "**/api/chats/*/messages";
 const refuse = {
   status: 402,

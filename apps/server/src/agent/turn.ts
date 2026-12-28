@@ -10,6 +10,7 @@ import {
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
+import { whatIsReady } from "../generate/ready.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
@@ -84,6 +85,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       ],
       clipsMade: await clipsPaidIn(session, session.options.earlierTries ?? []),
       exportedBefore: exportsOf(await session.exportsOfEarlierTries()),
+      ready: await whatIsReady(services, job.ownerId),
     });
     if (program) {
       await converseWithProgram(program, session, answer, messages, results, signal);
@@ -185,7 +187,7 @@ async function converse(
         await answer.toolEnded(part.toolCallId, "done", part.output as ToolResult);
         break;
       case "tool-error":
-        await answer.toolEnded(part.toolCallId, "failed", { text: explain(part.error).message });
+        await answer.toolFailed(part.toolCallId, part.error);
         break;
       case "finish-step":
         steps++;
@@ -244,7 +246,7 @@ async function converseWithProgram(
       await answer.toolEnded(id, "done", result);
       return withRevision(session, tool, result);
     } catch (error) {
-      await answer.toolEnded(id, "failed", { text: explain(error).message });
+      await answer.toolFailed(id, error);
       throw error;
     }
   };
@@ -450,6 +452,16 @@ class Answer {
     if (part?.type !== "tool" || part.status !== "running") return;
     Object.assign(part, { status, summary: text.slice(0, 4000), ...(said && { said }) });
     await this.save();
+  }
+
+  async toolFailed(id: string, error: unknown) {
+    const { code, message } = explain(error);
+    const part = this.parts.find((p) => p.type === "tool" && p.id === id);
+    // Making something fails for reasons that only the person can put right.
+    if (part?.type === "tool" && part.name === "generate_media" && code !== "review_first") {
+      part.why = message.split("\n")[0]!;
+    }
+    await this.toolEnded(id, "failed", { text: message });
   }
 
   async finish(change: Partial<ChatMessage>) {

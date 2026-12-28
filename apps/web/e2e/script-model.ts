@@ -40,6 +40,15 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     ],
   },
 ];
+const MAKE = { kind: "video", prompt: "a toy car", name: "Toy car" };
+SCRIPT.push({
+  when: /toy car/,
+  pauseMs: 20,
+  steps: [
+    [{ tool: "generate_media", input: MAKE }],
+    ["To make this clip, add a key for fal in [Settings](/settings/your-keys#fal)."],
+  ],
+});
 const PUBLISH = {
   titles: ["Our new kitchen", "What we changed", "Counter tops, one year on"],
   description: "A walk through the kitchen.\n\nSee what we changed, and why.",

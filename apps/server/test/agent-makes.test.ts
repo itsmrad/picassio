@@ -310,9 +310,9 @@ test("a new picture is paid for once, waited for, and put on the timeline", asyn
   const { session, use } = await filmProject();
   paidCalls = 0;
   const ask = { kind: "image", prompt: "a rice field at dawn", name: "Rice field" };
-  expect(await use("generate_media", { ...ask, model: "list" })).toContain(
-    "fal/flux-schnell: Fast",
-  );
+  const list = (await use("generate_media", { ...ask, model: "list" })).split("\n");
+  expect(list[0]).toContain("fal/flux-schnell (ready): Fast");
+  expect(list.at(-1)).toContain("(needs a key for Google Gemini)");
   const started = await use("generate_media", ask);
   expect(started).toContain("less than $0.01");
   expect(session.startedMedia.map((a) => a.name)).toEqual(["Rice field"]);
@@ -370,9 +370,85 @@ test("one message cannot spend more than a dollar on media", async () => {
 test("a voice is found by its name, and the list says which there are", async () => {
   const { use } = await filmProject();
   const voice = { kind: "voice", prompt: "Hello", name: "Hello" };
-  expect(await use("generate_media", { ...voice, voice: "list" })).toContain("Sarah: Mature");
-  await expect(use("generate_media", { ...voice, voice: "Zorro" })).rejects.toThrow("George: Warm");
-  await expect(use("generate_media", { ...voice, voice: "sarah" })).rejects.toThrow("Add a key");
+  const list = await use("generate_media", { ...voice, voice: "list" });
+  expect(list).toMatch(/^Nothing here can make voices yet\.[^\n]*\nVoices:/);
+  expect(list).toContain("Sarah: Mature");
+  await saveKey(server.services, ownerId, "sarvam", "anas-own-sarvam-key-0123456789");
+  try {
+    // The voices that can speak now, not those of the usual service.
+    const now = await use("generate_media", { ...voice, voice: "list" });
+    expect(now).toMatch(/^Voices:/);
+    expect(now).not.toContain("Sarah");
+    const make = (name: string) => use("generate_media", { ...voice, voice: name });
+    await expect(make("Zorro")).rejects.toThrow(/^There is no voice "Zorro"\.\nVoices:/);
+    await expect(make("sarah")).rejects.toThrow("needs a key for ElevenLabs");
+  } finally {
+    await server.services.ai.keys.remove(ownerId, "sarvam");
+  }
+});
+
+test("what cannot be made is said at once, with one thing to do, and nothing is sent", async () => {
+  const { use } = await filmProject();
+  const { ai, config } = server.services;
+  const make = (kind: string, more = {}) =>
+    use("generate_media", { kind, prompt: "a toy car", name: "Car", ...more });
+  const [fal, anthropic] = [config.FAL_KEY, config.ANTHROPIC_API_KEY];
+  paidCalls = 0;
+  await expect(make("voice")).rejects.toThrow(
+    "Nothing here can make voices yet. Add a key for ElevenLabs or Sarvam in Settings.",
+  );
+  // One model without a key, while others of its kind have one.
+  await expect(make("video", { model: "modal/ltx-2.3" })).rejects.toThrow(
+    /needs a key for Modal\. Add it in Settings, or use what is ready now: fal\/h3-max,/,
+  );
+  try {
+    config.FAL_KEY = undefined;
+    const needsMaker =
+      "Nothing here can make video clips yet. Add a key for fal or Modal in Settings.";
+    await expect(make("video")).rejects.toThrow(needsMaker);
+    await expect(make("video", { model: "fal/h3-max" })).rejects.toThrow(needsMaker);
+    expect(await make("video", { model: "list" })).toMatch(/^Nothing here can make video clips/);
+    config.ANTHROPIC_API_KEY = undefined;
+    await expect(make("video")).rejects.toThrow("It takes two keys in Settings");
+    // One key that does both is enough.
+    await expect(make("image")).rejects.toThrow("Add a key for OpenAI or Google Gemini in");
+    await saveKey(server.services, ownerId, "modal", "https://a.modal.run wk-a:ws-b");
+    await expect(make("video")).rejects.toThrow("Add a key for Anthropic, OpenAI, or Google");
+    config.ANTHROPIC_API_KEY = anthropic;
+    // Counts at once: nothing is remembered.
+    expect(await make("video", { model: "list" })).toMatch(/^modal\/ltx-2\.3 \(ready\)/);
+  } finally {
+    Object.assign(config, { FAL_KEY: fal, ANTHROPIC_API_KEY: anthropic });
+    await ai.keys.remove(ownerId, "modal");
+  }
+  expect(paidCalls).toBe(0);
+});
+
+test("each message says what can be made now, and a failed step says why", async () => {
+  const chat = await filmChat();
+  asked = [];
+  steps = [
+    [{ tool: "generate_media", input: { kind: "voice", prompt: "Hello", name: "Hello" } }],
+    ["That needs a key."],
+  ];
+  await chat.ask("Say hello");
+  const { parts } = await chat.ended();
+  const why = "Nothing here can make voices yet. Add a key for ElevenLabs or Sarvam in Settings.";
+  expect(parts[0]).toMatchObject({ name: "generate_media", status: "failed", why });
+  const told = () => JSON.stringify(asked.at(-1)!.messages);
+  expect(told()).toContain("video clips: yes, with fal/h3-max");
+  expect(told()).toContain(
+    "voices: no. Nothing here can make voices yet. Add a key for ElevenLabs or Sarvam in [Settings](/settings/your-keys#elevenlabs).",
+  );
+  await saveKey(server.services, ownerId, "sarvam", "anas-own-sarvam-key-0123456789");
+  try {
+    steps = [["Ready."]];
+    await chat.ask("And now?");
+    await chat.ended();
+    expect(told()).toContain("voices: yes, with sarvam/bulbul-v4-flash");
+  } finally {
+    await server.services.ai.keys.remove(ownerId, "sarvam");
+  }
 });
 
 test("an export has the edits made before it, and progress says when it is finished", async () => {

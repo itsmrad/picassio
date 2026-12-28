@@ -16,6 +16,8 @@ export interface Step {
   text: string;
   /** `corrected`: it failed, and a later step of the same kind worked. */
   status: "running" | "done" | "failed" | "corrected";
+  /** Why it failed, when the person can do something about it. */
+  why?: string;
 }
 export type Part = { type: "text"; text: string } | ({ type: "step" } & Step);
 
