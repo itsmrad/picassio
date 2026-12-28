@@ -8,6 +8,7 @@ import { judgedFaults, type Verdict } from "../check/pictures.ts";
 import type { EditSession } from "../session.ts";
 import { clock, sec } from "../time.ts";
 import { contained, quoted } from "../view.ts";
+import { canMake } from "../ways.ts";
 import { defineTool } from "./tool.ts";
 import { inTime } from "./waiting.ts";
 
@@ -80,8 +81,9 @@ export const checkFilmTool = defineTool({
       return { text: `Nothing changed since you looked. ${toDo(before)}` };
     }
     const key = JSON.stringify([options.projectId, revision, session.proposed.length]);
+    const film = await filmOf(session);
     const checked = await inTime(key, session, signal, (stop) =>
-      checkFilm(session.services, filmOf(session), stop),
+      checkFilm(session.services, film, stop),
     );
     if (!checked) {
       const text = "Still watching it. Call check_film again to wait for the rest.";
@@ -216,7 +218,7 @@ export async function stillWrong(session: EditSession, signal: AbortSignal): Pro
   const { check, services, revision } = session;
   let sure = check?.faults.filter((f) => f.isSure) ?? [];
   if (sure.length && check!.revision !== revision && session.durationMs) {
-    const { faults, seen } = await checkFilm(services, filmOf(session), signal);
+    const { faults, seen } = await checkFilm(services, await filmOf(session), signal);
     const now = { ...check!, measured: faults, moments: toJudge(session, seen) };
     sure = allFaults(now, session.opened.length).filter((f) => f.isSure);
   }
@@ -234,8 +236,8 @@ const toJudge = ({ opensAsAsked }: EditSession, seen: Seen[]): Moment[] =>
     .filter(({ atMs, onlyWords }) => !(opensAsAsked && onlyWords && isOpening(atMs)))
     .map(({ atMs, hash, onlyWords }) => ({ atMs, hash, onlyWords }));
 
-function filmOf(session: EditSession): Film {
-  const { doc, library, opened, given, spoken, options, clips } = session;
+async function filmOf(session: EditSession): Promise<Film> {
+  const { doc, library, opened, given, spoken, options, clips, services } = session;
   const words = session.words();
   // A voice that was made says what the assistant wrote, so it proves nothing.
   const made = new Set(library.flatMap((a) => (a.source === "generated" ? [a.id] : [])));
@@ -252,6 +254,14 @@ function filmOf(session: EditSession): Film {
     known:
       given &&
       [given, ...opened.map((a) => a.text), recorded.map((w) => w.text).join(" ")].join("\n"),
+    speaking: {
+      isHeard:
+        words.length > 0 ||
+        doc.tracks.some((t) => t.role === "voice" && !t.muted && t.clips.length > 0),
+      given,
+      own: new Set(library.flatMap((a) => (a.source === "upload" ? [a.id] : []))),
+      canSpeak: (await canMake(services, options.ownerId)).has("voice"),
+    },
     voice: phrases(words.filter(isMade)).map(({ text, startMs }) => ({ text, atMs: startMs })),
   };
 }

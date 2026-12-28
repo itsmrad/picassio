@@ -65,7 +65,9 @@ export const WAYS: Way[] = [
     now: (now) => {
       const some = spoken(now).filter(isLong);
       return some.length
-        ? { yes: `${now.named(some)}${lengthOf(some[0]!)}` }
+        ? {
+            yes: `${now.named(some)}${lengthOf(some[0]!)}${now.tools.has("script") ? '. The kind for script is "talk"' : ""}`,
+          }
         : { no: "it needs a recording of three minutes or more" };
     },
   },
@@ -91,7 +93,7 @@ export const WAYS: Way[] = [
   },
   {
     id: "ad",
-    what: "something to sell: the product large, one promise, the price, what to do next",
+    what: "only when the user wants to sell something: the product large, one promise, the price, what to do next",
     now: (now) => {
       const some = [...photos(now), ...videos(now)];
       const from = some.length
@@ -151,7 +153,10 @@ export async function waysNow(
   }).join("\n");
 }
 
-async function canMake({ ai, generate }: Services, ownerId: string): Promise<Set<MediaKind>> {
+export async function canMake(
+  { ai, generate }: Services,
+  ownerId: string,
+): Promise<Set<MediaKind>> {
   const keys = await ai.keys.list(ownerId);
   const connected = new Set<string>(keys.filter((k) => k.saved || k.shared).map((k) => k.id));
   connected.add("server");

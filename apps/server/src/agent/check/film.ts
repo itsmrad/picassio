@@ -23,6 +23,7 @@ import type { Services } from "../../services.ts";
 import type { Box, Picture } from "../../smart/detect.ts";
 import { newWork } from "../../work.ts";
 import { sec } from "../time.ts";
+import { movementFaults, type Speaking, stillFaults, voiceFaults } from "./alive.ts";
 import {
   brokenOff,
   endFaults,
@@ -34,6 +35,7 @@ import {
   pictureFaults,
   STEP_MS,
   saidAt,
+  shownClips,
   soundFaults,
   textFaults,
   voiceRanges,
@@ -58,6 +60,7 @@ export interface Film {
   opensAsAsked: boolean;
   /** What a made voice says. */
   voice: { text: string; atMs: number }[];
+  speaking: Speaking;
 }
 export interface Seen extends Moment {
   /** What is said there. Empty when nobody speaks. */
@@ -88,7 +91,8 @@ export async function checkFilm(
   film: Film,
   signal: AbortSignal,
 ): Promise<Checked> {
-  const { doc, ownerId, projectId, words, transcripts, named, known, voice, opensAsAsked } = film;
+  const { doc, ownerId, projectId, words, transcripts, named, known, voice } = film;
+  const { speaking, opensAsAsked } = film;
   const moments = momentsOf(doc);
   const work = await newWork(services, "check", { ownerId, projectId });
   try {
@@ -101,6 +105,7 @@ export async function checkFilm(
     ]);
     const faults = [
       ...pictureFaults(frames, SWEEP.fps, words),
+      ...movementFaults(frames, SWEEP.fps, doc),
       ...soundFaults(loud, voiceRanges(doc, words)),
       ...brokenOff(doc, transcripts, loud.rest, named),
       ...wordsCutInHalf(doc, transcripts, named),
@@ -109,6 +114,8 @@ export async function checkFilm(
       ...endFaults(doc, words),
       ...(opensAsAsked ? [] : openingFaults(doc)),
       ...wordsFaults(doc),
+      ...voiceFaults(doc, speaking),
+      ...stillFaults(doc, speaking.own),
       ...(known === undefined ? [] : unknownFigures(doc, voice, known, named)),
     ];
     return { seen: looks.seen, faults: faults.sort((a, b) => a.atMs - b.atMs) };
@@ -227,7 +234,8 @@ async function lookAt(context: Context, film: Film, moments: Moment[]) {
   const seen = moments.map((moment, i): Seen => {
     const picture = pictures[i]!;
     const hash = createHash("sha256").update(pixelsOf(picture).data).digest("hex");
-    const written = clipsAt[i]!.map(wordsOn).filter(Boolean).join(" / ");
+    const there = shownClips(doc).filter((clip) => isOver(clip, moment.atMs));
+    const written = there.map(wordsOn).filter(Boolean).join(" / ");
     const onlyWords = isOnlyWords(doc, moment.atMs);
     return { ...moment, picture, hash, written, onlyWords, said: saidAt(words, moment.atMs) };
   });

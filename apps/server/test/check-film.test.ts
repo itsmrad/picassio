@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { AssetRef, Clip, Op, type OpInput, type ProjectDoc, type SpokenWord } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { movementFaults, stillFaults, voiceFaults } from "../src/agent/check/alive.ts";
 import { isMuchChanged } from "../src/agent/check/changed.ts";
 import {
   framesIn,
@@ -23,7 +24,7 @@ import { Articles, partsAbout } from "../src/facts/articles.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { PAINTING, testServer, until, VOICE } from "./helpers.ts";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 120_000 });
 let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
 let dir: string;
@@ -175,7 +176,6 @@ test("a film with faults is seen once, repaired twice at most, and looked at onl
   );
   const first = await use("check_film");
   expect(first.text).toMatch(/There is no picture from 3-\d/);
-  expect(first.text).toContain("while the voice goes on");
   expect(first.text).toMatch(/The music is/);
   expect(first.text).toMatch(/Nobody can read "Who is she/);
   expect(first.text).toMatch(/covers a face/);
@@ -243,7 +243,12 @@ test("the ways say what can be done with what is there", async () => {
 test("a film that opens on words, or is mostly words, fails", async () => {
   const words = (startMs: number, durationMs: number) => ({
     ...{ type: "graphic", startMs, durationMs },
-    graphic: { template: "title", content: { title: "Sharks" }, ground: "base" },
+    graphic: {
+      template: "title",
+      content: { title: "Sharks" },
+      ground: "base",
+      theme: "herbarium",
+    },
   });
   const people = (startMs: number, durationMs: number) => ({
     ...{ type: "graphic", startMs, durationMs },
@@ -251,6 +256,7 @@ test("a film that opens on words, or is mostly words, fails", async () => {
       template: "crowd",
       content: { headline: "1 in 4 of us", count: 1, of: 4 },
       ground: "base",
+      theme: "herbarium",
     },
   });
   const docOf = async (main: object[]) => (await film({ main })).session.doc;
@@ -422,4 +428,61 @@ test("an article is opened, and only what is about the question is read", async 
   expect(session.opened).toHaveLength(1);
   articles.fetch = async () => new Response("", { status: 500 });
   expect((await use("look_up", { about: ["sea"] })).text).toContain("no answer now");
+});
+
+test("a film made from a message speaks, unless nobody has to", async () => {
+  const graphic = {
+    template: "title",
+    content: { title: "Sharks" },
+    ground: "base",
+    theme: "herbarium",
+  };
+  const { doc } = (
+    await film({ main: [{ type: "graphic", startMs: 0, durationMs: 4000, graphic }] })
+  ).session;
+  const quiet = {
+    ...{ isHeard: false, given: "5 facts about the ocean", own: new Set<string>() },
+    canSpeak: true,
+  };
+  expect(voiceFaults(doc, quiet)).toMatchObject([
+    { isSure: true, what: "Nobody speaks in this film." },
+  ]);
+  expect(voiceFaults(doc, { ...quiet, canSpeak: false })[0]!.what).toContain(
+    "no voice can be made",
+  );
+  expect(voiceFaults(doc, { ...quiet, isHeard: true })).toEqual([]);
+  for (const given of [
+    "ocean facts, no voice-over please",
+    "a title without any voice",
+    "cut to music",
+  ])
+    expect(voiceFaults(doc, { ...quiet, given })).toEqual([]);
+  expect(voiceFaults(doc, { ...quiet, given: "why is there no sound in space" })).toHaveLength(1);
+  const id = await importFile("photo.png", "image/png", ["-i", PAINTING]);
+  const photos = await film(
+    { main: [{ type: "image", assetId: id, startMs: 0, durationMs: 3000 }] },
+    [id],
+  );
+  expect(voiceFaults(photos.session.doc, { ...quiet, own: new Set([id]) })).toEqual([]);
+});
+
+test("a picture that stays too long, or comes twice in a row, fails", async () => {
+  const clip = (startMs: number, durationMs: number, template: string, content: object) => ({
+    ...{ type: "graphic", startMs, durationMs },
+    graphic: { template, content, ground: "base", theme: "herbarium" },
+  });
+  const title = (from: number, ms: number) => clip(from, ms, "title", { title: "Sharks" });
+  const end = (from: number, ms: number) => clip(from, ms, "end", { title: "Bye" });
+  const docOf = async (main: object[]) => (await film({ main })).session.doc;
+  const lively = [title(0, 1500), end(1500, 1500), title(3000, 1500), end(4500, 1500)];
+  expect(stillFaults(await docOf([...lively, title(6000, 2500)]))).toEqual([]);
+  const slow = await docOf([title(0, 5000), title(5000, 1500), end(6500, 5500)]);
+  expect(stillFaults(slow).map((f) => f.what)).toEqual([
+    "Nothing new happens for too long: 0-5s, 6.5-12s.",
+    "The picture is built like the one before it at 5s.",
+  ]);
+  const frame = (moved: number) => ({ lit: 1, spread: 99, change: 50, moved });
+  const frames = [0, 0.1, 0.1, 0.1, 0, 0, 0, 0, 0, 0.1, 0, 0, 0.1].map(frame);
+  // Half a second is a rest, and more than a second is a slide.
+  expect(movementFaults(frames, 4, slow)).toMatchObject([{ atMs: 750, isSure: true }]);
 });

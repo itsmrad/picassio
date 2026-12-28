@@ -177,6 +177,8 @@ export interface Frame {
   spread: number;
   /** The largest change of any one place since the frame before. */
   change: number;
+  /** How much of it changed since the frame before, from 0 to 1. */
+  moved: number;
 }
 
 /** Of 255. Darker than this is black on a phone. */
@@ -186,6 +188,8 @@ const LEAST_LIT = 0.01;
 const PLAIN = 6;
 /** What reading a video again changes in it, at most. */
 const SAME = 3;
+/** From here on, an eye sees that something moved. */
+const SEEN = 8;
 const STILL_MS = 3000;
 /** Films may fade out to black. */
 const FADE_OUT_MS = 1000;
@@ -193,23 +197,27 @@ const FADE_OUT_MS = 1000;
 export function framesIn(pixels: Buffer, size: number): Frame[] {
   const all: Frame[] = [];
   for (let start = 0; start + size <= pixels.length; start += size) {
-    let [lit, low, high, change] = [0, 255, 0, 0];
+    let [lit, low, high, change, moved] = [0, 255, 0, 0, 0];
     for (let i = start; i < start + size; i++) {
       const now = pixels[i]!;
       if (now > LIT) lit++;
       if (now < low) low = now;
       if (now > high) high = now;
-      if (start) change = Math.max(change, Math.abs(now - pixels[i - size]!));
+      const other = start ? Math.abs(now - pixels[i - size]!) : 0;
+      if (other > change) change = other;
+      if (other > SEEN) moved++;
     }
-    all.push({ lit: lit / size, spread: high - low, change });
+    all.push({ lit: lit / size, spread: high - low, change, moved: moved / size });
   }
   return all;
 }
 
+export const isEmpty = ({ lit, spread }: Pick<Frame, "lit" | "spread">) =>
+  lit < LEAST_LIT || spread < PLAIN;
+
 /** Where nothing is seen, and where the picture stands still. `words` say whether somebody speaks then. */
 export function pictureFaults(frames: Frame[], fps: number, words: SpokenWord[]): Fault[] {
   const at = (i: number) => Math.round((i * 1000) / fps);
-  const isEmpty = ({ lit, spread }: Frame) => lit < LEAST_LIT || spread < PLAIN;
   const empty = runs(frames.map(isEmpty))
     .filter(([from, to]) => {
       const isEnd = to === frames.length;
