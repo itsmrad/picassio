@@ -102,7 +102,7 @@ function draw(s: Stage, c: Content) {
   const last = count - 1;
   // Water is flat, whatever moves over it.
   const way = place === "sea" || s.variant === "along" ? 0 : s.variant === "up" ? -1 : 1;
-  const steep = way * (s.tight ? 0.15 : s.pick(0.23, 0.36, 0.28));
+  const steep = way * (s.tight ? 0.15 : s.pick(0.23, way < 0 ? 0.23 : 0.36, 0.28));
 
   const spacing = s.w * pick(s, 0.46, 0.62, 0.56);
   const ends = { first: w * pick(s, 0.13, 0.12, 0.12), last: w * pick(s, 0.74, 0.76, 0.77) };
@@ -121,7 +121,7 @@ function draw(s: Stage, c: Content) {
         : way < 0
           ? lerp(
               floor - deep * 0.03,
-              floor - deep * pick(s, s.captions ? 0.1 : 0.2, 0.11, 0.1),
+              floor - deep * pick(s, s.captions ? 0.1 : 0.2, 0.08, 0.1),
               done,
             )
           : floor - deep * pick(s, s.captions ? 0.08 : 0.13, 0.06, 0.07);
