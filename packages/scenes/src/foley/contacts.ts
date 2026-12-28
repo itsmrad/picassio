@@ -1,4 +1,5 @@
 import { Acting } from "../act.ts";
+import { isFourLegged } from "../animals.ts";
 import { thingOf } from "../deeds/table.ts";
 import type { PlannedDeed, PlannedShot, PlannedSound } from "../plan.ts";
 import type { Pose } from "../pose.ts";
@@ -164,7 +165,7 @@ export function contactsOf(shot: PlannedShot): Contact[] {
       for (const at of stepsOf(acting, deed.who, deed.at, end)) {
         const now = acting.stand(deed.who, at, false);
         const stuff = under(place, now.x, now.z);
-        const sound = figure.kind === "animal" ? "paws" : "step";
+        const sound = isFourLegged(figure) ? "paws" : "step";
         add({ at: at - deed.at, sound, stuff, size, louder: louder + 6 * Math.log2(size) });
       }
       continue;

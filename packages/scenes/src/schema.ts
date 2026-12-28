@@ -358,7 +358,7 @@ export const Deed = z.strictObject({
 });
 export type Deed = z.infer<typeof Deed>;
 
-export const SIZES = ["eyes", "close", "medium", "full", "wide"] as const;
+export const SIZES = ["eyes", "close", "medium", "full", "wide", "place"] as const;
 export const MOVES = [
   "still",
   "push",
@@ -369,22 +369,22 @@ export const MOVES = [
   "down",
   "around",
   "crash",
+  "glide",
 ] as const;
 export const Camera = z.strictObject({
   /** One or more names, a prop, or a point. Without it, everybody in the shot. */
   on: z.union([Name, z.array(Name).min(1).max(8), Point]).optional(),
-  size: z.enum(SIZES).default("medium"),
+  /** "place" is the usual one: from above the heads, with a wide lens, the place and its people. */
+  size: z.enum(SIZES).default("place"),
   /** Degrees around the subject. 0 is in front of the face, 90 their left side, 180 behind. */
   angle: degrees.default(20),
-  /** Looks up at them from below, or down from above. A number is degrees upwards. */
-  height: z
-    .union([z.enum(["low", "eye", "high", "top"]), z.number().min(-60).max(89)])
-    .default("eye"),
+  /** Looks up at them from below, or down from above. A number is degrees upwards. Without it, what suits the size. */
+  height: z.union([z.enum(["low", "eye", "high", "top"]), z.number().min(-60).max(89)]).optional(),
   move: z.enum(MOVES).default("still"),
   /** 1 is usual, 2 twice as far. */
   much: z.number().min(0).max(4).default(1),
-  /** In millimetres: 24 bends and shows more, 85 is flat and close. */
-  lens: z.number().min(14).max(135).default(50),
+  /** In millimetres: 24 bends and shows more, 85 is flat and close. Without it, what suits the size. */
+  lens: z.number().min(14).max(135).optional(),
   /** The world leans, for unease. */
   lean: z.number().min(-45).max(45).default(0),
   /** A hand that holds the camera. 0 is a stand. */
@@ -396,6 +396,17 @@ export const Camera = z.strictObject({
   to: Point.optional(),
   look: Point.optional(),
   lookTo: Point.optional(),
+  /** Whose shoulder stands at the edge of the picture. */
+  over: Name.optional(),
+  /** A fast cut to a thing or a face, and back. */
+  glimpse: z
+    .strictObject({
+      on: z.union([Name, Point]),
+      at: time,
+      for: z.number().min(0.2).max(3).default(0.6),
+      size: z.enum(SIZES).default("close"),
+    })
+    .optional(),
 });
 export type Camera = z.infer<typeof Camera>;
 
@@ -439,6 +450,26 @@ export const Noise = z.strictObject({
   quieter: z.number().min(0).max(40).default(0),
 });
 
+/** Drawn in the picture. What is not a word belongs to a deed: earth to digging, a splash to a fall. */
+export const EFFECTS = [
+  ...(["word", "sign", "earth", "splash", "smoke", "sparks", "tears", "sweat"] as const),
+  ...(["speed-lines", "zzz", "bulb"] as const),
+] as const;
+export const Effect = z.strictObject({
+  show: z.enum(EFFECTS),
+  /** Whom or what it belongs to: a name, or a point. */
+  to: z.union([Name, Point]).optional(),
+  /** Seconds from the start of the shot, or from the word. */
+  at: time.default(0),
+  /** A word that is spoken in the shot. It begins with it. */
+  on: z.string().min(1).max(80).optional(),
+  for: z.number().min(0.1).max(20).optional(),
+  /** Of a word, such as +1, and of a sign, such as 1 HOUR LATER or DAY: 12. */
+  text: z.string().min(1).max(30).optional(),
+  colour: Colour.optional(),
+});
+export type Effect = z.infer<typeof Effect>;
+
 export const Shot = z.strictObject({
   id: Name,
   place: Name,
@@ -454,6 +485,7 @@ export const Shot = z.strictObject({
   says: z.array(Line).max(6).default([]),
   sounds: z.array(Noise).max(8).default([]),
   ...Look,
+  effects: z.array(Effect).max(6).default([]),
 });
 export type Shot = z.infer<typeof Shot>;
 

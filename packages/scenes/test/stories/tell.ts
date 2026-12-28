@@ -4,7 +4,7 @@ type ShotInput = FilmInput["shots"][number];
 type DeedInput = NonNullable<ShotInput["does"]>[number];
 type Camera = NonNullable<ShotInput["camera"]>;
 type Rest = Omit<Camera, "on" | "size"> &
-  Omit<ShotInput, "id" | "place" | "camera" | "only" | "says" | "seconds"> & {
+  Omit<ShotInput, "id" | "place" | "camera" | "only" | "says" | "seconds" | "on"> & {
     on?: Camera["on"];
     /** Drawn large on the first word. */
     word?: string;

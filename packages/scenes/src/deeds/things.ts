@@ -377,7 +377,7 @@ export class Things {
       const right = handAt(figure, pose, 1, out);
       const [grip, { yaw }] = [gripOf(prop), pose];
       const tool = prop.prop === "shovel" && shovelAt(acting, who, t);
-      if (isLarge(prop) && figure.kind !== "animal") {
+      if (isLarge(prop) && !isFourLegged(figure)) {
         const middle = between(handAt(figure, pose, -1), right, 0.5);
         return { ...all, at: add(middle, [0, -grip, 0]), yaw, tip: 0 };
       }

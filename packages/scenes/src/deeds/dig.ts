@@ -15,7 +15,7 @@ export const SHOVEL_GRIP = 1.25;
 /** How far the hole is before whoever digs it. */
 export const digNear = (acting: Acting, d: PlannedDeed) => {
   const figure = acting.shot.cast[d.who]!;
-  if (figure.kind !== "animal")
+  if (!isFourLegged(figure))
     return (
       (figure.kind === "person" && d.do === "dig" && d.thing !== "hands" ? 1.2 : 0.95) * figure.size
     );

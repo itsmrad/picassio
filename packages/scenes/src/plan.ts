@@ -1,8 +1,10 @@
 import { isFourLegged } from "./animals.ts";
 import { cutOnWords, heardDuring, notSaid, type Said, sayAt, tell, type Voices } from "./clock.ts";
+import { varied } from "./cuts.ts";
 import { carryOn } from "./deeds/after.ts";
 import { contactsOf, isHandDeed, secondsOf } from "./deeds/table.ts";
 import type { Before } from "./deeds/things.ts";
+import { type PlannedEffect, planEffects } from "./effects/times.ts";
 import { onContacts } from "./foley/contacts.ts";
 import { PLACES, PROPS } from "./ready.ts";
 import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
@@ -15,7 +17,7 @@ export type { Said, SaidWord, Voice, Voices } from "./clock.ts";
 export { FPS } from "./shapes.ts";
 export { type Span, spokenText, wordsIn } from "./words.ts";
 /** Raise it when the same scene looks different, so that kept shots are filmed again. */
-export const LOOK_VERSION = 1;
+export const LOOK_VERSION = 2;
 
 export interface PlannedLine extends Line {
   seconds: number;
@@ -50,6 +52,7 @@ export interface PlannedShot {
   brightness: number;
   /** What earlier shots have changed: who holds what, and what has been dug. */
   before?: Before;
+  effects?: PlannedEffect[];
 }
 export interface FilmPlan {
   shape: Film["shape"];
@@ -231,7 +234,11 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     for (const [id, one] of Object.entries(people)) target(`${id} faces`, one.facing);
     const { on } = shot.camera;
     for (const name of typeof on === "string" ? [on] : (on ?? [])) target("the camera is on", name);
+    const effects = planEffects(shot.effects, { seconds, known, timeOf }, (what) =>
+      say(`${where}: ${what}`),
+    );
     shots.push({
+      ...(effects.length && { effects }),
       ...{ id: shot.id, from, frames, seconds, placeId: shot.place, people, camera: shot.camera },
       place: { ...place, people: {} },
       cast: Object.fromEntries(
@@ -309,7 +316,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   return {
     plan: {
       shape: film.shape,
-      shots,
+      shots: varied(shots, film.shape),
       seconds,
       sound: { lines: all.map(({ said }) => said), noises: heard },
       ...(film.score && { score: film.score }),
