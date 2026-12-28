@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { ClipOf, OpInput } from "@picassio/core";
+import type { Locator } from "@playwright/test";
 import { expect, media, test, upload } from "./setup.ts";
 
 test("a very short clip shows its own picture, not what was cut away after it", async ({
@@ -32,6 +33,15 @@ test("a very short clip shows its own picture, not what was cut away after it", 
   expect(await middle()).toBe("red");
 });
 
+/** What a canvas shows. One that was never drawn, or has no size, has no colors. */
+const drawn = (canvas: Locator) =>
+  canvas.evaluate((canvas: HTMLCanvasElement) => {
+    const { width, height } = canvas;
+    const data = width && height && canvas.getContext("2d")!.getImageData(0, 0, width, height).data;
+    const colors = data ? new Set(new Uint32Array(data.buffer)).size : 0;
+    return { colors, url: canvas.toDataURL() };
+  });
+
 test("each graphic on the timeline shows a small picture of itself", async ({ page, project }) => {
   const graphic = (id: string, startMs: number, text: string): OpInput => ({
     type: "clip.add",
@@ -45,11 +55,7 @@ test("each graphic on the timeline shows a small picture of itself", async ({ pa
     },
   });
   await project.edit(graphic("one", 0, "Tea"), graphic("two", 3000, "A much longer title"));
-  const picture = (id: string) =>
-    page.locator(`[data-clip=${id}] canvas`).evaluate((canvas: HTMLCanvasElement) => {
-      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
-      return { colors: new Set(new Uint32Array(data.buffer)).size, url: canvas.toDataURL() };
-    });
+  const picture = (id: string) => drawn(page.locator(`[data-clip=${id}] canvas`));
   await expect.poll(async () => (await picture("one")).colors).toBeGreaterThan(5);
   await expect.poll(async () => (await picture("two")).colors).toBeGreaterThan(5);
   expect((await picture("one")).url).not.toBe((await picture("two")).url);
@@ -74,4 +80,19 @@ test("a graphic whose picture does not load leaves the timeline as it is", async
   await expect(page.locator("[data-clip]")).toBeVisible();
   await expect(page.locator("[data-clip] canvas")).toHaveCount(0);
   await expect(page.getByText("This part did not load")).toBeHidden();
+});
+
+test("on a phone, a graphic added from another tab has its picture on the timeline", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("tab", { name: "Timeline" }).click();
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add List" }).click();
+  // It is drawn while the timeline is out of sight.
+  const canvas = page.locator("[data-clip] canvas");
+  await expect(canvas).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await page.getByRole("tab", { name: "Timeline" }).click();
+  await expect.poll(async () => (await drawn(canvas)).colors).toBeGreaterThan(5);
 });

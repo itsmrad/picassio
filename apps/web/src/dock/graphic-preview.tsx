@@ -76,6 +76,7 @@ export function GraphicPreview({
     let frame = 0;
     let gone = false;
     let still = () => {};
+    const shown = new ResizeObserver(() => target.clientWidth && drawSoon(still));
     const start = async () => {
       const text = drawableText(JSON.stringify(spec.content));
       const needs = graphicFonts({ ...spec }).flatMap((name) => fontNeeds(text, name, 400));
@@ -107,6 +108,9 @@ export function GraphicPreview({
       };
       if (!playing || matchMedia("(prefers-reduced-motion: reduce)").matches) {
         still = () => {
+          // In a tab that is not open it has no size yet.
+          if (!target.clientWidth) return shown.observe(target);
+          shown.disconnect();
           fit();
           draw(stillMs);
         };
@@ -124,6 +128,7 @@ export function GraphicPreview({
     return () => {
       gone = true;
       waiting.delete(still);
+      shown.disconnect();
       cancelAnimationFrame(frame);
     };
   }, [spec, durationMs, stillMs, width, height, playing]);
