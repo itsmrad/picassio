@@ -153,12 +153,15 @@ describe("Arabic", () => {
     expect(watch(graphic, at(5000, 6000, TALL)).circles[0]!.x).toBeLessThan(TALL[0] / 2);
   });
 
-  test("the id of a photo does not change where words stand", () => {
-    const places = (image: string) => {
-      const events = ["قبل", "بعد"].map((text) => ({ when: "عام", text, image }));
+  test("a photo id or an English cue does not change where words stand", () => {
+    const places = (unread: object) => {
+      const events = ["قبل", "بعد"].map((text) => ({ when: "عام", text, ...unread }));
       return watch(spec("timeline", "journey", { events }), at(2500, 6000, WIDE)).letters;
     };
-    expect(places("a-long-id-of-a-photo-in-latin-letters")).toEqual(places("7"));
+    expect(places({ image: "a-long-id-of-a-photo-in-latin-letters" })).toEqual(
+      places({ image: "7" }),
+    );
+    expect(places({ cue: 'they say "before" and after' })).toEqual(places({}));
   });
 });
 

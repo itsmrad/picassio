@@ -246,9 +246,9 @@ function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
   return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
 }
 
-/** Fields with an id or a fixed choice, such as `"from":"them"`. Nobody reads these. */
+/** Fields that are never drawn as words: ids, fixed choices such as `"from":"them"`, and cues. */
 const UNREAD =
-  /"(?:borders|country|flow|from|icon|image|look|mood|of|place|thing|winner)":"[^"]*"/g;
+  /"(?:borders|country|cue|flow|from|icon|image|look|mood|of|place|thing|winner)":"(?:[^"\\]|\\.)*"/g;
 
 /** Whether most letters are Arabic or Hebrew. */
 function readsRightToLeft(content: unknown): boolean {
