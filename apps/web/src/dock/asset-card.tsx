@@ -1,5 +1,5 @@
 import { stripLayout } from "@picassio/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AudioLines, Ellipsis, Image, Plus, TriangleAlert, Video, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
@@ -12,7 +12,14 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { type Asset, applyAsset, fileUrl, isPreparing, rightsTo } from "./assets.ts";
+import {
+  type Asset,
+  applyAsset,
+  fileUrl,
+  isBeingFetched,
+  isPreparing,
+  rightsTo,
+} from "./assets.ts";
 import { clock } from "./clock.ts";
 import { prepareAgain, useCanPrepareAgain, useStuckFiles } from "./import.ts";
 import { FilePicker, useAddOnTop, useAddToTimeline } from "./library.tsx";
@@ -327,15 +334,28 @@ export const SoundPicture = ({ asset }: { asset: Asset }) => (
   </>
 );
 
-/** Being uploaded or prepared. */
+/** How far a video from a link is. Only whoever asked for it sees that. */
+const useFetching = ({ id }: Asset, enabled: boolean) =>
+  useQuery({
+    queryKey: ["fetching", id],
+    queryFn: () =>
+      read(api.assets[":id"].jobs.$get({ param: { id }, query: { type: "asset.link" } })),
+    enabled,
+    refetchInterval: 1000,
+  }).data?.[0];
+
+/** Being uploaded, fetched from a link, or prepared. */
 function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const { remove } = useAssetActions(asset);
   const { isMine } = useRights(asset);
   const Icon = KIND_ICON[asset.kind];
   const projectId = useEditor((s) => s.projectId);
-  const share = upload ? upload.sentBytes / upload.totalBytes : 0;
-  const status =
-    asset.status === "processing"
+  const fetching = isBeingFetched(asset);
+  const job = useFetching(asset, fetching && isMine);
+  const share = upload ? upload.sentBytes / upload.totalBytes : (job?.progress ?? 0);
+  const status = fetching
+    ? `Getting the video${job ? `, ${Math.floor(share * 100)}%` : ""}`
+    : asset.status === "processing"
       ? "Preparing"
       : upload?.state === "queued"
         ? "Waiting"
@@ -352,15 +372,19 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
     <li className="min-w-0">
       <Frame>
         <Icon className="absolute inset-0 m-auto size-5 text-text-3" />
-        {upload && (
+        {(upload || (fetching && job)) && (
           <div className="absolute inset-x-2 bottom-2">
-            <Progress value={share} label={`Uploading ${asset.name}`} />
+            <Progress value={share} label={`${fetching ? "Getting" : "Uploading"} ${asset.name}`} />
           </div>
         )}
       </Frame>
       <Caption name={asset.name} detail={<span title={status}>{status}</span>}>
-        {asset.status === "uploading" && isMine && (
-          <IconButton size="sm" label={`Cancel upload of ${asset.name}`} onClick={remove}>
+        {(asset.status === "uploading" || fetching) && isMine && (
+          <IconButton
+            size="sm"
+            label={fetching ? `Stop getting ${asset.name}` : `Cancel upload of ${asset.name}`}
+            onClick={remove}
+          >
             <X />
           </IconButton>
         )}

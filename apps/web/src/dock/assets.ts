@@ -63,6 +63,14 @@ export function whenReady(
   });
 }
 
+/** Whether a video from a link is still being fetched. It has no size before it is here. */
+export const isBeingFetched = ({
+  status,
+  source,
+  sizeBytes,
+}: Pick<Asset, "status" | "source" | "sizeBytes">) =>
+  status === "processing" && source === "upload" && !sizeBytes;
+
 /** Puts a new or changed asset into every list it belongs to. */
 export function applyAsset(queries: QueryClient, asset: Asset) {
   for (const [key, list] of queries.getQueriesData<Asset[]>({ queryKey: ["assets"] })) {

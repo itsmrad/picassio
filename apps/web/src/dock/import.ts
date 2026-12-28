@@ -6,7 +6,6 @@ import { readAgain } from "../lib/queries.ts";
 import { type Stuck, useStuck } from "../lib/stuck.ts";
 import { lacksPreview } from "../preview/preparing.ts";
 import { type Asset, applyAsset, isPreparing, useAssets } from "./assets.ts";
-import { isActive } from "./use-smart-jobs.ts";
 
 /** What keeps the files of the open project from getting ready. */
 export const useStuckFiles = create<Stuck>()(() => ({ text: null, again: () => {} }));
@@ -38,7 +37,7 @@ export const useCanPrepareAgain = ({ id, status, source }: Asset) =>
     enabled: status === "failed" && source === "upload",
     staleTime: 0,
     // The file fails a moment before its job does, and only then is it known.
-    refetchInterval: ({ state }) => !!state.data && isActive(state.data) && 1000,
+    refetchInterval: ({ state }) => !!state.data && !state.data.finishedAt && 1000,
   }).data?.canRetry ?? false;
 
 /** Lets the server prepare a file again, or make the preview that it could not make. */

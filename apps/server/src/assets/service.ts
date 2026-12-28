@@ -23,16 +23,17 @@ import {
 import { keepForOwner, may, mayReadAsset, placeToEdit, requireRight } from "../access/project.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { type AssetFiles, assets, projects, shares, styleExamples } from "../db/schema.ts";
+import { type AssetFiles, assets, jobs, projects, shares, styleExamples } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
-import type { Jobs } from "../jobs/queue.ts";
+import { type Jobs, ofKind } from "../jobs/queue.ts";
 import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
 import { shownAsset } from "../shown.ts";
 import { COPIES, lookKeys, samePictureAs, type Transcript, wordsIn } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
 import { plainName } from "../text.ts";
+import { LINK_JOB } from "./from-link.ts";
 
 export async function hashOf(content: Readable): Promise<string> {
   const hash = createHash("sha256");
@@ -493,10 +494,10 @@ export class Assets {
       .returning();
     if (!unfinished) {
       await this.update(assetId, { deletedAt: new Date() });
-      const work = { type: "asset.ingest", ownerId: asset.ownerId, payload: { assetId } };
-      const job = await this.jobs.unfinished(work);
-      // One that ends at this moment needs no stop.
-      if (job) await this.jobs.cancelById(job.id).catch(() => {});
+      // Or its download or previews would go on to their end, and keep one of the person's places.
+      const isItsOwn = sql`${jobs.payload} ->> 'assetId' = ${assetId}`;
+      const kinds = or(eq(jobs.type, LINK_JOB), ofKind("asset.ingest"));
+      await this.jobs.cancelAll(asset.ownerId, kinds, isItsOwn);
       return;
     }
     await rm(this.uploadPath(assetId), { force: true });

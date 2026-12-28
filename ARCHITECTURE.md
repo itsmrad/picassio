@@ -235,7 +235,9 @@ again. The model gives four scores for each clip, and `score` is our sum of them
 once more alone, and those that are not clear without the rest are dropped.
 
 An `asset.link` job (`assets/from-link.ts`) fetches a video from a link into the library, through the same
-gate as style examples (`style/import-link.ts`), and hands it over like the end of an upload.
+gate as style examples (`style/import-link.ts`), and hands it over like the end of an upload. The Library, the
+clips page, the chat (`video_from_link`), and the API all start it. `REASONS` in `import-link.ts` turns what the
+program says into a sentence for people.
 
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The

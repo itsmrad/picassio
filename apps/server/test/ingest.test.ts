@@ -675,7 +675,7 @@ test("parts that are deleted are not listed any more: made again, or stopped", a
     expect(listed[0]).toBe(true);
     expect((await stopped.asset()).files).not.toHaveProperty("parts");
     await free();
-    await until(() => !existsSync(again.part), 20_000);
+    await until(async () => !existsSync(again.part), 20_000);
     expect((await again.asset()).files).not.toHaveProperty("parts");
     goOn();
     await until(async () => (await again.job()).status === "succeeded", 40_000);
