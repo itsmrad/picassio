@@ -120,6 +120,22 @@ test("what goes over the video is never under another picture", async () => {
   expect(overlays.map((t) => t.clips.map((c) => c.startMs))).toEqual([[8000], [9000], [11_000]]);
 });
 
+test("what goes over the video is seen when tracks were moved or hidden", async () => {
+  for (const op of [
+    { type: "track.move", trackId: "trk_main", index: 1 },
+    { type: "track.update", trackId: "trk_overlay", patch: { hidden: true } },
+  ] as const) {
+    const { session, use } = await talkingProject();
+    await session.edit("Change tracks", [Op.parse(op)]);
+    await use("add_media", { file: "pan.mp4", how: "over", at: 3 });
+    const { tracks } = session.doc;
+    const at = tracks.findIndex((t) => t.clips.some((c) => c.name === "pan.mp4"));
+    expect(tracks[at]).toMatchObject({ role: "overlay", hidden: false });
+    expect(tracks[at + 1]!.role).toBe("captions");
+    expect(at).toBeGreaterThan(tracks.findIndex((t) => t.role === "main"));
+  }
+});
+
 test("closing a gap tells what went, what was cut out, and what stayed behind", async () => {
   const { session, use, files } = await talkingProject();
   const video = { type: "video", assetId: files.talk.id } as const;
@@ -368,6 +384,19 @@ test("transitions, colour, fades, and markers", async () => {
   await use("markers", { markers: [{ at: 8, name: "Wash" }] });
   expect(session.doc.markers).toMatchObject([{ atMs: 8000, name: "Wash" }]);
   expect(projectView(session)).toContain('Markers: 8 "Wash"');
+});
+
+test("a green screen is removed from pictures only, changed in parts, and put back", async () => {
+  const { session, use, track } = await talkingProject();
+  const removed = () => track("main").map((c) => "removeColor" in c && c.removeColor);
+  await use("change_clips", { clips: ["track:main"], remove_color: { color: "#12a53d" } });
+  const usual = { color: "#12a53d", amount: 0.4, softness: 0.5, spill: 1 };
+  expect(removed()).toEqual([usual, usual]);
+  await use("change_clips", { clips: ["track:main"], remove_color: { amount: 0.6 } });
+  expect(removed()[0]).toEqual({ ...usual, amount: 0.6 });
+  expect(projectView(session)).toContain("#12a53d is see-through (amount 0.6");
+  await use("change_clips", { clips: ["track:main"], remove_color: null });
+  expect(removed()).toEqual([null, null]);
 });
 
 test("a fade out darkens the picture and its sound, and only at the very end", async () => {

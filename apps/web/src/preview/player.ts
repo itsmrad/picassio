@@ -1,5 +1,6 @@
 import {
   type Clip,
+  ColorAdjust,
   clipAt,
   type ProjectDoc,
   projectDurationMs,
@@ -161,6 +162,7 @@ export class Player {
   private animation = 0;
   private timer = 0;
   private shownFrame = -1;
+  private filmed: { doc: ProjectDoc; picking: string; alone: ProjectDoc } | null = null;
   private alone: { doc: ProjectDoc; solo: string | null; heard: ProjectDoc } | null = null;
   /** The time this player set itself. Any other change of the time is somebody seeking. */
   private ownMs = -1;
@@ -211,6 +213,10 @@ export class Player {
         { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
       ),
       options.subscribe(
+        (s) => s.picking,
+        () => this.redraw(),
+      ),
+      options.subscribe(
         (s) => s.solo,
         () => this.sound(),
       ),
@@ -224,8 +230,29 @@ export class Player {
     else this.redraw();
   }
 
-  private get doc() {
-    return this.editor.getState().doc;
+  private get doc(): ProjectDoc {
+    const { doc } = this.editor.getState();
+    const { picking } = options.getState();
+    if (!picking) return doc;
+    if (this.filmed?.doc !== doc || this.filmed.picking !== picking) {
+      this.filmed = { doc, picking, alone: asFilmed(doc, picking) };
+    }
+    return this.filmed.alone;
+  }
+
+  /** The colour on the screen at a place, as fractions of the picture. */
+  colorAt(x: number, y: number): string {
+    const { width, height } = this.canvas;
+    // The middle of a few pixels, because film has specks. A copy, so that the canvas stays fast.
+    const size = 7;
+    const copy = new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true })!;
+    const from = (at: number, length: number) =>
+      Math.min(Math.max(0, length - size), Math.max(0, Math.round(at * length - size / 2)));
+    copy.drawImage(this.canvas, -from(x, width), -from(y, height));
+    const { data } = copy.getImageData(0, 0, size, size);
+    const middle = (channel: number) =>
+      data.filter((_, i) => i % 4 === channel).sort()[(size * size) >> 1]!;
+    return `#${[0, 1, 2].map((c) => middle(c).toString(16).padStart(2, "0")).join("")}`;
   }
 
   /** The project with every track but one silent while someone listens to just that one. */
@@ -623,5 +650,21 @@ export const currentFrame = async (): Promise<Blob | null> => onScreen?.snapshot
 /** The same for another moment, and for a project made from the open one. */
 export const stillAt = async (doc: ProjectDoc, atMs: number) =>
   (await onScreen?.stillAt(doc, atMs)) ?? null;
+
+export const colorAt = (x: number, y: number) => onScreen?.colorAt(x, y) ?? null;
+
+/** The project with nothing but one clip, without what was done to its colours. */
+function asFilmed(doc: ProjectDoc, clipId: string): ProjectDoc {
+  const tracks = doc.tracks.flatMap((track) => {
+    const clip = track.clips.find((c) => c.id === clipId);
+    if (clip?.type !== "video" && clip?.type !== "image") return [];
+    const { opacity: _, ...keyframes } = clip.transform.keyframes;
+    const transform = { ...clip.transform, opacity: 1, keyframes };
+    const color = ColorAdjust.parse({});
+    const plain = { ...clip, transform, color, removeColor: null, transitionIn: null };
+    return [{ ...track, hidden: false, clips: [plain] }];
+  });
+  return { ...doc, tracks };
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

@@ -11,7 +11,7 @@ import type { ProviderId } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
-import type { Project } from "../projects/service.ts";
+import { author, type Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { CLIPS_JOB, clipsStopped, makeClips, Shape } from "./clips.ts";
 import {
@@ -434,7 +434,7 @@ async function runSmartEdit(
     if (!ops.length) return { summary: summary + left, note, changed: false };
     try {
       const { revision } = await projects.commit({
-        ...{ projectId, ownerId, ops, label: title, author: "user", commitId: job.id },
+        ...{ projectId, ownerId, ops, label: title, author: author(), commitId: job.id },
         onlyAtRevision: project.revision,
       });
       return { summary: summary + left, note, changed: revision !== project.revision, revision };

@@ -27,6 +27,8 @@ export interface SessionOptions {
   actor?: string;
   /** Used by a program, whose tools have to answer within a minute. */
   isProgram?: boolean;
+  /** Lets it use the owner's files from outside the project too, when it asks for one. */
+  ownLibrary?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */
   versionName?: string;
   /** Collect the edits for review instead of making them. */
@@ -204,6 +206,34 @@ export class EditSession {
       "file",
       this.library.map((a) => a.id),
       this.library.map((a) => [a.id, a.name]),
+    );
+  }
+
+  /** A file of the project, or else one of the owner's library if this helper may use that. */
+  async file(ref: string): Promise<Asset> {
+    try {
+      const id = this.assets.find(ref);
+      return this.library.find((a) => a.id === id)!;
+    } catch (error) {
+      if (!this.options.ownLibrary || !(error instanceof AppError)) throw error;
+      const found = await this.inLibrary(ref.trim());
+      if (found) return found;
+      const more = "Call list_files for the user's other files.";
+      throw new AppError(422, "unknown_ref", `${error.message} ${more}`);
+    }
+  }
+
+  private async inLibrary(ref: string): Promise<Asset | undefined> {
+    const { assets } = this.services;
+    const { ownerId } = this.options;
+    const [byId] = await assets.getMany([ref], ownerId);
+    const named = byId ? [byId] : await assets.list(ownerId, { search: ref });
+    const usable = named.filter((a) => (byId || a.name === ref) && isUsable(a));
+    if (usable.length < 2) return usable[0];
+    throw new AppError(
+      422,
+      "unknown_ref",
+      `${usable.length} files have the name "${ref}". Use the id from list_files.`,
     );
   }
 
@@ -418,6 +448,10 @@ export class EditSession {
     return [...new Set(chosen)].map((id) => all.get(id)!);
   }
 }
+
+/** Whether any project of its owner can use it now. */
+export const isUsable = (asset: Asset) =>
+  asset.status === "ready" && !asset.deletedAt && asset.source !== "reference";
 
 const OTHERS_CHANGED =
   "The user or another answer also changed the project just now. Call read_project before the next edit, because times may have moved.";

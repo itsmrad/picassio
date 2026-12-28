@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { eq } from "drizzle-orm";
 import { lockOwner } from "../db/client.ts";
@@ -7,6 +7,7 @@ import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { importLink, readLink } from "../style/import-link.ts";
+import { newWork } from "../work.ts";
 import type { Asset } from "./service.ts";
 
 export const LINK_JOB = "asset.link";
@@ -59,9 +60,7 @@ export async function fetchLink(services: Services, { job, signal, progress }: J
   if (asset.sizeBytes) return { assetId };
   await assets.update(assetId, { status: "processing", error: null });
   progress(0.05, "Fetching the video");
-  const work = join(config.DATA_DIR, "work");
-  await mkdir(work, { recursive: true });
-  const dir = await mkdtemp(join(work, "link-"));
+  const dir = await newWork(config.DATA_DIR, "link", ownerId);
   try {
     const { path, title } = await importLink(readLink(url), {
       ...{ program: config.YTDLP_PATH, ffmpeg: config.FFMPEG_PATH, dir, signal },
