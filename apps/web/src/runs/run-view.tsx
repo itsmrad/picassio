@@ -264,7 +264,7 @@ function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">
           autoFocus
           aria-label="What should change?"
           placeholder="What should change? For example: use a map"
-          maxLength={2000}
+          maxLength={600}
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />
