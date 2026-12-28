@@ -1,5 +1,5 @@
 import { join as joinPath } from "node:path";
-import { AssetRef, newId, Op } from "@picassio/core";
+import { AssetRef, newId, Op, SOUNDS } from "@picassio/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
@@ -7,6 +7,7 @@ import { requireRight } from "../src/access/project.ts";
 import { Assets } from "../src/assets/service.ts";
 import {
   assets as assetTable,
+  chatMessages,
   events as eventRows,
   jobs as jobTable,
   projectInvites,
@@ -142,6 +143,7 @@ async function listen(person: Person, projectId: string, lastEventId?: number) {
 }
 
 // Every route about a project or a file in it. `needs` is the right that it takes.
+// PROJECT and ASSET in a body stand for those of the test.
 const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }> = {
   "GET /projects/:id": { needs: "read" },
   "GET /projects/:id/changes": { needs: "read" },
@@ -151,9 +153,10 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "GET /projects/:id/exports": { needs: "read" },
   "GET /projects/:id/people": { needs: "read" },
   "GET /projects/:id/comments": { needs: "read" },
-  "POST /projects/:id/comments": { needs: "read", body: { atMs: 0, text: "Shorter" } },
+  "POST /projects/:id/comments": { needs: "edit", body: { atMs: 0, text: "Shorter" } },
   "PATCH /projects/:id/comments/:commentId": { needs: "edit", body: { done: true } },
-  "DELETE /projects/:id/comments/:commentId": { needs: "edit" },
+  // Written by the owner.
+  "DELETE /projects/:id/comments/:commentId": { needs: "own" },
   "GET /projects/:id/package": { needs: "read" },
   "GET /projects/:id/package/:file": { needs: "read" },
   "GET /projects/:id/captions/:format": { needs: "read" },
@@ -188,13 +191,84 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "DELETE /projects/:id/people/:userId": { needs: "own" },
   "POST /projects/:id/restore": { needs: "own" },
   "DELETE /projects/:id": { needs: "own" },
+  "POST /assets": {
+    needs: "edit",
+    body: { name: "a.mp4", mime: "video/mp4", sizeBytes: 10, projectId: "PROJECT" },
+  },
+  "POST /sounds/:id": { needs: "edit", body: { projectId: "PROJECT" } },
+  "POST /stock": {
+    needs: "edit",
+    body: { source: "openverse", kind: "image", id: "x", projectId: "PROJECT" },
+  },
+  "POST /generate": {
+    needs: "edit",
+    body: { kind: "image", prompt: "A cat", projectId: "PROJECT" },
+  },
+  "POST /chats": { needs: "edit", body: { projectId: "PROJECT" } },
+  "POST /runs": { needs: "edit", body: { projectId: "PROJECT", brief: "A film about tea" } },
+  "POST /runs/estimate": {
+    needs: "read",
+    body: { projectId: "PROJECT", brief: "A film about tea" },
+  },
+  "POST /smart/:name": { needs: "edit", body: { projectId: "PROJECT" } },
+  "POST /smart/highlights": { needs: "edit", body: { assetId: "ASSET" } },
+  "POST /smart/highlights/estimate": { needs: "read", body: { assetId: "ASSET" } },
+  "POST /smart/publish": {
+    needs: "edit",
+    body: { projectId: "PROJECT", model: "anthropic/claude-haiku-5-5" },
+  },
+  "POST /smart/publish/estimate": {
+    needs: "read",
+    body: { projectId: "PROJECT", model: "anthropic/claude-haiku-5-5" },
+  },
+  "POST /styles/:id/apply": { needs: "edit", body: { projectId: "PROJECT" } },
+  "POST /shares": { needs: "own", body: { assetId: "ASSET", title: "Film" } },
+  "DELETE /shares/:id": { needs: "own" },
 };
+// A chat or a run is for whoever started it, and works only while they may edit. See the test below.
+const OWN_WORK: Record<string, unknown> = {
+  "POST /chats/:id/messages": { text: "Shorter" },
+  "POST /chats/:id/messages/:messageId/retry": {},
+  "POST /chats/:id/messages/:messageId/proposal": { accept: true },
+  "POST /runs/:id/scenes": { scenes: [{ id: "s1", note: "Brighter" }] },
+  "POST /runs/:id/resume": {},
+  "POST /runs/:id/redo": { tasks: ["a"] },
+};
+/** They change nothing in a project that others work on. */
+const PERSONAL = [
+  /^\w+ \/(api-keys|providers|connections|webhooks|imports|setup|auth|invites|usage)\b/,
+  /^POST \/projects(\/import)?$/,
+  // Prices, and stopping or deleting one's own work.
+  "POST /generate/estimate",
+  "DELETE /chats/:id",
+  "POST /chats/:id/messages/:messageId/stop",
+  "POST /runs/:id/cancel",
+  "POST /jobs/:id/cancel",
+  // Asks for the right again when the work is put in line.
+  "POST /jobs/:id/retry",
+  // Takes a whole plan, and looks at the right first.
+  "PUT /runs/:id/plan",
+  // Makes projects of one's own from a file that one can see.
+  "POST /smart/highlights/projects",
+  // One's own styles.
+  /^\w+ \/styles(?!\/:id\/apply)/,
+];
 
 test("every route about a project gives each role what it may do, and outsiders nothing", async () => {
   const known = server.app.routes
-    .filter(({ path }) => /^\/api\/(projects\/:id|assets\/:id|generate\/:assetId)/.test(path))
-    .map(({ method, path }) => `${method} ${path.slice(4)}`);
-  expect([...new Set(known)].sort()).toEqual(Object.keys(ROUTES).sort());
+    .filter(
+      ({ method, path }) => method !== "ALL" && path.startsWith("/api/") && !path.includes("*"),
+    )
+    .map(({ method, path }) => ({ name: `${method} ${path.slice(4)}`, method, path }));
+  const missing = known.filter(
+    ({ name, method, path }) =>
+      (method !== "GET" || /^\/api\/(projects\/:id|assets\/:id|generate\/:assetId)/.test(path)) &&
+      !(name in ROUTES || name in OWN_WORK) &&
+      !PERSONAL.some((one) => (typeof one === "string" ? one === name : one.test(name))),
+  );
+  expect(missing.map(({ name }) => name)).toEqual([]);
+  const names = known.map(({ name }) => name);
+  expect(names).toEqual(expect.arrayContaining([...Object.keys(ROUTES), ...Object.keys(OWN_WORK)]));
 
   const { storage, projects } = server.services;
   const words = { language: "en", words: [{ text: "Hi", startMs: 0, endMs: 300 }] };
@@ -208,9 +282,18 @@ test("every route about a project gives each role what it may do, and outsiders 
 
   const { db } = server.services.database;
   const bo = await server.signUp("bo");
+  /** Could edit, until a moment ago. */
+  const rex = await server.signUp("rex");
+  const styles = new Map<Person, string>();
+  for (const person of [ana, ed, vic, eve, rex]) {
+    styles.set(person, (await person("POST", "/api/styles", { name: "Mine" })).body.id);
+  }
   const setUp = async (name: string) => {
     const id = await sharedProject();
-    await db.insert(projectMembers).values({ projectId: id, userId: bo.userId, role: "viewer" });
+    await db.insert(projectMembers).values([
+      { projectId: id, userId: bo.userId, role: "viewer" },
+      { projectId: id, userId: rex.userId, role: "editor" },
+    ]);
     const asset = await makeAsset(ana, id, file as never);
     await place(ana, id, asset);
     const { id: version } = await projects.saveVersion(id, ana.userId, "Mine");
@@ -221,8 +304,16 @@ test("every route about a project gives each role what it may do, and outsiders 
       .where(eq(projectInvites.projectId, id));
     const words = { atMs: 0, text: "Louder" };
     const comment = await ana("POST", `/api/projects/${id}/comments`, words);
+    let share = "";
+    if (name === "DELETE /shares/:id") {
+      share = (await ana("POST", "/api/shares", { assetId: asset.id, title: "Film" })).body.id;
+    }
+    expect((await remove(id, rex)).status).toBe(200);
     const [method, route] = name.split(" ") as [string, string];
     const path = route
+      .replace("/shares/:id", `/shares/${share}`)
+      .replace("/sounds/:id", `/sounds/${SOUNDS[0]!.id}`)
+      .replace("/smart/:name", "/smart/reframe")
       .replace(":versionId", version)
       .replace(":commentId", comment.body.id)
       .replace(":inviteId", pending!.id)
@@ -234,8 +325,14 @@ test("every route about a project gives each role what it may do, and outsiders 
       .replace(":id", id)
       .replace(/changes$/, "changes?after=0")
       .replace(/upload$/, "upload?offset=0");
+    const { body: wish } = ROUTES[name]!;
+    const sent =
+      wish instanceof Uint8Array || !wish
+        ? wish
+        : JSON.parse(JSON.stringify(wish).replace("PROJECT", id).replace("ASSET", asset.id));
     return async (person: Person) => {
-      const { status, body } = await person(method, `/api${path}`, ROUTES[name]!.body);
+      const at = path.replace(`/styles/${id}`, `/styles/${styles.get(person)}`);
+      const { status, body } = await person(method, `/api${at}`, sent);
       return { status, code: body?.error?.code as string | undefined };
     };
   };
@@ -251,6 +348,7 @@ test("every route about a project gives each role what it may do, and outsiders 
     // The list of jobs holds only one's own, so an outsider sees an empty one.
     const outside = name === "GET /projects/:id/jobs" ? 200 : 404;
     expect([name, (await ask(eve)).status]).toEqual([name, outside]);
+    expect([name, "removed", (await ask(rex)).status]).toEqual([name, "removed", outside]);
     for (const [person, right] of people) {
       // The editor has just done it, and some things can be done only once.
       if (right === "own" && needs === "edit") ask = await setUp(name);
@@ -271,6 +369,67 @@ test("every route about a project gives each role what it may do, and outsiders 
   };
   await Promise.all([work(), work(), work(), work()]);
 }, 120_000);
+
+test("one's own chat and run stop working with the right to edit, and with the removal", async () => {
+  const id = await sharedProject();
+  const { runs, database } = server.services;
+  const chat = (await ed("POST", "/api/chats", { projectId: id })).body.id;
+  const [message] = await database.db
+    .insert(chatMessages)
+    .values({ id: newId("msg"), chatId: chat, role: "assistant", status: "done" } as never)
+    .returning();
+  const run = await runs.create({
+    ...{ ownerId: ed.userId, projectId: id, input: {}, budgetUsd: 1, maxParallel: 1 },
+    tasks: [{ key: "a", kind: "nobody", title: "A" }],
+  });
+  const ask = async () => {
+    const answers: Record<string, number> = {};
+    for (const [name, body] of Object.entries(OWN_WORK)) {
+      const path = name
+        .replace("POST ", "/api")
+        .replace("/chats/:id", `/chats/${chat}`)
+        .replace("/runs/:id", `/runs/${run.id}`)
+        .replace(":messageId", message!.id);
+      answers[name] = (await ed("POST", path, body)).status;
+    }
+    return answers;
+  };
+  const all = (status: number) =>
+    Object.fromEntries(Object.keys(OWN_WORK).map((name) => [name, status]));
+  await ana("PATCH", `/api/projects/${id}/people/${ed.userId}`, { role: "viewer" });
+  expect(await ask()).toEqual(all(403));
+  const savePlan = () => server.services.studio.savePlan(run.id, ed.userId, {} as never);
+  await expect(savePlan()).rejects.toThrow("You can only view this");
+  await remove(id, ed);
+  expect(await ask()).toEqual(all(404));
+  await expect(savePlan()).rejects.toThrow("not found");
+});
+
+test("an editor deletes their own comments, the owner any, and a viewer only reads", async () => {
+  const id = await sharedProject();
+  const path = `/api/projects/${id}/comments`;
+  const write = async (person: Person) =>
+    (await person("POST", path, { atMs: 0, text: "Louder" })).body.id as string;
+  const [hers, his, another] = [await write(ana), await write(ed), await write(ed)];
+  const may = async (person: Person) =>
+    Object.fromEntries(
+      (await person("GET", path)).body.map((c: { id: string; mayDelete: boolean }) => [
+        c.id,
+        c.mayDelete,
+      ]),
+    );
+  expect(await may(ana)).toEqual({ [hers]: true, [his]: true, [another]: true });
+  expect(await may(ed)).toEqual({ [hers]: false, [his]: true, [another]: true });
+  expect(await may(vic)).toEqual({ [hers]: false, [his]: false, [another]: false });
+  const page = await listen(vic, id);
+  const refused = await ed("DELETE", `${path}/${hers}`);
+  expect([refused.status, refused.body.error.code]).toEqual([403, "not_yours"]);
+  expect((await ed("DELETE", `${path}/${his}`)).status).toBe(200);
+  expect((await ana("DELETE", `${path}/${another}`)).status).toBe(200);
+  expect(Object.keys(await may(ana))).toEqual([hers]);
+  await until(async () => page.text().includes("event: comments"));
+  await page.stop();
+});
 
 test("an invitation works once, only for its address, and its secret is not stored", async () => {
   const id = await newProject("Wedding");
@@ -802,27 +961,46 @@ test("two people do not pay for the same transcript", async () => {
   expect(await db.$count(jobTable, his)).toBe(0);
 });
 
-test("anyone who may edit can end a public link, also one that somebody else made", async () => {
+test("only the owner makes, changes, or ends a public link", async () => {
   const id = await sharedProject();
   const { id: assetId } = await makeAsset(ed, id);
-  const { body } = await ed("POST", "/api/shares", { assetId, title: "Hello" });
-  expect((await vic("GET", `/api/shares?assetId=${assetId}`)).body.id).toBe(body.id);
-  expect((await vic("POST", "/api/shares", { assetId, title: "Mine" })).status).toBe(403);
-  expect((await vic("DELETE", `/api/shares/${body.id}`)).status).toBe(403);
+  const made = await ed("POST", "/api/shares", { assetId, title: "Trip" });
+  expect([made.status, made.body.error]).toEqual([
+    403,
+    {
+      code: "owner_only",
+      message: "Only the owner of this project can make or end a public link. Ask them to do it.",
+    },
+  ]);
+  const { body } = await ana("POST", "/api/shares", { assetId, title: "Trip" });
+  for (const person of [ed, vic]) {
+    expect((await person("GET", `/api/shares?assetId=${assetId}`)).body.id).toBe(body.id);
+    expect((await person("POST", "/api/shares", { assetId, title: "Mine" })).status).toBe(403);
+    expect((await person("DELETE", `/api/shares/${body.id}`)).status).toBe(403);
+    // Its page would be gone as well.
+    expect((await person("DELETE", `/api/assets/${assetId}`)).status).toBe(403);
+  }
+  // Nor by a new name for the project, which its public pages follow.
+  await ed("PATCH", `/api/projects/${id}`, { name: "Ed's" });
+  const title = async () => (await ana("GET", `/api/shares?assetId=${assetId}`)).body.title;
+  expect(await title()).toBe("Trip");
+  await ana("PATCH", `/api/projects/${id}`, { name: "Trip" });
+  await ana("PATCH", `/api/projects/${id}`, { name: "Hers" });
+  expect(await title()).toBe("Hers");
   expect((await eve("DELETE", `/api/shares/${body.id}`)).status).toBe(404);
   expect((await eve("GET", `/api/shares?assetId=${assetId}`)).body).toBeNull();
-  expect((await ana("DELETE", `/api/shares/${body.id}`)).status).toBe(200);
-  const { db } = server.services.database;
-  expect(await db.$count(shares, eq(shares.assetId, assetId))).toBe(0);
-});
 
-test("an editor cannot end a public link of a video from another project", async () => {
-  const id = await sharedProject();
+  // The owner of a project that borrows the video is not the owner of its link either.
+  const other = (await ed("POST", "/api/projects", { name: "Ed's own" })).body.id;
+  await server.services.database.db
+    .insert(projectMembers)
+    .values({ projectId: other, userId: ana.userId, role: "editor" });
   const film = await makeAsset(ana, await newProject("Other"));
-  const { body } = await ana("POST", "/api/shares", { assetId: film.id, title: "Film" });
-  await place(ana, id, film);
-  expect((await ed("GET", `/api/shares?assetId=${film.id}`)).body.id).toBe(body.id);
-  expect((await ed("DELETE", `/api/shares/${body.id}`)).status).toBe(403);
+  const link = (await ana("POST", "/api/shares", { assetId: film.id, title: "Film" })).body.id;
+  await place(ana, other, film);
+  expect((await ed("GET", `/api/shares?assetId=${film.id}`)).body.id).toBe(link);
+  expect((await ed("DELETE", `/api/shares/${link}`)).status).toBe(403);
+  expect((await ana("DELETE", `/api/shares/${link}`)).status).toBe(200);
   expect((await ana("DELETE", `/api/shares/${body.id}`)).status).toBe(200);
 });
 

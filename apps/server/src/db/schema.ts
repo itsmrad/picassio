@@ -445,9 +445,11 @@ export const comments = pgTable(
     atMs: integer("at_ms").notNull(),
     text: text("text").notNull(),
     done: boolean("done").notNull().default(false),
+    /** Who wrote it. Null means the owner: from before others could, or their account is gone. */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt,
   },
-  (t) => [index("comments_project").on(t.projectId, t.atMs)],
+  (t) => [index("comments_project").on(t.projectId, t.atMs), index("comments_user").on(t.userId)],
 );
 
 // Chat ----------------------------------------------------------------------------------------

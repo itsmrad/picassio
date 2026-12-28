@@ -219,8 +219,8 @@ export class Runs {
   }
 
   /** Everything a page needs to show a run. Results are left out: see `task`. */
-  async get(runId: string, ownerId: string) {
-    const run = await this.owned(runId, ownerId);
+  async get(runId: string, ownerId: string, right: Right = "read") {
+    const run = await this.owned(runId, ownerId, right);
     const [tasks, spentUsd, pausedBy] = await Promise.all([
       this.db
         .select({

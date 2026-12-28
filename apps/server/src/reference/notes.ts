@@ -91,6 +91,7 @@ const Comment = z.strictObject({
   text: z.string(),
   done: z.boolean(),
   createdAt: date,
+  mayDelete: z.boolean().describe("Whether you may: an editor only their own, the owner any."),
 });
 const Asset = z.strictObject({
   id: z.string(),

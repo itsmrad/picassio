@@ -160,7 +160,7 @@ export class Studio {
 
   /** Saves a script that a person edited, before the scenes are made. */
   async savePlan(runId: string, ownerId: string, plan: Plan) {
-    checkEdited(plan, inputOf(await this.deps.runs.get(runId, ownerId)).request, MENU);
+    checkEdited(plan, inputOf(await this.deps.runs.get(runId, ownerId, "edit")).request, MENU);
     return this.deps.runs.savePlan(runId, ownerId, (now) => {
       if (plan.version !== Plan.parse(now).version)
         throw new AppError(409, "changed_meanwhile", "The script changed. Load it again.");
@@ -175,7 +175,7 @@ export class Studio {
     options: { version?: number; budgetUsd?: number } = {},
   ) {
     const { runs } = this.deps;
-    const input = isAssembled(await runs.get(runId, ownerId)) ? SEEN : undefined;
+    const input = isAssembled(await runs.get(runId, ownerId, "edit")) ? SEEN : undefined;
     return runs.resume(runId, ownerId, { ...options, input });
   }
 
@@ -188,7 +188,7 @@ export class Studio {
     otherVoice: string[] = [],
   ) {
     const { projects, runs } = this.deps;
-    const run = await runs.get(runId, ownerId);
+    const run = await runs.get(runId, ownerId, "edit");
     if (!isAssembled(run))
       throw new AppError(409, "not_finished", "Wait until this video is finished.");
     const plan = Plan.parse(run.plan);
@@ -251,7 +251,7 @@ export class Studio {
     { tasks: keys, budgetUsd }: { tasks: string[]; budgetUsd?: number },
   ) {
     const { projects, runs } = this.deps;
-    const run = await runs.get(runId, ownerId);
+    const run = await runs.get(runId, ownerId, "edit");
     if (!isAssembled(run)) return runs.redo(runId, ownerId, { tasks: keys, budgetUsd });
     const chosen = keys.map((key) => {
       const task = run.tasks.find((t) => t.key === key);

@@ -232,13 +232,14 @@ export class Projects {
   }
 
   /**
-   * The public pages of its videos follow, except those with a title of their own.
+   * When its owner does it, the public pages of its videos follow, except those with a title of
+   * their own.
    * With `only`, nothing changes when it has another name by now.
    */
   async rename(projectId: string, ownerId: string, name: string, only?: string) {
     await this.get(projectId, ownerId, "edit");
     await this.db.transaction(async (tx) => {
-      await requireRight(tx, ownerId, projectId, "edit");
+      const role = await requireRight(tx, ownerId, projectId, "edit");
       const mine = eq(projects.id, projectId);
       const [before] = await tx
         .select({ name: projects.name })
@@ -248,14 +249,17 @@ export class Projects {
       if (!before) throw notFound("Project");
       if (only !== undefined && before.name !== only) return;
       await tx.update(projects).set({ name }).where(mine);
-      const videos = tx
-        .select({ id: assets.id })
-        .from(assets)
-        .where(eq(assets.projectId, projectId));
-      await tx
-        .update(shares)
-        .set({ title: name })
-        .where(and(eq(shares.title, before.name), inArray(shares.assetId, videos)));
+      // A public page changes only when the owner does it.
+      if (role === "owner") {
+        const videos = tx
+          .select({ id: assets.id })
+          .from(assets)
+          .where(eq(assets.projectId, projectId));
+        await tx
+          .update(shares)
+          .set({ title: name })
+          .where(and(eq(shares.title, before.name), inArray(shares.assetId, videos)));
+      }
       const event = { ownerId, projectId, type: "project.renamed", data: { name } };
       await this.events.publish(event, tx);
     });

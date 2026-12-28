@@ -22,7 +22,7 @@ import {
 import { may, mayReadAsset, placeToEdit, requireRight } from "../access/project.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { type AssetFiles, assets } from "../db/schema.ts";
+import { type AssetFiles, assets, projects, shares } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -186,6 +186,19 @@ export class Assets {
       const text = "This file is from another project of its owner. Only they can change it.";
       throw new AppError(403, "view_only", text);
     }
+  }
+
+  /** A public link shows a file to anyone, so only the owner of its project makes or ends one. */
+  async checkMayPublish({ projectId, ownerId }: Asset, userId: string) {
+    const [project] = projectId
+      ? await this.db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(eq(projects.id, projectId), may(userId, "own", projects.id)))
+      : [];
+    if (projectId ? project : ownerId === userId) return;
+    const text = "Only the owner of this project can make or end a public link. Ask them to do it.";
+    throw new AppError(403, "owner_only", text);
   }
 
   /** See `placeToEdit` in access/project.ts. */
@@ -417,6 +430,10 @@ export class Assets {
     const asset = await this.getToEdit(assetId, ownerId);
     // No project can use a reference, so nothing needs its files.
     if (asset.source === "reference") return this.discardReference(asset);
+    // Deleting it would end the link too.
+    if (await this.db.$count(shares, eq(shares.assetId, assetId))) {
+      await this.checkMayPublish(asset, ownerId);
+    }
     const [unfinished] = await this.db
       .delete(assets)
       .where(and(eq(assets.id, assetId), eq(assets.status, "uploading")))
