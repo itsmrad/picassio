@@ -1,42 +1,47 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Redirect, Route, Switch } from "wouter";
+import { Redirect, Route, Switch, useRoute } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { HelpDialog } from "./help/help-dialog.tsx";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
-import { BinPage } from "./pages/bin.tsx";
 import { Page } from "./pages/page.tsx";
-import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
 import { CommandMenu } from "./ui/command-menu.tsx";
 import { EmptyState } from "./ui/empty-state.tsx";
 import { Loading } from "./ui/loading.tsx";
+import { loadEarly, part } from "./ui/part.tsx";
 import { Shortcuts } from "./ui/shortcut-list.tsx";
 import { Toasts } from "./ui/toast.tsx";
 import { TooltipProvider } from "./ui/tooltip.tsx";
 
 const loadEditor = () => import("./pages/editor.tsx");
 const EditorPage = lazy(loadEditor);
+const frame = (
+  <Page>
+    <Loading />
+  </Page>
+);
+const ProjectsPage = part(async () => (await import("./pages/projects.tsx")).ProjectsPage, frame);
+// Beside the session, which it waits for anyway.
+if (location.pathname === "/") loadEarly(ProjectsPage);
 /** A page that shows its frame at once, while its code is on its way. */
 function framed<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
   const Content = lazy(load) as unknown as ComponentType<P>;
   return (props: P) => (
-    <Suspense
-      fallback={
-        <Page>
-          <Loading />
-        </Page>
-      }
-    >
+    <Suspense fallback={frame}>
       <Content {...props} />
     </Suspense>
   );
 }
+const BinPage = framed(async () => ({ default: (await import("./pages/bin.tsx")).BinPage }));
 const SettingsPage = framed(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
+}));
+const JoinPage = framed(async () => ({
+  default: (await import("./people/join-page.tsx")).JoinPage,
 }));
 const StylesPage = framed(async () => ({
   default: (await import("./styles-ui/styles-page.tsx")).StylesPage,
@@ -49,6 +54,15 @@ const RecreateStartPage = framed(async () => ({
 }));
 const RecreatePage = framed(async () => ({
   default: (await import("./recreate/recreate-page.tsx")).RecreatePage,
+}));
+const SharedStylePage = lazy(async () => ({
+  default: (await import("./styles-ui/shared-style-page.tsx")).SharedStylePage,
+}));
+const ClipsPage = framed(async () => ({
+  default: (await import("./clips/clips-page.tsx")).ClipsPage,
+}));
+const RunPage = framed(async () => ({
+  default: (await import("./clips/run-page.tsx")).RunPage,
 }));
 // Without its messages the app still works, so a failed download must not take the page away.
 const ApplyNews = lazy(() =>
@@ -82,6 +96,7 @@ let owner: string | undefined;
 
 function Pages() {
   const session = useSession();
+  const [, shared] = useRoute("/shared-style/:id");
   const unsaved = useUnsaved((s) => s.unsaved);
   const user = useRef<{ id: string; email: string } | null>(null);
   if (!session) return null;
@@ -89,6 +104,9 @@ function Pages() {
   // Unsaved edits live in the open editor, so it stays until their owner has signed in again.
   if (!unsaved || !user.current) user.current = now ?? null;
 
+  // Opens without an account too.
+  if (shared)
+    return <SharedStyle key={`${shared.id} ${now?.id}`} id={shared.id} signedIn={!!now} />;
   if (user.current) {
     owner ??= user.current.id;
     if (user.current.id !== owner) return <StartAgain />;
@@ -138,10 +156,23 @@ function useSession() {
   return known.current;
 }
 
+/** What it reads is for one person only, as in `SignedIn`. */
+function SharedStyle(props: { id: string; signedIn: boolean }) {
+  const [queries] = useState(createQueries);
+  return (
+    <QueryClientProvider client={queries}>
+      <SharedStylePage {...props} />
+    </QueryClientProvider>
+  );
+}
+
 function SignedIn() {
   const [queries] = useState(createQueries);
-  // From the start page, so that a project opens at once.
-  useEffect(() => void loadEditor().catch(() => {}), []);
+  // So that a project opens at once from the start page, and the start page from a project.
+  useEffect(() => {
+    loadEditor().catch(() => {});
+    loadEarly(ProjectsPage);
+  }, []);
   return (
     <QueryClientProvider client={queries}>
       <Switch>
@@ -155,6 +186,9 @@ function SignedIn() {
         <Route path="/recreate/:id/:step?">
           {({ id, step }) => <RecreatePage key={id} id={id} step={step} />}
         </Route>
+        <Route path="/clips" component={ClipsPage} />
+        <Route path="/clips/:id">{({ id }) => <RunPage key={id} id={id} />}</Route>
+        <Route path="/join" component={JoinPage} />
         <Route path="/styles" component={StylesPage} />
         <Route path="/styles/:id">{({ id }) => <StylePage id={id} />}</Route>
         <Route>

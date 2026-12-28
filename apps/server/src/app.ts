@@ -32,12 +32,13 @@ import { exportRoutes } from "./routes/exports.ts";
 import { generateRoutes } from "./routes/generate.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
+import { inviteRoutes, peopleRoutes } from "./routes/people.ts";
 import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { setupRoutes } from "./routes/setup.ts";
-import { shareRoutes } from "./routes/shares.ts";
+import { sharedStyleRoutes, shareRoutes } from "./routes/shares.ts";
 import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
 import { stockRoutes } from "./routes/stock.ts";
@@ -48,6 +49,7 @@ import type { Services } from "./services.ts";
 import { linkComments } from "./share/comments.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
+import { CLIPS_JOB } from "./smart/index.ts";
 import { TRANSLATE } from "./smart/translate.ts";
 import { STOCK_HOSTS } from "./stock/sources.ts";
 
@@ -62,16 +64,17 @@ const bodyUpTo = (maxSize: number) =>
 const partBody = bodyUpTo(MAX_PART_BYTES);
 /** Everything but uploads is JSON. A project of two hours is about 2 MB. */
 const jsonBody = bodyUpTo(10 * 1024 ** 2);
-/** Whoever has the id of a public link can watch, so logs do not hold it. */
-const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/, "$1/[link]");
+/** Whoever has the id of a public link can open it, so logs do not hold it. */
+const loggedPath = (path: string) =>
+  path.replace(/^(\/s|\/shared-style|\/api\/shares|\/api\/shared-styles)\/[^/]+/, "$1/[link]");
 
-/** Postgres refused a row for a person who deleted their account while the request was under way. */
-function isOwnerGone(error: unknown) {
+/** Postgres refused a row that names a person who deleted their account just now. Who it was, if so. */
+function goneOwner(error: unknown) {
   for (let e = error; e instanceof Error; e = e.cause) {
-    const { code, constraint } = e as { code?: unknown; constraint?: unknown };
-    if (code === "23503" && String(constraint).endsWith("_user_id_fk")) return true;
+    const { code, constraint, detail } = e as { [name: string]: unknown } & Error;
+    if (code === "23503" && String(constraint).endsWith("_user_id_fk"))
+      return /=\((.*?)\)/.exec(String(detail))?.[1] ?? "";
   }
-  return false;
 }
 
 export function createApp(services: Services) {
@@ -89,7 +92,12 @@ export function createApp(services: Services) {
     !config.TRUSTED_PROXY
   ) {
     log.warn(
-      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the sign-in limit for all. Set it to the address of the HTTPS proxy in front of this server.",
+      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the limits for signing in and signing up for all. Set it to the address of the HTTPS proxy in front of this server.",
+    );
+  }
+  if (config.NODE_ENV === "production" && !config.SMTP_URL) {
+    log.warn(
+      "SMTP_URL is not set, so this server cannot send email. People can sign up, but nobody confirms their address or can reset a forgotten password. Set SMTP_URL and MAIL_FROM to those of any mail server.",
     );
   }
   for (const name of ["ALLOW_LOCAL_MODELS", "WEBHOOK_ALLOW_PRIVATE"] as const) {
@@ -116,6 +124,8 @@ export function createApp(services: Services) {
     if (page && !c.res.headers.has("content-security-policy")) {
       c.header("content-security-policy", policy);
     }
+    // Found only by those who were given the link.
+    if (c.req.path.startsWith("/shared-style/")) c.header("x-robots-tag", "noindex");
   });
   // Only JSON: media is compressed already, and an event must not wait for the next one.
   app.use(compress({ contentTypeFilter: (type) => type.startsWith("application/json") }));
@@ -142,8 +152,13 @@ export function createApp(services: Services) {
       const message = error.message || "This request was refused.";
       return c.json({ error: { code: "invalid", message } }, error.status);
     }
-    if (isOwnerGone(error))
-      return c.json({ error: { code: "signed_out", message: "Please sign in." } }, 401);
+    const gone = goneOwner(error);
+    if (gone !== undefined) {
+      if (gone === c.get("userId"))
+        return c.json({ error: { code: "signed_out", message: "Please sign in." } }, 401);
+      const message = "This person has just deleted their account. Open the project again.";
+      return c.json({ error: { code: "person_gone", message } }, 404);
+    }
     c.get("log").error({ err: error }, "unhandled error");
     return c.json(
       {
@@ -194,7 +209,12 @@ export function createApp(services: Services) {
   const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
-    if (type === TURN_JOB || type === TRANSLATE) return ["edit", "generate"];
+    const only = c.get("grant")?.projectId;
+    if (only && type === CLIPS_JOB) {
+      const text = `This API key works only in project ${only}. Clips become projects of their own, so use a key for all projects.`;
+      throw new AppError(403, "one_project", text);
+    }
+    if ([TURN_JOB, CLIPS_JOB, TRANSLATE].includes(type)) return ["edit", "generate"];
     if (type.startsWith("webhook.") && c.get("grant")) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }
@@ -241,6 +261,8 @@ export function createApp(services: Services) {
     .route("/projects", exportRoutes(services))
     .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
+    .route("/projects", peopleRoutes(services))
+    .route("/invites", inviteRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))
     .route("/generate", generateRoutes(services))
@@ -269,7 +291,10 @@ export function createApp(services: Services) {
       c.json(shownJob(await jobs.retry(c.req.param("id"), c.get("userId")))),
     );
 
-  return app.route("/api/setup", setupRoutes(services)).route("/api", api);
+  return app
+    .route("/api/setup", setupRoutes(services))
+    .route("/api/shared-styles", sharedStyleRoutes(services))
+    .route("/api", api);
 }
 
 /** Gives the web app a typed client: `hc<AppType>("/")`. */

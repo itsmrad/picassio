@@ -6,7 +6,7 @@ import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { KIND_ICON, Picture, SoundPicture } from "./asset-card.tsx";
+import { KIND_ICON, Picture, SoundPicture, useRights } from "./asset-card.tsx";
 import { type Asset, applyAsset, applyStarted, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
 import {
@@ -15,6 +15,7 @@ import {
   draftFrom,
   type GenerateRequest,
   generationOf,
+  leftOut,
   type MediaModel,
   type Reference,
 } from "./draft.ts";
@@ -69,6 +70,8 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
   const add = useAddToTimeline();
   const { data: everything = [] } = useAssets(null);
   const { request, costUsd } = generationOf(asset)!;
+  // Not known for what somebody else in the project made.
+  const price = costUsd === null ? null : dollars(costUsd);
   const { params = {}, durationMs, voice } = request;
   const model = models.find((m) => m.id === request.model);
   const ready = asset.status === "ready";
@@ -83,6 +86,8 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     }
   };
   const show = (started: unknown) => applyStarted(queries, started as Asset);
+  // Trying again uses the money of whoever made it.
+  const { isMine, mayDelete } = useRights(asset);
   const again = () =>
     attempt(async () =>
       show(
@@ -113,6 +118,13 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     change(part);
     document.querySelector("form[aria-label=Generate]")?.scrollIntoView({ block: "start" });
   };
+  const useSettings = () => {
+    fill(draftFrom(request, everything));
+    const missing = leftOut(request);
+    if (!missing) return;
+    const instead = ready ? ' "Make another" keeps everything.' : "";
+    editor.getState().say(`This form cannot use these yet: ${missing}.${instead}`);
+  };
   const self: Reference = { id: asset.id, kind: asset.kind, name: asset.name };
   const startFrom = (kind: GenerateRequest["kind"]) =>
     fill({ kind, prompt: "", references: [self], endFrame: null, startMs: 0 });
@@ -125,7 +137,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     request.resolution,
     voice && model?.voices?.find((v) => v.id === voice)?.name,
     params.sound === false && "no sound",
-    dollars(costUsd),
+    price,
   ].filter(Boolean);
 
   return (
@@ -147,8 +159,10 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
           <Menu
             align="end"
             items={[
-              { label: "Use these settings", onSelect: () => fill(draftFrom(request, everything)) },
-              ...(ready ? [{ label: `Make another, ${dollars(costUsd)}`, onSelect: another }] : []),
+              { label: "Use these settings", onSelect: useSettings },
+              ...(ready
+                ? [{ label: ["Make another", price].filter(Boolean).join(", "), onSelect: another }]
+                : []),
               ...(ready && asset.kind === "image"
                 ? [
                     { label: "Make a video from it", onSelect: () => startFrom("video") },
@@ -158,7 +172,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
               ...(ready && asset.kind === "video"
                 ? [{ label: "Change it with words", onSelect: () => startFrom("video") }]
                 : []),
-              "separator",
+              (ready || mayDelete) && "separator",
               ...(ready
                 ? [
                     {
@@ -167,7 +181,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
                     },
                   ]
                 : []),
-              {
+              mayDelete && {
                 label: "Remove",
                 danger: true,
                 disabled: !ready && !failed,
@@ -202,7 +216,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
               <Plus /> Add to timeline
             </Button>
           )}
-          {failed && (
+          {failed && isMine && (
             <Button size="sm" onClick={again}>
               Try again
             </Button>

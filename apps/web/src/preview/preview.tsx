@@ -28,6 +28,7 @@ const MOST_ZOOM = 8;
 export function Preview({ phone = false }: { phone?: boolean }) {
   const editor = useEditorStore();
   const project = useEditor((s) => s.doc.canvas);
+  const isViewer = useEditor((s) => s.role === "viewer");
   const empty = useEditor((s) => projectDurationMs(s.doc) === 0);
   const guides = useOptions((s) => s.guides);
   const picking = useOptions((s) => s.picking);
@@ -112,7 +113,7 @@ export function Preview({ phone = false }: { phone?: boolean }) {
                   style={{ color: inkOn(project.background) }}
                   className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm"
                 >
-                  Add media to the timeline to see it here.
+                  {isViewer ? "Nothing is here yet." : "Add media to the timeline to see it here."}
                 </p>
               )}
             </div>

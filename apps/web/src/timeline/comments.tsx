@@ -1,22 +1,24 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { Check, MessageCircle } from "lucide-react";
-import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
-import { ago } from "../lib/format.ts";
 import { readAgain } from "../lib/queries.ts";
-import { Button } from "../ui/button.tsx";
+import { loadEarly, part } from "../ui/part.tsx";
 import { Popover } from "../ui/popover.tsx";
 import { useFinder } from "../ui/shortcuts.ts";
-import { Textarea } from "../ui/textarea.tsx";
 import { toast } from "../ui/toast.tsx";
 import { MARKERS_PX, ROW_GAP_PX, timecode, useView, view } from "./view.ts";
 
+const load = () => import("./comment-box.tsx");
+const Thread = part(async () => (await load()).Thread);
+const Write = part(async () => (await load()).Write);
+
 const route = api.projects[":id"].comments;
-type Comment = InferResponseType<typeof route.$get, 200>[number];
+export type Comment = InferResponseType<typeof route.$get, 200>[number];
 
 const PIN_PX = 20;
 /** Low in the row, so that a marker at the same moment can still be clicked above it. */
@@ -73,8 +75,10 @@ export function Comments() {
   const fps = useEditor((s) => s.doc.canvas.fps);
   const pxPerMs = useView((s) => s.pxPerMs);
   const open = useView((s) => s.comment);
+  const isViewer = useEditor((s) => s.role === "viewer");
   // Not in the next project that is opened.
   useEffect(() => close, []);
+  useEffect(() => loadEarly(Thread, Write), []);
   const writing = typeof open === "number";
   // The button of a new comment goes when its popover closes, so the focus goes to where it was.
   useLayoutEffect(() => {
@@ -144,41 +148,21 @@ export function Comments() {
               </button>
             }
           >
-            <ul className="flex flex-col gap-3">
-              {pin.map((comment) => (
-                <li key={comment.id}>
-                  <p className="text-sm text-text-2">
-                    <span className="tabular-nums">{timecode(comment.atMs, fps)}</span>,{" "}
-                    {ago(comment.createdAt)}
-                    {comment.done && ", done"}
-                  </p>
-                  {comment.name && (
-                    <p className="wrap-anywhere mt-1 font-medium">
-                      <bdi>{comment.name}</bdi>{" "}
-                      <span className="font-normal text-text-2">through the public link</span>
-                    </p>
-                  )}
-                  <p className="wrap-anywhere mt-1 whitespace-pre-wrap">{comment.text}</p>
-                  <div className="mt-2 flex items-center gap-1">
-                    <Button size="sm" onClick={() => comments.setDone(comment, !comment.done)}>
-                      {comment.done ? "Not done" : "Mark as done"}
-                    </Button>
-                    <Delete
-                      onDelete={() => {
-                        // The popover stays open for the others under this pin.
-                        const other = pin.find((c) => c.id !== comment.id);
-                        if (other && open === comment.id) view.setState({ comment: other.id });
-                        void comments.remove(comment);
-                      }}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <Thread
+              pin={pin}
+              fps={fps}
+              onDone={(comment) => void comments.setDone(comment, !comment.done)}
+              onDelete={(comment) => {
+                // The popover stays open for the others under this pin.
+                const other = pin.find((c) => c.id !== comment.id);
+                if (other && open === comment.id) view.setState({ comment: other.id });
+                void comments.remove(comment);
+              }}
+            />
           </Popover>
         );
       })}
-      {typeof open === "number" && (
+      {typeof open === "number" && !isViewer && (
         <Popover
           open
           label={`New comment at ${timecode(open, fps)}`}
@@ -225,61 +209,3 @@ const Pin = ({ done }: { done?: boolean }) => (
     {done && <Check aria-hidden className="absolute inset-1 size-2 stroke-3" />}
   </span>
 );
-
-/** Asks by its second press, because a comment cannot be brought back. */
-function Delete({ onDelete }: { onDelete(): void }) {
-  const tell = useEditor((s) => s.tell);
-  const [asked, setAsked] = useState(false);
-  const ask = () => {
-    setAsked(true);
-    tell("Press again to delete for good");
-  };
-  return (
-    <Button
-      size="sm"
-      look={asked ? "danger" : "quiet"}
-      onClick={asked ? onDelete : ask}
-      onBlur={() => setAsked(false)}
-    >
-      {asked ? "Delete for good" : "Delete"}
-    </Button>
-  );
-}
-
-interface WriteProps {
-  label: string;
-  unsent: { current: string };
-  onSave(text: string): Promise<void>;
-}
-function Write({ label, unsent, onSave }: WriteProps) {
-  const [busy, setBusy] = useState(false);
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!unsent.current.trim()) return;
-    setBusy(true);
-    await onSave(unsent.current);
-    setBusy(false);
-  };
-  return (
-    <form onSubmit={send} className="flex flex-col gap-2">
-      <Textarea
-        aria-label={label}
-        placeholder="What should change here?"
-        rows={3}
-        maxLength={2000}
-        className="max-h-60"
-        defaultValue={unsent.current}
-        onChange={(e) => {
-          unsent.current = e.target.value;
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy)
-            e.currentTarget.form!.requestSubmit();
-        }}
-      />
-      <Button type="submit" size="sm" busy={busy} className="self-end">
-        Add comment
-      </Button>
-    </form>
-  );
-}

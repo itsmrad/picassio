@@ -20,6 +20,7 @@ export function Markers({ endMs }: { endMs: number }) {
 function MarkerView({ marker, left, width }: { marker: Marker; left: number; width: number }) {
   const editor = useEditorStore();
   const [naming, setNaming] = useState(false);
+  const isViewer = useEditor((s) => s.role === "viewer");
   const save = (label: string, change: (all: Marker[]) => Marker[]) => {
     const { doc, commit } = editor.getState();
     commit(label, [{ type: "markers.set", markers: change(doc.markers) }]);
@@ -59,11 +60,12 @@ function MarkerView({ marker, left, width }: { marker: Marker; left: number; wid
       type="button"
       data-part="marker"
       data-marker={marker.id}
-      title={`${marker.name}. Double-click to rename, Delete to remove.`}
+      title={isViewer ? marker.name : `${marker.name}. Double-click to rename, Delete to remove.`}
       className="absolute truncate border-mark border-l-2 bg-bg-2 px-1.5 text-left text-text-2 text-xs hover:bg-bg-3 hover:text-text-1"
       style={box}
-      onDoubleClick={() => setNaming(true)}
+      onDoubleClick={() => setNaming(!isViewer)}
       onKeyDown={(e) => {
+        if (isViewer) return;
         if (e.key === "Enter") setNaming(true);
         else if (e.key === "Delete" || e.key === "Backspace") remove();
         else return;

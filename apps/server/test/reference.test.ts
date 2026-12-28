@@ -246,6 +246,13 @@ test("real answers match what the reference says", async () => {
   await server.services.assets.update(asset.id, {
     ...{ durationMs: 90_000, transcript: { language: "en", words } },
   });
+  const clips = { assetId: asset.id };
+  await matches("POST /smart/clips/estimate", "/smart/clips/estimate", clips);
+  await matches("POST /smart/clips", "/smart/clips", clips);
+  await matches("GET /smart/clips", "/smart/clips");
+  await matches("POST /assets/from-link", "/assets/from-link", {
+    url: "https://youtu.be/dQw4w9WgXcQ",
+  });
   await matches("POST /smart/highlights/estimate", "/smart/highlights/estimate", {
     assetId: asset.id,
   });
@@ -282,6 +289,10 @@ test("real answers match what the reference says", async () => {
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
   await matches("DELETE /shares/:id", `/shares/${share.id}`);
+  const shared = await matches("POST /styles", "/styles", { name: "S", preset: "vertical-short" });
+  const link = await matches("POST /shares", "/shares", { styleId: shared.id });
+  await matches("GET /shares", `/shares?styleId=${shared.id}`);
+  await matches("POST /shares/:id/copy", `/shares/${link.id}/copy`);
   await matches("PATCH /projects/:id", `/projects/${id}`, { name: "Two" });
   const copy = await matches("POST /projects/:id/duplicate", `/projects/${id}/duplicate`);
   await matches("DELETE /projects/:id", `/projects/${copy.id}`);
@@ -360,6 +371,17 @@ test("real answers match what the reference says", async () => {
     "PATCH /styles/:id/examples/:exampleId/recipe",
     `${learning}/${example.id}/recipe`,
     { kind: "Two figures joke." },
+  );
+  const like = { mine: { about: "Two figures and a bicycle." } };
+  await matches(
+    "POST /styles/:id/examples/:exampleId/make/estimate",
+    `${learning}/${example.id}/make/estimate`,
+    like,
+  );
+  await matches(
+    "POST /styles/:id/examples/:exampleId/make",
+    `${learning}/${example.id}/make`,
+    like,
   );
   await matches("DELETE /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id", `/styles/${style.id}`);

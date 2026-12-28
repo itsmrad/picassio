@@ -6,10 +6,10 @@ import { usage } from "../src/db/schema.ts";
 import { refuseRealPeople } from "../src/generate/people.ts";
 import { openRecording } from "../src/speech/pcm.ts";
 import { REAL_PEOPLE } from "./fixtures/real-people.ts";
-import { testServer, until } from "./helpers.ts";
+import { PAINTING, testServer, until } from "./helpers.ts";
 
 /*
- * Real calls that cost real money, about $0.40 in all. Run them with `npm run test:live`, or
+ * Real calls that cost real money, about $1.20 in all. Run them with `npm run test:live`, or
  * only those for fal with `npm run test:live -- -t fal`. The results land in `data/live`: look
  * at them and listen to them, because a test cannot tell whether a picture is any good.
  */
@@ -17,6 +17,7 @@ const LIMIT_USD = 2;
 const OUT = "data/live";
 const { LIVE_AI, ANTHROPIC_API_KEY, FAL_KEY, ELEVENLABS_API_KEY, SARVAM_API_KEY, FFPROBE_PATH } =
   process.env;
+const { MODAL_KEY } = process.env;
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -33,15 +34,15 @@ const probe = (path: string) => {
 beforeAll(async () => {
   if (!LIVE_AI) return;
   mkdirSync(OUT, { recursive: true });
-  server = await testServer();
-  const { config, jobs, assets, storage } = server.services;
   // Money is set aside before each call, so no call can start that would go past this.
+  server = await testServer({ PLATFORM_LIMIT_USD: String(LIMIT_USD) });
+  const { config, jobs, assets, storage } = server.services;
   Object.assign(config, {
     ANTHROPIC_API_KEY,
     FAL_KEY,
+    MODAL_KEY,
     ELEVENLABS_API_KEY,
     SARVAM_API_KEY,
-    PLATFORM_LIMIT_USD: LIMIT_USD,
   });
   ana = await server.signUp("ana");
   // Stands in for the media worker.
@@ -91,6 +92,7 @@ const { PEXELS_API_KEY, PIXABAY_API_KEY } = process.env;
 const keys = Object.entries({
   anthropic: ANTHROPIC_API_KEY,
   fal: FAL_KEY,
+  modal: MODAL_KEY,
   elevenlabs: ELEVENLABS_API_KEY,
   sarvam: SARVAM_API_KEY,
   pexels: PEXELS_API_KEY,
@@ -106,6 +108,32 @@ describe.runIf(LIVE_AI && keys.length)("saving a key", { timeout: 60_000 }, () =
     expect(right.status, right.body.error?.message).toBe(200);
     expect(JSON.stringify(right.body)).not.toContain(key!);
     await ana("DELETE", `/api/providers/${provider}/key`);
+  });
+});
+
+describe.runIf(LIVE_AI && MODAL_KEY)("Modal, $0.30", { timeout: 900_000, concurrent: true }, () => {
+  const clip = { kind: "video", model: "modal/ltx-2.3" };
+
+  test("a fox speaks Hindi, from words", async () => {
+    const made = await make("modal-hindi.mp4", {
+      ...{ ...clip, aspect: "9:16", durationMs: 5000 },
+      prompt:
+        'A cartoon fox in a sunny forest looks at the camera and says in Hindi: "नमस्ते दोस्तों, आज हम एक नई कहानी सुनेंगे।" Birds sing.',
+    });
+    expect(types(made)).toEqual(["audio", "video"]);
+    const { width, height } = made.streams.find((s: { width?: number }) => s.width)!;
+    expect(width / height).toBeCloseTo(9 / 16, 1);
+  });
+  test("a painting moves, without sound", async () => {
+    const { assets, storage } = server.services;
+    await storage.putFile("live/painting", PAINTING, "image/jpeg");
+    const { id } = await assets.create({
+      ...{ ownerId: ana.userId, kind: "image", name: "painting", mime: "image/jpeg" },
+      ...{ sizeBytes: 1, status: "ready", source: "upload", files: { original: "live/painting" } },
+    });
+    const request = { ...clip, durationMs: 2000, prompt: "slow push in", referenceAssetIds: [id] };
+    const made = await make("modal-painting.mp4", { ...request, params: { sound: false } });
+    expect(types(made)).toEqual(["video"]);
   });
 });
 
@@ -138,6 +166,54 @@ describe.runIf(LIVE_AI && FAL_KEY)("fal", { timeout: 900_000, concurrent: true }
     const { id } = await picture();
     const request = { ...clip, prompt: "slow push in", referenceAssetIds: [id] };
     expect(types(await make("picture.mp4", request))).toContain("video");
+  });
+  test("a character kept from a picture, H3 Max, $0.10", async () => {
+    const { id } = await picture();
+    const references = [{ assetId: id, role: "character", name: "the bicycle" }];
+    const prompt = "the bicycle stands in the rain in front of a bakery";
+    const request = { ...clip, durationMs: 2000, model: "fal/h3-max", prompt, references };
+    expect(types(await make("h3-kept.mp4", request))).toContain("video");
+  });
+  test.runIf(ELEVENLABS_API_KEY)("a clip with our own voice, H3 Max, $0.15", async () => {
+    const { id: voice } = await make("line.mp3", {
+      kind: "voice",
+      prompt: "Not again. Not today.",
+    });
+    const { id } = await picture();
+    const request = {
+      ...{ ...clip, durationMs: 3000, model: "fal/h3-max" },
+      prompt: "A tired fox next to the bicycle says something, close-up",
+      ...{ references: [{ assetId: id, role: "place" }], params: { soundAssetId: voice } },
+    };
+    expect(types(await make("h3-voice.mp4", request))).toEqual(["audio", "video"]);
+  });
+  test("a talking scene, Muse Video 2, $0.32", async () => {
+    const { id } = await picture();
+    const made = await make("muse.mp4", {
+      ...{ kind: "video", model: "fal/muse-video-2", durationMs: 4000, aspect: "9:16" },
+      prompt: 'A clay fox leans on the bicycle and says, "Not again."',
+      references: [{ assetId: id, role: "character", name: "the bicycle" }],
+    });
+    expect(types(made)).toEqual(["audio", "video"]);
+  });
+  test("a draft, Kling 4.5 preview, $0.20", async () => {
+    const { id } = await picture();
+    const made = await make("kling.mp4", {
+      ...{ kind: "video", model: "fal/kling-4.5-preview", durationMs: 3000, resolution: "480p" },
+      prompt: "the bicycle rolls down a hill",
+      references: [{ assetId: id, role: "character", name: "the bicycle" }],
+    });
+    expect(types(made)).toContain("video");
+  });
+  test.each([
+    ["fal/nano-banana-3", "$0.05"],
+    ["fal/muse-image-2", "$0.01"],
+  ])("a new picture with the same character, %s, %s", async (model) => {
+    const { id } = await picture();
+    await make(`${model.slice(4)}.png`, {
+      ...{ kind: "image", model, prompt: "the bicycle on a beach", aspect: "1:1" },
+      references: [{ assetId: id, role: "character", name: "the bicycle" }],
+    });
   });
   test("music", async () => {
     const model = "fal/minimax-music-2.6";

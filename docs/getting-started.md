@@ -44,8 +44,10 @@ Choose **New project**, then a shape: **Vertical, 9:16** (a phone screen), **Wid
 projects yet, **Open the sample** makes one with something in it.
 
 In the list of projects, the menu of a project can **Rename**, **Duplicate**, or **Move to bin**.
-A project stays in the **Bin** for 7 days, and you can **Restore** it from there. To change your
-password, open **Account**, then **Settings**.
+A project stays in the **Bin** for 7 days, and you can **Restore** it from there. After that it is gone
+for good, for everyone in it, with its chats, saved versions, comments, and the API keys that work only
+for it. Each file stays in the library of the person who added it, and public links go on working. To
+change your password, open **Account**, then **Settings**.
 
 **Delete account**, on the same page, deletes your projects, files, exports, styles, links, and keys for
 good. It lists what goes and asks for your password, or for your email address if you sign in with

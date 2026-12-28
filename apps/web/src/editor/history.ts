@@ -20,12 +20,13 @@ export function useHistory() {
 /** The server sends this many at most. Older ones may follow. */
 const PAGE = 200;
 
-/** Whether undo and redo would find something. The same rules as on the server. */
-export function possibleSteps(newest: Pick<Revision, "kind" | "undone">[]) {
+/** Whether undo and redo would find something of one's own. The same rules as on the server. */
+export function possibleSteps(newest: Pick<Revision, "kind" | "undone" | "mine">[]) {
   const mayHaveOlder = newest.length >= PAGE;
-  const undo = mayHaveOlder || newest.some((r) => r.kind === "edit" && !r.undone);
+  const undo = mayHaveOlder || newest.some((r) => r.mine && r.kind === "edit" && !r.undone);
   let redone = 0;
-  for (const { kind } of newest) {
+  for (const { kind, mine } of newest) {
+    if (!mine) continue;
     if (kind === "edit") return { undo, redo: false };
     if (kind === "redo") redone++;
     else if (redone > 0) redone--;

@@ -21,6 +21,7 @@ import { EditSession, mediaRun } from "./session.ts";
 import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
+import { clipsPaidIn } from "./tools/many-clips.ts";
 
 const MAX_STEPS = 16;
 /** For programs, whose steps we do not see. */
@@ -78,8 +79,10 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       alreadyDone: [
         ...done.map((r) => r.label),
         ...session.startedMedia.map((a) => `Started making ${a.name}`),
+        ...(await clipsPaidIn(session, [message.groupId!])).map((c) => `Started making ${c}`),
         ...exportsOf(await session.startedExports()).map((e) => `Started the export: ${e}`),
       ],
+      clipsMade: await clipsPaidIn(session, session.options.earlierTries ?? []),
       exportedBefore: exportsOf(await session.exportsOfEarlierTries()),
     });
     if (program) {

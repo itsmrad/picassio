@@ -1,14 +1,12 @@
 import { UNTITLED } from "@picassio/core/ids";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { InferResponseType } from "hono/client";
 import { useLocation } from "wouter";
 import { addFiles, mediaType } from "../dock/uploads.ts";
 import { api, read } from "../lib/api.ts";
 import { withoutEnding } from "../lib/format.ts";
 import { toast } from "../ui/toast.tsx";
+import { LIST, type ProjectItem } from "./project-list.ts";
 import { sampleOps } from "./sample.ts";
-
-export type ProjectItem = InferResponseType<typeof api.projects.$get>[number];
 
 export const FORMATS = [
   { label: "Vertical, 9:16", width: 1080, height: 1920 },
@@ -19,11 +17,8 @@ export const FORMATS = [
 /** Vertical until the first video or picture is added, which then sets the shape. */
 export const MATCH_FIRST = { label: "Match my first video", width: 1080, height: 1920, auto: true };
 
-const LIST = ["projects"];
 const BIN = ["projects", "removed"];
 
-export const useProjects = (enabled = true) =>
-  useQuery({ queryKey: LIST, queryFn: () => read(api.projects.$get()), enabled });
 export const useBin = () =>
   useQuery({ queryKey: BIN, queryFn: () => read(api.projects.removed.$get()) });
 
@@ -110,6 +105,7 @@ export function useProjectActions() {
   const restore = (id: string) =>
     act(() => read(api.projects[":id"].restore.$post({ param: { id } })));
   return {
+    refresh: () => queries.invalidateQueries({ queryKey: LIST }),
     restore,
     rename: ({ id, name: old }: ProjectItem, name: string) =>
       act(

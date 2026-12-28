@@ -16,6 +16,7 @@ import {
 } from "@picassio/core";
 import { expect, test } from "vitest";
 import { readSubtitles, srtToVtt, subtitleText, writeSrt } from "../src/dock/subtitles.ts";
+import { tidyOps } from "../src/dock/tidy.ts";
 import {
   captionTrack,
   cutName,
@@ -136,6 +137,40 @@ test("a part keeps its name when its clip moves, and a locked clip stops the cut
   expect(staysBehind(lock(track.id), 0)?.id).toBe(track.id);
   // What ends before the cut stays where it belongs.
   expect(staysBehind(lock(track.id), clip.startMs + clip.durationMs)).toBeUndefined();
+});
+
+test("cleaning up and captioning cuts, then captions what is left, in the look used last", () => {
+  const { doc: captioned, trackId } = talk();
+  const [clip] = captioned.tracks.find((t) => t.id === "trk_voice")!.clips;
+  const bare = run(captioned, [{ type: "captions.set", trackId, clips: [] }]);
+
+  const { ops, parts, savedMs, captioned: added } = tidyOps(bare, [clip!], transcripts, "karaoke");
+  const after = run(bare, ops);
+  const track = after.tracks.find((t) => t.id === trackId)!;
+  expect(textOf(captionWords(after, trackId))).toBe("Water goes in slowly. Then we wait.");
+  expect(track.captionStyle!.highlight).toBe("karaoke");
+  expect([added, parts]).toEqual([true, 2]);
+  const length = (doc: ProjectDoc) =>
+    doc.tracks.find((t) => t.id === "trk_voice")!.clips.reduce((sum, c) => sum + c.durationMs, 0);
+  expect(length(bare) - length(after)).toBe(savedMs);
+  // Every caption is where its words are said.
+  const said = spokenWords(after, transcripts).map((w) => w.startMs);
+  expect(captionWords(after, trackId).map((w) => w.startMs)).toEqual(said);
+  // Once more changes nothing.
+  const pieces = after.tracks.find((t) => t.id === "trk_voice")!.clips;
+  expect(tidyOps(after, pieces, transcripts, "bold").ops).toEqual([]);
+});
+
+test("captions that are there keep their corrections and their look", () => {
+  const { doc, trackId } = talk();
+  const [clip] = doc.tracks.find((t) => t.id === "trk_voice")!.clips;
+  const corrected = run(doc, rewordOps(doc, shown(doc, trackId)[0]!, "Coffee"));
+  const { ops, captioned } = tidyOps(corrected, [clip!], transcripts, "bold");
+  const after = run(corrected, ops);
+  expect(captioned).toBe(false);
+  expect(textOf(captionWords(after, trackId))).toBe("Coffee goes in slowly. Then we wait.");
+  const look = (now: ProjectDoc) => now.tracks.find((t) => t.id === trackId)!.captionStyle;
+  expect(look(after)).toEqual(look(corrected));
 });
 
 test("a part is named after the clip its words are in, also with other sound above it", () => {

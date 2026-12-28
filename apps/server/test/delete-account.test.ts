@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { openDatabase } from "../src/db/client.ts";
 import * as schema from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
+import { isHidden } from "../src/share/reports.ts";
 import { newWork } from "../src/work.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
 
@@ -18,6 +19,8 @@ const url = process.env.TEST_DATABASE_URL;
 const name = `deleted_${crypto.randomUUID().slice(0, 8)}`;
 let server: Server;
 let folder: string;
+/** Is in the projects of the others. */
+let guest: Person;
 
 const admin = async (command: string) => {
   const client = new pg.Client({ connectionString: url });
@@ -32,6 +35,7 @@ beforeAll(async () => {
   folder = server.services.config.DATA_DIR;
   registerMediaJobs(server.services);
   await server.services.jobs.start(3);
+  guest = await server.signUp("guest");
 });
 afterAll(async () => {
   await server.close();
@@ -109,7 +113,12 @@ async function fill(person: Person) {
   await person("DELETE", `/api/projects/${inBin}`);
   // The same content and the same sound for everybody.
   const assetId = await upload(person, projectId);
+  await made(`/api/projects/${projectId}/invites`, { email: "a@example.com", role: "viewer" });
   const reference = await upload(person, null, true);
+  await db()
+    .insert(schema.projectMembers)
+    .values({ projectId, userId: guest.userId, role: "editor" });
+  await db().insert(schema.projectAssets).values({ projectId, assetId: reference });
   await made(`/api/sounds/${SOUNDS[0]!.id}`, { projectId });
   const job = await made(`/api/projects/${projectId}/exports`, { format: "mp4", resolution: 144 });
   await quiet();
@@ -132,7 +141,8 @@ async function fill(person: Person) {
     .insert(schema.assets)
     .values({
       ...{ id: `ast_copy_${ownerId}`, ownerId, kind: "video", name: "Copy", mime: "video/mp4" },
-      ...{ status: "ready", source: "edited", generation: { from: original } },
+      ...{ status: "ready", source: "edited" },
+      generation: { from: original, how: "clean-voice-3" },
     });
   await services.storage.putFile(`assets/${original}/look4-0`, notes, "application/json");
   const half = (
@@ -153,12 +163,14 @@ async function fill(person: Person) {
   mkdirSync(join(folder, "work", `export-${failed!.id}`), { recursive: true });
   writeFileSync(join(folder, "work", `export-${failed!.id}`, "part.mp4"), "half a video");
   // The server was killed during an import.
-  writeFileSync(join(await newWork(folder, "ingest", ownerId), "proxy.mp4"), "half a video");
+  writeFileSync(join(await newWork(services, "ingest", { ownerId }), "proxy.mp4"), "half a video");
 
   const key = (await made("/api/api-keys", { name: "k", scopes: ["read"] })).key as string;
   await made("/api/webhooks", { url: "https://example.com/hook", events: ["run.finished"] });
   await saveKey(services, ownerId, "fal", "a-secret-key");
   const styleId = (await made("/api/styles", { name: "Mine" })).id;
+  const sharedStyle = (await made("/api/shares", { styleId })).id as string;
+  await made(`/api/shares/${sharedStyle}/copy`, {});
   const chatId = `cht_${ownerId}`;
   const runId = `run_${ownerId}`;
   const own = { ownerId, projectId };
@@ -190,6 +202,17 @@ async function fill(person: Person) {
       status: "succeeded",
     });
   await db().insert(schema.aiSettings).values({ ownerId });
+  // Not of the shared video, which people still open.
+  const about = { ownerId, assetId };
+  await db()
+    .insert(schema.reports)
+    .values({ id: `rep_${ownerId}`, ...about, shareId: "x", title: "Mine", reason: "It is me" });
+  await db()
+    .insert(schema.generationRecords)
+    .values({
+      ...{ id: `rec_${ownerId}`, ...about, kind: "image", model: "m", prompt: "a red bicycle" },
+      outcome: "made",
+    });
   await db()
     .insert(schema.verification)
     .values({ id: ownerId, identifier: "reset", value: ownerId, expiresAt: new Date(2100, 0) });
@@ -207,7 +230,8 @@ async function fill(person: Person) {
         ...{ ...call, id: `use_${status}_${paidBy}_${ownerId}`, purpose: "scene" },
         ...{ status, paidBy, costUsd },
       });
-  return { projectId, assetId, key, link: new URL(link).pathname };
+  const styleLink = `/api/shared-styles/${sharedStyle}`;
+  return { projectId, assetId, key, link: new URL(link).pathname, styleLink };
 }
 
 test("everything of a person goes, and nothing of anybody else", async () => {
@@ -229,17 +253,20 @@ test("everything of a person goes, and nothing of anybody else", async () => {
 
   const summary = (await ana("GET", "/api/account")).body;
   expect(summary).toEqual({
-    ...{ projects: 2, files: 4, exports: 1, styles: 1, links: 1 },
-    ...{ apiKeys: 1, webhooks: 1, providerKeys: 1, proof: "password" },
+    ...{ projects: 2, files: 4, exports: 1, styles: 2, links: 2 },
+    ...{ apiKeys: 1, webhooks: 1, providerKeys: 1, staying: 0, others: 1 },
+    proof: "password",
   });
-  expect((await server.anonymous("GET", hers.link)).status).toBe(200);
+  for (const link of [hers.link, hers.styleLink])
+    expect((await server.anonymous("GET", link)).status).toBe(200);
 
   expect((await remove(ana)).status).toBe(200);
   // At once, whatever is still left to delete.
   expect((await ana("GET", "/api/projects")).status).toBe(401);
   const withKey = { headers: { authorization: `Bearer ${hers.key}` } };
   expect((await server.app.request("/api/projects", withKey)).status).toBe(401);
-  expect((await server.anonymous("GET", hers.link)).status).toBe(404);
+  for (const link of [hers.link, hers.styleLink])
+    expect((await server.anonymous("GET", link)).status).toBe(404);
   // Only what came through the other person's link.
   expect(await db().$count(schema.comments, isNotNull(schema.comments.shareId))).toBe(1);
   const signIn = { email, password: PASSWORD };
@@ -248,7 +275,9 @@ test("everything of a person goes, and nothing of anybody else", async () => {
 
   const left = await everyRow();
   const kept = left.usage!.filter((row) => !rows.usage!.includes(row));
-  expect({ ...left, usage: rows.usage }).toEqual(rows);
+  // The page of the other person in it hears that it is closed.
+  const events = left.events!.filter((row) => !row.includes(guest.userId));
+  expect({ ...left, events, usage: rows.usage }).toEqual(rows);
   expect(everyFile()).toEqual(files);
   // What the server paid, without a word about who it was for.
   expect(kept).toHaveLength(2);
@@ -267,6 +296,7 @@ test("everything of a person goes, and nothing of anybody else", async () => {
   const file = await max("GET", `/api/assets/${his.assetId}/files/original`);
   expect(file.status).toBe(200);
   expect((await server.anonymous("GET", `${his.link}/video`)).status).toBe(200);
+  expect((await server.anonymous("GET", his.styleLink)).status).toBe(200);
   expect((await max("GET", `/api/sounds/${SOUNDS[0]!.id}/file`)).status).toBe(200);
   // The address is free for a new, empty account.
   const again = { ...signIn, name: "ana" };
@@ -404,6 +434,43 @@ test("work stops at once, also while the files of another account are being dele
   erase.mockRestore();
 });
 
+test("a row for somebody else whose account has just gone does not ask to sign in again", async () => {
+  const sam = await server.signUp("sam");
+  const projectId = (await sam("POST", "/api/projects", { name: "Ours" })).body.id;
+  const add = (userId: string) =>
+    db().insert(schema.projectMembers).values({ projectId, userId, role: "viewer" });
+  const change = vi.spyOn(server.services.people, "change");
+  change.mockImplementationOnce(async () => void (await add("usr_gone")));
+  const path = `/api/projects/${projectId}/people/usr_gone`;
+  const other = await sam("PATCH", path, { role: "viewer" });
+  expect([other.status, other.body.error.code]).toEqual([404, "person_gone"]);
+  // The asker's own account.
+  change.mockImplementationOnce(async () => {
+    await db().delete(schema.user).where(eq(schema.user.id, sam.userId));
+    await db()
+      .insert(schema.projects)
+      .values({
+        ...{ id: "prj_late", ownerId: sam.userId, name: "Late", doc: {} as never },
+      });
+  });
+  const own = await sam("PATCH", path, { role: "viewer" });
+  expect([own.status, own.body.error.code]).toEqual([401, "signed_out"]);
+  change.mockRestore();
+});
+
+test("what a crash leaves of work in a project goes with its owner, whoever started it", async () => {
+  const [amy, bob] = [await server.signUp("amy"), await server.signUp("bob")];
+  const projectId = (await amy("POST", "/api/projects", { name: "Ours" })).body.id;
+  const work = await newWork(server.services, "voice", { ownerId: bob.userId, projectId });
+  writeFileSync(join(work, "sound.wav"), "her voice");
+  expect((await remove(bob)).status).toBe(200);
+  await until(() => isGone(bob));
+  expect(readdirSync(work)).toEqual(["sound.wav"]);
+  expect((await remove(amy)).status).toBe(200);
+  await until(() => isGone(amy));
+  expect(everyFile().filter((file) => file.includes(work))).toEqual([]);
+});
+
 test("somebody who comments through a link at that moment does not stop it", async () => {
   const amy = await server.signUp("amy");
   const assetId = await upload(amy, null);
@@ -510,3 +577,87 @@ test("only the person can do it, with the password, or a fresh sign-in and the e
   expect((await typed(` ${email.toUpperCase()} `)).status).toBe(200);
   await until(() => isGone(kim));
 });
+
+/** A project of the first person, in which the second one is an editor who adds and exports. */
+async function together(owner: Person, editor: Person) {
+  const projectId = (await owner("POST", "/api/projects", { name: "Ours" })).body.id as string;
+  await db()
+    .insert(schema.projectMembers)
+    .values({ projectId, userId: editor.userId, role: "editor" });
+  const title = { id: "c_1", type: "text", startMs: 0, durationMs: 200, text: "Hello" };
+  const ops = [{ type: "clip.add", trackId: "trk_overlay", clip: title }];
+  await owner("POST", `/api/projects/${projectId}/commits`, { ops, label: "Add a title" });
+  const added = await upload(editor, projectId);
+  // From the editor's own library, and used here.
+  const lent = await upload(editor, null);
+  await db().insert(schema.projectAssets).values({ projectId, assetId: lent });
+  const settings = { format: "mp4", resolution: 144 };
+  const job = (await editor("POST", `/api/projects/${projectId}/exports`, settings)).body;
+  await quiet();
+  const exported = (await editor("GET", `/api/jobs/${job.id}`)).body;
+  expect(exported.status, exported.error).toBe("succeeded");
+  return { projectId, added, lent, exported: exported.result.assetId as string };
+}
+const opens = async (person: Person, assetId: string) =>
+  (await person("GET", `/api/assets/${assetId}/files/original`)).status;
+
+test.each(["is still in it", "was taken out before"])(
+  "what someone added to a project of somebody else stays when their account goes and they %s",
+  async (when) => {
+    const [amy, bob] = [await server.signUp("amy"), await server.signUp("bob")];
+    const { projectId, added, lent, exported } = await together(amy, bob);
+    const his = await upload(bob, null);
+    const report = { id: `report-${added}`, assetId: added, shareId: "gone", title: "Trip" };
+    await db()
+      .insert(schema.reports)
+      .values({ ...report, ownerId: bob.userId, reason: "Mine", decision: "removed" });
+    if (when === "was taken out before") {
+      const path = `/api/projects/${projectId}/people/${bob.userId}`;
+      expect((await amy("DELETE", path)).status).toBeLessThan(300);
+    }
+    await quiet();
+    // Only what goes is counted. What he added is Amy's already once he was taken out.
+    const staying = when === "was taken out before" ? 1 : 3;
+    expect((await bob("GET", "/api/account")).body).toMatchObject({
+      files: 1,
+      exports: 0,
+      staying,
+    });
+    expect((await remove(bob)).status).toBe(200);
+    await until(() => isGone(bob));
+
+    expect((await amy("GET", `/api/projects/${projectId}`)).status).toBe(200);
+    const files = [added, lent, exported];
+    expect(await Promise.all(files.map((id) => opens(amy, id)))).toEqual([200, 200, 200]);
+    expect(everyFile().filter((file) => file.includes(his))).toEqual([]);
+    // A video that was hidden for good stays hidden.
+    expect(await isHidden(db(), added)).toBe(true);
+
+    // Now they are hers, so they go with her.
+    expect((await remove(amy)).status).toBe(200);
+    await until(() => isGone(amy));
+    expect(everyFile().filter((file) => files.some((id) => file.includes(id)))).toEqual([]);
+  },
+  60_000,
+);
+
+test("whoever worked in a project keeps their own files when its owner's account goes", async () => {
+  const [amy, bob] = [await server.signUp("amy"), await server.signUp("bob")];
+  const { projectId, added, lent, exported } = await together(amy, bob);
+  const hers = await upload(amy, projectId);
+  const token = "somebody";
+  await db()
+    .insert(schema.projectInvites)
+    .values({
+      ...{ id: "inv_bob", projectId, email: "x@example.com", role: "viewer", hash: token },
+      expiresAt: new Date(2100, 0),
+    });
+  expect((await remove(amy)).status).toBe(200);
+  // At once, also while her files are still being deleted.
+  expect((await bob("GET", `/api/projects/${projectId}`)).status).toBe(404);
+  await until(() => isGone(amy));
+  const files = [added, lent, exported];
+  expect(await Promise.all(files.map((id) => opens(bob, id)))).toEqual([200, 200, 200]);
+  expect(await opens(bob, hers)).toBe(404);
+  expect(everyFile().filter((file) => file.includes(hers))).toEqual([]);
+}, 60_000);

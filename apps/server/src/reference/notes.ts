@@ -41,6 +41,9 @@ const ProjectSummary = z.strictObject({
   durationMs: z.int(),
   coverAssetId: nullableText,
   canvas: Canvas,
+  role: z
+    .enum(["owner", "editor", "viewer"])
+    .describe("What you are in it. Viewers cannot change anything."),
   createdAt: date,
   updatedAt: date,
 });
@@ -56,6 +59,10 @@ const Revision = z.strictObject({
   label: z.string(),
   groupId: nullableText.describe("Edits with the same one are undone together."),
   undone: z.boolean(),
+  mine: z
+    .boolean()
+    .describe("Whether it is an edit of yours. Undo and redo go only through these."),
+  person: nullableText.describe("The name of whoever made it, or whose agent did."),
   createdAt: date,
 });
 const effects = z
@@ -74,7 +81,13 @@ const Commit = z.strictObject({
   ),
   kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
-const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
+const Change = Revision.omit({
+  createdAt: true,
+  groupId: true,
+  undone: true,
+  mine: true,
+  person: true,
+}).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
   effects,
 });
@@ -94,9 +107,11 @@ const Comment = z.strictObject({
   text: z.string(),
   done: z.boolean(),
   createdAt: date,
+  mayDelete: z.boolean().describe("Whether you may: an editor only their own, the owner any."),
 });
 const Asset = z.strictObject({
   id: z.string(),
+  ownerId: z.string().describe("Whoever added it. Only they can try again what failed."),
   projectId: nullableText,
   kind: z.enum(["video", "image", "audio"]),
   name: z.string(),
@@ -122,9 +137,16 @@ const Asset = z.strictObject({
     ),
   hasTranscript: z.boolean(),
   generation: z
-    .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
+    .strictObject({
+      request: z.record(z.string(), z.unknown()),
+      costUsd: z.number().nullable().describe("Null for a file that another person made."),
+    })
     .nullable()
     .describe("How it was made here, or null."),
+  copyOf: z
+    .strictObject({ assetId: z.string(), edit: z.enum(["cleanVoice", "cutOut"]) })
+    .nullable()
+    .describe("The file that a one-click edit made this copy of, or null."),
   attribution: z
     .strictObject({
       source: z.string().optional(),
@@ -155,6 +177,8 @@ const Model = z.looseObject({
   price: z.string(),
   seconds: z.number().describe("How long it usually takes."),
   available: z.boolean().describe("False until a key for its provider is added."),
+  old: z.boolean().optional().describe("Replaced by a newer one. It still works."),
+  atOnce: z.int().optional().describe("How many are made at the same time. The rest wait."),
 });
 const usd = z.number();
 const calls = z.int();
@@ -300,10 +324,10 @@ const Run = RunSummary.extend({
   spentUsd: z.number(),
   reviewSteps: z.array(z.string()).describe("Keys of the steps to read before you continue."),
   pausedBy: z
-    .enum(["run_limit", "key_limit", "platform_limit", "no_credit"])
+    .enum(["run_limit", "key_limit", "platform_limit", "no_credit", "first_part"])
     .nullable()
     .describe(
-      "Which limit paused it: the run's own budget, the API key's monthly limit, the server's allowance, or an empty balance at a provider. Only a higher budgetUsd helps with run_limit.",
+      "Why it paused. first_part: look at what is made so far, then continue for the rest. Otherwise which limit it was: the run's own budget, the API key's monthly limit, the server's allowance, or an empty balance at a provider. Only a higher budgetUsd helps with run_limit.",
     ),
   updatedAt: date,
   tasks: z.array(
@@ -315,6 +339,12 @@ const Run = RunSummary.extend({
     }),
   ),
 });
+const PartPrices = z
+  .strictObject({
+    ...{ script: z.number(), pictures: z.number(), clips: z.number() },
+    ...{ voices: z.number(), sounds: z.number(), checks: z.number() },
+  })
+  .describe("The most that each part costs. Pictures made on this server cost nothing.");
 const VideoEstimate = z.strictObject({
   mode: z.enum(["single", "team"]),
   reason: z.string().describe("Why one model or a team makes it."),
@@ -326,14 +356,30 @@ const VideoEstimate = z.strictObject({
   priceUnknown: z
     .boolean()
     .describe("One of the models is your own and has no price, so its cost is not counted here."),
+  shots: z.number().optional().describe("Only for a video made like a reference."),
+  picturesUsd: z
+    .number()
+    .optional()
+    .describe("The most it costs to see all pictures first, with the script."),
+  parts: PartPrices.optional(),
+  firstShotUsd: z
+    .number()
+    .optional()
+    .describe("The most it costs to see one finished shot first, with the script."),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({
   id: z.string(),
-  assetId: z.string(),
+  assetId: nullableText.describe("The video it opens."),
+  styleId: nullableText.describe("The style it opens."),
   title: z.string(),
   comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
+  hidden: z
+    .boolean()
+    .describe(
+      "Somebody reported the video, so nobody can watch it unless the server's owner allows it.",
+    ),
 });
 const StyleValues = z.strictObject(
   Object.fromEntries(
@@ -634,6 +680,12 @@ export const NOTES: Record<string, Note> = {
     about: "Then send the file in parts of up to partBytes, and finish.",
     answer: Upload,
   },
+  "POST /assets/from-link": {
+    title: "Add a video from a link",
+    about:
+      "One YouTube or Instagram video of up to 3 hours. Use videos you own or may reuse. The media is there at once: wait until its status is ready, or failed, with the reason as error.",
+    answer: z.strictObject({ asset: Asset, job: Job }),
+  },
   "GET /assets/:id": {
     title: "Read media details",
     about: "After an upload, wait until status is ready.",
@@ -687,10 +739,27 @@ export const NOTES: Record<string, Note> = {
     about: "A key limited to one project has to name it as projectId.",
     answer: z.array(SmartEdit),
   },
+  "GET /smart/clips": {
+    title: "List the clips you had made",
+    about: "Your newest 20 jobs from POST /smart/clips.",
+    answer: z.array(Job),
+  },
+  "POST /smart/clips/estimate": {
+    title: "Ask what making clips would cost",
+    about:
+      "Everything together, also the transcript if there is none. About what it costs in dollars, and how many seconds it takes. Nothing is charged.",
+    answer: Estimate.omit({ model: true }),
+  },
+  "POST /smart/clips": {
+    title: "Make clips from a long video",
+    about:
+      "One job that writes down what is said if nobody has, picks the best parts, and makes a project of each, with captions. This can cost money. When it is done, its result has aspect, captionStyle, and clips, best first. A clip has what a highlight has, and projectId, or problem with the reason why it has no project. Asking for the same again while it runs answers with the same job.",
+    answer: Job,
+  },
   "POST /smart/highlights": {
     title: "Find the best short clips in a long video",
     about:
-      "The video needs a transcript. This can cost money. When the job is done, its result has highlights: startMs, endMs, title, opening, reason, and score, best first.",
+      "The video needs a transcript. This can cost money. When the job is done, its result has highlights: startMs, endMs, title, opening, reason, score, and scores, best first. scores has four sides, each 0 to 100: hook, flow, value, and share. score is worked out from them.",
     answer: Job,
   },
   "POST /smart/highlights/estimate": {
@@ -887,12 +956,22 @@ export const NOTES: Record<string, Note> = {
     about: "Server-sent events for one project, or for the account without projectId.",
     answers: "events",
   },
-  "GET /shares": { title: "Read a video's public link", answer: Share.nullable() },
+  "GET /shares": {
+    title: "Read the public link of a video or a style",
+    about: "Name one of the two.",
+    answer: Share.nullable(),
+  },
   "POST /shares": {
-    title: "Make a public link to a video",
+    title: "Make a public link to a video or a style",
     about:
-      "Anyone with the link can watch. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change either; without comments, that stays as it is.",
+      "Anyone with the link can watch the video, or see the style and take a copy. A style's link shows its name and values, never its videos. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change the title or comments; without comments, that stays as it is.",
     answer: Share,
+  },
+  "POST /shares/:id/copy": {
+    title: "Copy a shared style",
+    about:
+      "id is the last part of the link. The copy is yours, and stays when the link ends. Its values count as chosen, so new videos do not change them.",
+    answer: Style,
   },
   "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },
   "GET /styles": {
@@ -995,6 +1074,30 @@ export const NOTES: Record<string, Note> = {
     title: "Correct a recipe",
     about: "Each part you send replaces that whole part, and counts as certain.",
     answer: Recipe,
+  },
+  "POST /styles/:id/examples/:exampleId/make": {
+    title: "Make a video like this one",
+    about:
+      "The example needs a recipe. first says what is made before you look and continue the run: every picture, one whole shot, or everything. This costs money, never more than budgetUsd.",
+    answer: z.strictObject({ projectId: z.string(), runId: z.string() }),
+  },
+  "POST /styles/:id/examples/:exampleId/make/estimate": {
+    title: "See what a video like this one costs",
+    about: "With the same body. This is free.",
+    answer: z.strictObject({
+      pictures: z
+        .number()
+        .describe("The most it costs to see all pictures first, with the script."),
+      shot: z
+        .number()
+        .describe("The most it costs to see one finished shot first, with the script."),
+      all: z
+        .tuple([z.number(), z.number()])
+        .describe("What everything usually costs, and the most."),
+      minutes: z.number(),
+      parts: PartPrices,
+      leastUsd: z.number().describe("A lower budgetUsd is refused."),
+    }),
   },
   "DELETE /styles/:id/examples/:exampleId": { title: "Forget a video", answer: Ok },
   "POST /imports/check": {

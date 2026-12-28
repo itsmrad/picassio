@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createFalClient } from "@fal-ai/client";
 import { callProvider, ProviderError, providerError } from "../ai/http.ts";
 import { AppError, PlainError } from "../errors.ts";
-import { IMAGE_SIZES, imageSize } from "./catalog.ts";
+import { IMAGE_SIZES, imageSize, MEDIA_MODELS } from "./catalog.ts";
 import type { Maker, Reference } from "./maker.ts";
 import type { FinalRequest } from "./request.ts";
 
@@ -12,6 +12,8 @@ import type { FinalRequest } from "./request.ts";
 interface Ticket {
   /** When it was sent. */
   at: string;
+  /** What fal calls it. Older ones do not have it. */
+  id: string;
   status: string;
   response: string;
   cancel: string;
@@ -19,7 +21,9 @@ interface Ticket {
 interface Links {
   images: string[];
   video?: string;
+  firstFrame?: string;
   endFrame?: string;
+  sound?: string;
 }
 type Input = Record<string, unknown>;
 
@@ -47,35 +51,88 @@ const ENDPOINTS: Record<string, (r: FinalRequest, links: Links) => [endpoint: st
       ...(images.length && { image_urls: images }),
     },
   ],
-  "fal/h3-max": (r, { images, endFrame }) => [
-    images.length || endFrame ? "minimax/h3-max/image-to-video" : "minimax/h3-max/text-to-video",
+  "fal/nano-banana-3": (r, { images }) => [
+    images.length ? "google/nano-banana-3/edit" : "google/nano-banana-3",
+    {
+      aspect_ratio: r.aspect ?? "auto",
+      resolution: r.resolution,
+      num_images: 1,
+      limit_generations: true,
+      // Thinking costs money.
+      thinking_level: "minimal",
+      ...(images.length && { image_urls: images }),
+    },
+  ],
+  "fal/muse-image-2": (r, { images }) => [
+    images.length ? "meta/muse-image-2/edit" : "meta/muse-image-2",
+    {
+      aspect_ratio: r.aspect,
+      num_images: 1,
+      output_format: "png",
+      ...(images.length && { image_urls: images }),
+    },
+  ],
+  "fal/h3-max": (r, { images, firstFrame, endFrame, sound }) => [
+    `minimax/h3-max/${images.length ? "reference" : firstFrame || endFrame ? "image" : "text"}-to-video`,
     {
       duration: r.durationMs! / 1000,
       resolution: r.resolution!.toUpperCase(),
       generate_audio: r.params.sound ?? true,
-      ...(images[0] && { image_url: images[0] }),
+      ...(images.length && { reference_image_urls: images }),
+      ...(firstFrame && { image_url: firstFrame }),
       ...(endFrame && { end_image_url: endFrame }),
-      ...(!images.length && !endFrame && { aspect_ratio: r.aspect }),
+      ...(sound && { target_audio_url: sound }),
+      // Otherwise it takes the shape of the frame.
+      ...(!firstFrame && (images.length || !endFrame) && { aspect_ratio: r.aspect }),
     },
   ],
-  "fal/kling-v3-pro": (r, { images, endFrame }) => [
-    `fal-ai/kling-video/v3/pro/${images.length ? "image" : "text"}-to-video`,
+  "fal/muse-video-2": (r, { images, firstFrame, sound }) => {
+    const base = { duration: wholeSeconds(r), resolution: r.resolution, aspect_ratio: r.aspect };
+    if (!images.length && !sound) {
+      return firstFrame
+        ? ["meta/muse-video-2/image-to-video", { ...base, image_url: firstFrame }]
+        : ["meta/muse-video-2/text-to-video", base];
+    }
+    // The prompt says which one is the first frame, see `fullPrompt`.
+    const pictures = [...images, ...(firstFrame ? [firstFrame] : [])];
+    return [
+      "meta/muse-video-2/reference-to-video",
+      {
+        ...base,
+        ...(pictures.length && { reference_image_urls: pictures }),
+        ...(sound && { reference_audio_urls: [sound] }),
+      },
+    ];
+  },
+  "fal/kling-4.5-preview": (r, { images, firstFrame, endFrame }) => {
+    const base = { duration: wholeSeconds(r), resolution: r.resolution };
+    if (firstFrame || endFrame) {
+      const frames = { start_image_url: firstFrame, end_image_url: endFrame };
+      return ["kling/v4.5-preview/image-to-video", { ...base, ...frames }];
+    }
+    return [
+      `kling/v4.5-preview/${images.length ? "reference" : "text"}-to-video`,
+      { ...base, aspect_ratio: r.aspect, ...(images.length && { image_urls: images }) },
+    ];
+  },
+  "fal/kling-v3-pro": (r, { firstFrame, endFrame }) => [
+    `fal-ai/kling-video/v3/pro/${firstFrame ? "image" : "text"}-to-video`,
     {
       duration: String(wholeSeconds(r)),
       generate_audio: r.params.sound ?? true,
-      ...(images[0]
-        ? { start_image_url: images[0], ...(endFrame && { end_image_url: endFrame }) }
+      ...(firstFrame
+        ? { start_image_url: firstFrame, ...(endFrame && { end_image_url: endFrame }) }
         : { aspect_ratio: r.aspect }),
     },
   ],
-  "fal/seedance-2.5": (r, { images, endFrame }) => [
-    `bytedance/seedance-2.5/us/${images.length ? "image" : "text"}-to-video`,
+  "fal/seedance-2.5": (r, { firstFrame, endFrame }) => [
+    `bytedance/seedance-2.5/us/${firstFrame ? "image" : "text"}-to-video`,
     {
       duration: String(wholeSeconds(r)),
       resolution: r.resolution,
       generate_audio: r.params.sound ?? true,
-      ...(images[0]
-        ? { image_url: images[0], ...(endFrame && { end_image_url: endFrame }) }
+      ...(firstFrame
+        ? { image_url: firstFrame, ...(endFrame && { end_image_url: endFrame }) }
         : { aspect_ratio: r.aspect }),
     },
   ],
@@ -104,7 +161,7 @@ const ENDPOINTS: Record<string, (r: FinalRequest, links: Links) => [endpoint: st
   "fal/cassette-sfx": (r) => ["cassetteai/sound-effects-generator", { duration: wholeSeconds(r) }],
 };
 
-const SEEDLESS = /kling|seedance|music|sfx/;
+const SEEDLESS = /kling|seedance|muse|music|sfx/;
 
 /** What fal is asked for: which of its models, and with what. */
 export function falRequest(request: FinalRequest, links: Links): [endpoint: string, Input] {
@@ -221,6 +278,7 @@ export const falMaker: Maker = {
       const made = (await response.json()) as Record<string, string>;
       ticket = {
         at,
+        id: made.request_id ?? "",
         status: falAddress(made.status_url, "queue"),
         response: falAddress(made.response_url, "queue"),
         cancel: falAddress(made.cancel_url, "queue"),
@@ -254,7 +312,9 @@ export const falMaker: Maker = {
       throw error;
     }
     const result = await ask<Input>(ticket.response, true);
-    return { mime: MIMES[request.kind]!, source: findFile(result) };
+    const model = MEDIA_MODELS.find((m) => m.id === request.model);
+    const costUsd = model?.realCost?.(request, result);
+    return { mime: MIMES[request.kind]!, source: findFile(result), costUsd };
   },
 };
 

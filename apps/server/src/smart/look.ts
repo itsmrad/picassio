@@ -42,9 +42,14 @@ export async function lookAt(
   services: Services,
   asset: Asset,
   range: { startMs: number; endMs: number },
-  options: { signal: AbortSignal; progress?: (fraction: number) => void },
+  options: {
+    /** Whose work it is, and in which project. */
+    place: { ownerId: string; projectId?: string };
+    signal: AbortSignal;
+    progress?: (fraction: number) => void;
+  },
 ): Promise<Look> {
-  const { storage, config, smartThread } = services;
+  const { storage, smartThread } = services;
   const first = Math.floor(range.startMs / PART_MS);
   const last = Math.max(first, Math.ceil(range.endMs / PART_MS) - 1);
   const parts: Look[] = [];
@@ -55,7 +60,7 @@ export async function lookAt(
       const key = lookKey(asset, n);
       const stored = await storage.size(key);
       if (!work) {
-        work = await newWork(config.DATA_DIR, "look", asset.ownerId);
+        work = await newWork(services, "look", options.place);
       }
       const file = join(work, "look.json");
       if (stored) {
@@ -184,7 +189,8 @@ const tidy = ({ x, y, w, h, score }: Box): Box => ({
   score: round(score),
 });
 
-async function* frames(stream: Readable, bytes: number): AsyncGenerator<Uint8Array> {
+/** Whole pictures from a stream of raw pixels. */
+export async function* frames(stream: Readable, bytes: number): AsyncGenerator<Uint8Array> {
   let frame = new Uint8Array(bytes);
   let filled = 0;
   for await (const chunk of stream as AsyncIterable<Buffer>) {

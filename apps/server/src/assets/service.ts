@@ -20,16 +20,17 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { keepForOwner, may, mayReadAsset, placeToEdit, requireRight } from "../access/project.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { type AssetFiles, assets, projects, styleExamples } from "../db/schema.ts";
+import { type AssetFiles, assets, projects, shares, styleExamples } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import type { Jobs } from "../jobs/queue.ts";
 import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
 import { shownAsset } from "../shown.ts";
-import { lookKeys } from "../smart/stored.ts";
+import { COPIES, lookKeys, samePictureAs, type Transcript, wordsIn } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
 import { plainName } from "../text.ts";
 
@@ -120,7 +121,7 @@ export class Assets {
     return { id, kind, name, durationMs, width, height, hasAudio };
   }
 
-  /** With a project: what was added in it, and what it uses from elsewhere. */
+  /** With a project: what was added in it, and what it uses from elsewhere. Else the person's own. */
   async list(
     ownerId: string,
     filter: { projectId?: string; kind?: AssetKind; search?: string; before?: string },
@@ -129,22 +130,22 @@ export class Assets {
     const pattern = filter.search && `%${filter.search.replace(/[\\%_]/g, "\\$&")}%`;
     const { projectId } = filter;
     // Read once for the whole list, because a project can be large.
-    const used = this.db
-      .select({ id: sql<string>`jsonb_object_keys(${projects.doc}->'assets')` })
-      .from(projects)
-      .where(and(eq(projects.id, projectId ?? ""), eq(projects.ownerId, ownerId)));
+    const inProject = sql`(select a.id from assets a where a.project_id = ${projectId}
+      union select jsonb_object_keys(p.doc->'assets') from projects p where p.id = ${projectId})`;
     return this.db
       .select(words ? whole : withoutWords)
       .from(assets)
       .where(
         and(
-          eq(assets.ownerId, ownerId),
+          projectId
+            ? and(may(ownerId, "read", projectId), sql`${assets.id} in ${inProject}`)
+            : eq(assets.ownerId, ownerId),
+          mayReadAsset(ownerId),
           isNull(assets.deletedAt),
           ne(assets.source, "reference"),
-          projectId ? or(eq(assets.projectId, projectId), inArray(assets.id, used)) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
-          await olderThan(this.db, assets, ownerId, filter.before),
+          await olderThan(this.db, assets, mayReadAsset(ownerId), filter.before),
         ),
       )
       .orderBy(desc(assets.createdAt), desc(assets.id))
@@ -169,7 +170,45 @@ export class Assets {
     return this.db
       .select(words ? whole : withoutWords)
       .from(assets)
-      .where(and(inArray(assets.id, assetIds), eq(assets.ownerId, ownerId)));
+      .where(and(inArray(assets.id, assetIds), mayReadAsset(ownerId)));
+  }
+
+  /** For the queue, which tidies up after a person who may have left the project meanwhile. */
+  async forCleanUp(assetId: string): Promise<Asset | undefined> {
+    const [asset] = await this.db.select().from(assets).where(eq(assets.id, assetId));
+    return asset;
+  }
+
+  /** The asset, if this person may change the file itself, and not only use it in a project. */
+  async getToEdit(assetId: string, ownerId: string): Promise<Asset> {
+    const asset = await this.get(assetId, ownerId);
+    await this.checkMayChange(asset, ownerId);
+    return asset;
+  }
+
+  async checkMayChange(asset: Asset, ownerId: string) {
+    if ((await this.placeToEdit(asset, ownerId)) !== asset.projectId) {
+      const text = "This file is from another project of its owner. Only they can change it.";
+      throw new AppError(403, "view_only", text);
+    }
+  }
+
+  /** A public link shows a file to anyone, so only the owner of its project makes or ends one. */
+  async checkMayPublish(asset: Asset, userId: string) {
+    if (asset.projectId ? await this.ownsProjectOf(asset, userId) : asset.ownerId === userId)
+      return;
+    const text = "Only the owner of this project can make or end a public link. Ask them to do it.";
+    throw new AppError(403, "owner_only", text);
+  }
+
+  private async ownsProjectOf({ projectId }: Asset, userId: string) {
+    const its = and(eq(projects.id, projectId!), may(userId, "own", projects.id));
+    return !!projectId && (await this.db.$count(projects, its)) > 0;
+  }
+
+  /** See `placeToEdit` in access/project.ts. */
+  placeToEdit(asset: Asset, ownerId: string) {
+    return placeToEdit(this.db, ownerId, asset);
   }
 
   async usedBytes(ownerId: string, tx: Db | Tx = this.db): Promise<number> {
@@ -236,8 +275,10 @@ export class Assets {
 
   async create(
     values: Omit<typeof assets.$inferInsert, "id"> & { id?: string },
-    tx: Db | Tx = this.db,
+    tx?: Tx,
   ): Promise<Asset> {
+    if (!tx) return this.db.transaction((tx) => this.create(values, tx));
+    if (values.projectId) await requireRight(tx, values.ownerId, values.projectId, "edit");
     const [asset] = await tx
       .insert(assets)
       .values({ id: newId("ast"), ...values })
@@ -254,6 +295,7 @@ export class Assets {
     const sound = findSound(soundId);
     if (!sound) throw notFound("Sound");
     const { name, group, durationMs } = sound;
+    if (projectId) await requireRight(this.db, ownerId, projectId, "edit");
     const [asset] = await this.db
       .insert(assets)
       .values({
@@ -385,8 +427,8 @@ export class Assets {
     await this.jobs.enqueue(
       {
         type: "asset.ingest",
-        ownerId: asset.ownerId,
-        projectId: asset.projectId,
+        ownerId: processing.ownerId,
+        projectId: processing.projectId,
         payload: { assetId: asset.id, path },
         priority: 10,
       },
@@ -402,32 +444,49 @@ export class Assets {
     return asset;
   }
 
-  /** Copies with a cleaned voice say the same, so nobody has to pay for their words again. */
-  async giveWordsToCopies({ id, ownerId }: Asset, transcript: NonNullable<Asset["transcript"]>) {
-    const copies = await this.db
-      .update(assets)
-      .set({ transcript })
-      .where(
-        and(
-          eq(assets.ownerId, ownerId),
-          eq(assets.source, "edited"),
-          sql`${assets.generation}->>'from' = ${id}`,
-          isNull(assets.transcript),
-          isNull(assets.deletedAt),
-        ),
-      )
-      .returning();
-    for (const copy of copies) await this.announce(copy);
+  /** Copies that an edit made say the same, so nobody has to pay for their words again. */
+  async giveWordsToCopies({ id, ownerId, projectId }: Asset, transcript: Transcript) {
+    // Somebody else's copy lies in a project that has the original too.
+    const places = sql`(select ${projectId}::text
+      union select g.project_id from project_assets g where g.asset_id = ${id})`;
+    const wordless = and(
+      sql`(${assets.ownerId} = ${ownerId} or ${assets.projectId} in ${places})`,
+      eq(assets.source, "edited"),
+      sql`${assets.generation}->>'from' = ${id}`,
+      isNull(assets.transcript),
+      isNull(assets.deletedAt),
+    );
+    for (const copy of await this.db.select().from(assets).where(wordless)) {
+      const words = wordsIn(copy, transcript);
+      const [given] = await this.db
+        .update(assets)
+        .set({ transcript: words })
+        .where(and(eq(assets.id, copy.id), wordless))
+        .returning();
+      if (!given) continue;
+      await this.announce(given);
+      // A cut-out may be made from a copy with a cleaned voice.
+      await this.giveWordsToCopies(given, words);
+    }
   }
 
   /**
    * Hides the asset. Files stay, because projects and older versions may still use them. An upload
-   * that never finished is in no project, so it goes at once.
+   * that never finished is in no project, so it goes at once. An editor deletes only their own files.
    */
   async remove(assetId: string, ownerId: string) {
-    const asset = await this.get(assetId, ownerId);
+    const asset = await this.getToEdit(assetId, ownerId);
+    if (asset.ownerId !== ownerId && !(await this.ownsProjectOf(asset, ownerId))) {
+      const text =
+        "Only the person who added this file, or the owner of the project, can delete it.";
+      throw new AppError(403, "not_yours", text);
+    }
     // No project can use a reference, so nothing needs its files.
     if (asset.source === "reference") return this.discardReference(asset);
+    // Deleting it would end the link too.
+    if (await this.db.$count(shares, eq(shares.assetId, assetId))) {
+      await this.checkMayPublish(asset, ownerId);
+    }
     const [unfinished] = await this.db
       .delete(assets)
       .where(and(eq(assets.id, assetId), eq(assets.status, "uploading")))
@@ -447,7 +506,9 @@ export class Assets {
   async removeUnusedCopies() {
     const isOldCopy = and(
       eq(assets.source, "edited"),
-      sql`${assets.generation}->>'how' like 'clean-voice-%'`,
+      or(
+        ...Object.values(COPIES).map((how) => sql`${assets.generation}->>'how' like ${`${how}%`}`),
+      ),
       isNull(assets.deletedAt),
       lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
       sql`not exists (select 1 from shares s where s.asset_id = ${assets.id})`,
@@ -477,8 +538,8 @@ export class Assets {
   /** Deletes an asset and its files at once, for one that no project can be using. */
   async erase(asset: Asset) {
     const { id } = asset;
-    // What was seen in a copy is stored with its original, which may have gone before the copy.
-    const from = asset.source === "edited" && (asset.generation?.from as string | undefined);
+    // What was seen in such a copy is stored with its original, which may have gone before the copy.
+    const from = samePictureAs(asset);
     const last = from && !(await this.db.$count(assets, eq(assets.id, from)));
     const seen = lookKeys(last ? { id: from, durationMs: asset.durationMs } : asset);
     // Files first: while the row is there, they still count and can be deleted later.
@@ -487,6 +548,32 @@ export class Assets {
     await this.storage.remove([...Object.values(asset.files), ...importedKeys(id), ...seen]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
+  }
+
+  /**
+   * Gives files a home again that their person could not reach: from a project that is gone for
+   * good, and from one that they are not in any more, if the server stopped while removing them.
+   */
+  async rehome() {
+    const gone = await this.db
+      .selectDistinct({ id: projects.id })
+      .from(projects)
+      .innerJoin(assets, eq(assets.projectId, projects.id))
+      .where(and(ne(projects.ownerId, assets.ownerId), lt(projects.deletedAt, keptSince())));
+    for (const { id } of gone) {
+      await this.db.transaction(async (tx) => {
+        await keepForOwner(tx, id);
+        const owner = sql`(select p.owner_id from projects p where p.id = ${id})`;
+        await tx
+          .update(assets)
+          .set({ projectId: null })
+          .where(and(eq(assets.projectId, id), ne(assets.ownerId, owner)));
+      });
+    }
+    const stranded = sql`exists (select 1 from projects p where p.id = ${assets.projectId}
+      and p.owner_id <> ${assets.ownerId} and not exists (select 1 from project_members m
+        where m.project_id = p.id and m.user_id = ${assets.ownerId}))`;
+    await this.db.update(assets).set(HANDED_OVER).where(stranded);
   }
 
   /** Deletes media removed a while ago that no project or saved version uses. */
@@ -527,14 +614,26 @@ export class Assets {
   }
 
   /**
-   * Every asset in a project of this person that can be opened or restored, or in its saved versions.
+   * Every asset that a project uses which can be opened or restored, also only in a saved version:
+   * a project of this person, or of anyone they share a project with that holds a file of theirs.
    * With `historySince`, also those that an undo can bring back, if they were added after that moment.
    * Reads each document once, because there can be thousands.
    */
   private async usedBy(ownerId: string, { historySince }: { historySince?: Date } = {}) {
     // An hour longer than people can restore a project, so that the two never meet.
     const since = new Date(keptSince().getTime() - 3600_000).toISOString();
-    const kept = sql`p.owner_id = ${ownerId} and (p.deleted_at is null or p.deleted_at > ${since})`;
+    const holding = sql`(
+      select a.project_id from assets a where a.owner_id = ${ownerId} and a.project_id is not null
+      union select g.project_id from project_assets g join assets a on a.id = g.asset_id
+        where a.owner_id = ${ownerId})`;
+    // Whoever can open a project that holds a file may also use the file in projects of their own.
+    // A union and not an "or", so that the index on the owner finds the projects.
+    const people = sql`(
+      select ${ownerId}::text
+      union select o.owner_id from projects o where o.id in ${holding}
+      union select m.user_id from project_members m where m.project_id in ${holding})`;
+    const kept = sql`p.owner_id in ${people}
+      and (p.deleted_at is null or p.deleted_at > ${since})`;
     const inHistory = sql`union
       select substr(e->>'target', 7) from projects p
         join revisions r on r.project_id = p.id, jsonb_array_elements(r.effects) e
@@ -571,6 +670,7 @@ export class Assets {
       .where(
         and(
           eq(assets.ownerId, ownerId),
+          mayReadAsset(ownerId),
           eq(assets.status, "ready"),
           ne(assets.source, "reference"),
           or(
@@ -620,9 +720,16 @@ export class Assets {
         ownerId: asset.ownerId,
         projectId: asset.projectId,
         type: "asset",
-        data: { ...shownAsset(asset), deletedAt: asset.deletedAt },
+        // As its owner sees it. `routes/events.ts` leaves out what others may not see.
+        data: { ...shownAsset(asset, asset.ownerId), deletedAt: asset.deletedAt },
       },
       tx,
     );
   }
 }
+
+/** The file goes to the owner of its project. Trying it again is not part of the old run any more. */
+export const HANDED_OVER = {
+  ownerId: sql`(select p.owner_id from projects p where p.id = ${assets.projectId})`,
+  generation: sql`${assets.generation} #- '{context,runId}'`,
+};

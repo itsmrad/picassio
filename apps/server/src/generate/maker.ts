@@ -1,9 +1,9 @@
 import type { Transcript } from "../speech/types.ts";
 import type { FinalRequest } from "./request.ts";
 
-/** A local copy of a picture or clip to start from, in a format and size every model takes. */
+/** A local copy of a picture, clip, or sound to start from, in a format and size every model takes. */
 export interface Reference {
-  role: "image" | "video" | "endFrame";
+  role: "image" | "video" | "firstFrame" | "endFrame" | "sound";
   path: string;
   mime: string;
 }
@@ -25,6 +25,8 @@ export interface Made {
   mime: string;
   source: Uint8Array | { url: string; mime?: string };
   transcript?: Transcript;
+  /** What the provider calls this request. fal says it earlier, in what is saved. */
+  requestId?: string;
   /** What it really cost, when the provider says so. */
   costUsd?: number;
 }

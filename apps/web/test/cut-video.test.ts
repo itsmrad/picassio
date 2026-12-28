@@ -19,7 +19,7 @@ function open(startMs: number, locked = false) {
     emptyProject(),
     ops.map((op) => Op.parse(op)),
   );
-  const start = { id: "prj", ownerId: "usr", name: "Test", doc, revision: 0 };
+  const start = { id: "prj", userId: "usr", name: "Test", doc, revision: 0 };
   const saved = async () => ({ revision: 0, effects: [] });
   const editor = createEditor(start, {
     ...{ commit: saved, undo: saved, redo: saved },

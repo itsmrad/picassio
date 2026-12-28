@@ -1,5 +1,5 @@
 import { findsNobody, streamed } from "../../server/test/provider.ts";
-import { answerForStudio } from "./script-studio.ts";
+import { answerForStudio, HEARD } from "./script-studio.ts";
 
 type Block = string | { tool: string; input: unknown };
 interface Message {
@@ -56,6 +56,18 @@ const textOf = (content: Message["content"]) =>
   typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** Answers for the service that writes down what is said. Every key is a good one. */
+export function scriptListening() {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith("https://api.elevenlabs.io/")) return real(url, init);
+    if (String(url).endsWith("/user/subscription"))
+      return Response.json({ tier: "free", character_count: 0, character_limit: 10_000 });
+    await wait(1500);
+    return Response.json({ language_code: "en", words: HEARD });
+  };
+}
 
 export function scriptModel() {
   const real = globalThis.fetch;

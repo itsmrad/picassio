@@ -33,6 +33,16 @@ const action = (label: string, run: () => void, more: More = {}): Action => ({
   ...more,
 });
 
+/** What somebody who may only look can do: play, go to a moment, and zoom. */
+export function watchingActions(editor: Editor): Action[] {
+  const all = timelineActions(editor);
+  return [
+    ...[all.play, all.frameBack, all.frameForward, all.framesBack, all.framesForward],
+    ...[all.previousCut, all.nextCut, all.start, all.end, all.selectNothing],
+    ...[all.zoomIn, all.zoomOut, all.fit],
+  ];
+}
+
 const NOTHING = "Select a clip first.";
 const NO_CLIP = "Go to a clip first, with Tab and the arrow keys.";
 

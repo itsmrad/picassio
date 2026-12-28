@@ -8,9 +8,9 @@ import { listen } from "../lib/events.ts";
 import { dropOldAnswer, readAgain } from "../lib/queries.ts";
 import { type Asset, refOf, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
-import { generationOf } from "./draft.ts";
+import { generationOf } from "./kept-draft.ts";
 import { placeAsset } from "./place.ts";
-import { placeTake } from "./place-sound.ts";
+import { placeTake } from "./place-take.ts";
 
 export type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 
@@ -32,7 +32,7 @@ export function useMaking(projectId: string): Map<string, Job> {
       {
         job: (event) => {
           // The kind of job takes the place of the kind of event.
-          if (event.type !== "generate") return;
+          if (event.type?.split(".")[0] !== "generate") return;
           const known = queries.getQueryData<Job[]>(queryKey);
           if (!known?.some((job) => job.id === event.id))
             // Progress comes often, and must not keep a slow first read from ever arriving.

@@ -156,15 +156,12 @@ const madeBy = (job: Pick<Job, "id">) => ({
   thumb: `exports/${job.id}/thumb`,
 });
 
-/** The asset of what an export made, once there is one. */
+/** The asset of what an export made, once there is one. It may belong to somebody else by now. */
 async function resultOf(db: Db | Tx, job: Job): Promise<Asset | undefined> {
-  const { original } = madeBy(job);
   const [asset] = await db
     .select()
     .from(assetTable)
-    .where(
-      sql`${eq(assetTable.ownerId, job.ownerId)} and ${assetTable.files}->>'original' = ${original}`,
-    );
+    .where(sql`${assetTable.files}->>'original' = ${madeBy(job).original}`);
   return asset;
 }
 
@@ -174,68 +171,14 @@ export async function runExport(
   context: JobContext,
   chip: Promise<Chip | null>,
 ) {
-  const { storage, ffmpeg, projects, assets, jobs, database } = services;
-  const { job, signal, progress } = context;
-  const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
+  const { jobs, database } = services;
+  const { job, signal } = context;
+  const { revision } = job.payload as unknown as ExportPayload;
   const work = workFolder(services, job);
   try {
-    if (!snapshot) throw new PermanentError("This export is too old. Start a new one.");
-    await mkdir(work, { recursive: true });
-    const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
-    const plan = planExport(doc, settings);
-    progress(0, "Getting files");
-    const files = await fetchFiles(services, partOf(doc, plan), job.ownerId, work, signal);
-    const output = join(work, `result.${settings.format}`);
-    await renderFile(context, { doc, plan, settings, files, work, output, services, chip });
-
-    progress(0.98, "Saving");
-    const info = await ffmpeg.probe(output, { signal });
-    const isVideo = info.kind === "video";
-    const thumb = join(work, "thumb.jpg");
-    if (info.video) {
-      const size = shrink(info.video, { long: THUMB_SIZE });
-      const at = isVideo ? String(Math.min(1, info.durationMs / 10_000)) : "0";
-      const look = isVideo ? normalise(info.video, size) : `scale=${size.width}:${size.height}`;
-      await ffmpeg.run(
-        ["-ss", at, "-i", output, "-frames:v", "1", "-vf", `${look},${TO_JPEG}`].concat([
-          "-c:v",
-          "mjpeg",
-          "-q:v",
-          "4",
-          "-f",
-          "image2",
-          "-update",
-          "1",
-          thumb,
-        ]),
-        { signal },
-      );
-    }
-    const { original, thumb: thumbKey } = madeBy(job);
-    const { mime, kind } = FORMATS[settings.format];
-    await storage.putFile(original, output, mime);
-    if (info.video) await storage.putFile(thumbKey, thumb, "image/jpeg");
-
-    const project = await projects.get(job.projectId!, job.ownerId);
-    // Set when an earlier run got this far.
-    let asset = await resultOf(database.db, job);
-    asset ??= await assets.create({
-      ownerId: job.ownerId,
-      projectId: job.projectId,
-      kind,
-      name: `${project.name}.${settings.format}`,
-      status: "ready",
-      source: "export",
-      mime,
-      sizeBytes: (await stat(output)).size,
-      durationMs: kind === "image" ? null : info.durationMs,
-      width: info.video?.width ?? null,
-      height: info.video?.height ?? null,
-      fps: isVideo ? info.video!.fps : null,
-      hasAudio: info.audio !== null,
-      files: { original, ...(info.video && { thumb: thumbKey }) },
-      generation: { export: settings, revision },
-    });
+    // There already when the server stopped just before the job was done. Its file has to stay as it is.
+    const asset =
+      (await resultOf(database.db, job)) ?? (await makeAsset(services, context, chip, work));
     // Previews for editing with the result. Nobody waits for these.
     await jobs.enqueue({
       type: "asset.ingest",
@@ -268,13 +211,92 @@ export async function runExport(
   }
 }
 
+async function makeAsset(
+  services: Services,
+  context: JobContext,
+  chip: Promise<Chip | null>,
+  work: string,
+): Promise<Asset> {
+  const { storage, ffmpeg, projects, assets, database } = services;
+  const { job, signal, progress } = context;
+  const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
+  if (!snapshot) throw new PermanentError("This export is too old. Start a new one.");
+  await mkdir(work, { recursive: true });
+  const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
+  const plan = planExport(doc, settings);
+  progress(0, "Getting files");
+  const files = await fetchFiles(services, partOf(doc, plan), job.ownerId, work, signal);
+  const output = join(work, `result.${settings.format}`);
+  await renderFile(context, { doc, plan, settings, files, work, output, services, chip });
+
+  progress(0.98, "Saving");
+  const info = await ffmpeg.probe(output, { signal });
+  const isVideo = info.kind === "video";
+  const thumb = join(work, "thumb.jpg");
+  if (info.video) {
+    const size = shrink(info.video, { long: THUMB_SIZE });
+    const at = isVideo ? String(Math.min(1, info.durationMs / 10_000)) : "0";
+    const look = isVideo ? normalise(info.video, size) : `scale=${size.width}:${size.height}`;
+    await ffmpeg.run(
+      ["-ss", at, "-i", output, "-frames:v", "1", "-vf", `${look},${TO_JPEG}`].concat([
+        "-c:v",
+        "mjpeg",
+        "-q:v",
+        "4",
+        "-f",
+        "image2",
+        "-update",
+        "1",
+        thumb,
+      ]),
+      { signal },
+    );
+  }
+  const { original, thumb: thumbKey } = madeBy(job);
+  const { mime, kind } = FORMATS[settings.format];
+  await storage.putFile(original, output, mime);
+  if (info.video) await storage.putFile(thumbKey, thumb, "image/jpeg");
+
+  const project = await projects.get(job.projectId!, job.ownerId);
+  // Another run of this job may have been faster, when this one lost its lease.
+  const made = await resultOf(database.db, job);
+  if (made) return made;
+  return assets.create({
+    ownerId: job.ownerId,
+    projectId: job.projectId,
+    kind,
+    name: `${project.name}.${settings.format}`,
+    status: "ready",
+    source: "export",
+    mime,
+    sizeBytes: (await stat(output)).size,
+    durationMs: kind === "image" ? null : info.durationMs,
+    width: info.video?.width ?? null,
+    height: info.video?.height ?? null,
+    fps: isVideo ? info.video!.fps : null,
+    hasAudio: info.audio !== null,
+    files: { original, ...(info.video && { thumb: thumbKey }) },
+    generation: { export: settings, revision },
+  });
+}
+
 /** Shorter side of the pictures from `lookAt`. Enough to see faces and read titles. */
 const LOOK_SIZE = 480;
 
 /** Small JPEGs of the timeline at some moments, each drawn as an export would. */
 export async function lookAt(
   services: Services,
-  { doc, ownerId, times }: { doc: ProjectDoc; ownerId: string; times: number[] },
+  {
+    doc,
+    ownerId,
+    projectId,
+    times,
+  }: {
+    doc: ProjectDoc;
+    ownerId: string;
+    projectId?: string;
+    times: number[];
+  },
   signal: AbortSignal,
 ): Promise<Buffer[]> {
   const { config, ffmpeg } = services;
@@ -292,7 +314,7 @@ export async function lookAt(
       .filter((t) => t.kind === "visual" && !t.hidden)
       .map((t) => ({ ...t, clips: t.clips.filter(isSeen) })),
   };
-  const work = await newWork(config.DATA_DIR, "look", ownerId);
+  const work = await newWork(services, "look", { ownerId, projectId });
   try {
     const files = await fetchFiles(services, seen, ownerId, work, signal, true);
     const parts = plans.map(({ from }, i) => ({
@@ -379,7 +401,7 @@ export async function eraseExport(
   const { database, storage } = services;
   const { snapshot } = job.payload as Partial<ExportPayload>;
   await rm(workFolder(services, job), { recursive: true, force: true });
-  const made = Object.values(madeBy(job));
+  const made = (await resultOf(database.db, job)) ? [] : Object.values(madeBy(job));
   await storage.remove(snapshot ? [snapshot, ...made] : made);
   await database.db.delete(jobTable).where(eq(jobTable.id, job.id));
 }

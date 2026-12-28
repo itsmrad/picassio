@@ -5,9 +5,10 @@ import type { Database } from "../db/client.ts";
 import { type CustomModel, providerKeys } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
+import { callModal } from "../generate/modal.ts";
 import { checkPublicUrl, publicFetch } from "../public-fetch.ts";
 import { callProvider, cutShort, ProviderError } from "./http.ts";
-import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
+import { type KeyProviderId, PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
 import { open, seal } from "./seal.ts";
 
 type Row = typeof providerKeys.$inferSelect;
@@ -82,7 +83,7 @@ export class ProviderKeys {
   }
 
   /** Checks a key with its provider, then saves it in place of any earlier one. */
-  async save(asker: Asker, provider: ProviderId, given: KeyInput) {
+  async save(asker: Asker, provider: KeyProviderId, given: KeyInput) {
     const ownerId = asker.userId;
     const input = { ...given, baseUrl: given.baseUrl?.replace(/\/+$/, "") };
     if (provider === "custom") {
@@ -114,7 +115,7 @@ export class ProviderKeys {
   }
 
   /** Asks the provider whether the saved key still works. */
-  async test(ownerId: string, provider: ProviderId) {
+  async test(ownerId: string, provider: KeyProviderId) {
     const row = await this.row(ownerId, provider);
     if (!row) throw notFound("Key");
     const checked = await this.check(provider, {
@@ -163,7 +164,10 @@ export class ProviderKeys {
   }
 
   /** Makes the cheapest call that needs a valid key. None of these cost anything. */
-  private async check(provider: ProviderId, { key, baseUrl, models }: KeyInput): Promise<Checked> {
+  private async check(
+    provider: KeyProviderId,
+    { key, baseUrl, models }: KeyInput,
+  ): Promise<Checked> {
     const bearer = { authorization: `Bearer ${key}` };
     const get = async (url: string, headers: Record<string, string>) =>
       (await callProvider(provider, url, { headers, timeoutMs: 15_000 })).json();
@@ -190,6 +194,9 @@ export class ProviderKeys {
         await get("https://api.fal.ai/v1/models/pricing?endpoint_id=fal-ai/flux/schnell", {
           authorization: `Key ${key}`,
         });
+        return {};
+      case "modal":
+        await callModal(key, "/");
         return {};
       case "elevenlabs":
         return checkElevenlabs(() =>

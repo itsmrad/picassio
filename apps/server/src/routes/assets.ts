@@ -7,6 +7,7 @@ import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
+import { addFromLink } from "../assets/from-link.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
@@ -23,7 +24,7 @@ const DERIVED_TYPES = {
   peaks: "application/octet-stream",
 };
 
-export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
+export const assetRoutes = ({ assets, database, jobs, projects, storage }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/",
@@ -40,7 +41,7 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
       async (c) => {
         const rows = await assets.list(c.get("userId"), c.req.valid("query"), { words: false });
         // Transcripts can be long; they are read one at a time.
-        return c.json(rows.map(shownAsset));
+        return c.json(rows.map((row) => shownAsset(row, c.get("userId"))));
       },
     )
     .post(
@@ -59,14 +60,35 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
       ),
       async (c) => {
         const input = c.req.valid("json");
-        if (input.projectId) await projects.get(input.projectId, c.get("userId"));
+        if (input.projectId) await projects.get(input.projectId, c.get("userId"), "edit");
         const asset = await assets.startUpload(c.get("userId"), input);
-        return c.json({ asset: shownAsset(asset), partBytes: MAX_PART_BYTES }, 201);
+        return c.json(
+          { asset: shownAsset(asset, c.get("userId")), partBytes: MAX_PART_BYTES },
+          201,
+        );
+      },
+    )
+    .post(
+      "/from-link",
+      requireScope("edit", { body: "projectId" }),
+      valid(
+        "json",
+        z.object({ url: z.string().max(2000), projectId: z.string().min(1).nullish() }),
+      ),
+      async (c) => {
+        const input = c.req.valid("json");
+        if (input.projectId) await projects.get(input.projectId, c.get("userId"), "edit");
+        const { asset, job } = await addFromLink(
+          { assets, database, jobs },
+          c.get("userId"),
+          input,
+        );
+        return c.json({ asset: shownAsset(asset, c.get("userId")), job: shownJob(job) }, 202);
       },
     )
     .get("/:id", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
-      return c.json({ ...shownAsset(asset), transcript: asset.transcript });
+      return c.json({ ...shownAsset(asset, c.get("userId")), transcript: asset.transcript });
     })
     .get(
       "/:id/jobs",
@@ -94,7 +116,7 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
       requireScope("edit", { param: "id" }),
       valid("query", z.object({ offset: z.coerce.number().int().min(0) })),
       async (c) => {
-        const asset = await assets.get(c.req.param("id"), c.get("userId"));
+        const asset = await assets.getToEdit(c.req.param("id"), c.get("userId"));
         if (Number(c.req.header("content-length") ?? 0) > MAX_PART_BYTES) {
           throw new AppError(413, "part_too_large", `Send parts of up to ${MAX_PART_BYTES} bytes.`);
         }
@@ -106,8 +128,8 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
       },
     )
     .post("/:id/upload/finish", requireScope("edit", { param: "id" }), async (c) => {
-      const asset = await assets.get(c.req.param("id"), c.get("userId"));
-      return c.json(shownAsset(await assets.finishUpload(asset)));
+      const asset = await assets.getToEdit(c.req.param("id"), c.get("userId"));
+      return c.json(shownAsset(await assets.finishUpload(asset), c.get("userId")));
     })
     .patch(
       "/:id",
@@ -122,10 +144,10 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
           .refine((change) => change.name || change.tags, "Send a name or tags."),
       ),
       async (c) => {
-        await assets.get(c.req.param("id"), c.get("userId"));
+        await assets.getToEdit(c.req.param("id"), c.get("userId"));
         const { name, tags } = c.req.valid("json");
         const change = { ...(name && { name: plainName(name) }), ...(tags && { tags }) };
-        return c.json(shownAsset(await assets.update(c.req.param("id"), change)));
+        return c.json(shownAsset(await assets.update(c.req.param("id"), change), c.get("userId")));
       },
     )
     .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {
@@ -135,8 +157,9 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
     .get("/:id/download", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, "original");
-      // The address keeps working after a key is revoked, so programs get a short one.
-      const seconds = c.get("grant") ? 15 * 60 : undefined;
+      // The address keeps working after a key is revoked or a person is removed, so those are short.
+      const isTheirs = !c.get("grant") && asset.ownerId === c.get("userId");
+      const seconds = isTheirs ? undefined : 15 * 60;
       const url = await storage.signedUrl(key, { downloadAs: asset.name, seconds });
       return c.redirect(url ?? `/api/assets/${asset.id}/files/original?download=1`);
     })
@@ -177,7 +200,7 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
     .get("/:id/parts/:name", requireScope("read", { param: "id" }), async (c) => {
       const name = c.req.param("name");
       if (!/^(parts\.m3u8|init\.mp4|parts\d+\.m4s)$/.test(name)) throw notFound("File");
-      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"), { words: false });
       // Read at once, because the list is replaced while the copy is made. A part has a few seconds.
       const data = await readFile(join(assets.partsPath(asset.id), name)).catch(() => null);
       if (!data) throw notFound("File");

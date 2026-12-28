@@ -41,15 +41,20 @@ export const sarvamVoice: Voicer = {
         }),
       });
       charged();
-      const { audios } = (await response.json()) as { audios: string[] };
+      const { audios, request_id } = (await response.json()) as {
+        audios: string[];
+        request_id?: string | null;
+      };
       const sound = fromBytes(Buffer.concat(audios.map((a) => Buffer.from(a, "base64"))), RATE);
       // It does not say when each word is spoken, so listen to the result.
       const heard = await hear(key, sound, spoken);
-      return { sound, ms: lengthMs(sound), words: alignScript(heard.words, part) };
+      const words = alignScript(heard.words, part);
+      return { sound, ms: lengthMs(sound), words, id: request_id };
     });
     return {
       bytes: toWav(join(parts.map((p) => p.sound))),
       mime: "audio/wav",
+      requestId: parts.flatMap(({ id }) => id ?? []).join(" ") || undefined,
       language: spoken,
       words: shiftWords(parts),
     };

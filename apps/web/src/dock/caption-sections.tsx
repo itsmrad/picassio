@@ -12,7 +12,7 @@ import { captionStyleOf } from "@picassio/render";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import { cueProblem, cuesThatFit, rewordCue, TOO_MANY_CUES } from "./clip-edits.ts";
+import { cueProblem, cuesThatFit, rewordCue, TOO_MANY_CUES } from "./cues.ts";
 import {
   ChoiceRow,
   ColorRow,

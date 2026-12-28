@@ -1,25 +1,14 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Link } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Download } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
-import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { Switch } from "../ui/switch.tsx";
-import { toast } from "../ui/toast.tsx";
 import { describe, isMoving } from "./settings.ts";
+import { attempt, ShareLink } from "./share-link.tsx";
 import { download, type Export, isActive, useExports, useIsDeleted } from "./use-exports.ts";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-
-const attempt = async (task: () => Promise<unknown>) => {
-  try {
-    await task();
-  } catch (error) {
-    toast((error as Error).message, { kind: "error" });
-  }
-};
 
 /** `startedId` is the export that was just started here. */
 export function ExportList(props: { projectId: string; startedId: string | null }) {
@@ -54,6 +43,8 @@ function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
   const which = `${name}, ${made}`;
   const param = { id };
   const projectId = useEditor((s) => s.projectId);
+  const title = useEditor((s) => s.name);
+  const isOwner = useEditor((s) => s.role === "owner");
   const deleted = useIsDeleted(projectId, assetId);
   const file = status === "succeeded" && !deleted ? assetId : null;
   const row = useRef<HTMLLIElement>(null);
@@ -109,121 +100,14 @@ function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
       {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
       {deleted && <p className="text-sm text-text-3">Deleted</p>}
       {file && isMoving(settings.format) && (
-        <Share assetId={file} which={which} takesComments={settings.format !== "gif"} />
+        <ShareLink
+          shares={{ assetId: file, title }}
+          which={which}
+          allows="watch"
+          isOwner={isOwner}
+          takesComments={settings.format !== "gif"}
+        />
       )}
     </li>
-  );
-}
-
-interface ShareProps {
-  assetId: string;
-  which: string;
-  takesComments: boolean;
-}
-/** A page anyone with the link can watch, until the person stops sharing. */
-function Share({ assetId, which, takesComments }: ShareProps) {
-  const queries = useQueryClient();
-  const title = useEditor((s) => s.name);
-  const [told, setTold] = useState("");
-  const queryKey = ["share", assetId];
-  const { data: share, isPending } = useQuery({
-    queryKey,
-    queryFn: () => read(api.shares.$get({ query: { assetId } })),
-  });
-  const copy = async (url: string, warning = "") => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setTold(`Link copied. ${warning || "Anyone who has it can watch."}`);
-    } catch {
-      setTold(`The link could not be copied. Select it and copy it yourself. ${warning}`.trim());
-    }
-  };
-  // Not a toast, which would take the Escape that closes the dialog.
-  const status = (
-    <p role="status" className={told ? "text-sm text-text-2" : "sr-only"}>
-      {told}
-    </p>
-  );
-  if (isPending) return null;
-  if (!share)
-    return (
-      <>
-        <Button
-          size="sm"
-          className="self-start"
-          // After "Stop sharing", which is gone.
-          autoFocus={!!told}
-          aria-label={`Create a public link to ${which}`}
-          onClick={() =>
-            attempt(async () => {
-              const made = await read(api.shares.$post({ json: { assetId, title } }));
-              await copy(made.url);
-              queries.setQueryData(queryKey, made);
-            })
-          }
-        >
-          <Link /> Create a public link
-        </Button>
-        {status}
-      </>
-    );
-  return (
-    <>
-      <div className="flex gap-2">
-        <Input
-          readOnly
-          // Just made, by a button that is gone.
-          autoFocus={!!told}
-          aria-label={`Public link to ${which}`}
-          className="min-w-0 flex-1 text-sm"
-          value={share.url}
-          onFocus={(event) => event.target.select()}
-        />
-        <Button aria-label={`Copy the link to ${which}`} onClick={() => copy(share.url)}>
-          Copy
-        </Button>
-        <Button
-          look="quiet"
-          aria-label={`Stop sharing ${which}`}
-          onClick={() =>
-            attempt(async () => {
-              await read(api.shares[":id"].$delete({ param: { id: share.id } }));
-              queries.setQueryData(queryKey, null);
-              void queries.invalidateQueries({ queryKey: ["comments"] });
-              setTold("Sharing stopped. The link no longer works.");
-            })
-          }
-        >
-          Stop sharing
-        </Button>
-      </div>
-      {takesComments && (
-        <>
-          <Switch
-            label={
-              <>
-                Viewers can comment<span className="sr-only"> on {which}</span>
-              </>
-            }
-            checked={share.comments}
-            onChange={(comments) =>
-              attempt(async () => {
-                const json = { assetId, title: share.title, comments };
-                const made = await read(api.shares.$post({ json }));
-                queries.setQueryData(queryKey, made);
-                if (comments && made.url !== share.url) {
-                  await copy(made.url, "Send this one: the old link only plays the video.");
-                }
-              })
-            }
-          />
-          <p className="text-sm text-text-2">
-            Their comments show on the timeline<span className="sm:hidden"> in a wider window</span>
-            . They are deleted when you stop sharing.
-          </p>
-        </>
-      )}
-      {status}
-    </>
   );
 }

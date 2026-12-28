@@ -58,13 +58,14 @@ export const generateRoutes = ({ ai, assets, generate, speech }: Services) =>
           { ownerId, key: idempotencyKey(c), asked: request },
           (order) => generate.start({ ownerId, purpose: request.kind }, request, order),
         );
-        return c.json(shownAsset(asset), 201);
+        return c.json(shownAsset(asset, ownerId), 201);
       },
     )
     .post("/:assetId/retry", requireScope("generate", { param: "assetId" }), async (c) =>
       c.json(
         shownAsset(
           await generate.retry(c.req.param("assetId"), c.get("userId"), idempotencyKey(c)),
+          c.get("userId"),
         ),
       ),
     )
@@ -81,7 +82,7 @@ export const generateRoutes = ({ ai, assets, generate, speech }: Services) =>
           { ownerId, key: idempotencyKey(c), asked: { assetId, changes } },
           (order) => generate.vary(assetId, ownerId, changes, order),
         );
-        return c.json(shownAsset(asset), 201);
+        return c.json(shownAsset(asset, ownerId), 201);
       },
     )
     .get("/voices/:voiceId/sample", requireScope("read", "filtered"), async (c) => {

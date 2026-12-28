@@ -5,6 +5,7 @@ import { requireScope } from "../access/scope.ts";
 import { ABANDONED_MS } from "../assets/service.ts";
 import type { Services } from "../services.ts";
 import { shownExample, shownJob, shownStyle } from "../shown.ts";
+import { MakeLike } from "../studio/shots.ts";
 import { LONGEST_MS } from "../style/analyse.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { MAX_MINUTES } from "../style/import-link.ts";
@@ -20,7 +21,7 @@ import { valid } from "./valid.ts";
 const Name = z.string().trim().min(1).max(120);
 
 /** What an editor needs to show each field: its label and what it accepts. */
-const FIELD_LIST = FIELD_KEYS.map((key) => {
+export const FIELD_LIST = FIELD_KEYS.map((key) => {
   const { $schema, ...accepts } = z.toJSONSchema(FIELDS[key].schema);
   return { key, label: FIELDS[key].label, accepts };
 });
@@ -50,7 +51,7 @@ const HowToRead = z.strictObject({
 const PRESET_LIST = PRESETS.map((p) => ({ ...p, parts: partsOf(p.values, {}) }));
 const PresetId = z.enum(PRESETS.map((p) => p.id));
 
-export const styleRoutes = ({ styles, styleUse }: Services) =>
+export const styleRoutes = ({ studio, styles, styleUse }: Services) =>
   new Hono<AppEnv>()
     .get("/", requireScope("read"), async (c) => c.json(await styles.list(c.get("userId"))))
     .get("/fields", requireScope("read"), (c) => c.json(FIELD_LIST))
@@ -203,6 +204,27 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
         return c.json(
           await styles.correctRecipe(id, exampleId, c.get("userId"), c.req.valid("json")),
         );
+      },
+    )
+    /** Makes a new video in the shape of this one. `estimate` says what that costs. */
+    .post(
+      "/:id/examples/:exampleId/make",
+      requireScope(["edit", "generate"]),
+      valid("json", MakeLike),
+      async (c) => {
+        const { id, exampleId } = c.req.param();
+        const made = await studio.makeLike(c.get("userId"), id, exampleId, c.req.valid("json"));
+        return c.json(made, 201);
+      },
+    )
+    .post(
+      "/:id/examples/:exampleId/make/estimate",
+      requireScope("read"),
+      valid("json", MakeLike),
+      async (c) => {
+        const { id, exampleId } = c.req.param();
+        const asked = c.req.valid("json");
+        return c.json(await studio.priceLike(c.get("userId"), id, exampleId, asked));
       },
     )
     .delete("/:id/examples/:exampleId", requireScope("edit"), async (c) => {

@@ -58,10 +58,9 @@ const wrote = (assetId: string, { language, words }: Transcript) => ({
   words: words.length,
 });
 
-/** Transcripts of a file that are waiting or being made. */
-const underWay = (assetId: string, ownerId: string) =>
+/** Transcripts of a file that are waiting or being made, for anyone who can use the file. */
+const underWay = (assetId: string) =>
   and(
-    eq(jobTable.ownerId, ownerId),
     inArray(jobTable.type, ["asset.transcribe", "asset.transcribe.local"]),
     inArray(jobTable.status, ["queued", "running"]),
     eq(jobTable.cancelRequested, false),
@@ -102,13 +101,20 @@ export class Speech {
   /** Says a text aloud. Returns once the voice is made. For `id`, see `Generate.makeNow`. */
   async say(
     context: SpendContext,
-    input: { text: string; voice?: string; model?: string; language?: string; name?: string },
+    input: {
+      text: string;
+      voice?: string;
+      model?: string;
+      language?: string;
+      name?: string;
+      speed?: number;
+    },
     id?: string,
     checked?: boolean,
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
-    const { text, language, ...rest } = input;
-    const request = { kind: "voice" as const, prompt: text, params: { language }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request, id, checked);
+    const { text, language, speed, ...rest } = input;
+    const request = { kind: "voice" as const, prompt: text, params: { language, speed }, ...rest };
+    const asset = await this.deps.generate.makeNow(context, request, id, { checked });
     return { asset, words: asset.transcript?.words ?? [] };
   }
 
@@ -122,8 +128,10 @@ export class Speech {
     ownerId: string,
     options: Wish & Pick<TranscribeWork, "runId" | "runLimitUsd"> = {},
   ): Promise<Job> {
-    const { database, jobs } = this.deps;
-    const { asset, provider } = await this.checkSound(assetId, ownerId, options.language);
+    const { assets, database, jobs } = this.deps;
+    // The right comes first, so that nobody is asked for a language they may not choose.
+    const projectId = await assets.placeToEdit(await assets.get(assetId, ownerId), ownerId);
+    const { provider } = await this.checkSound(assetId, ownerId, options.language);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
@@ -132,7 +140,12 @@ export class Speech {
         .from(assetTable)
         .where(eq(assetTable.id, assetId))
         .for("no key update");
-      const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
+      const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId));
+      // Asked for by somebody else, or in another project, it is not this request's to follow.
+      if (onItsWay && (onItsWay.ownerId !== ownerId || onItsWay.projectId !== projectId)) {
+        const text = "This is already being written down. Wait for it to finish.";
+        throw new AppError(409, "already_running", text);
+      }
       if (onItsWay) {
         const { language } = onItsWay.payload as { language?: string };
         if (!options.language || options.language === language) return onItsWay;
@@ -146,7 +159,7 @@ export class Speech {
         {
           type: provider ? "asset.transcribe" : "asset.transcribe.local",
           ownerId,
-          projectId: asset.projectId,
+          projectId,
           payload: { assetId, ...options, provider, paidBy },
           priority: 5,
           // Shown in the usage list once each, so a crash must not repeat it more than needed.
@@ -285,7 +298,7 @@ export class Speech {
     if (payload.sent) throw new PermanentError("The server stopped while listening. Try again.");
     const { db } = this.deps.database;
     const newer = and(
-      underWay(payload.assetId, job.ownerId),
+      underWay(payload.assetId),
       // The database keeps a finer time than `job` does, so by time alone the job would find itself.
       ne(jobTable.id, job.id),
       gt(jobTable.createdAt, job.createdAt),
@@ -355,7 +368,7 @@ export class Speech {
     const costUsd = costOf(listener, seconds);
     const reservation = await spending.reserve(
       {
-        ...{ ownerId, projectId: asset.projectId, purpose: "transcript" },
+        ...{ ownerId, projectId: job.projectId, purpose: "transcript" },
         ...{ runId, runLimitUsd, jobId, workerId },
       },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },

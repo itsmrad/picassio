@@ -108,7 +108,9 @@ export const leastBudget = (request: StudioRequest, lead: LanguageModelInfo) =>
     tokenCost(lead, {
       input: 0,
       cacheRead: 0,
-      cacheWrite: RULES_TOKENS * 2 + Buffer.byteLength(JSON.stringify(request.brief)) / 3,
+      cacheWrite:
+        RULES_TOKENS * 2 +
+        Buffer.byteLength(JSON.stringify([request.brief, request.recreate?.recipe])) / 3,
       output: SCRIPT_MAX_TOKENS,
     }),
   );

@@ -158,7 +158,7 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     if (
       method === "ALL" ||
       !path.startsWith("/api/") ||
-      /^\/api\/(auth|health|ready|setup|openapi\.json)(\/|$)/.test(path)
+      /^\/api\/(auth|health|ready|setup|shared-styles|openapi\.json)(\/|$)/.test(path)
     )
       continue;
     const name = `${method} ${path}`;
@@ -223,8 +223,9 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  // An API key must not read, change, or use up the keys a person has saved, or end the account.
-  const people = /\/(api-keys|providers|webhooks)/;
+  // An API key must not read, change, or use up the keys a person has saved, let people in, or end
+  // the account.
+  const people = /\/(api-keys|providers|webhooks|people|invites)/;
   expect(closed.filter((name) => !people.test(name))).toEqual([
     "POST /api/live/jobs",
     "GET /api/account",
@@ -299,6 +300,22 @@ test("a key for one project cannot reach another through any route", async () =>
     } else expect([name, [403, 404].includes(answer.status)]).toEqual([name, true]);
   }
   expect((await ana("GET", `/api/projects/${project}`)).body.revision).toBe(0);
+});
+
+test("a key for one project cannot share a style or end its link, whatever else it names", async () => {
+  const projectId = await makeProject("mine");
+  const assetId = await makeAsset(projectId);
+  const styleId = (await ana("POST", "/api/styles", { name: "private" })).body.id;
+  const key = await makeKey({ scopes: ["read", "export"], projectId });
+  expect((await key("POST", "/api/shares", { styleId })).status).toBe(403);
+  for (const more of [{}, { title: "x" }]) {
+    expect((await key("POST", "/api/shares", { assetId, styleId, ...more })).status).toBe(404);
+  }
+  expect((await ana("GET", `/api/shares?styleId=${styleId}`)).body).toBeNull();
+  // Nor end the link that its owner made.
+  const { id } = (await ana("POST", "/api/shares", { styleId })).body;
+  expect((await key("DELETE", `/api/shares/${id}`)).status).toBe(404);
+  expect((await ana("GET", `/api/shares?styleId=${styleId}`)).body.id).toBe(id);
 });
 
 test("a key for one project follows and stops the runs of that project", async () => {
