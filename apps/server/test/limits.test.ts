@@ -446,7 +446,9 @@ test.runIf(process.env.TEST_DATABASE_URL)(
   "one video can be searched for clips and shared at once",
   async () => {
     const { ai, assets } = server.services;
-    const { userId: ownerId } = ana;
+    // Someone new, because a person can only share so often in a minute.
+    const eve = await server.signUp("eve");
+    const { userId: ownerId } = eve;
     await saveKey(server.services, ownerId, "anthropic", "key");
     // It stays, because the jobs go on after this test.
     vi.spyOn(ai, "model").mockRejectedValue(new Error("Nobody is asked here."));
@@ -457,8 +459,8 @@ test.runIf(process.env.TEST_DATABASE_URL)(
         ...{ status: "ready", durationMs: 65_000, transcript: { language: "en", words } },
       });
       const both = await Promise.all([
-        ana("POST", "/api/smart/highlights", { assetId: asset.id }),
-        ana("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+        eve("POST", "/api/smart/highlights", { assetId: asset.id }),
+        eve("POST", "/api/shares", { assetId: asset.id, title: "a" }),
       ]);
       expect(both.map(({ status }) => status)).toEqual([202, 201]);
     }
