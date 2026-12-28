@@ -1,5 +1,5 @@
 {
-  "id": "9ee67fdd-54da-4b6e-b1ef-72ad7779df1e",
+  "id": "0acf89ea-cb40-42e1-b3df-923c7012dec9",
   "prevId": "65efa9af-85a8-4951-a6ea-0663a9985816",
   "version": "7",
   "dialect": "postgresql",
@@ -768,6 +768,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "chats_owner": {
+          "name": "chats_owner",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -963,6 +978,27 @@
           "columns": [
             {
               "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "events_project": {
+          "name": "events_project",
+          "columns": [
+            {
+              "expression": "project_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1277,12 +1313,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "doc_revision": {
-          "name": "doc_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
         },
         "duration_ms": {
           "name": "duration_ms",
@@ -2305,6 +2335,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "style_uses_owner": {
+          "name": "style_uses_owner",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -2458,7 +2503,7 @@
           "name": "owner_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "project_id": {
           "name": "project_id",
@@ -2578,6 +2623,22 @@
           "method": "btree",
           "with": {}
         },
+        "usage_project": {
+          "name": "usage_project",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"usage\".\"project_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "usage_open": {
           "name": "usage_open",
           "columns": [
@@ -2639,7 +2700,7 @@
           "tableTo": "user",
           "columnsFrom": ["owner_id"],
           "columnsTo": ["id"],
-          "onDelete": "cascade",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "usage_project_id_projects_id_fk": {
@@ -2690,6 +2751,12 @@
         "image": {
           "name": "image",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

@@ -117,8 +117,15 @@
     {
       "idx": 16,
       "version": "7",
-      "when": 1798435202645,
-      "tag": "0016_doc_revision",
+      "when": 1798434795529,
+      "tag": "0016_delete_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798435836593,
+      "tag": "0017_doc_revision",
       "breakpoints": true
     }
   ]
