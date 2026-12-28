@@ -8,7 +8,7 @@ import {
   type TrackRole,
 } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { Upload as UploadIcon } from "lucide-react";
+import { Mic, Upload as UploadIcon } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
@@ -25,6 +25,8 @@ import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
+import { openRecorder, useRecorder } from "./recorder.ts";
+import { Recorder } from "./recorder.tsx";
 import { Sounds, useAddSound } from "./sounds.tsx";
 import { forgetStock, Stock } from "./stock.tsx";
 import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
@@ -61,6 +63,11 @@ interface Shown {
   search: string;
 }
 const START: Shown = { source: "media", scope: "project", kind: "any", search: "" };
+/** Shows where to record, whatever the library showed. */
+export function recordVoice() {
+  show({ source: "media" });
+  void openRecorder();
+}
 /** What the library shows, kept while another tab is open. */
 const useShown = create(() => START);
 const show = (part: Partial<Shown>) => useShown.setState(part);
@@ -245,6 +252,15 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
   const doc = useEditor((s) => s.doc);
   const { scope, kind, search } = useShown();
   const uploadButton = useRef<HTMLButtonElement>(null);
+  const recordButton = useRef<HTMLButtonElement>(null);
+  const isRecording = useRecorder((s) => s.step !== "closed");
+  const wasRecording = useRef(false);
+  useEffect(() => {
+    // The recorder took the focus away with it.
+    if (wasRecording.current && !isRecording && document.activeElement === document.body)
+      recordButton.current?.focus();
+    wasRecording.current = isRecording;
+  }, [isRecording]);
   const { data: assets, error, refetch } = useAssets(scope === "all" ? null : projectId);
   const used = useMemo(() => uses(doc), [doc]);
 
@@ -252,6 +268,7 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
     (a) => (kind === "any" || a.kind === kind) && matches(a, search.trim()),
   );
   const filtered = kind !== "any" || search.trim() !== "";
+  if (isRecording) return <Recorder />;
 
   return (
     <div className="flex h-full flex-col">
@@ -266,6 +283,9 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
           />
           <Button ref={uploadButton} onClick={onUpload}>
             <UploadIcon /> Upload
+          </Button>
+          <Button ref={recordButton} onClick={recordVoice}>
+            <Mic /> Record
           </Button>
         </div>
         <div className="flex gap-2">

@@ -75,11 +75,14 @@ export function mediaType(file: Pick<File, "name" | "type">): string | null {
   return Object.values(TYPE_BY_ENDING).includes(file.type) ? file.type : null;
 }
 
-/** Starts uploading. Returns one sentence for each file that could not be added. */
+/**
+ * Starts uploading. Returns one sentence for each file that could not be added. `kept` ends when this
+ * browser has its copy, or could not make one.
+ */
 export async function addFiles(
   chosen: File[],
   projectId: string | null,
-  onStart?: (assetId: string, file: File) => void,
+  onStart?: (assetId: string, file: File, kept: Promise<void>) => void,
 ): Promise<string[]> {
   const problems: string[] = [];
   for (const file of chosen) {
@@ -110,15 +113,16 @@ export async function addFiles(
         api.assets.$post({ json: { name: file.name, mime, sizeBytes: file.size, projectId } }),
       );
       begin(asset.id, file);
-      onStart?.(asset.id, file);
-      if (file.size <= MAX_KEPT_BYTES) {
-        // A full disk or a private window only means the file must be chosen again after a reload.
-        void keepFile(asset.id, file, files)
-          .then(() => {
-            if (!uploadOf(asset.id)) return del(asset.id, files);
-          })
-          .catch(() => {});
-      }
+      const kept =
+        file.size > MAX_KEPT_BYTES
+          ? Promise.resolve()
+          : keepFile(asset.id, file, files)
+              .then(() => {
+                if (!uploadOf(asset.id)) return del(asset.id, files);
+              })
+              // A full disk or a private window only means the file must be chosen again after a reload.
+              .catch(() => {});
+      onStart?.(asset.id, file, kept);
     } catch (error) {
       problems.push(`${file.name} was not uploaded. ${(error as Error).message}`);
     }

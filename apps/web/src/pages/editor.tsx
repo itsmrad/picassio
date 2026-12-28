@@ -4,6 +4,7 @@ import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resi
 import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
 import { startDock, useDock } from "../dock/open.ts";
+import { useRecordings } from "../dock/recorder.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -128,6 +129,7 @@ function Workspace() {
   useNotices();
   useRetryAfterSignIn();
   useDroppedFiles();
+  useRecordings();
   const told = useEditor((s) => s.told);
   return (
     <div className="flex h-full flex-col gap-px">
