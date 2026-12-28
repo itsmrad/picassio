@@ -99,6 +99,9 @@ test("the sample opens, and history and versions bring earlier states back", asy
   await expect.poll(clips).toBe(4);
   await page.getByRole("button", { name: "Restore As it was" }).click();
   await expect(page.getByText("Nothing changed.").first()).toBeVisible();
+  // The message does not take the Escape for itself.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "History" })).toBeHidden();
 });
 
 test("a version name typed while another one is being saved stays", async ({ page }) => {

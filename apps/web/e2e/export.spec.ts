@@ -70,6 +70,10 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   ).toBeVisible();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   await expect(item.getByLabel("Public link")).toHaveValue(url);
+  // The message does not take the Escape for itself.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await open();
   const stranger = await page.context().newPage();
   const played = stranger.waitForResponse((response) => response.url().endsWith("/video"));
   await stranger.goto(url);
