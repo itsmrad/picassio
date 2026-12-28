@@ -85,13 +85,14 @@ if (rules.startsWith("You describe how a video is made")) {
 }
 // Asked only whether it can answer, or to go on with what was said before.
 const request = prompt.slice(prompt.lastIndexOf("</conversation>") + 1);
-if (!request.includes("PLAN")) {
+const isLook = request.includes("Nobody has looked at this film yet");
+if (!request.includes("PLAN") && !isLook) {
   print({ type: "system", subtype: "init", tools: [] });
   if (token) usage(0.25);
   print({ type: "result", subtype: "success", is_error: false });
   process.exit(0);
 }
-const plan = request.includes("Nobody has looked at this film yet")
+const plan = isLook
   ? [{ tool: "check_film" }, { say: "Now it is ready." }]
   : JSON.parse(request.slice(request.lastIndexOf("PLAN") + 4));
 
