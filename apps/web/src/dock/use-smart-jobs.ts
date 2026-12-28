@@ -30,8 +30,12 @@ export function useSmartNews(projectId: string) {
   const queries = useQueryClient();
   const editor = useEditorStore();
   useEffect(() => {
-    const again = (edit: ServerEdit) =>
-      void queries.invalidateQueries({ queryKey: smartJobs(projectId, edit).queryKey });
+    const again = async (edit: ServerEdit) => {
+      const { queryKey } = smartJobs(projectId, edit);
+      // One still on its way may be older than this news.
+      await queries.cancelQueries({ queryKey });
+      await queries.invalidateQueries({ queryKey });
+    };
     return listen(
       projectId,
       {
@@ -46,16 +50,18 @@ export function useSmartNews(projectId: string) {
             say(job.error ?? `${SMART[edit].title} did not work.`, "error");
           const { queryKey } = smartJobs(projectId, edit);
           const known = queries.getQueryData(queryKey);
-          if (!known?.some((j) => j.id === job.id)) return again(edit);
+          if (!known?.some((j) => j.id === job.id)) return void again(edit);
           queries.setQueryData(
             queryKey,
             known.map((j) => (j.id === job.id ? { ...j, ...job } : j)),
           );
           // A list asked for earlier may still arrive, and it would say that the job goes on.
-          if (!isActive(job)) again(edit);
+          if (!isActive(job)) void again(edit);
         },
       },
-      () => EDITS.forEach(again),
+      () => {
+        for (const edit of EDITS) void again(edit);
+      },
     );
   }, [queries, editor, projectId]);
 }

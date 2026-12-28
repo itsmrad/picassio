@@ -67,23 +67,19 @@ export function cutsIn(clips: Clip[], cuts: Cut[]): Cut[] {
 
 /** A name for a part that stays the same when its clip moves: the clip, and the time in its file. */
 export function cutName(doc: ProjectDoc, cut: Cut): string {
-  const clip = doc.tracks
-    .flatMap((track) => track.clips.map((clip): Found => ({ clip, track })))
-    .filter((found) => speaks(doc, found))
-    .map((found) => found.clip as SourcedClip)
-    .find((c) => c.startMs <= cut.startMs && cut.startMs < clipEnd(c));
-  const at = clip ? clip.inMs + (cut.startMs - clip.startMs) * clip.speed : cut.startMs;
-  return `${cut.reason} ${clip?.id} ${Math.round(at)}`;
+  const { inMs, startMs, speed } = findClip(doc, cut.clipId)!.clip as SourcedClip;
+  return `${cut.reason} ${cut.clipId} ${Math.round(inMs + (cut.startMs - startMs) * speed)}`;
 }
 
-/** A locked track that would stay as it is when the rest is cut, and no longer fit what is said. */
-export function staysBehind(doc: ProjectDoc): Track | undefined {
-  const captions = captionsOf(doc);
-  if (captions?.locked && captions.clips.length) return captions;
-  return doc.tracks.find(
-    (track) => track.locked && track.clips.some((clip) => speaks(doc, { clip, track })),
+/**
+ * A locked track that would no longer fit the rest when that is cut from `fromMs` on. Music goes on
+ * under a cut as it is.
+ */
+export const staysBehind = (doc: ProjectDoc, fromMs: number): Track | undefined =>
+  doc.tracks.find(
+    (track) =>
+      track.locked && track.role !== "music" && track.clips.some((clip) => clipEnd(clip) > fromMs),
   );
-}
 
 /** The captions people see. A locked track counts too, or its captions would be made twice. */
 export function captionsOf(doc: ProjectDoc): Track | undefined {

@@ -32,7 +32,8 @@ function describe(cut: Cut) {
 /** Cuts the video, unless a part of it is locked and would get out of step. */
 export function cutVideo(editor: Editor, label: string, ops: OpInput[]) {
   const { doc, commit, say } = editor.getState();
-  const locked = staysBehind(doc);
+  const starts = ops.flatMap((op) => (op.type === "range.delete" ? [op.startMs] : []));
+  const locked = staysBehind(doc, Math.min(...starts));
   if (!locked) return commit(label, ops);
   say(unlock(locked.name), "error");
   return false;
@@ -76,8 +77,8 @@ export function CleanUp({
   const found = clips ? cutsIn(clips, everywhere) : everywhere;
   const chosen = found.filter((cut) => !kept.has(cutName(doc, cut)));
   const label = `Cut ${chosen.length === 1 ? "1 part" : `${chosen.length} parts`}`;
-  const locked = staysBehind(doc);
   const ranges = chosen.map((c): [number, number] => [c.startMs, c.endMs]);
+  const locked = staysBehind(doc, Math.min(...ranges.map(([start]) => start)));
 
   return (
     <div className="flex min-h-full flex-col">
