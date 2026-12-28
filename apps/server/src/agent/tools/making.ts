@@ -11,7 +11,7 @@ import { stretchOf } from "../../smart/stored.ts";
 import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
-import { clipsFrom, clipsState } from "./many-clips.ts";
+import { clipsFrom, clipsState, mayWait } from "./many-clips.ts";
 import { defineTool } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
 
@@ -292,8 +292,7 @@ export const progress = defineTool({
       Date.now() < until &&
       ((await services.assets.getMany(ids, ownerId)).some(isBusy) ||
         (await beingWritten()).length ||
-        // An answer in the chat would keep a place that others need, for as long as they take.
-        (actor && (await clips()).some(isUnfinished)))
+        (mayWait(session) && (await clips()).some(isUnfinished)))
     ) {
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }

@@ -42,6 +42,8 @@ import { registerTranslationJobs } from "./translate.ts";
 import { CLEAN_VOICE, clipsToClean } from "./voice.ts";
 
 export { CLIPS_JOB, ClipsRequest, estimateClips, newestClips, startClips } from "./clips.ts";
+export { FIELDS, Pick } from "./highlights.ts";
+export { highlightsFrom, linesToPickFrom, picksToEdit } from "./own-picks.ts";
 
 /** What an edit is given to work with. */
 export interface SmartContext {
@@ -514,6 +516,7 @@ export function registerSmartJobs(services: Services) {
         note = plan.note;
         return plan.ops;
       },
+      look: () => lookAt(services, asset, clip, { place: { ownerId }, signal }),
     });
     return { projectId: project.id, note };
   };

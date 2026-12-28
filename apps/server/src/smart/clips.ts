@@ -84,16 +84,18 @@ export async function startClips(
   ownerId: string,
   request: ClipsRequest,
   run?: PaidBy,
+  /** Picked already, so that no model is paid to do it. */
+  found?: Highlight[],
 ): Promise<Job> {
   const { ai, assets } = services;
   // First, so that a viewer is not told what else is missing.
   const projectId = await assets.placeToEdit(await assets.get(request.assetId, ownerId), ownerId);
   await check(services, ownerId, request);
-  await ai.keyFor(ownerId, "anthropic");
+  if (!found) await ai.keyFor(ownerId, "anthropic");
   return startOnce(
     services,
     {
-      ...{ type: CLIPS_JOB, ownerId, projectId, payload: { ...request } },
+      ...{ type: CLIPS_JOB, ownerId, projectId, payload: { ...request, ...(found && { found }) } },
       maxAttempts: 3,
     },
     { ...run },
