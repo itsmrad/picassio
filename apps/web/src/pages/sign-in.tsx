@@ -11,9 +11,10 @@ import { explain } from "./explain-sign-in.ts";
 const MIN_PASSWORD = 10;
 const MAX_PASSWORD = 128;
 
-/** Shown at any address while signed out, so that signing in continues where the link led. */
+/** Starts at a fixed height, so that an error under a field does not move the form.
+ * Shown at any address while signed out, so that signing in continues where the link led. */
 export const SignInPage = () => (
-  <main className="grid h-full place-items-center overflow-y-auto bg-bg-1 p-4">
+  <main className="flex h-full items-start justify-center overflow-y-auto bg-bg-1 px-4 pt-[max(16px,28vh)] pb-4">
     <SignInForm />
   </main>
 );
@@ -44,7 +45,11 @@ function SignInForm({ again }: { again?: string }) {
   const [email, setEmail] = useState(again ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(null);
+  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(() => {
+    // Signing in with Google comes back here when it was refused.
+    const code = new URLSearchParams(window.location.search).get("error");
+    return code === "account_not_linked" ? explain({ code, status: 401 }) : null;
+  });
 
   // The button that was pressed is off while it works, so the focus would be lost.
   const form = useRef<HTMLFormElement>(null);
@@ -122,6 +127,16 @@ function SignInForm({ again }: { again?: string }) {
           onChange={(event) => setPassword(event.target.value)}
         />
       </Field>
+      {!isNew && (
+        <a
+          href="/forgot-password"
+          // In a tab of its own, because leaving this page would lose the edits.
+          target={again && "_blank"}
+          className="justify-self-start text-text-2 underline underline-offset-3 max-md:py-3"
+        >
+          Forgot password?
+        </a>
+      )}
       <Button type="submit" look="primary" size="lg" busy={busy}>
         {isNew ? "Create account" : "Sign in"}
       </Button>

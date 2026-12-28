@@ -221,7 +221,10 @@ export function Picture({ asset }: { asset: Asset }) {
               backgroundPositionX: strip.tiles > 1 ? `${(tile / (strip.tiles - 1)) * 100}%` : 0,
             }}
           />
-          <span className="absolute inset-y-0 w-px bg-playhead" style={{ left: `${at * 100}%` }} />
+          <span
+            className="absolute inset-y-0 w-px bg-(--playhead) shadow-[0_0_0_1px_var(--playhead-case)]"
+            style={{ left: `${at * 100}%` }}
+          />
           <span className="absolute bottom-1 left-1 rounded-clip bg-bg-1 px-1 text-xs">
             {clock(at * durationMs!)}
           </span>

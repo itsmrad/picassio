@@ -6,6 +6,7 @@ import { and, desc, eq, isNotNull, like, lt } from "drizzle-orm";
 import type { Logger } from "pino";
 import { useAgent } from "request-filtering-agent";
 import { z } from "zod";
+import { type Asker, lockAsker } from "../access/asker.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { jobs, webhooks } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -84,12 +85,13 @@ export class Webhooks {
     return `whsec_${key.digest("base64")}`;
   }
 
-  async create(ownerId: string, input: z.infer<typeof NewWebhook>) {
+  async create(asker: Asker, input: z.infer<typeof NewWebhook>) {
+    const ownerId = asker.userId;
     if (!this.config.WEBHOOK_ALLOW_PRIVATE && !input.url.startsWith("https:")) {
       throw new AppError(400, "invalid", "Use an address that starts with https://.");
     }
     const row = await this.db.transaction(async (tx) => {
-      await lockOwner(tx, ownerId);
+      await lockAsker(tx, asker);
       if ((await tx.$count(webhooks, eq(webhooks.ownerId, ownerId))) >= MAX_WEBHOOKS) {
         throw new AppError(
           409,
@@ -114,16 +116,23 @@ export class Webhooks {
       .orderBy(desc(webhooks.createdAt));
   }
 
+  async pauseAll(ownerId: string) {
+    await this.db.transaction(async (tx) => {
+      // Waits for a webhook that is being made, see `lockAsker`.
+      await lockOwner(tx, ownerId);
+      await tx.update(webhooks).set({ paused: true }).where(eq(webhooks.ownerId, ownerId));
+    });
+  }
+
   /**
-   * While paused, nothing new is queued. A message that was already waiting or being tried again
-   * still goes, and so does a test, or one sent again by hand.
+   * While paused, only tests are sent. Nothing new is queued, and a message that was already
+   * waiting fails, so that it can be sent again by hand later.
    */
-  async update(webhookId: string, ownerId: string, change: z.infer<typeof WebhookChange>) {
-    const [row] = await this.db
-      .update(webhooks)
-      .set(change)
-      .where(owned(webhookId, ownerId))
-      .returning();
+  async update(webhookId: string, asker: Asker, change: z.infer<typeof WebhookChange>) {
+    const [row] = await this.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      return tx.update(webhooks).set(change).where(owned(webhookId, asker.userId)).returning();
+    });
     if (!row) throw notFound("Webhook");
     return row;
   }
@@ -238,6 +247,10 @@ export class Webhooks {
     const { webhookId, body } = job.payload as { webhookId: string; body: string };
     const [webhook] = await this.db.select().from(webhooks).where(eq(webhooks.id, webhookId));
     if (!webhook) return undefined;
+    // Queued before the pause. A test says nothing about the person's work.
+    if (webhook.paused && JSON.parse(body).type !== "test") {
+      throw new PermanentError("This webhook is paused.");
+    }
     const seconds = Math.floor(Date.now() / 1000);
     const key = Buffer.from(this.secret(webhookId).slice("whsec_".length), "base64");
     const signature = createHmac("sha256", key).update(`${job.id}.${seconds}.${body}`);
