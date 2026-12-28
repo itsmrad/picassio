@@ -12,7 +12,7 @@ import { openTab, useDock } from "./open.ts";
 import { hasVoice, SMART, type SmartName } from "./smart.ts";
 import { type Found, speaks } from "./transcript.ts";
 import type { Job } from "./use-generated.ts";
-import { isActive, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
+import { isActive, resultOf, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
 import { useTranscripts } from "./use-transcripts.ts";
 
 const SHAPES = [
@@ -23,6 +23,11 @@ const SHAPES = [
   { value: "16:9", label: "Wide 16:9" },
 ] as const;
 type Shape = (typeof SHAPES)[number]["value"];
+/** Sizes are whole pixels, so a canvas is only nearly in shape. */
+const hasShape = (canvas: { width: number; height: number }, shape: Shape) => {
+  const [width = 1, height = 1] = shape.split(":").map(Number);
+  return Math.abs(canvas.width / canvas.height - width / height) < 0.02;
+};
 const PEOPLE = [
   {
     value: "speaker",
@@ -131,22 +136,34 @@ function Working({ name, job }: { name: ServerEdit; job: Job }) {
 
 function Reframe({ job, locked }: { job?: Job; locked: boolean }) {
   const { asking, start } = useServerEdit("reframe");
-  const { width, height } = useEditor((s) => s.doc.canvas);
-  const [shape, setShape] = useState<Shape>(width < height ? "16:9" : "9:16");
+  const canvas = useEditor((s) => s.doc.canvas);
+  const [shape, setShape] = useState<Shape>(canvas.width < canvas.height ? "16:9" : "9:16");
   const [people, setPeople] = useState<People>("speaker");
+  /** The one asked for here. How an older one went is old news. */
+  const [asked, setAsked] = useState<{ job?: string; shape: Shape }>();
 
   if (job && isActive(job)) return <Working name="reframe" job={job} />;
+  // An undo takes the shape back, and then there is nothing to explain.
+  // shortcut: a reframe to the shape the video already had keeps its note after an undo, until
+  // the project tells which edits a job made.
+  const note =
+    job?.status === "succeeded" &&
+    job.id === asked?.job &&
+    hasShape(canvas, asked.shape) &&
+    resultOf(job).note;
   return (
     <Edit
       name="reframe"
-      line="Changes the shape of the whole video."
+      line={note || "Changes the shape of the whole video."}
       problem={job?.status === "failed" && job.error}
       action={
         <EditButton
           name="reframe"
           disabled={locked}
           busy={asking}
-          onClick={() => start({ aspect: shape, people })}
+          onClick={async () =>
+            setAsked({ job: (await start({ aspect: shape, people }))?.id, shape })
+          }
         >
           Reframe
         </EditButton>

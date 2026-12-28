@@ -1,8 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { isFocusFree } from "../ui/keep-focus.ts";
 import { BriefForm } from "./brief-form.tsx";
+import { dropDraft } from "./draft.ts";
 import { PlanEditor } from "./plan-editor.tsx";
 import { RunView } from "./run-view.tsx";
 import type { Run, useRun } from "./server.ts";
@@ -11,6 +13,7 @@ const isScript = (run: Run) => run.status === "review" && !!run.plan;
 
 /** A whole video from a brief: the form, then the script, then the work. */
 export function MakeVideo({ run, loading, error, again }: ReturnType<typeof useRun>) {
+  const queries = useQueryClient();
   // The run that was put aside to write a new brief.
   const [aside, setAside] = useState<string | null>(null);
   const isBrief = !run || run.id === aside;
@@ -35,7 +38,11 @@ export function MakeVideo({ run, loading, error, again }: ReturnType<typeof useR
     );
   if (!run || run.id === aside) {
     const back = run && (() => setAside(null));
-    return <BriefForm onStarted={() => setAside(null)} {...(back && { onBack: back })} />;
+    const onStarted = () => {
+      if (run) dropDraft(queries, run.id);
+      setAside(null);
+    };
+    return <BriefForm onStarted={onStarted} {...(back && { onBack: back })} />;
   }
   const onNew = () => setAside(run.id);
   if (run.status === "review" && run.plan)
