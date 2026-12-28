@@ -6,6 +6,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   # On main the running one finishes, and of those that wait only the newest runs.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # shortcut: no Node 24 has V8's fix for a crash while it clears old WebAssembly code, which our
+  # embedded Postgres is. So nothing is cleared. Remove this when nodejs/node#66366 is fixed in 24.
+  NODE_OPTIONS: "--import=data:text/javascript,import{setFlagsFromString}from'node:v8';setFlagsFromString('--no-wasm-code-gc')"
 jobs:
   check:
     runs-on: ubuntu-24.04
