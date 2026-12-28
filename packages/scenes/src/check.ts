@@ -113,7 +113,7 @@ function lensOf(acting: Acting, t: number, shape: FilmPlan["shape"]) {
 
 /** Of the height of the picture. A smaller face is a dot on a phone, and one below the second tells no feeling. */
 const SMALLEST_FACE = 0.035;
-const READABLE_FACE = 0.075;
+export const READABLE_FACE = 0.075;
 /** How much of a face may lie under the captions: the chin, but not the mouth. */
 const COVERED = { flaw: 0.2, fault: 0.4 };
 
@@ -124,7 +124,7 @@ interface Box {
   high: number;
 }
 
-interface Seen {
+export interface Seen {
   id: string;
   /** Why we cannot see the face well, and what to do about it. */
   fault?: { kind: "out" | "cut" | "small" | "hidden" | "flat" | "back"; text: string };
@@ -139,7 +139,12 @@ interface Seen {
 }
 
 /** What a viewer sees of the face of each one there at a moment. */
-function facesAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t: number): Seen[] {
+export function facesAt(
+  shot: PlannedShot,
+  acting: Acting,
+  shape: FilmPlan["shape"],
+  t: number,
+): Seen[] {
   const { view, camera } = lensOf(acting, t, shape);
   const at = `at ${t.toFixed(1)}s`;
   return Object.entries(shot.cast).flatMap(([id, figure]): Seen[] => {

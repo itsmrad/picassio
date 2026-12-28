@@ -10,6 +10,7 @@ import {
   type Voices,
 } from "@picassio/scenes";
 import { checkFilm } from "@picassio/scenes/check";
+import { checkPace } from "@picassio/scenes/pace";
 import type { z } from "zod";
 
 type Loose = Record<string, unknown>;
@@ -18,6 +19,7 @@ type Named = Record<string, Loose | null>;
 export interface Change {
   start_over?: boolean;
   title?: string;
+  way?: string;
   label?: string;
   shape?: string;
   music?: string;
@@ -63,7 +65,7 @@ export function changed(old: FilmInput | undefined, change: Change, known: Known
     title: change.title ?? base?.title ?? "Untitled scene",
     ...{ cast: merged("cast", Figure), places: merged("places", Place), shots },
   };
-  for (const key of ["label", "shape", "music", "score"] as const) {
+  for (const key of ["way", "label", "shape", "music", "score"] as const) {
     // An empty text takes it away.
     const value = change[key] ?? base?.[key];
     if (!value) continue;
@@ -125,9 +127,11 @@ export interface Checked {
   faults: string[];
   /** A viewer would notice, but it may be meant. */
   flaws: string[];
+  /** What its way of telling asks for and it does not have. Filming waits once for that. */
+  pace: string[];
 }
 
-const NONE = { faults: [], flaws: [] };
+const NONE = { faults: [], flaws: [], pace: [] };
 
 /** Everything that is wrong with a film, at once. */
 export function check(input: FilmInput, voices: Voices = {}): Checked {
@@ -138,7 +142,10 @@ export function check(input: FilmInput, voices: Voices = {}): Checked {
   const { plan, problems } = planFilm(film, voices);
   return problems.length
     ? { ...NONE, film, problems }
-    : { film, plan, problems, ...checkFilm(plan) };
+    : {
+        ...{ film, plan, problems, ...checkFilm(plan) },
+        pace: film.way ? checkPace(plan, film.way) : [],
+      };
 }
 
 function plain(issue: z.core.$ZodIssue): string {

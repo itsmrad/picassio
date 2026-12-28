@@ -162,6 +162,13 @@
       "when": 1798454742462,
       "tag": "0022_scenes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798462431570,
+      "tag": "0023_seen_shots",
+      "breakpoints": true
     }
   ]
 }
