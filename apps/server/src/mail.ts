@@ -9,6 +9,12 @@ const TEXTS = {
     after:
       "The link works once, for one hour. Your API keys will stop working too. Make new ones in Settings. Your webhooks will be paused. If this was not you, ignore this email. Your password stays the same.",
   },
+  exists: {
+    subject: "You already have an account",
+    before:
+      "Someone tried to create a Picassio account with this address, but it already has one. If this was you, sign in with your password. If you forgot it, choose a new one here:",
+    after: "If this was not you, ignore this email. Nothing has changed.",
+  },
   confirm: {
     subject: "Confirm your email address",
     before: "Confirm that this is the email address of your Picassio account:",

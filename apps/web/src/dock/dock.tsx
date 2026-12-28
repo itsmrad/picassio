@@ -6,6 +6,7 @@ import { Tabs } from "../ui/tabs.tsx";
 import { FilePicker, Library, RECORDINGS, record, upload, useLibrary } from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
 import { stop, useRecorder } from "./recorder.ts";
+import { useTidy } from "./smart.ts";
 import { usePlacing } from "./use-generated.ts";
 import { useSmartNews } from "./use-smart-jobs.ts";
 
@@ -21,6 +22,7 @@ const load = {
 const Inspector = lazy(async () => ({ default: (await load.inspect()).Inspector }));
 const CaptionsPanel = lazy(async () => ({ default: (await load.captions()).CaptionsPanel }));
 const Graphics = lazy(async () => ({ default: (await load.graphics()).Graphics }));
+const FinishTidy = lazy(async () => ({ default: (await import("./finish-tidy.tsx")).FinishTidy }));
 const Generate = lazy(async () => ({ default: (await load.generate()).Generate }));
 const Moments = lazy(async () => ({ default: (await load.moments()).Moments }));
 
@@ -35,6 +37,7 @@ export function Dock(props: { chat?: ReactNode; timeline?: ReactNode; onShow(): 
   useLibrary(projectId);
   usePlacing(projectId);
   useSmartNews(projectId);
+  const tidying = useTidy((s) => s.asked?.projectId === projectId && s.asked.clipIds);
   const picker = useRef<HTMLInputElement>(null);
   const pick = () => picker.current?.click();
   const uploadMedia = () => {
@@ -68,6 +71,8 @@ export function Dock(props: { chat?: ReactNode; timeline?: ReactNode; onShow(): 
   }, []);
   return (
     <>
+      {/* Here, so that it finishes whatever is selected or open by then. */}
+      <Suspense>{tidying && <FinishTidy clipIds={tidying} />}</Suspense>
       <FilePicker ref={picker} onFiles={(files) => void upload(projectId, files)} />
       <Tabs
         label="Dock"

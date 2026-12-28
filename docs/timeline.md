@@ -121,16 +121,19 @@ you cut the video before it.
 ## One-click edits
 
 Select a clip and open **Inspect**: **Smart edits** lists what fits it, and the clip's right-click menu
-has the same list. **Reframe** turns the **whole video** into a new shape, following the speaker or
-stacking two people; it is offered for videos and pictures on the main track. **Cut pauses and filler
-words** needs a transcript ([Captions](captions-and-text.md)): press **Choose parts**, untick what you
-want to keep, then cut. **Clean voice** has a **Clean** button for a clip with speech: it lowers noise
-and evens out loudness, and takes music out too. A copy of the file is made, and **Use original** brings
-the first sound back. **Remove background** keeps only the people in a video or picture, so tracks below
-or the project's background show around them. It works on up to 60 seconds of a clip and takes a few
-minutes, while you go on editing; **Use original** brings the background back. Sitting, talking, and
-walking people come out best. Things that people hold can flicker. All four are free, and one undo takes
-any of them back.
+has the same list. **Clean up and caption** is for a clip where someone talks: it cuts pauses and filler
+words, then adds captions in the look you chose last. If the words are not written down yet, choose the
+language first. The price is on **Start**, and it finishes by itself while you go on editing. Next time
+the language is already chosen. **Reframe** turns the **whole video** into a new shape, following the
+speaker or stacking two people; it is offered for videos and pictures on the main track. **Cut pauses
+and filler words** needs a transcript ([Captions](captions-and-text.md)): press **Choose parts**, untick
+what you want to keep, then cut. **Clean voice** has a **Clean** button for a clip with speech: it
+lowers noise and evens out loudness, and takes music out too. A copy of the file is made, and **Use
+original** brings the first sound back. **Remove background** keeps only the people in a video or
+picture, so tracks below or the project's background show around them. It works on up to 60 seconds of a
+clip and takes a few minutes, while you go on editing; **Use original** brings the background back.
+Sitting, talking, and walking people come out best. Things that people hold can flicker. All but the
+transcript are free, and one undo takes any of them back.
 
 **Find the best moments** is for a video over a minute long. It is also in the video's menu in the
 library. The video needs a transcript. Press **Find moments**, which shows its price first: an AI model

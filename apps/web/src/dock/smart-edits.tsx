@@ -1,19 +1,23 @@
+import { findClip } from "@picassio/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
+import { KeyMessage } from "../settings/key-link.tsx";
 import { Button, type ButtonProps } from "../ui/button.tsx";
 import { isFocusFree } from "../ui/keep-focus.ts";
 import { Progress } from "../ui/progress.tsx";
 import { Select } from "../ui/select.tsx";
 import { useAssets } from "./assets.ts";
+import { SpokenLanguage, useSpokenLanguage } from "./captions-panel.tsx";
+import { aboutHowLong, dollars } from "./draft.ts";
 import { Section } from "./fields.tsx";
 import { openTab, useDock } from "./open.ts";
-import { hasPicture, hasVoice, longTalk, madeBy, SMART, type SmartName } from "./smart.ts";
-import { type Found, speaks } from "./transcript.ts";
+import { hasPicture, hasVoice, longTalk, madeBy, SMART, type SmartName, useTidy } from "./smart.ts";
+import { captionsOf, type Found, speaks, staysBehind } from "./transcript.ts";
 import type { Job } from "./use-generated.ts";
 import { isActive, resultOf, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
-import { useTranscripts } from "./use-transcripts.ts";
+import { useTranscripts, useWriteDown } from "./use-transcripts.ts";
 
 export const SHAPES = [
   { value: "9:16", label: "Vertical 9:16" },
@@ -56,16 +60,20 @@ export function SmartEdits({ found, locked }: { found: Found[]; locked: boolean 
   const cleanVoice = !!cleaning || SMART.cleanVoice.fits(doc, found);
   const cutOut = !!cuttingOut || SMART.cutOut.fits(doc, found);
   const cut = SMART.cut.fits(doc, found);
+  const tidying = useTidy((s) => s.asked?.projectId === projectId && s.asked.clipIds);
+  const tidied = tidying ? tidying.flatMap((id) => findClip(doc, id) ?? []) : found;
+  const tidy = SMART.tidy.fits(doc, tidied);
   const long = longTalk(doc, found);
   const wanted = useDock((s) => s.wanted);
-  const absent = wanted && !{ reframe, cutOut, cleanVoice, cut, moments: long }[wanted];
+  const absent = wanted && !{ tidy, reframe, cutOut, cleanVoice, cut, moments: long }[wanted];
   useEffect(() => {
     if (absent) useDock.setState({ wanted: null });
   }, [absent]);
-  if (!reframe && !cutOut && !cleanVoice && !cut && !long) return null;
+  if (!tidy && !reframe && !cutOut && !cleanVoice && !cut && !long) return null;
   return (
     <Section title="Smart edits">
       <div className="flex flex-col gap-3">
+        {tidy && <Tidy found={tidied} locked={locked} working={!!tidying} />}
         {reframe && <Reframe job={reframing ?? reframes?.[0]} locked={locked} />}
         {cutOut && (
           <CopyEdit
@@ -283,6 +291,77 @@ function CopyEdit({
   );
 }
 
+function Tidy({ found, locked, working }: { found: Found[]; locked: boolean; working: boolean }) {
+  const doc = useEditor((s) => s.doc);
+  const projectId = useEditor((s) => s.projectId);
+  const said = useTranscripts(projectId, doc);
+  const [language, setLanguage] = useSpokenLanguage();
+  const [starting, setStarting] = useState(false);
+  const talking = found.filter((f) => speaks(doc, f)).map((f) => f.clip);
+  const isHere = ({ assetId }: { assetId: string }) =>
+    talking.some((clip) => "assetId" in clip && clip.assetId === assetId);
+  const missing = said.missing.filter(isHere);
+  const files = said.files.filter(isHere);
+  const down = useWriteDown({ ...said, missing }, language);
+  const { priced, usd, seconds, refused } = down;
+
+  if (working) {
+    const listening = missing.find((m) => m.active)?.job;
+    return (
+      <Edit name="tidy" line="Writing down what is said, then it cuts. You can go on editing.">
+        <Progress value={listening?.progress ?? 0} label={SMART.tidy.title} />
+      </Edit>
+    );
+  }
+  // Said before anything is paid.
+  const captions = captionsOf(doc);
+  const behind =
+    !locked &&
+    (staysBehind(doc, Math.min(...talking.map((clip) => clip.startMs))) ??
+      (captions?.locked && captions));
+  const failed = missing.find((m) => m.job?.status === "failed")?.job?.error;
+  // One that was already started under Captions is only waited for.
+  const ready = priced.length === down.files.length && !down.asking;
+  return (
+    <Edit
+      name="tidy"
+      line="Cuts pauses and filler words, then adds captions. One undo takes it all back."
+      problem={
+        behind
+          ? `${behind.name} is locked. Unlock it in the timeline first.`
+          : (files.find((f) => f.error)?.error?.message ?? refused ?? failed)
+      }
+      action={
+        <EditButton
+          name="tidy"
+          disabled={locked || !!behind || !ready}
+          busy={starting || files.some((f) => f.loading)}
+          onClick={async () => {
+            setStarting(true);
+            const clipIds = talking.map((clip) => clip.id);
+            if (await down.start()) useTidy.setState({ asked: { projectId, clipIds } });
+            setStarting(false);
+          }}
+        >
+          Start
+          {usd > 0 && <span className="tabular-nums">{dollars(usd)}</span>}
+        </EditButton>
+      }
+    >
+      {down.files.length > 0 && (
+        <div className="flex items-center gap-2">
+          <SpokenLanguage value={language} disabled={locked} onChange={setLanguage} />
+          {priced.length > 0 && (
+            <p className="text-sm text-text-2">
+              {usd === 0 && "Free. "}Takes {aboutHowLong(seconds)}.
+            </p>
+          )}
+        </div>
+      )}
+    </Edit>
+  );
+}
+
 function CutPauses({ found, locked }: { found: Found[]; locked: boolean }) {
   const doc = useEditor((s) => s.doc);
   const projectId = useEditor((s) => s.projectId);
@@ -362,7 +441,11 @@ function Edit({
           {action}
         </div>
         {line && <p className="text-sm text-text-2">{line}</p>}
-        {problem && <p className="text-danger text-sm">{problem}</p>}
+        {problem && (
+          <p className="text-danger text-sm">
+            <KeyMessage>{problem}</KeyMessage>
+          </p>
+        )}
       </div>
       {children}
     </section>
