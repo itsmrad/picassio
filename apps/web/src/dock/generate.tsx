@@ -50,7 +50,7 @@ export function Generate() {
     return (
       <EmptyState
         className="h-full"
-        title="The list of models did not load."
+        title="The list of models did not load"
         hint={models.error.message}
         action={<Button onClick={() => models.refetch()}>Try again</Button>}
       />
@@ -84,8 +84,7 @@ function Form({ models, projectId }: { models: MediaModel[]; projectId: string }
       />
       <Textarea
         aria-label="Prompt"
-        rows={3}
-        className="max-h-60"
+        className="max-h-60 min-h-13"
         placeholder={prompt}
         value={draft.prompt}
         onChange={(event) => change({ prompt: event.target.value })}
@@ -316,7 +315,9 @@ function Start({
   const [problem, setProblem] = useState<string | null>(null);
   const request = requestOf(draft, model, projectId);
   const asked = JSON.stringify(request);
-  const settled = useSettled(asked, 300);
+  // Only a voice costs more for more words, so all else has a price before there are any.
+  const priceable = request.prompt || (draft.kind === "voice" ? "" : "Anything");
+  const settled = useSettled(JSON.stringify({ ...request, prompt: priceable }), 300);
   const estimate = useQuery({
     queryKey: ["estimate", settled],
     queryFn: () => read(api.generate.estimate.$post({ json: JSON.parse(settled) })),
@@ -374,7 +375,7 @@ function Start({
       />
       <Button look="primary" className="mt-1 w-full" busy={busy} disabled={!priced} onClick={start}>
         Generate
-        {estimate.data && request.prompt && !estimate.error && (
+        {estimate.data && priceable && !estimate.error && (
           <span className="tabular-nums">{dollars(estimate.data.usd * draft.versions)}</span>
         )}
       </Button>
@@ -384,7 +385,7 @@ function Start({
         </p>
       ) : (
         <p className="text-center text-sm text-text-3">
-          {request.prompt ? `Takes ${aboutHowLong(model.seconds)}.` : model.price}
+          {estimate.data && priceable ? `Takes ${aboutHowLong(model.seconds)}.` : model.price}
         </p>
       )}
     </div>

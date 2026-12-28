@@ -1,6 +1,7 @@
 import { projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAssets } from "../dock/assets.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { jumpToCut } from "../timeline/commands.ts";
@@ -41,6 +42,9 @@ export function Preview() {
     player.current = new Player(editor, canvas.current!);
     return () => player.current!.close();
   }, [editor]);
+
+  const { data, isPending } = useAssets(useEditor((s) => s.projectId));
+  useEffect(() => player.current!.know({ data, isPending }), [editor, data, isPending]);
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {
@@ -93,7 +97,7 @@ export function Preview() {
               />
               {!full && <Handles scale={scale} guides={guides} />}
               {empty && (
-                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm text-white/70">
+                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-[#fff]/70 text-sm mix-blend-difference">
                   Add media to the timeline to see it here.
                 </p>
               )}
@@ -171,7 +175,7 @@ function Notes() {
       )}
       <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 grid">
         {problem && (
-          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 px-3 py-2 text-center text-sm text-text-1">
+          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 text-balance px-3 py-2 text-center text-sm text-text-1">
             {problem}
           </p>
         )}

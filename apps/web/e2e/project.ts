@@ -126,6 +126,8 @@ export const test = base.extend<{ project: TestProject }, { account: Account }>(
         await commit(all, "Prepare");
         await page.goto(`/project/${projectId}`);
         await page.getByRole("grid", { name: "Tracks" }).waitFor();
+        // It loads beside the timeline, and answers to Space once it is there.
+        await page.getByTestId("picture").waitFor();
         // The timeline zooms to fit once it knows its size.
         await page.waitForTimeout(200);
       },

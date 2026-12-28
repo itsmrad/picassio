@@ -49,8 +49,17 @@ const Env = z.object({
   FAL_KEY: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional(),
   SARVAM_API_KEY: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  OPENROUTER_API_KEY: z.string().optional(),
+  /** Lets users connect models on this machine or network. Only for a server you use alone. */
+  ALLOW_LOCAL_MODELS: z.stringbool().default(false),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
   PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
+  /** Mail server, such as smtps://user:password@mail.example.com. Empty: this server sends no email. */
+  SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
+  /** Who email comes from, such as Picassio <hello@example.com>. */
+  MAIL_FROM: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default(installed("ffmpeg")),
@@ -85,6 +94,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
       "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",
     );
   }
+  if (env.SMTP_URL && !env.MAIL_FROM) throw new Error("SMTP_URL needs MAIL_FROM.");
   if (env.AUTH_SECRET && env.ENCRYPTION_KEY) return env as Config;
   if (env.NODE_ENV === "production") {
     throw new Error("AUTH_SECRET and ENCRYPTION_KEY must be set in production.");

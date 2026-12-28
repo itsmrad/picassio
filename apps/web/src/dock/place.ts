@@ -10,13 +10,12 @@ import {
   Track,
   type TrackRole,
 } from "@picassio/core";
+import { withoutEnding } from "../lib/format.ts";
 import { reach } from "./clip-edits.ts";
 
 const PICTURE_MS = 4000;
 /** Sounds up to this long are usually effects; longer ones are music. */
 const EFFECT_MS = 10_000;
-
-export const withoutEnding = (name: string) => name.replace(/\.[a-z0-9]{2,4}$/i, "") || name;
 
 const TRACK_NAMES: Record<TrackRole, string> = {
   main: "Main",
@@ -80,16 +79,15 @@ export function placeClip(
   return { ops, clipId };
 }
 
+export const roleOf = ({ kind, durationMs }: Pick<AssetRef, "kind" | "durationMs">): TrackRole =>
+  kind !== "audio" ? "main" : (durationMs ?? 0) <= EFFECT_MS ? "sfx" : "music";
+
 /** Edits that put an asset on the timeline. */
 export function placeAsset(
   doc: ProjectDoc,
   asset: AssetRef,
   atMs: number,
-  role: TrackRole = asset.kind !== "audio"
-    ? "main"
-    : (asset.durationMs ?? 0) <= EFFECT_MS
-      ? "sfx"
-      : "music",
+  role: TrackRole = roleOf(asset),
 ): { ops: OpInput[]; clipId: string } {
   const durationMs = Math.max(1, asset.durationMs ?? PICTURE_MS);
   const name = withoutEnding(asset.name);
