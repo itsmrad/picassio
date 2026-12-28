@@ -1,7 +1,7 @@
 # Making media with AI
 
-Your program can make pictures, video, voice, music, and sound effects, and write down speech. There
-is no screen for making media yet. Set `API` and a key with the `generate` scope as in
+Your program can make pictures, video, voice, music, and sound effects, and write down speech. In the
+app, use [Generate](first-video.md#3-make-a-picture-with-ai-you-can-skip-this). For a program, set `API` and a key with the `generate` scope as in
 [your first API call](api.md).
 
 ## Free: see the models and ask the price

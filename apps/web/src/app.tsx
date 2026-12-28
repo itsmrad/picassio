@@ -19,6 +19,12 @@ const EditorPage = lazy(loadEditor);
 const SettingsPage = lazy(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
 }));
+const StylesPage = lazy(async () => ({
+  default: (await import("./styles-ui/styles-page.tsx")).StylesPage,
+}));
+const StylePage = lazy(async () => ({
+  default: (await import("./styles-ui/style-page.tsx")).StylePage,
+}));
 
 export function App() {
   const [queries] = useState(createQueries);
@@ -86,6 +92,8 @@ function SignedIn() {
           {({ section }) => <SettingsPage section={section} />}
         </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
+        <Route path="/styles" component={StylesPage} />
+        <Route path="/styles/:id">{({ id }) => <StylePage key={id} id={id} />}</Route>
         <Route>
           <Redirect to="/" replace />
         </Route>
