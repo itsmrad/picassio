@@ -300,6 +300,7 @@ const StyleExample = z.strictObject({
   error: nullableText,
   jobId: nullableText,
   durationMs: z.number().nullable(),
+  costUsd: z.number().describe("What looking at it has cost so far."),
   notes: z.array(z.string()).describe("What could not be measured."),
   createdAt: date,
 });
@@ -668,6 +669,11 @@ export const NOTES: Record<string, Note> = {
     title: "Learn from a video",
     about:
       "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. This can cost money.",
+    answer: StyleExample,
+  },
+  "POST /styles/:id/examples/:exampleId/retry": {
+    title: "Try a failed video again",
+    about: "The video keeps its place. This can cost money.",
     answer: StyleExample,
   },
   "GET /styles/:id/examples/:exampleId": {
