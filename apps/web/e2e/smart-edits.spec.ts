@@ -163,7 +163,7 @@ test("a voice is cleaned, and the original comes back", async ({ page, project }
   await page.getByRole("tab", { name: "Inspect" }).click();
   await select(memo.id);
   const row = page.getByRole("region", { name: "Clean voice" });
-  await row.getByRole("button", { name: "Clean" }).press("Enter");
+  await row.getByRole("button", { name: "Clean", exact: true }).press("Enter");
   await expect(page.getByText("Cleaned the voice in 1 clip.").first()).toBeVisible({
     timeout: 60_000,
   });
@@ -176,17 +176,17 @@ test("a voice is cleaned, and the original comes back", async ({ page, project }
   await expect.poll(playing).toEqual([memo.assetId, beep.assetId]);
 
   // Again, and quick, because the cleaned copy is stored.
-  await row.getByRole("button", { name: "Clean" }).click();
+  await row.getByRole("button", { name: "Clean", exact: true }).click();
   await expect.poll(playing, { timeout: 20_000 }).toEqual(cleaned);
   await original.click();
   await expect.poll(playing, { timeout: 20_000 }).toEqual([memo.assetId, beep.assetId]);
 
   // A problem is shown only at the clip that has it.
   await select(beep.id);
-  await row.getByRole("button", { name: "Clean" }).click();
+  await row.getByRole("button", { name: "Clean", exact: true }).click();
   const problem = row.getByText("No voice was found in this recording.");
   await expect(problem).toBeVisible({ timeout: 30_000 });
   await select(memo.id);
-  await expect(row.getByRole("button", { name: "Clean" })).toBeEnabled();
+  await expect(row.getByRole("button", { name: "Clean", exact: true })).toBeEnabled();
   await expect(problem).toBeHidden();
 });
