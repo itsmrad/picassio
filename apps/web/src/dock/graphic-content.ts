@@ -1,6 +1,7 @@
 import type { ProjectDoc } from "@picassio/core";
 import { type GraphicSpec, parseGraphic, TEMPLATES, THEMES } from "@picassio/graphics";
 import { z } from "zod";
+import { labelOf } from "../lib/format.ts";
 
 export type Content = Record<string, unknown>;
 
@@ -33,15 +34,6 @@ export function shapeOf(template: string): Shape {
   }
   return shape;
 }
-
-const IN_FULL: Record<string, string> = { lat: "Latitude", lon: "Longitude" };
-
-/** "endFrame" becomes "End frame". */
-export const labelOf = (name: string) => {
-  if (Object.hasOwn(IN_FULL, name)) return IN_FULL[name]!;
-  const spaced = name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-};
 
 /** A choice as people read it. One that is a name already, such as a country, stays as it is. */
 export const choiceLabel = (value: string) => (/^[A-Z]/.test(value) ? value : labelOf(value));

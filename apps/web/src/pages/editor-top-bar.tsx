@@ -10,6 +10,7 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
+import { History } from "./editor-history.tsx";
 import { useLeave } from "./use-leave.ts";
 
 export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
@@ -57,7 +58,8 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
       <IconButton label="Redo" shortcut="mod+shift+z" onClick={() => redo()}>
         <Redo2 />
       </IconButton>
-      <span className="flex-1" />
+      <History />
+      <span className="flex-1 max-md:hidden" />
       <ExportButton />
     </header>
   );
@@ -129,8 +131,7 @@ function ProjectName() {
           event.currentTarget.blur();
         }
       }}
-      // On a narrow phone the name gives way, so that the bar stays one row while an export runs.
-      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-[min(7rem,100vw-17.25rem)]"
+      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-none max-md:flex-1"
     />
   );
 }
