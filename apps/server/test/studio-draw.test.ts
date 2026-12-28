@@ -2,7 +2,7 @@ import { TEMPLATES } from "@picassio/graphics";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { drawScenes } from "../src/studio/artist.ts";
 import { checkRequest } from "../src/studio/director.ts";
-import { fillEarly, fullness, longestEmptyMs } from "../src/studio/pace.ts";
+import { fillEarly, fullness, keepWithVoice, longestEmptyMs } from "../src/studio/pace.ts";
 import { Plan } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
 import { streamed } from "./provider.ts";
@@ -134,4 +134,38 @@ test("nobody waits in front of an empty picture", () => {
   // Items that already come soon enough stay with the narrator.
   const soon = { ...slow, beats: [150, 700, 1300, 1900] };
   expect(fillEarly(soon, shot)).toEqual(soon);
+});
+
+test("a figure that nothing explains comes at once, and an explained one waits for its word", () => {
+  const shot = { width: 1920, height: 1080, durationMs: 11_000 };
+  const lone = {
+    ...{ template: "number", theme: "storybook", beats: [7400] },
+    content: { value: 18000, prefix: "$", label: "or more, in a single year" },
+  };
+  expect(fillEarly(lone, shot).beats![0]).toBeLessThan(2000);
+  const explained = { ...lone, content: { ...lone.content, context: "7% of $262,000" } };
+  expect(fillEarly(explained, shot)).toEqual(explained);
+});
+
+test("a ring never shows one part's figure while another is said", () => {
+  const parts = [
+    { label: "Growth", value: 86000 },
+    { label: "Paid in", value: 36000 },
+  ];
+  const ring = (beats: number[]) => ({
+    ...{ template: "share", theme: "storybook", beats },
+    content: { title: "Most of it is growth", prefix: "$", parts },
+  });
+  const one = "Now look again. About $86,000 of it is growth.";
+  const early = keepWithVoice(ring([3660, 5734]), one, "en");
+  expect(early).toMatchObject({ variant: "ring" });
+  // The last part has come and gone from the middle before the narrator says the first.
+  expect(early.beats!.at(-1)! + 1400).toBeLessThanOrEqual(3660);
+  expect(keepWithVoice(ring([1060, 4500]), one, "en")).toMatchObject({ variant: "block" });
+  const second = "He paid in $36,000.";
+  expect(keepWithVoice(ring([3660, 5734]), second, "en")).toMatchObject({ variant: "block" });
+  const block = { ...ring([3660, 5734]), variant: "block" };
+  expect(keepWithVoice(block, one, "en")).toBe(block);
+  const both = ring([1000, 4000]);
+  expect(keepWithVoice(both, `${one} ${second}`, "en")).toBe(both);
 });

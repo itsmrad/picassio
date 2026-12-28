@@ -2,7 +2,9 @@ import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { auth } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Field } from "../ui/field.tsx";
+import { focusHeading } from "../ui/focus-heading.ts";
 import { Input } from "../ui/input.tsx";
+import { usePageTitle } from "../ui/use-page-title.ts";
 import { explain } from "./explain-sign-in.ts";
 
 /** Where the links in our emails lead. They open signed in or not, so they stand outside the app. */
@@ -23,7 +25,9 @@ export function NewPasswordPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [state, setState] = useState<"choose" | "expired" | "done">(token ? "choose" : "expired");
+  const [state, setState] = useState<"choose" | "expired" | "unsure" | "done">(
+    token ? "choose" : "expired",
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -35,6 +39,7 @@ export function NewPasswordPage() {
     setBusy(false);
     if (!refused) setState("done");
     else if (refused.code === "INVALID_TOKEN") setState("expired");
+    else if (refused.status >= 500) setState("unsure");
     else setError(explain(refused).text);
   };
 
@@ -44,7 +49,14 @@ export function NewPasswordPage() {
         <p role="status" className="text-text-2">
           You are signed out everywhere. Your API keys stopped working too. Make new ones in
           Settings. Your webhooks are paused. If you had connected your own AI service, it was
-          removed. Add it again in Settings.
+          removed. Add it again in Settings. Work in progress that costs money was stopped.
+        </p>
+        <p className="text-text-2">
+          Keys for other AI services are still saved. Someone else may have added one, so{" "}
+          <a href="/settings/your-keys" className="font-medium underline underline-offset-3">
+            check your keys
+          </a>
+          .
         </p>
         <p className="text-text-2">
           Links you shared still work. To end one, open its project, choose Export, then Stop
@@ -62,6 +74,20 @@ export function NewPasswordPage() {
           ask={(email) => auth.requestPasswordReset({ email })}
         />
         <ToApp>Back to sign in</ToApp>
+      </Page>
+    );
+  }
+  if (state === "unsure") {
+    return (
+      <Page title="Something went wrong">
+        <p role="alert" className="text-text-2">
+          Your password may already have changed. Try signing in, or get a new link.
+        </p>
+        <ToApp>Sign in</ToApp>
+        <AskForLink
+          hint="We send you a link to choose a new one."
+          ask={(email) => auth.requestPasswordReset({ email })}
+        />
       </Page>
     );
   }
@@ -198,16 +224,18 @@ function AskForLink({ hint, known, ask }: AskProps) {
   }
   if (asked && links === "log") {
     return (
-      <p role="status" className="break-words text-text-2">
+      <p ref={takeFocus} tabIndex={-1} className="break-words text-text-2">
         This server cannot send email. If {email} has an account, the link is in the server's log.
       </p>
     );
   }
   if (asked) {
     return (
-      <div role="status" className="grid gap-1">
-        <h2 className="font-semibold">Check your email</h2>
-        <p className="break-words text-text-2">
+      <div className="grid gap-1">
+        <h2 ref={takeFocus} tabIndex={-1} aria-describedby="on-its-way" className="font-semibold">
+          Check your email
+        </h2>
+        <p id="on-its-way" className="break-words text-text-2">
           If {email} has an account, a link is on its way. Nothing after a few minutes? Look in your
           spam folder, and check the address.
         </p>
@@ -238,14 +266,27 @@ function AskForLink({ hint, known, ask }: AskProps) {
   );
 }
 
-const Page = ({ title, children }: { title: string; children: ReactNode }) => (
-  <main className="grid h-full place-items-center overflow-y-auto bg-bg-1 p-4">
-    <div className="grid w-full max-w-80 gap-4">
-      <h1 className="font-semibold text-xl">{title}</h1>
-      {children}
-    </div>
-  </main>
-);
+/** For what takes the place of the form, so that it is read out. */
+const takeFocus = (element: HTMLElement | null) => element?.focus();
+
+function Page({ title, children }: { title: string; children: ReactNode }) {
+  usePageTitle(title);
+  const [first] = useState(title);
+  // What came of the press is in the title, and the button that was pressed is gone.
+  useEffect(() => {
+    if (title !== first) focusHeading();
+  }, [title, first]);
+  return (
+    <main className="grid h-full place-items-center overflow-y-auto bg-bg-1 p-4">
+      <div className="grid w-full max-w-80 gap-4">
+        <h1 tabIndex={-1} className="font-semibold text-xl">
+          {title}
+        </h1>
+        {children}
+      </div>
+    </main>
+  );
+}
 
 /** Loads the app anew, because the session may have ended. */
 const ToApp = ({ children }: { children: string }) => (

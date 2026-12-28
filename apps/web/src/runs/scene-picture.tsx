@@ -1,5 +1,5 @@
 import type { ProjectDoc } from "@picassio/core";
-import { drawFrame, fontsUsed, loadFonts } from "@picassio/render";
+import { drawFrame, loadFonts, projectFonts } from "@picassio/render";
 import { useEffect, useRef, useState } from "react";
 
 const WIDTH = 160;
@@ -36,7 +36,7 @@ export function ScenePicture({ doc, timeMs }: { doc: ProjectDoc; timeMs: number 
       });
     };
     draw();
-    loadFonts(fontsUsed(doc)).then(draw, () => {});
+    loadFonts(projectFonts(doc)).then(draw, () => {});
     return () => {
       stale = true;
     };

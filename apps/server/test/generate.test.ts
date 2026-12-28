@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
+import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
 import { localWhisper } from "../src/speech/whisper.ts";
@@ -790,6 +791,214 @@ test("money for something that a job started is not given back when that job end
   answer();
   expect((await settled(asset.id)).status).toBe("ready");
   expect(await booked(asset as never)).toMatchObject({ status: "spent", jobId: null });
+});
+
+describe("pictures straight from OpenAI and Google", () => {
+  const OPENAI = "POST https://api.openai.com/v1/images";
+  const GOOGLE = "POST https://generativelanguage.googleapis.com/v1beta/interactions";
+  const flare = { kind: "image", model: "openai/gpt-image-2.5-flare", prompt: "a red bicycle" };
+  const banana = { ...flare, model: "google/gemini-nano-banana-2.1" };
+  // As in their documents.
+  const drawn = {
+    created: 0,
+    data: [{ b64_json: PNG.toString("base64") }],
+    output_format: "png",
+    usage: {
+      input_tokens: 510,
+      input_tokens_details: { image_tokens: 500, text_tokens: 10 },
+      output_tokens: 367,
+      total_tokens: 877,
+    },
+  };
+  const interaction = (content: object[]) => ({
+    object: "interaction",
+    status: "completed",
+    steps: [{ type: "thought" }, { type: "model_output", content }],
+    usage: {
+      total_input_tokens: 10,
+      total_output_tokens: 1120,
+      total_thought_tokens: 200,
+      output_tokens_by_modality: [{ modality: "image", tokens: 1120 }],
+    },
+  });
+  const picture = { type: "image", mime_type: "image/jpeg", data: PNG.toString("base64") };
+
+  beforeAll(() => {
+    const { config } = server.services;
+    Object.assign(config, { OPENAI_API_KEY: "openai-secret", GEMINI_API_KEY: "google-secret" });
+  });
+  afterAll(() => {
+    const { config } = server.services;
+    Object.assign(config, { OPENAI_API_KEY: undefined, GEMINI_API_KEY: undefined });
+  });
+
+  test("a picture arrives, and the books hold what the answer says it cost", async () => {
+    answers = {
+      [`${OPENAI}/generations`]: () => json(drawn),
+      [GOOGLE]: () => json(interaction([{ type: "text", text: "Here" }, picture])),
+    };
+    const one = await settled((await generate({ ...flare, aspect: "9:16" })).body.id);
+    expect(one).toMatchObject({ status: "ready", mime: "image/png" });
+    expect(stored[one.id]).toEqual(PNG);
+    expect(JSON.parse(calls[0]!.body)).toEqual({
+      model: "gpt-image-2.5-flare",
+      prompt: "a red bicycle",
+      quality: "medium",
+      size: "1072x1920",
+    });
+    const cost = 10 * 5e-6 + 500 * 8e-6 + 367 * 30e-6;
+    expect((await booked(one))!.costUsd).toBeCloseTo(cost, 8);
+
+    calls = [];
+    const two = await settled((await generate({ ...banana, resolution: "2K" })).body.id);
+    expect(two).toMatchObject({ status: "ready", mime: "image/jpeg" });
+    expect(stored[two.id]).toEqual(PNG);
+    expect(JSON.parse(calls[0]!.body)).toEqual({
+      model: "gemini-nano-banana-2.1",
+      input: [{ type: "text", text: "a red bicycle" }],
+      response_format: { type: "image", aspect_ratio: "16:9", image_size: "2K" },
+      generation_config: { thinking_level: "minimal" },
+      store: false,
+    });
+    const thought = 10 * 1.5e-6 + 200 * 7.5e-6 + 1120 * 30e-6;
+    expect((await booked(two))!.costUsd).toBeCloseTo(thought, 8);
+  });
+
+  test("thinking has its own room in the books, and the shown price stays the usual one", async () => {
+    const held = Promise.withResolvers<Response>();
+    answers = { [GOOGLE]: () => held.promise as unknown as Response };
+    const { body: price } = await ana("POST", "/api/generate/estimate", banana);
+    expect(price.usd).toBeCloseTo(0.041, 3);
+    const { body } = await generate(banana);
+    await until(async () => calls.length === 1);
+    expect((await booked(body))!.costUsd).toBeCloseTo(0.0336 + 32_768 * 7.5e-6, 3);
+    // Without its token counts, nobody knows what it cost.
+    held.resolve(json({ ...interaction([picture]), usage: undefined }));
+    const asset = await settled(body.id);
+    expect(asset.status).toBe("ready");
+    expect((await booked(asset))!.costUsd).toBeCloseTo(0.0336 + 32_768 * 7.5e-6, 3);
+    const { body: models } = await ana("GET", "/api/generate/models");
+    expect(JSON.stringify(models)).not.toContain("mostCost");
+  });
+
+  test("a broken answer is counted and says so, and a failed one costs what it says", async () => {
+    const stopped = "stopped in the middle. Try again.";
+    const cutInTheMiddle = () =>
+      new ReadableStream({ pull: (controller) => controller.error(new Error("cut")) });
+    const usage = { total_input_tokens: 10, total_output_tokens: 0, total_thought_tokens: 100 };
+    const failed = (code: string, message: string) => () =>
+      json({ status: "failed", errors: [{ code, message }], usage });
+    const cases: [object, () => Response, string, number | undefined][] = [
+      [flare, () => new Response("<html>"), stopped, undefined],
+      [flare, () => new Response(""), stopped, undefined],
+      [flare, () => new Response('{"data": [{"b64_'), stopped, undefined],
+      [flare, () => new Response(cutInTheMiddle()), stopped, undefined],
+      [banana, () => json(null), stopped, undefined],
+      [banana, () => json({ status: "completed", steps: {} }), stopped, undefined],
+      [banana, failed("internal", "Something broke"), "has a problem right now", 765e-6],
+      [banana, failed("prohibited_content", "Not this"), "refused this content", 765e-6],
+    ];
+    for (const [request, answer, message, costUsd] of cases) {
+      calls = [];
+      answers = { [`${OPENAI}/generations`]: answer, [GOOGLE]: answer };
+      const asset = await settled((await generate(request)).body.id);
+      expect(asset.error).toContain(message);
+      expect(posts()).toHaveLength(1);
+      const books = (await booked(asset))!;
+      expect(books.status).toBe(costUsd ? "spent" : "unknown");
+      if (costUsd) expect(books.costUsd).toBeCloseTo(costUsd, 8);
+    }
+  });
+
+  test("given pictures are sent along, small when they can be, and keep their shape", async () => {
+    const { assets, config, ffmpeg, storage } = server.services;
+    const ids: string[] = [];
+    for (const color of ["red", "red@0.5"]) {
+      const file = join(config.DATA_DIR, `given-${ids.length}.png`);
+      const source = `color=${color}:size=64x32,format=rgba`;
+      await ffmpeg.run(["-f", "lavfi", "-i", source, "-frames:v", "1", file]);
+      await storage.putFile(`test/given-${ids.length}`, file, "image/png");
+      const { id } = await assets.create({
+        ownerId: ana.userId,
+        kind: "image",
+        name: "Given",
+        status: "ready",
+        source: "upload",
+        mime: "image/png",
+        files: { original: `test/given-${ids.length}` },
+      });
+      ids.push(id);
+    }
+    answers = {
+      [`${OPENAI}/edits`]: () => json(drawn),
+      [GOOGLE]: () => json(interaction([picture])),
+    };
+    const given = { referenceAssetIds: ids };
+    expect((await settled((await generate({ ...flare, ...given })).body.id)).status).toBe("ready");
+    const edit = JSON.parse(calls[0]!.body);
+    expect(edit.size).toBe("auto");
+    expect(edit.images).toEqual([
+      { image_url: expect.stringMatching(/^data:image\/jpeg;base64,\/9j\//) },
+      { image_url: expect.stringMatching(/^data:image\/png;base64,iVBOR/) },
+    ]);
+
+    calls = [];
+    expect((await settled((await generate({ ...banana, ...given })).body.id)).status).toBe("ready");
+    const { input, response_format } = JSON.parse(calls[0]!.body);
+    expect(input[2]).toMatchObject({
+      type: "image",
+      mime_type: "image/png",
+      data: expect.stringMatching(/^iVBOR/),
+    });
+    expect(response_format).not.toHaveProperty("aspect_ratio");
+  });
+
+  test("a refusal is free, no picture is paid for, and a cut connection is counted", async () => {
+    const blocked = { type: "image_generation_user_error", code: "moderation_blocked" };
+    const verify = "Your organization must be verified to use this model.";
+    const cases: [object, string, () => Response, string, string | undefined][] = [
+      [flare, "generations", () => json({ error: blocked }, 400), "OpenAI refused", undefined],
+      [
+        flare,
+        "generations",
+        () => json({ error: { message: verify } }, 403),
+        "Your OpenAI plan or key does not include this.",
+        undefined,
+      ],
+      [flare, "generations", () => json({ data: [] }), "OpenAI made no picture", "spent"],
+      [flare, "generations", cutOff, "OpenAI did not answer", "unknown"],
+      [
+        banana,
+        "",
+        () => json({ error: { code: "blocklist", message: "Input blocked: a word" } }, 400),
+        "Google Gemini refused",
+        undefined,
+      ],
+      [
+        banana,
+        "",
+        () => json(interaction([{ type: "text", text: "Which one?" }])),
+        "Google Gemini made no picture",
+        "spent",
+      ],
+      [banana, "", cutOff, "Google Gemini did not answer", "unknown"],
+    ];
+    for (const [request, path, answer, message, status] of cases) {
+      calls = [];
+      answers = { [path ? `${OPENAI}/${path}` : GOOGLE]: answer };
+      const asset = await settled((await generate(request)).body.id);
+      expect(asset.status).toBe("failed");
+      expect(asset.error).toContain(message);
+      expect(posts()).toHaveLength(1);
+      expect((await booked(asset))?.status).toBe(status);
+    }
+  });
+
+  test("the size of a picture counts as many tokens as in OpenAI's price list", () => {
+    expect(gptImageTokens({ width: 1024, height: 1024 })).toBe(439);
+    expect(gptImageTokens({ width: 1536, height: 1024 })).toBe(343);
+    expect(gptImageTokens({ width: 1024, height: 1536 })).toBe(343);
+  });
 });
 
 test("other people cannot use, repeat, or vary an asset", async () => {

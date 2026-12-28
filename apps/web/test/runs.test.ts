@@ -1,4 +1,4 @@
-import type { Plan } from "@picassio/server/plan";
+import { type Plan, WORDS_PER_MINUTE } from "@picassio/server/plan";
 import { expect, test } from "vitest";
 import { FIRST, limitOf, toRequest } from "../src/runs/brief.ts";
 import { applyJob, applyRun, type RunEvent, runTitle, sceneState } from "../src/runs/live.ts";
@@ -93,7 +93,7 @@ test("a removed scene comes back to its place, once", () => {
 });
 
 test("a scene lasts as long as its words take to say", () => {
-  expect(sceneMs({ narration: "word ".repeat(150) })).toBe(60_350);
+  expect(sceneMs({ narration: "word ".repeat(WORDS_PER_MINUTE) })).toBe(60_350);
   expect(planMs(plan)).toBe(3 * sceneMs(plan.scenes[0]!));
 });
 

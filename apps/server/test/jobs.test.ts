@@ -196,6 +196,24 @@ test("a run that lost its lease stops, also when the same process has the job ag
   await queue.stop();
 });
 
+test("only work that may cost money is cancelled with the rest", async () => {
+  const { userId: ownerId } = await server.signUp("bea");
+  const { jobs, database } = server.services;
+  // Not due yet, so that no worker takes them.
+  const runAt = new Date(Date.now() + 3600_000);
+  const types = ["asset.stock", "asset.transcribe", "asset.transcribe.local", "generate"];
+  await database.db
+    .insert(rows)
+    .values(types.map((type) => ({ id: `tsk_${type}`, ownerId, type, payload: {}, runAt })));
+  await jobs.cancelPaid(ownerId);
+  const left = await database.db
+    .select({ type: rows.type })
+    .from(rows)
+    .where(and(eq(rows.ownerId, ownerId), eq(rows.status, "queued")))
+    .orderBy(rows.type);
+  expect(left).toEqual([{ type: "asset.stock" }, { type: "asset.transcribe.local" }]);
+});
+
 // Embedded Postgres runs on the clock of this process, so only a real one shows the difference.
 const realDatabase = process.env.TEST_DATABASE_URL;
 test.runIf(realDatabase)("a worker whose clock is slow still holds its lease", async () => {

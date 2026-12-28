@@ -9,7 +9,7 @@ import { estimateScenes, type StudioRequest, wordsFor } from "./plan.ts";
  * What a run will probably cost and how long it takes, from the averages of the runs in
  * `docs/benchmarks/results.md`. Scripts and repairs differ, so the cost is a range.
  */
-const CHEAPER = 0.7;
+const CHEAPER = 0.65;
 const DEARER = 1.8;
 /** Small models think longer about a script. */
 const SCRIPT_TOKENS_PER_WORD = { strong: 18, balanced: 18, fast: 35 };

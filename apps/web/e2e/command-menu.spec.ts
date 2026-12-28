@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { OpInput } from "@picassio/core";
 import type { Page } from "@playwright/test";
@@ -231,6 +232,38 @@ test("finds the preview, the sounds, the export, and the panels", async ({ page,
   await find(page, "export");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "Export" })).toBeVisible();
+});
+
+test("goes to a smart edit, and downloads the project", async ({ page, project }) => {
+  await ready(page);
+  await find(page, "filler words");
+  await expect(picked(page)).toContainText("Select a clip where someone talks.");
+  await page.keyboard.press("Escape");
+
+  const talk = media("talk.wav", "sine=220:d=2");
+  await upload(page, talk);
+  await page.getByRole("button", { name: `More for ${basename(talk)}` }).click();
+  await page.getByRole("menuitem", { name: "Add as voice" }).click();
+  await page.locator("[data-clip]").first().click();
+  await find(page, "reframe");
+  await expect(picked(page)).toContainText("Select a video or picture on the main track.");
+  await field(page).fill("filler words");
+  await page.keyboard.press("Enter");
+  // It has no transcript yet.
+  await expect(page.getByRole("button", { name: "Go to Captions" })).toBeFocused();
+
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  for (const [typed, file] of [
+    ["project file", "Test.json"],
+    ["with media", "Test.zip"],
+    ["opentimelineio", "Test.otio"],
+  ] as const) {
+    await find(page, typed);
+    const download = page.waitForEvent("download");
+    await page.keyboard.press("Enter");
+    expect((await download).suggestedFilename()).toBe(file);
+  }
+  expect(project.id).toBeTruthy();
 });
 
 test("says that projects are still loading", async ({ page, project }) => {

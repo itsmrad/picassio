@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createFalClient } from "@fal-ai/client";
 import { callProvider, ProviderError, providerError } from "../ai/http.ts";
 import { AppError } from "../errors.ts";
-import { IMAGE_SIZES } from "./catalog.ts";
+import { IMAGE_SIZES, imageSize } from "./catalog.ts";
 import type { Maker, Reference } from "./maker.ts";
 import type { FinalRequest } from "./request.ts";
 
@@ -22,14 +22,6 @@ interface Links {
   endFrame?: string;
 }
 type Input = Record<string, unknown>;
-
-/** Sizes in steps of 16 pixels that stay within the megapixels fal charges for. */
-export function imageSize(aspect: string, megapixels: number) {
-  const [w, h] = aspect.split(":").map(Number) as [number, number];
-  const scale = Math.sqrt((megapixels * 1024 * 1024) / (w * h));
-  const step = (side: number) => Math.floor((side * scale) / 16) * 16;
-  return { width: step(w), height: step(h) };
-}
 
 const wholeSeconds = (r: FinalRequest) => Math.round(r.durationMs! / 1000);
 const fluxSize = (r: FinalRequest) => imageSize(r.aspect ?? "16:9", IMAGE_SIZES[r.resolution!]!);
