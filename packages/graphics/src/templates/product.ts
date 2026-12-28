@@ -335,7 +335,9 @@ function phone(s: Stage, c: Content) {
     : { x: w * 0.5, y: h * 0.06, w: w * 0.44, h: h * 0.88 };
   halo(s, area.x + area.w / 2, area.y + area.h * 0.5, Math.min(area.w, area.h) * 0.46);
   const long = Math.max(1.5, Math.min(2.3, picture ? picture.height / picture.width : 2));
-  const bodyW = Math.min(area.w * s.pick(0.9, 0.64, 0.6), area.h / long);
+  // Under words it stands so large that its foot runs off the frame.
+  const deep = s.shape === "tall" && worded;
+  const bodyW = Math.min(area.w * s.pick(0.9, 0.72, 0.6), (area.h / long) * (deep ? 1.5 : 1));
   const body = { x: -bodyW / 2, y: (-bodyW * long) / 2, w: bodyW, h: bodyW * long };
   const { see, push, turn } = camera(s, c);
   // A close view brings its part of the screen to the middle.
@@ -345,8 +347,9 @@ function phone(s: Stage, c: Content) {
   ctx.beginPath();
   ctx.rect(0, 0, w, h);
   ctx.clip();
+  const middle = deep ? area.y + body.h / 2 + 20 * u : area.y + area.h / 2;
   const lift = (1 - s.arrive(0, 700)) * h * 0.25;
-  ctx.translate(area.x + area.w / 2, area.y + area.h / 2 + lift + Math.sin(s.realMs / 700) * 9 * u);
+  ctx.translate(area.x + area.w / 2, middle + lift + Math.sin(s.realMs / 700) * 9 * u);
   ctx.rotate(((turn * 2.4 - 1) * Math.PI) / 180);
   const scale = push * (near ? 1.75 : 0.92);
   ctx.scale(scale, scale);
