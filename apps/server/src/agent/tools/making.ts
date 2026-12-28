@@ -205,7 +205,7 @@ export const generateMedia = defineTool({
       referenceAssetIds: await startsFrom(input.from),
       params: { lyrics: input.lyrics },
     });
-    const ordered = session.orderedAlready(request);
+    const ordered = await session.orderedAlready(request);
     if (ordered) {
       const text = `You ordered ${quoted(input.name)} before you were interrupted, and it is paid for: file ${session.assets.of(ordered.id)}. Use it. If you want another one, give it another name.`;
       throw new AppError(409, "already_ordered", text);
@@ -225,7 +225,7 @@ export const generateMedia = defineTool({
       if (error instanceof AppError && error.code === "run_limit") await limited();
       throw error;
     });
-    session.library.unshift(asset);
+    session.addOrdered(asset);
     const name = quoted(asset.name);
     return {
       text: `Started making ${name}, file ${session.assets.of(asset.id)}. It costs about ${dollars(usd)} and usually takes ${seconds}s. It is not on the timeline yet.`,

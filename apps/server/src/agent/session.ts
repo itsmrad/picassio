@@ -60,6 +60,8 @@ export interface SessionOptions {
   seenBefore?: string[];
   /** A film is made after a plan, is not complete yet, and the user has not asked for anything else since. */
   isBuilding?: boolean;
+  /** The person stopped the work, and has not said since that it may go on. */
+  isStopped?: boolean;
   /** A plan is on the screen that they have not agreed to yet. */
   waitsForYes?: boolean;
 }
@@ -107,8 +109,8 @@ export class EditSession {
   private wasRead = false;
   private queue: Promise<unknown> = Promise.resolve();
 
-  /** Ordered for this message by a worker that died. */
-  private orderedBefore: string[] = [];
+  /** Ordered by this run itself. Any other order for this message came from a worker that lost its job. */
+  private readonly ordered = new Set<string>();
 
   private constructor(services: Services, options: SessionOptions) {
     this.services = services;
@@ -121,7 +123,6 @@ export class EditSession {
   static async open(services: Services, options: SessionOptions) {
     const session = new EditSession(services, options);
     await session.reload();
-    session.orderedBefore = session.startedMedia.map(({ id }) => id);
     return session;
   }
 
@@ -217,8 +218,8 @@ export class EditSession {
 
   /** The chat goes on when files are ready, but only with work that a person agreed to. */
   get goesOnByItself() {
-    const { budget, propose, actor } = this.options;
-    return !!budget && !propose && !actor && !this.waitsForYes && !this.isOverLimit;
+    const { budget, propose, actor, isStopped } = this.options;
+    return !!budget && !propose && !actor && !isStopped && !this.waitsForYes && !this.isOverLimit;
   }
 
   follow(assetId: string, isOpen: boolean) {
@@ -247,12 +248,19 @@ export class EditSession {
     return this.mediaOf([this.options.groupId]);
   }
 
-  /** The same order from before an interruption, which a model that starts again would repeat. */
-  orderedAlready({ name, prompt }: { name?: string; prompt: string }) {
+  addOrdered(asset: Asset) {
+    this.ordered.add(asset.id);
+    this.library.unshift(asset);
+  }
+
+  /** The same order from another run of this answer, which a model that starts again would repeat. */
+  async orderedAlready({ name, prompt }: { name?: string; prompt: string }) {
+    // The other run may have ordered it a moment ago.
+    await this.reloadFiles();
     return this.startedMedia.find((a) => {
       const { request } = (a.generation ?? {}) as { request?: { prompt?: string } };
       const isSame = a.name === name && request?.prompt === prompt;
-      return isSame && a.status !== "failed" && this.orderedBefore.includes(a.id);
+      return isSame && a.status !== "failed" && !this.ordered.has(a.id);
     });
   }
 

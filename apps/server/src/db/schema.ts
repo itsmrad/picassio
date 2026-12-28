@@ -602,6 +602,8 @@ export interface ChatContext {
   finished?: string[];
   /** What the last answer left out of the plan. The chat went on by itself here too. */
   missing?: string;
+  /** On an answer: the person stopped what came after it. The chat then goes on only when they say so. */
+  stopped?: true;
 }
 
 export type ChatPart =
