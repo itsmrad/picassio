@@ -9,7 +9,7 @@ Compose, use `http://localhost:8787` for both.
 
 ## 1. Make a key
 
-There is no screen for keys yet. Sign up (or use `sign-in/email` if you have an account), then make a
+You can make a key under **Settings**, **API keys**. From the command line: sign up (or use `sign-in/email` if you have an account), then make a
 [key](keys-and-limits.md):
 
 ```sh

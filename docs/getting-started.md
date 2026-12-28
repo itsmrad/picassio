@@ -55,8 +55,9 @@ play. Press **?** to see all keyboard shortcuts.
 Picassio saves every change by itself. The top bar says **Saved**. To go back one step, press
 **Ctrl+Z** (**⌘Z** on a Mac).
 
-## What is not in the app yet
+## Settings
 
-**Settings** has no place for keys yet.
+Open **Account**, then **Settings**, to add your [own provider keys](keys-and-limits.md#keys-for-ai-providers)
+for AI, or keys for your programs.
 
 Next: [your first video](first-video.md), up to the downloaded file, and [editing on the timeline](timeline.md). Then [captions and text](captions-and-text.md).

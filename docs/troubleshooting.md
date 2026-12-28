@@ -34,8 +34,8 @@ With Docker Compose, set `WEB_PORT` and `APP_URL` in `.env`.
 
 ## "Add a key for ... in Settings"
 
-**Settings** has no place for keys yet. See
-[keys for AI providers](keys-and-limits.md#keys-for-ai-providers).
+Open **Settings**, then **Your keys**, and add the
+[key](keys-and-limits.md#keys-for-ai-providers) that the message names.
 
 ## Signing in does not work
 
