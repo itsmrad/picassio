@@ -108,7 +108,8 @@ export function varyArt(pieces: Piece[]): Piece[] {
 /** When the last figure of a scene is there, or null when none lands. */
 function landingMs({ template, beats }: GraphicSpec, durationMs: number): number | null {
   if (!beats?.length) return null;
-  if (template === "number") return Math.min(durationMs * 0.6, Math.max(700, beats[0]! + 120));
+  if (template === "number")
+    return Math.min(Math.max(durationMs * 0.6, durationMs - 1300), Math.max(700, beats[0]!));
   return template === "travel" ? beats.at(-1)! + 260 : null;
 }
 

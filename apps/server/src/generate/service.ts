@@ -29,6 +29,7 @@ import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
+import { googleMaker, openaiMaker } from "./pictures.ts";
 import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
 
 type PricedModel = (typeof MEDIA_MODELS)[number];
@@ -51,7 +52,12 @@ export interface Generation {
 /** fal keeps files for a day. Leave an hour to fetch them. */
 const TICKET_LASTS_MS = 23 * 3600_000;
 
-const MAKERS: Partial<Record<string, Maker>> = { fal: falMaker, elevenlabs: elevenlabsMaker };
+const MAKERS: Partial<Record<string, Maker>> = {
+  fal: falMaker,
+  elevenlabs: elevenlabsMaker,
+  openai: openaiMaker,
+  google: googleMaker,
+};
 const VOICERS: Partial<Record<string, Voicer>> = {
   elevenlabs: elevenlabsVoice,
   sarvam: sarvamVoice,
@@ -82,7 +88,9 @@ export class Generate {
 
   /** Everything that can be made, with its limits and price. */
   models(kind?: MediaKind): MediaModel[] {
-    return MEDIA_MODELS.filter((m) => !kind || m.kind === kind).map(({ cost, ...model }) => model);
+    return MEDIA_MODELS.filter((m) => !kind || m.kind === kind).map(
+      ({ cost, mostCost, ...model }) => model,
+    );
   }
 
   /** What a request would cost, and how long it usually takes. */
@@ -283,7 +291,7 @@ export class Generate {
       provider: model.provider,
       model: nameOf(model),
       paidBy,
-      maxUsd: costUsd,
+      maxUsd: model.mostCost?.(request) ?? costUsd,
     });
     return { request, context: rest, costUsd, usageId, paidBy, sent: null, tryId };
   }
@@ -368,7 +376,7 @@ export class Generate {
   ): Promise<Asset> {
     const { ai, assets, database, spending } = this.deps;
     const generation = generationOf(asset);
-    const { request, costUsd } = generation;
+    const { request } = generation;
     const model = findModel(request.model);
     const { key, paidBy } = await ai.keyFor(asset.ownerId, model.provider);
     if (paidBy !== generation.paidBy) {
@@ -406,20 +414,23 @@ export class Generate {
         progress,
       };
       const path = assets.uploadPath(asset.id);
-      const settle = () => reservation.settle(costUsd, unitsOf(request));
+      const settle = (usd?: number) => reservation.settle(usd, unitsOf(request));
       const made = await runMaker(making, model).catch(async (error) => {
         // Without having sent it, this may be a worker that lost the job, and another has sent it.
         if (wasFree(error)) {
           if (generation.sent) await save(null);
         }
         // Paid for, but looking at the same refused result again would not help.
-        else if ((error as ProviderError).reason === "refused") {
-          await settle();
-          await save({});
+        else if (error instanceof ProviderError) {
+          const { reason, costUsd } = error;
+          if (reason === "refused" || costUsd !== undefined) {
+            await settle(costUsd);
+            await save({});
+          }
         }
         throw error;
       });
-      await settle();
+      await settle(made.costUsd);
       if (signal.reason === "cancelled") signal.throwIfAborted();
       // From here on it is paid for, so no error may lose the request that leads to the file.
       progress(0.92, "Saving");
@@ -596,7 +607,9 @@ export class Generate {
         await convert(ffmpeg, [...at, "-i", original, "-vf", size, ...format, path], signal);
         made.push({ role: "video", path, mime: "video/mp4" });
       } else {
-        const seeThrough = asset.mime === "image/png" || asset.mime === "image/webp";
+        const seeThrough =
+          ["image/png", "image/webp"].includes(asset.mime) &&
+          (await isSeeThrough(ffmpeg, original, signal));
         const path = join(folder, `${index}.${seeThrough ? "png" : "jpg"}`);
         const share = "min(1,sqrt(2097152/(iw*ih)))";
         const size = `scale=w='trunc(iw*${share})':h='trunc(ih*${share})'`;
@@ -610,13 +623,27 @@ export class Generate {
   }
 }
 
+/** Whether any part of a picture is. Without that, a JPEG is many times smaller. */
+async function isSeeThrough(ffmpeg: Ffmpeg, path: string, signal: AbortSignal) {
+  const lowest = "metadata=print:key=lavfi.signalstats.YMIN:file=-";
+  const filter = `format=rgba,alphaextract,signalstats,${lowest}`;
+  const args = ["-i", path, "-vf", filter, "-frames:v", "1", "-f", "null", "-"];
+  const said = await convert(ffmpeg, args, signal);
+  return !/YMIN=255\b/.test(said.toString());
+}
+
 async function runMaker(making: Making, model: MediaModel): Promise<Made> {
   // Sent, but with no address to ask about it, so a second try could pay twice.
   if (making.sent && !making.sent.status) {
     const message = "The server stopped while making this. Try again.";
     throw new ProviderError("unavailable", message, true);
   }
-  if (model.provider !== "fal") await making.save({ at: new Date().toISOString() });
+  if (model.provider !== "fal") {
+    // Made ready first, so that a picture we cannot read is not taken for one that was sent.
+    const ready = await making.references();
+    making.references = async () => ready;
+    await making.save({ at: new Date().toISOString() });
+  }
   if (model.kind !== "voice") return MAKERS[model.provider]!.make(making);
 
   const { key, request } = making;

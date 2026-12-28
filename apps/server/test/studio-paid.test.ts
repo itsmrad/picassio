@@ -151,6 +151,24 @@ test("a voice that was cut off while the server restarted is not sent again by i
   expect(provider.voices).toHaveLength(5);
 }, 40_000);
 
+test("continuing a run asks for one more order, and a restart after it for none", async () => {
+  let cut = () => {};
+  provider.voice = () =>
+    new Promise((_, no) => {
+      cut = () => no(new TypeError("fetch failed"));
+    });
+  const { runId } = await start({ ...spoken, maxParallel: 1 });
+  await until(async () => provider.voices.length === 1);
+  await ana("POST", `/api/runs/${runId}/cancel`);
+  const look = vi.spyOn(world.services.generate, "pickUp");
+  await resume(runId);
+  await until(async () => look.mock.calls.length === 1);
+  look.mockRestore();
+  await restart(cut);
+  await reach(runId, "failed");
+  expect(provider.voices).toHaveLength(1);
+}, 40_000);
+
 test("a picture that was cut off while the server restarted is not ordered again", async () => {
   picturesFor("s01");
   let orders = 0;
