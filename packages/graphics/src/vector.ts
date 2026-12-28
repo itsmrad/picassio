@@ -121,7 +121,28 @@ export function readScene(source: string): { marks: Mark[]; problems: string[] }
 
 /** Turns `<figure name="whale" x y width>` into a group with all that it is made of. */
 function fillIn(mark: Mark, problems: string[]) {
-  const { name = "", x, y, width, height, flip, fill } = mark.at;
+  const { name = "", then = "", fill = "", ...rest } = mark.at;
+  const first = drawn(name, { ...rest, fill }, problems);
+  mark.tag = "g";
+  // The colour is that of one part and not of all.
+  mark.at = rest;
+  if (!first) return;
+  mark.children = [first];
+  if (!then) return;
+  const [, step, next = ""] = /^\s*([\d.]+)\s+(\S+)\s*$/.exec(then) ?? [];
+  if (!step) {
+    problems.push(`then="${cut(then)}": write a step and a figure, such as "2 sleeper-awake"`);
+    return;
+  }
+  const second = drawn(next, { ...rest, fill }, problems);
+  if (!second) return;
+  first.at = { out: `${step} swap` };
+  second.at = { in: `${step} swap` };
+  mark.children.push(second);
+}
+
+function drawn(name: string, at: Record<string, string>, problems: string[]): Mark | undefined {
+  const { x, y, width, height, flip, fill } = at;
   const figure = figureNamed(name);
   if (!figure) {
     problems.push(
@@ -135,17 +156,11 @@ function fillIn(mark: Mark, problems: string[]) {
   const wide = numbers(width)[0] ?? (high ? (high * 400) / figure.high : 400);
   const size = wide / 400;
   const isFlipped = flip !== undefined && flip !== "false";
-  mark.tag = "g";
-  mark.children = [
-    {
-      ...{ tag: "g", at: {}, curves: [], text: "", ours: true },
-      children: marksOf(figure.marks.replaceAll("@", fill || figure.color)),
-      matrix: isFlipped ? [-size, 0, 0, size, left + wide, top] : [size, 0, 0, size, left, top],
-    },
-  ];
-  // It is the colour of one part and not of all.
-  const { fill: _, ...rest } = mark.at;
-  mark.at = rest;
+  return {
+    ...{ tag: "g", at: {}, curves: [], text: "", ours: true },
+    children: marksOf(figure.marks.replaceAll("@", fill || figure.color)),
+    matrix: isFlipped ? [-size, 0, 0, size, left + wide, top] : [size, 0, 0, size, left, top],
+  };
 }
 
 const known = new Map<string, Mark[]>();

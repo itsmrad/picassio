@@ -1,5 +1,6 @@
 import { registerFonts } from "@picassio/render/node";
 import { describe, expect, test } from "vitest";
+import { ACTS } from "../src/acting.ts";
 import { FIGURE_NAMES } from "../src/figures.ts";
 import {
   drawGraphic,
@@ -9,7 +10,7 @@ import {
   parseGraphic,
   timeToNarration,
 } from "../src/index.ts";
-import { looksOf } from "../src/templates/drawing.ts";
+import { shotsOf } from "../src/templates/drawing.ts";
 import { moved, pathOf, pointsOn, readScene, through } from "../src/vector.ts";
 import { context } from "./templates.ts";
 
@@ -18,7 +19,10 @@ registerFonts();
 const SIZE = { width: 270, height: 480 };
 const BALL = '<circle cx="500" cy="500" r="300" fill="accent" in="1 pop" loop="float"/>';
 const drawing = (scene: string, steps: object[] = [{ say: "A ball" }]) =>
-  parseGraphic({ template: "drawing", theme: "riso", edition: EDITION, content: { scene, steps } });
+  parseGraphic({
+    ...{ template: "drawing", theme: "riso", edition: EDITION, seed: 1, look: 0 },
+    content: { scene, steps },
+  });
 const problemsOf = (scene: string, steps?: object[]) => {
   const parsed = drawing(scene, steps);
   return parsed.ok ? "" : parsed.problems.join("\n");
@@ -152,16 +156,52 @@ describe("a drawing in time", () => {
     expect(missedCues).toEqual([]);
     expect(endsOfSteps(spec, 6000)).toEqual([1300 - 380, 3300 - 380, 5740]);
   });
-  test("the camera goes close where something happens, and never cuts through a label", () => {
+  test("the camera goes close where something happens, never stays, and never cuts through a label", () => {
     const small =
       '<circle cx="200" cy="700" r="90" fill="ink" in="2 pop"/><circle cx="800" cy="700" r="9" in="3 pop"/>';
-    const looks = (scene: string) => looksOf(specOf(scene, steps).content as never);
-    const [first, second, third] = looks(BALL + small);
-    expect([first!.zoom, third!.zoom]).toEqual([1, 1]);
-    expect(second!.zoom).toBeGreaterThan(1.5);
-    expect(second!.x).toBeLessThan(400);
+    const shots = (scene: string) =>
+      shotsOf(specOf(scene, steps).content as never, [0, 3800, 5000, 6000]);
+    const [first, cut, second, third] = shots(BALL + small);
+    expect(first).toMatchObject({ at: 0, zoom: 1 });
+    expect(cut).toMatchObject({ at: 1900, zoom: 1.3, isCut: true });
+    expect(second).toMatchObject({ at: 3800, zoom: 1 });
+    expect(third!.zoom).toBeGreaterThan(1.5);
+    expect(third!.x).toBeGreaterThan(600);
     const label = '<text x="500" y="900" size="60">a long label</text>';
-    expect(looks(BALL + small + label)[1]!.zoom).toBe(1);
+    for (const { zoom } of shots(BALL + small + label)) expect(zoom).toBeLessThan(1.5);
+  });
+
+  test("things burst, change into each other, ride along, and act", () => {
+    const plain = '<circle id="a" cx="300" cy="500" r="200" fill="accent" loop="float"/>';
+    const other = '<rect id="b" x="600" y="400" width="300" height="300" fill="ink"/>';
+    const two = [{ say: "One" }, { say: "Two" }];
+    const at = (scene: string, ms: number) => pixels(specOf(scene, two), ms);
+    const still = plain + other + BALL.replace("1 pop", "2.9 pop");
+    for (const how of ["burst", "swim", "fly", "dive"]) {
+      const gone = plain.replace("/>", ` out="2 ${how}"/>`);
+      expect(at(still.replace(plain, gone), 3300)).not.toEqual(at(still, 3300));
+    }
+    for (const act of ACTS) {
+      const acts = plain.replace("/>", ` act="2 ${act}"/>`);
+      expect(at(still.replace(plain, acts), 3150)).not.toEqual(at(still, 3150));
+    }
+    const becomes = still.replace(plain, plain.replace("/>", ' into="2 b"/>'));
+    // What it becomes is not there before.
+    expect(at(becomes, 1500)).not.toEqual(at(still, 1500));
+    expect(problemsOf(plain.replace("/>", ' into="1 z"/>'))).toMatch(/id of what it becomes/);
+    expect(problemsOf(plain.replace("/>", ' follow="z"/>'))).toMatch(/nothing has that id/);
+    // The same thing in another state stands in the same place, and never twice.
+    const wakes = (more: string) =>
+      `<figure name="sleeper" x="50" y="300" width="900"${more}/>${other}${BALL.replace("1 pop", "2.9 pop")}`;
+    expect(at(wakes(' then="2 sleeper-awake"'), 2000)).toEqual(at(wakes(""), 2000));
+    expect(at(wakes(' then="2 sleeper-awake"'), 3500)).toEqual(
+      at(wakes("").replace("sleeper", "sleeper-awake"), 3500),
+    );
+    expect(problemsOf(wakes(' then="2 ghost"'))).toMatch(/there is no figure "ghost"/);
+    // Two that follow each other do not hang.
+    const round = `${plain.replace("/>", ' follow="b"/>')}${other.replace("/>", ' follow="a"/>')}`;
+    expect(problemsOf(round)).toBe("");
+    at(`${round}${BALL.replace("1 pop", "2 pop")}`, 3000);
   });
 });
 
