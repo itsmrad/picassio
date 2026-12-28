@@ -21,6 +21,8 @@ const GOOD_FOR: Record<string, string> = {
   fal: "Pictures, video clips, music and sound effects.",
   elevenlabs: "Voices, transcripts, music and sound effects.",
   sarvam: "Voices and transcripts in Indian languages.",
+  pexels: "Free stock pictures and video clips.",
+  pixabay: "Free stock pictures and video clips.",
 };
 
 /** The person's own keys. The address may end in a provider, such as #fal, to start with it. */
