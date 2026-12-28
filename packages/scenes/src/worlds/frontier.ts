@@ -19,8 +19,8 @@ import {
 /** Cold places at the edge of a kingdom: a camp of an army, and a gate that is higher than ten people. */
 
 const [SNOW, SHADE] = ["#e6eeff", "#a9bde6"];
-const [STONE, IRON, GOLD] = ["#3a4668", "#1c2338", "#d8a63c"];
-const [BLUE, BARK] = ["#24408c", "#1d1c28"];
+const [STONE, IRON, GOLD, BRONZE] = ["#574f63", "#1c2338", "#d8a63c", "#80602f"];
+const [MOSS, BARK] = ["#3f7a4a", "#1d1c28"];
 
 /** Sharp rocks behind each other, white where snow stays. */
 const crags = (wide: number, high: number, tones: [string, string], isWhite: boolean): Piece[] =>
@@ -102,15 +102,30 @@ const drifts = (count: number, near: number, far: number): Piece[] =>
     );
   });
 
+/** The sign of this kingdom: a sun with eight rays. */
+const sun = ([x, y, z]: Way, size: number): Piece[] => [
+  ring([1.3 * size, 1.3 * size, size], [x, y, z], GOLD, "metal"),
+  ball([0.6 * size, 0.6 * size, 0.2], [x, y, z], GOLD, "metal"),
+  ...range(8).map((i) => {
+    const a = (i / 8) * Math.PI * 2;
+    const r = 0.9 * size;
+    return cone(
+      [0.24 * size, 0.4 * size, 0.1],
+      [x + Math.sin(a) * r, y + Math.cos(a) * r, z],
+      GOLD,
+      "metal",
+      [0, 0, -i * 45],
+    );
+  }),
+];
 const standard: Piece[] = [
   tube([0.12, 6.4, 0.12], [0, 3.2, 0], "#6b4a30", "wood"),
   cone([0.26, 0.6, 0.26], [0, 6.7, 0], GOLD, "metal"),
   tube([0.1, 2, 0.1], [0, 6, 0.1], GOLD, "metal", [0, 0, 90]),
-  box([1.8, 2.7, 0.07], [0, 4.6, 0.14], BLUE, "cloth"),
-  box([1.27, 1.27, 0.065], [0, 3.26, 0.14], BLUE, "cloth", [0, 0, 45]),
+  box([1.8, 2.7, 0.07], [0, 4.6, 0.14], MOSS, "cloth"),
+  box([1.27, 1.27, 0.065], [0, 3.26, 0.14], MOSS, "cloth", [0, 0, 45]),
   ...[-0.84, 0.84].map((x) => box([0.09, 2.7, 0.09], [x, 4.6, 0.15], GOLD, "metal")),
-  ring([1.1, 1.1, 0.8], [0, 4.7, 0.2], GOLD, "metal"),
-  box([0.4, 0.4, 0.08], [0, 4.7, 0.21], GOLD, "metal", [0, 0, 45]),
+  ...sun([0, 4.7, 0.2], 0.8),
 ];
 const fire: Piece[] = [
   ...range(8).map((i) =>
@@ -126,15 +141,15 @@ const fire: Piece[] = [
   cone([0.46, 0.9, 0.46], [0.08, 0.72, 0.1], "#ffd24a", "glow"),
 ];
 const tent: Piece[] = [
-  { shape: "roof", size: [4.4, 3.4, 5], at: [0, 1.76, 0], colour: "#2f4a94", material: "cloth" },
-  { shape: "gable", size: [3.9, 3, 0.1], at: [0, 1.5, 2.3], colour: "#1a2a58", material: "cloth" },
+  { shape: "roof", size: [4.4, 3.4, 5], at: [0, 1.76, 0], colour: "#c98a3a", material: "cloth" },
+  { shape: "gable", size: [3.9, 3, 0.1], at: [0, 1.5, 2.3], colour: "#6b4520", material: "cloth" },
   tube([0.14, 4, 0.14], [0, 2, 2.4], "#6b4a30", "wood"),
   ball([0.3, 0.3, 0.3], [0, 4.1, 2.4], GOLD, "metal"),
 ];
 
 const SOLDIER: Partial<Person> = {
-  ...{ look: "painted", outfit: "armour", hat: "helmet", hatColour: "#5a6a8a", beard: "none" },
-  ...{ top: "#9a2230", trim: "#d8a63c", hair: "short", extras: ["cape", "fur"] },
+  ...{ look: "painted", outfit: "armour", hat: "helmet", hatColour: "#94805a", beard: "none" },
+  ...{ top: MOSS, trim: "#ece0c0", hair: "short", extras: ["cape", "fur"] },
 };
 /** Rows of soldiers on both sides of a way that stays free. They look at who leads them. */
 const ranks = (rows: number, first: number, facing: number): Spot[] =>
@@ -189,20 +204,20 @@ export const WAR_CAMP: World = {
 };
 
 const wing = (s: number): Piece[] => [
-  box([3.5, 11, 0.4], [s * 1.78, 5.5, 0], "#273254", "wood"),
-  ...range(8).map((i) => box([3.5, 0.2, 0.5], [s * 1.78, 0.8 + i * 1.4, 0], IRON, "metal")),
-  ...[0.16, 1.2, 2.3, 3.4].map((x) => box([0.18, 11, 0.5], [s * x, 5.5, 0], IRON, "metal")),
+  box([3.5, 11, 0.4], [s * 1.78, 5.5, 0], "#2f5f58", "wood"),
+  ...range(8).map((i) => box([3.5, 0.2, 0.5], [s * 1.78, 0.8 + i * 1.4, 0], BRONZE, "metal")),
+  ...[0.16, 1.2, 2.3, 3.4].map((x) => box([0.18, 11, 0.5], [s * x, 5.5, 0], BRONZE, "metal")),
   ...range(8).flatMap((i) =>
     [0.16, 1.2, 2.3, 3.4].map((x) =>
-      ball([0.26, 0.26, 0.2], [s * x, 0.8 + i * 1.4, 0.28], "#59678f", "metal"),
+      ball([0.26, 0.26, 0.2], [s * x, 0.8 + i * 1.4, 0.28], "#c9a25a", "metal"),
     ),
   ),
-  ring([1.3, 1.3, 1.6], [s * 0.9, 3.2, 0.42], GOLD, "metal"),
+  box([0.26, 2.6, 0.3], [s * 0.62, 3.6, 0.46], GOLD, "metal"),
 ];
 const wall = (isOpen: boolean): Piece[] => [
   ...[-1, 1].flatMap((s) => [
     box([16, 13, 2.4], [s * 12.6, 6.5, -0.4], STONE, "blocks"),
-    box([2.6, 15.4, 3.4], [s * 5, 7.7, 0], "#465378", "blocks"),
+    box([2.6, 15.4, 3.4], [s * 5, 7.7, 0], "#665d72", "blocks"),
     box([3, 0.7, 3.8], [s * 5, 15.6, 0], IRON, "stone"),
     box([2.9, 0.3, 3.7], [s * 5, 16.08, 0], SNOW, "snow"),
     ...range(6).map((i) =>
@@ -213,10 +228,9 @@ const wall = (isOpen: boolean): Piece[] => [
     box([0.5, 0.9, 0.5], [s * 5, 4.6, 2], IRON, "metal"),
     ball([0.42, 0.6, 0.42], [s * 5, 4.6, 2.1], "#ffb84a", "glow"),
   ]),
-  box([9, 2.6, 3], [0, 13.2, 0], "#465378", "blocks"),
+  box([9, 2.6, 3], [0, 13.2, 0], "#665d72", "blocks"),
   box([9.4, 0.3, 3.4], [0, 14.6, 0], SNOW, "snow"),
-  ring([1.7, 1.7, 1.4], [0, 13.2, 1.6], GOLD, "metal"),
-  box([0.62, 0.62, 0.2], [0, 13.2, 1.6], GOLD, "metal", [0, 0, 45]),
+  ...sun([0, 13.2, 1.6], 1.3),
   ...range(11).map((i) =>
     cone(
       [0.3, 0.7 + ((i * 5) % 4) * 0.35, 0.3],
@@ -261,7 +275,7 @@ function gate(): Surroundings {
 }
 export const WINTER_GATE: World = {
   about:
-    "a gate 11 blocks high in a wall at z -8, shut, between towers in deep snow at night: iron, icicles, two lamps, bare trees, a stone path that leads to it. For a wide view stand people at z 3 with their backs to us",
+    "a gate 11 blocks high in a wall at z -8, shut, between towers in deep snow at night: green wood and bronze, icicles, two lamps, bare trees, a stone path that leads to it. For a wide view stand people at z 3 with their backs to us",
   place: { ground: "snow", mood: "moonlight", weather: "snow" },
   crowd: 0,
   spots: [],
