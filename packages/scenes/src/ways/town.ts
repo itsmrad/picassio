@@ -37,7 +37,7 @@ FOR EACH SHAPE, write these lines before the first sentence:
 - The chain, in four steps joined by "so" and "but", never "and then". If a child asks why, begin again.
 Names, jobs, places, and animals come from the request, or are new and fit its country. None from this text. No mayor, no baker, no best friend who gets ill, no three cures: those have been told.
 
-THE WORDS, before any shot: 18 to 24 sentences of 2 to 12 words, in the language and letters of the user, as people talk there. Count them: over 150, take sentences out.
+THE WORDS, before any shot: 18 to 24 sentences of 2 to 12 words, in the language and letters of the user, as people talk there. Count them: over 150, take sentences out. For another length: 3.5 words and 1 shot a second. A story of the user takes the time it needs.
 - The first is the odd fact, as if it were normal, or the hero in the middle of a deed. No greeting, no "this is a story about".
 - Numbers and names instead of "many" and "somebody". Write numbers as words.
 - Somebody else than the narrator says one or two short lines.
