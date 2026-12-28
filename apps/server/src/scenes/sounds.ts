@@ -3,13 +3,14 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as breathe } from "node:timers/promises";
 import type { FilmPlan } from "@picassio/scenes";
-import { airOf, playRooms } from "@picassio/scenes/foley/rooms";
+import { playRooms, soundsOf } from "@picassio/scenes/foley/rooms";
 import { heardIn, playFoley } from "@picassio/scenes/foley/track";
 import { playScore, type Sound, waveFile } from "@picassio/scenes/score";
 import type { Asset } from "../assets/service.ts";
 import { ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
+import { bedsIn, recordedTakes } from "./recordings.ts";
 
 interface Place {
   ownerId: string;
@@ -49,7 +50,7 @@ export const contactsFor = (
     `Sounds of ${title}`,
     ["contacts", heardIn(plan), plan.seconds],
     signal,
-    () => played(playFoley(plan), signal),
+    async () => played(playFoley(plan, await recordedTakes(services.ffmpeg)), signal),
   );
 
 /** The quiet sound of the places of a film, as one file. */
@@ -60,7 +61,7 @@ export const roomsFor = (
   plan: FilmPlan,
   signal: AbortSignal,
 ) => {
-  const airs = plan.shots.map((shot) => [shot.from, airOf(shot)]);
+  const airs = plan.shots.map((shot) => [shot.from, soundsOf(shot)]);
   const hits = plan.sound.noises.filter((n) => n.hit).map((n) => n.from);
   return keep(
     services,
@@ -68,7 +69,7 @@ export const roomsFor = (
     `Places of ${title}`,
     ["places", airs, hits, plan.seconds],
     signal,
-    () => played(playRooms(plan), signal),
+    async () => played(playRooms(plan, await bedsIn(services.ffmpeg, plan)), signal),
   );
 };
 
@@ -81,7 +82,7 @@ async function played(playing: Generator<undefined, Sound | undefined>, signal: 
   return next.value;
 }
 
-const VERSION = 1;
+const VERSION = 2;
 async function keep(
   services: Services,
   { ownerId, projectId, library }: Place,

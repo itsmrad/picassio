@@ -1,6 +1,7 @@
 import type { FilmPlan, PlannedShot } from "../plan.ts";
 import { Desk, type Sound } from "../score.ts";
 import { clamp, mix, seeded, wander } from "../sums.ts";
+import { type Bed, type Beds, bedsOf } from "./beds.ts";
 import { Maker, RATE } from "./make.ts";
 
 /**
@@ -214,14 +215,30 @@ export function airOf(shot: PlannedShot): Air {
   return air;
 }
 
+/** What no recording has, so that it is drawn under one too. */
+const DRAWN: (Layer | Times)[] = ["wind", "cave", "drips", "clock"];
+/** All that is heard under a shot when there are recordings. */
+export function soundsOf(shot: PlannedShot): { drawn: Air; beds: Partial<Record<Bed, number>> } {
+  const beds = bedsOf(shot);
+  const air = airOf(shot);
+  // A recording from outside has its own wind, unless the weather wants more.
+  if (beds.beach || (beds.park ?? 0) + (beds.forest ?? 0) > 0) delete air.wind;
+  const drawn = DRAWN.filter((name) => air[name]).map((name) => [name, air[name]! * 0.8]);
+  return { drawn: Object.fromEntries(drawn), beds };
+}
+
 /** One place becomes the next in this time, in seconds. */
 const CHANGE = 0.12;
 /** Before a big moment it draws back, so that the moment is big. */
 const HUSH = { before: 0.55, after: 0.5, to: 0.2 };
 
 /** Loudness of one layer over the film. */
-function curveOf(plan: Pick<FilmPlan, "shots" | "sound">, name: Layer | Times) {
-  const steps = plan.shots.map((shot) => [shot.from / 24, airOf(shot)[name] ?? 0] as const);
+function curveOf<Name extends string>(
+  plan: Pick<FilmPlan, "shots" | "sound">,
+  name: Name,
+  airs: Partial<Record<Name, number>>[],
+) {
+  const steps = plan.shots.map((shot, i) => [shot.from / 24, airs[i]![name] ?? 0] as const);
   const hits = plan.sound.noises.filter((n) => n.hit).map((n) => n.from);
   return (t: number) => {
     let loud = steps[0]![1];
@@ -237,14 +254,32 @@ function curveOf(plan: Pick<FilmPlan, "shots" | "sound">, name: Layer | Times) {
 
 export function* playRooms(
   plan: Pick<FilmPlan, "shots" | "sound" | "seconds">,
+  recorded?: Beds,
 ): Generator<undefined, Sound | undefined> {
   if (!plan.shots.length) return;
   const desk = new Desk(plan.seconds);
-  const airs = plan.shots.map(airOf);
+  const all = plan.shots.map(recorded ? soundsOf : (shot) => ({ drawn: airOf(shot), beds: {} }));
+  const airs = all.map(({ drawn }) => drawn);
   const used = new Set(airs.flatMap((air) => Object.keys(air)));
+  for (const [name, bed] of Object.entries(recorded ?? {}) as [Bed, Sound][]) {
+    const curve = curveOf(
+      plan,
+      name,
+      all.map(({ beds }): Partial<Record<Bed, number>> => beds),
+    );
+    // Each film begins somewhere else in it.
+    const from = Math.floor(seeded(`${name}/${plan.seconds}`)() * bed[0].length);
+    let now = 0;
+    for (let i = 0; i < desk.length; i++) {
+      if (i % 480 === 0) now = curve(i / RATE);
+      for (const side of [0, 1] as const)
+        desk.dry[side][i]! += bed[side][(from + i) % bed[side].length]! * now;
+    }
+    yield;
+  }
   for (const [name, { bands, swell }] of Object.entries(LAYERS) as [Layer, Always][]) {
     if (!used.has(name)) continue;
-    const curve = curveOf(plan, name);
+    const curve = curveOf(plan, name, airs);
     for (const side of [0, 1] as const) {
       const into = desk.dry[side];
       for (const [n, [low, high, loud]] of bands.entries()) {
@@ -264,7 +299,7 @@ export function* playRooms(
   }
   for (const [name, now] of Object.entries(TIMES) as [Times, Now][]) {
     if (!used.has(name)) continue;
-    const curve = curveOf(plan, name);
+    const curve = curveOf(plan, name, airs);
     const random = seeded(`${name}/when`);
     for (let at = random() * now.every[1]; at < plan.seconds; ) {
       const loud = curve(at) * (1 - now.differs * random()) * 0.25;
