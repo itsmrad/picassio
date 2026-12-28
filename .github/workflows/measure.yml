@@ -4,7 +4,7 @@ jobs:
   measure:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { what: [stages, pool-captions, pool-plain] } }
+    strategy: { fail-fast: false, matrix: { what: [read] } }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -23,7 +23,7 @@ jobs:
           ls -la /tmp/film.mp4
           cd apps/server
           case ${{ matrix.what }} in
-            stages) for i in 1 2; do node zz-stages.ts /tmp/film.mp4 20; done;;
+            read) node zz-read.ts /tmp/film.mp4;;
             pool-captions) for i in 1 2; do for t in "1 4" "2 4" "2 2" "3 2" "4 2"; do node zz-pool.ts /tmp/film.mp4 48 $t; done; done;;
             pool-plain) for i in 1 2; do for t in "1 4" "2 4" "2 2" "3 2"; do PLAIN=1 node zz-pool.ts /tmp/film.mp4 48 $t; done; done;;
           esac
