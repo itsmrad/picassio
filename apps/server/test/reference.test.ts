@@ -72,6 +72,7 @@ test("every reference inside the document leads somewhere", () => {
     "POST /generate/:assetId/retry",
     "POST /generate/:assetId/vary",
     "POST /runs",
+    "POST /styles/:id/examples/:exampleId/make",
   ]);
   expect(body.properties!.ops!.items!.$ref).toBe("#/components/schemas/Op");
 });

@@ -1,5 +1,5 @@
 import { findClip } from "@picassio/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { useMarkClips } from "../chat/mark.ts";
@@ -18,7 +18,19 @@ import { LimitField } from "./brief-form.tsx";
 import { runTitle, type SceneState, sceneState } from "./live.ts";
 import type { Scene } from "./plan.ts";
 import { ScenePicture } from "./scene-picture.tsx";
-import { type Run, redoScene, resume, runKey, stop, type Task } from "./server.ts";
+import {
+  estimate,
+  madeBy,
+  type Request,
+  type Run,
+  redoPicture,
+  redoScene,
+  restUsd,
+  resume,
+  runKey,
+  stop,
+  type Task,
+} from "./server.ts";
 
 /** A run as it works: what it costs, each scene, and what to do when it stops. */
 export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
@@ -30,9 +42,24 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
   const done = tasks.filter((t) => t.status === "succeeded").length;
   const working = tasks.filter((t) => t.status === "started");
   const atLimit = run.pausedBy === "run_limit";
+  // Its limit was for the first part alone, so the rest needs the price of everything.
+  const looks = run.pausedBy === "first_part";
+  const whole = useQuery({
+    queryKey: ["run-price", run.id, tasks.find((t) => t.key === "look")?.finishedAt],
+    enabled: looks,
+    queryFn: async () => {
+      const costs = await estimate(run.input.request as Request);
+      return { ...costs, restUsd: (await restUsd(run.id)) ?? costs.highUsd };
+    },
+  });
+  const wholeUsd =
+    looks && whole.data
+      ? Math.max(budgetUsd, spentUsd + 0.01, spentUsd + whole.data.restUsd)
+      : undefined;
   // Another limit or an empty account stopped it, so a higher limit here would not help.
-  const asksLimit = status !== "paused" || atLimit;
-  const nextLimit = limit ?? (atLimit ? Math.ceil(budgetUsd * 1.5) : roomyLimit(run));
+  const asksLimit = status !== "paused" || atLimit || (looks && whole.isError);
+  // The price on the button comes before a limit that was typed while there was none.
+  const nextLimit = wholeUsd ?? limit ?? (atLimit ? Math.ceil(budgetUsd * 1.5) : roomyLimit(run));
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -47,7 +74,7 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
     await readAgain(queries, runKey(run.id));
     setBusy(false);
   };
-  const again = () => act(() => resume(run.id, asksLimit ? { budgetUsd: nextLimit } : {}));
+  const again = () => act(() => resume(run.id, asksLimit || looks ? { budgetUsd: nextLimit } : {}));
 
   return (
     <section aria-label="Video in progress" className="flex min-h-0 flex-1 flex-col">
@@ -72,7 +99,10 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
             <p role="alert" className="flex gap-2">
               <CircleAlert
                 size={16}
-                className={cx("mt-0.5 flex-none", status !== "succeeded" && "text-danger")}
+                className={cx(
+                  "mt-0.5 flex-none",
+                  status !== "succeeded" && !looks && "text-danger",
+                )}
                 aria-hidden
               />
               <span>
@@ -91,9 +121,17 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
                 scene={scene}
                 number={i + 1}
                 busy={busy}
+                looks={looks}
+                shotUsd={looks ? costOfShot(spentUsd, whole.data) : undefined}
                 onRetry={again}
                 onRedo={(note, limitUsd) =>
-                  act(() => redoScene(run.id, { id: scene.id, ...(note && { note }) }, limitUsd))
+                  act(() =>
+                    (looks ? redoPicture : redoScene)(
+                      run.id,
+                      { id: scene.id, ...(note && { note }) },
+                      limitUsd,
+                    ),
+                  )
                 }
               />
             ))}
@@ -118,8 +156,17 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
             {status !== "succeeded" && (
               <>
                 {asksLimit && <LimitField value={nextLimit} onChange={setLimit} />}
-                <Button look="primary" busy={busy} onClick={again}>
-                  {status === "failed" ? "Try again" : "Continue"}
+                <Button
+                  look="primary"
+                  busy={busy}
+                  disabled={looks && whole.isPending}
+                  onClick={again}
+                >
+                  {status === "failed"
+                    ? "Try again"
+                    : wholeUsd
+                      ? `Make the rest, up to ${dollars(wholeUsd - spentUsd)}`
+                      : "Continue"}
                 </Button>
               </>
             )}
@@ -136,6 +183,22 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
 /** The limit it has, or a higher one when most of it is used and the work would soon stop. */
 const roomyLimit = ({ spentUsd, budgetUsd }: Run) =>
   spentUsd > budgetUsd * 0.9 ? Math.ceil(spentUsd * 1.5) : budgetUsd;
+
+/** The most that one picture costs, and one whole shot. Undefined until that is known. */
+function costOfShot(spentUsd: number, costs?: Awaited<ReturnType<typeof estimate>>) {
+  if (!costs || !("firstShotUsd" in costs)) return;
+  // The server's type names only what every kind of video has.
+  const { parts, shots, firstShotUsd } = costs as unknown as {
+    parts: { pictures: number; checks: number };
+    shots: number;
+    firstShotUsd: number;
+  };
+  // Its words can take longer than in the reference, so what it did cost counts too.
+  return {
+    picture: (parts.pictures + parts.checks) / shots,
+    whole: Math.max(firstShotUsd, spentUsd),
+  };
+}
 
 /** Work that is not for one scene. Finished steps fold away. */
 function Steps({ tasks }: { tasks: Task[] }) {
@@ -182,21 +245,37 @@ const SAYS: Record<SceneState, string> = {
   failed: "It did not work.",
 };
 
+/** The picture of a shot that is not on the timeline yet, to look at before the rest is made. */
+function FramePicture({ runId, frame }: { runId: string; frame: Task }) {
+  const { data } = useQuery({
+    queryKey: ["run-frame", runId, frame.key, frame.finishedAt],
+    queryFn: () => madeBy(runId, frame.key),
+  });
+  return data ? (
+    <img alt="" src={`/api/assets/${data}/files/thumb`} className="size-full object-cover" />
+  ) : null;
+}
+
 interface RowProps {
   run: Run;
   scene: Scene;
   number: number;
   busy: boolean;
+  /** The run waits for the person to look at the first part. */
+  looks: boolean;
+  shotUsd?: { picture: number; whole: number };
   onRetry(): void;
   onRedo(note: string, limitUsd: number): void;
 }
-function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
+function SceneRow({ run, scene, number, busy, looks, shotUsd, onRetry, onRedo }: RowProps) {
   const doc = useEditor((s) => s.doc);
   const mark = useMarkClips();
   const { state, task } = sceneState(run, scene.id);
   // The server gives the clips of a scene these names.
   const picture = `${run.id}_${scene.id}_picture`;
   const clip = findClip(doc, picture)?.clip;
+  const frame = run.tasks.find((t) => t.key === `frame:${scene.id}` && t.status === "succeeded");
+  const hasClip = run.tasks.some((t) => t.key === `clip:${scene.id}`);
   const { width, height } = doc.canvas;
   return (
     <li
@@ -216,6 +295,8 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
           <ScenePicture doc={doc} timeMs={clip.startMs + clip.durationMs * 0.7} />
         ) : state === "working" ? (
           <Spinner />
+        ) : frame ? (
+          <FramePicture runId={run.id} frame={frame} />
         ) : (
           number
         )}
@@ -235,25 +316,42 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
         </Button>
       )}
       {state === "done" && run.status === "succeeded" && (
-        <Redo run={run} number={number} busy={busy} onRedo={onRedo} />
+        <Redo what="scene" run={run} number={number} busy={busy} onRedo={onRedo} />
+      )}
+      {frame && looks && (
+        <Redo
+          what={hasClip ? "picture and its clip" : "picture"}
+          costsUsd={hasClip ? shotUsd?.whole : shotUsd?.picture}
+          run={run}
+          number={number}
+          busy={busy}
+          onRedo={onRedo}
+        />
       )}
     </li>
   );
 }
 
-function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">) {
+interface RedoProps extends Pick<RowProps, "run" | "number" | "busy" | "onRedo"> {
+  what: "scene" | "picture" | "picture and its clip";
+  /** The limit begins with room for this. */
+  costsUsd?: number;
+}
+function Redo({ what, costsUsd = 0, run, number, busy, onRedo }: RedoProps) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [limit, setLimit] = useState<number | null>(null);
-  const limitUsd = limit ?? roomyLimit(run);
+  const least = Math.ceil((run.spentUsd + costsUsd) * 100) / 100;
+  const limitUsd = limit ?? Math.max(roomyLimit(run), least);
+  const label = `Make ${what === "scene" ? "scene" : "picture"} ${number} again`;
   return (
     <Popover
-      label={`Make scene ${number} again`}
+      label={label}
       align="end"
       open={open}
       onOpenChange={setOpen}
       trigger={
-        <IconButton size="sm" label={`Make scene ${number} again`} disabled={busy}>
+        <IconButton size="sm" label={label} disabled={busy}>
           <RotateCcw aria-hidden />
         </IconButton>
       }
@@ -278,7 +376,9 @@ function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">
             onRedo(note.trim(), limitUsd);
           }}
         >
-          Make this scene again
+          {what === "scene"
+            ? "Make this scene again"
+            : `Make this ${what} again, up to ${dollars(Math.max(0, limitUsd - run.spentUsd))}`}
         </Button>
       </div>
     </Popover>

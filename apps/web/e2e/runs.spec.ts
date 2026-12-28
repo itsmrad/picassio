@@ -71,14 +71,19 @@ test("a brief becomes a script, the script is changed, and its scenes land on th
   // Now the first, so it cannot go up. The keyboard stays in its row.
   await expect(page.getByRole("button", { name: "Move scene 1 down" })).toBeFocused();
   await scene(page, 1).getByLabel("Headline").fill("The soft bank");
+  const threeSaved = () =>
+    page.waitForResponse(
+      async (r) => r.url().endsWith("/plan") && r.ok() && (await r.json()).plan.scenes.length === 3,
+    );
+  const removed = threeSaved();
   await page.getByRole("button", { name: "Remove scene 3" }).click();
   await expect(page.getByText("3 scenes")).toBeVisible();
+  // Or its late answer would pass for the one of the second removal.
+  await removed;
   // Not the one of the editor.
   await page.getByText("Undo", { exact: true }).click();
   await expect(scene(page, 3).getByLabel("Headline")).toHaveValue("Point number 3");
-  const saved = page.waitForResponse(
-    async (r) => r.url().endsWith("/plan") && r.ok() && (await r.json()).plan.scenes.length === 3,
-  );
+  const saved = threeSaved();
   await page.getByRole("button", { name: "Remove scene 3" }).click();
   await saved;
   await expect(scene(page, 3).getByRole("button", { name: "Remove scene 3" })).toBeFocused();
