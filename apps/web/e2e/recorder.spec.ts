@@ -82,9 +82,14 @@ test("pausing the video ends the take, and one that is discarded leaves nothing"
   await project.edit(title);
   await expect(page.locator("[data-clip=title]")).toBeVisible();
   await startRecording(page);
+  await expect(page.locator("[data-told]")).toHaveText("Recording");
   await recordFor(page, "0:01");
-  await page.keyboard.press("Space");
-  await expect(button(page, "Discard")).toBeVisible();
+  await page.getByRole("tab", { name: "Captions" }).click();
+  await button(page, "Pause").click();
+  await expect(
+    page.getByText("Recording stopped. Keep or discard it in the Library.", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Library" }).click();
   await button(page, "Discard").click();
   await expect(button(page, "Record")).toBeFocused();
   await expect.poll(() => frame(page), "ready to say it again").toBeLessThan(10);
@@ -106,7 +111,9 @@ test("a take outlives its page, and only one tab has it", async ({ page, project
 
   await page.close();
   await other.reload();
-  await expect(other.getByText("This recording was not kept when the page closed.")).toBeVisible();
+  await expect(
+    recorder(other).getByText("This recording was not kept when the page closed."),
+  ).toBeVisible();
   await button(other, "Keep").click();
   const voice = async () =>
     (await project.doc()).tracks.find((t) => t.role === "voice")!.clips.map((c) => c.durationMs);
