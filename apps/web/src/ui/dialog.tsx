@@ -55,6 +55,11 @@ export function Dialog({
             const dialog = event.currentTarget as HTMLElement;
             if (!dialog.contains(document.activeElement)) dialog.focus();
           }}
+          // An open tooltip takes the first Escape for itself. A menu in the dialog may have it.
+          onKeyDown={(event) => {
+            const inside = event.currentTarget.contains(event.target as Node);
+            if (event.key === "Escape" && inside) onClose?.();
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             // What it deleted may have held the button.

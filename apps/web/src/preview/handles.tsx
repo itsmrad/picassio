@@ -213,7 +213,7 @@ function Frame(props: {
       data-testid="stage-frame"
       data-framed={props.id}
       onKeyDown={props.onKeyDown}
-      className="absolute cursor-move border border-mark outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      className="absolute cursor-move border border-mark"
       style={{
         left: (box.x - box.width / 2) * scale,
         top: (box.y - box.height / 2) * scale,

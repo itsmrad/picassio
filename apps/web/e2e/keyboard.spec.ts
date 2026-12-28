@@ -221,3 +221,64 @@ inProject("the focus stays in the side panel after adding a graphic", async ({ p
     .poll(async () => (await project.doc()).tracks.flatMap((t) => t.clips).length)
     .toBe(1);
 });
+
+inProject("a button that goes off or away leaves the focus near it", async ({ page, project }) => {
+  const { keyboard } = page;
+  // Once busy, it is still the place to go on from.
+  await page.getByRole("tab", { name: "Library" }).click();
+  await page.getByRole("radio", { name: "Effects" }).click();
+  const pop = page.getByRole("button", { name: "Add Pop to the timeline" });
+  const effects = async () =>
+    (await project.doc()).tracks.filter((t) => t.role === "sfx").flatMap((t) => t.clips).length;
+  await pop.press("Enter");
+  await expect.poll(effects).toBe(1);
+  await expect(pop).toBeFocused();
+  await expect(pop).toBeEnabled();
+  await keyboard.press("Enter");
+  await expect.poll(effects).toBe(2);
+
+  // Saving a version empties the name, which turns the button off.
+  await page.getByRole("button", { name: "History" }).press("Enter");
+  const history = page.getByRole("dialog", { name: "History" });
+  await history.getByRole("tab", { name: "Versions" }).click();
+  await history.getByLabel("Version name").fill("First");
+  await history.getByRole("button", { name: "Save" }).press("Enter");
+  await expect(history.getByRole("button", { name: "Restore First" })).toBeVisible();
+  await expect(history.getByRole("tabpanel")).toBeFocused();
+  await keyboard.press("Escape");
+
+  // Deleting a track takes its settings along.
+  const { tracks } = await project.doc();
+  const { name } = tracks.find((t) => t.role === "sfx")!;
+  await page.getByRole("button", { name, exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Delete track and its clips" }).press("Enter");
+  await expect.poll(effects).toBe(0);
+  await expectFocusIn(page, "Timeline");
+});
+
+inProject("one Escape closes a dialog, also while a tooltip shows", async ({ page }) => {
+  await page.keyboard.press("?");
+  const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await tabTo(page, dialog.getByRole("button", { name: "Close" }));
+  await expect(page.getByRole("tooltip")).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+inProject("saving is shown, and only trouble is read out", async ({ page, project }) => {
+  const trouble = page.getByRole("status").filter({ hasText: /saved/i });
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add Title", exact: true }).click();
+  await expect
+    .poll(async () => (await project.doc()).tracks.flatMap((t) => t.clips).length)
+    .toBe(1);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(trouble).toHaveCount(0);
+});
+
+inProject("the pages of styles start at their heading", async ({ page, project: _ }) => {
+  await page.goto("/styles");
+  await expect(page.getByRole("heading", { name: "Styles", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Copy a style" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "My style" })).toBeFocused();
+});

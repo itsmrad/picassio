@@ -5,6 +5,9 @@ import { App } from "./app.tsx";
 import "./lib/theme.ts";
 import { ConfirmEmailPage, ForgotPasswordPage, NewPasswordPage } from "./pages/account-email.tsx";
 import "./styles.css";
+import { keepFocus } from "./ui/keep-focus.ts";
+
+keepFocus();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

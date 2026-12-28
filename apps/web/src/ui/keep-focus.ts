@@ -1,0 +1,54 @@
+import { focusHeading } from "./focus-heading.ts";
+
+const PLACES = "section, [role=tabpanel], [role=dialog], [data-region]";
+
+/**
+ * A button that is gone or off once it was pressed, such as Cancel, drops the focus, and the next
+ * Tab would start at the top of the page. This gives it to the nearest place around the button.
+ */
+export function keepFocus() {
+  let held: HTMLElement | null = null;
+  let places: HTMLElement[] = [];
+  let moving = false;
+  const isLost = () => !!held && (!held.isConnected || held.matches(":disabled"));
+
+  document.addEventListener("focusin", ({ target }) => {
+    held = target as HTMLElement;
+    places = [];
+    let around = held.parentElement?.closest<HTMLElement>(PLACES);
+    while (around) {
+      places.push(around);
+      around = around.parentElement?.closest<HTMLElement>(PLACES);
+    }
+  });
+  // A click beside every control means to have no focus.
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      held = null;
+    },
+    true,
+  );
+
+  const move = () => {
+    moving = false;
+    const { activeElement } = document;
+    if (!isLost() || (activeElement !== document.body && activeElement !== held)) return;
+    held = null;
+    const place = places.find((p) => p.isConnected);
+    if (!place) return focusHeading();
+    if (!place.hasAttribute("tabindex")) place.tabIndex = -1;
+    place.focus({ preventScroll: true });
+  };
+  // Later, because whatever took the button away may move the focus itself, as a closing dialog does.
+  new MutationObserver(() => {
+    if (moving || !isLost()) return;
+    moving = true;
+    setTimeout(move, 50);
+  }).observe(document, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["disabled"],
+  });
+}

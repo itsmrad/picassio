@@ -48,7 +48,12 @@ export function ProjectsPage() {
         { label: "From my files", onSelect: () => picker.current?.click() },
       ]}
     >
-      <Button look={projects.data?.length === 0 ? "secondary" : "primary"} busy={create.isPending}>
+      <Button
+        look={projects.data?.length === 0 ? "secondary" : "primary"}
+        busy={create.isPending}
+        // A menu opens before the click that `busy` stops.
+        disabled={create.isPending}
+      >
         New project
       </Button>
     </Menu>
