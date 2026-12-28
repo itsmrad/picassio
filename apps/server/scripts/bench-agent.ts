@@ -115,13 +115,21 @@ const config = loadConfig({
 const services = await createServices(config);
 const { projects, assets, chats, database, storage, ffmpeg } = services;
 
-/** Stands in for every picture and video, so that the agent can look at them. */
-const FILES = { video: { original: "bench/video.mp4" }, image: { original: "bench/image.png" } };
+/** Stands in for every file, so that the agent can look at them and export them. */
+const FILES = {
+  video: { original: "bench/video.mp4" },
+  image: { original: "bench/image.png" },
+  audio: { original: "bench/audio.mp3" },
+};
 await Promise.all(
-  Object.entries({ video: ["-t", "2400"], image: ["-frames:v", "1"] }).map(async ([kind, end]) => {
+  Object.entries({
+    video: ["color=orange:s=320x180:r=1", "-t", "2400"],
+    image: ["color=orange:s=320x180:r=1", "-frames:v", "1"],
+    audio: ["sine", "-t", "120"],
+  }).map(async ([kind, [source, ...end]]) => {
     const { original } = FILES[kind as keyof typeof FILES];
     const path = join(config.DATA_DIR, original.replace("/", "-"));
-    await ffmpeg.run(["-f", "lavfi", "-i", "color=orange:s=320x180:r=1", ...end, path]);
+    await ffmpeg.run(["-f", "lavfi", "-i", source!, ...end, path]);
     await storage.putFile(original, path, "application/octet-stream");
   }),
 );
@@ -158,7 +166,8 @@ async function talkingProject(transcript = words, attached = "") {
       mime: { video: "video/mp4", audio: "audio/mpeg", image: "image/png" }[kind],
       durationMs,
       hasAudio: true,
-      ...(kind !== "audio" && { width: 1920, height: 1080, files: FILES[kind] }),
+      ...(kind !== "audio" && { width: 1920, height: 1080 }),
+      files: FILES[kind],
       ...more,
     });
   const talk = await file("video", "me-talking.mp4", length, {
@@ -406,7 +415,7 @@ const TIDY: Case[] = [
       graphics(doc).some((c) => near(c.startMs / 1000, 10) && /\b12\b/.test(says(c))),
   },
   {
-    ask: "When I say what you need, show it as an animated list.",
+    ask: "Show the three things you need as an animated list while I say them.",
     passes: ({ doc, seconds }) => {
       const [first, ...more] = graphics(doc);
       const isDuring = !!first && first.startMs < 13_000 && first.startMs + first.durationMs > 9000;

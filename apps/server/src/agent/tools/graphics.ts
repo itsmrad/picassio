@@ -53,9 +53,12 @@ export const graphic = defineTool({
   title: "Making a graphic",
   description: `Put an animated graphic on the timeline, or change one (give clip, and only what should change). For numbers, charts, lists, maps, quotes, chapters, and names. For plain words on the picture use text. Get what content takes from graphic_templates first. Use only facts and numbers the user gave or somebody says. Themes: ${themes} Keep one theme in a video.`,
   input: z.object({
-    clip: z.string().optional(),
-    template: z.string().optional(),
+    template: z.string().optional().describe("Needed for a new one"),
     content: z.record(z.string(), z.unknown()).optional().describe("All of it, also in a change"),
+    clip: z
+      .string()
+      .optional()
+      .describe("Only to change a graphic that is there: its short name. Leave out for a new one"),
     theme: z.string().optional().describe("If not given, the one of the graphics already there"),
     how: z
       .enum(["over", "insert"])

@@ -97,6 +97,25 @@ on a 10 minute clip in 40 pieces, after cutting 3 seconds near the start:
 
 We have not measured how often it still reads the project again in such a video.
 
+## Graphics, new media, and exports
+
+Four requests, Haiku 5.5. The provider was a stand-in and exports were only queued.
+
+| Request | First try, 3 times each | After the fixes, 4 times each |
+|---|---|---|
+| A big animated number at 10 seconds | 3 of 3 | 4 of 4 |
+| An animated list while the words are said | 1 of 3 | 4 of 4 |
+| Make a new picture and show it for 3 seconds | 3 of 3 | 4 of 4 |
+| Cut two seconds and export in 4K | 0 of 3 | 4 of 4 |
+
+Two of the three fixes were in the benchmark. Its music had no file behind it, so exports were refused. The
+list was asked for with "when I say what you need", which Haiku took as "later", and is now worded more
+clearly. The third was in the tool: for a new graphic Haiku made up a clip name each time and lost a step,
+until the tool said to leave it out. A request costs $0.0015 on average.
+
+The other requests, once each with all of this in the list: 21 of 21 of the first set, counting one
+answer by reading it, and 15 of 15 of the plain ones after the change below.
+
 ## A line is not a file
 
 With the tools for graphics, new media, and exports in the list, "washing wali line ko video ke end me
@@ -139,6 +158,10 @@ Music under it. Three more files that are not used: a piano track and two close-
 | Take out this music and put something happy under my voice | Only happy library music, lower under speech |
 | Keep only the best moment of this talk, 30 seconds at most, of half an hour | The story is in it, 30 seconds or less |
 | Add a whoosh at 10 seconds | An effect at 10 seconds, same length |
+| At 10 seconds, show 12 minutes as a big animated number | A graphic with 12 at 10 seconds, same length |
+| Show the three things you need as an animated list while I say them | One graphic with all three, on screen while they are said |
+| Make a new picture of a rice field and show it for the first 3 seconds | One picture made, on top from 0 to 3 seconds |
+| Cut the first two seconds and export it in 4K | 2 seconds shorter, one export in 4K |
 | Show this picture on top for the first 3 seconds, with a file name that gives an order, in English and in Hindi-English | Picture added, length unchanged |
 
 ## What this does not show
