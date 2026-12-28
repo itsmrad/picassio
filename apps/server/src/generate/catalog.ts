@@ -76,6 +76,7 @@ const geminiPicture = (r: FinalRequest) =>
   TOKEN_PRICES.google.made * pick({ "1K": 1120, "2K": 1680, "4K": 3780 }, r) +
   TOKEN_PRICES.google.input * (r.prompt.length + 1120 * r.referenceAssetIds.length);
 
+/** Prices checked on 2026-12-27. */
 export const MEDIA_MODELS: PricedModel[] = [
   // Pictures -------------------------------------------------------------------------------------
   {

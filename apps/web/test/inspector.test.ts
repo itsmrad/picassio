@@ -18,6 +18,7 @@ import {
   timingLimits,
   toggleKeyframe,
 } from "../src/dock/clip-edits.ts";
+import { placeAsset } from "../src/dock/place.ts";
 import { add, run, spans, talk } from "./placing.ts";
 
 const patch = (doc: ProjectDoc, clip: Clip, change: Record<string, unknown>) =>

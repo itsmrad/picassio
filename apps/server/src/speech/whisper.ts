@@ -165,7 +165,7 @@ async function hear(child: ChildProcess, samples: Float32Array, stop: AbortSigna
 async function fetchModel(folder: string, signal: AbortSignal, say?: (message: string) => void) {
   for (const file of FILES) {
     const path = join(folder, file.path);
-    if ((await sha256(path).catch(() => null)) === file.sha256) continue;
+    if ((await hashOf(createReadStream(path)).catch(() => null)) === file.sha256) continue;
     say?.(`Downloading the free speech model (${SIZE}, only once)`);
     const url = `https://huggingface.co/${MODEL}/resolve/${REVISION}/${file.path}`;
     const both = AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_MS)]);
