@@ -16,6 +16,7 @@ import {
   type AnimatedClip,
   clearKeyframes,
   cueProblem,
+  cuesThatFit,
   lengthOps,
   rewordCue,
   setValues,
@@ -72,7 +73,7 @@ test("values change at the playhead once they have keyframes", () => {
   doc = patch(doc, clip(), setValues(clip(), { scale: 2 }, 1000));
   expect([clip().transform.scale, keys()]).toEqual([2, undefined]);
 
-  doc = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], { scale: 2 }, 1000));
+  doc = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], 1000));
   doc = patch(doc, clip(), setValues(clip(), { scale: 3 }, 4000));
   doc = patch(doc, clip(), setValues(clip(), { scale: 4 }, 4010));
   expect(keys()).toEqual([
@@ -86,9 +87,51 @@ test("values change at the playhead once they have keyframes", () => {
   doc = patch(doc, right, setValues(right, { scale: 9 }, 4000));
   expect((clipOf(doc, "right") as AnimatedClip).transform.keyframes.scale![1]!.value).toBe(9);
 
-  doc = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], { scale: 4 }, 1000));
-  doc = patch(doc, clip(), clearKeyframes(["scale"], { scale: 1.5 }));
-  expect([clip().transform.scale, keys()]).toEqual([1.5, []]);
+  doc = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], 1000));
+  doc = patch(doc, clip(), clearKeyframes(clip(), ["scale"], 1000));
+  expect([clip().transform.scale, keys()]).toEqual([4, []]);
+});
+
+test("a keyframe added on the way, and removing them all, leave the picture as it is there", () => {
+  let { doc, clipId } = add(emptyProject(), talk, 0);
+  const clip = () => clipOf(doc, clipId) as AnimatedClip;
+  const scale = [
+    { atMs: 0, value: 1, ease: "linear" },
+    { atMs: 4000, value: 3, ease: "linear" },
+  ];
+  doc = patch(doc, clip(), { transform: { keyframes: { scale } } });
+  const added = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], 2000));
+  const { keyframes } = (clipOf(added, clipId) as AnimatedClip).transform;
+  expect(keyframes.scale!.map((k) => [k.atMs, k.value])).toEqual([
+    [0, 1],
+    [2000, 2],
+    [4000, 3],
+  ]);
+  doc = patch(doc, clip(), clearKeyframes(clip(), ["scale"], 3000));
+  expect(clip().transform.scale).toBe(2.5);
+});
+
+test("a file with a longer name than a clip can have still goes on the timeline", () => {
+  const { doc, clipId } = add(emptyProject(), { ...talk, name: `${"a".repeat(250)}.mp4` }, 0);
+  expect(clipOf(doc, clipId).name).toBe("a".repeat(200));
+});
+
+test("captions of a long video show more words at once when a track cannot hold them", () => {
+  const words = Array.from({ length: 12_000 }, (_, i) => ({
+    ...{ text: "word", startMs: i * 400, endMs: i * 400 + 300 },
+    ...{ clipId: "talk", clipEndMs: 4_800_000 },
+  }));
+  const cues = cuesThatFit(words, 1)!;
+  expect([cues.wordsPerCue, cues.clips.length]).toEqual([3, 4000]);
+  expect(cues.notice).toContain("It shows 3.");
+  expect(cuesThatFit(words.slice(0, 100), 1)).toMatchObject({ wordsPerCue: 1, notice: false });
+  // Each of these ends a sentence, so more words at once do not help.
+  expect(
+    cuesThatFit(
+      words.map((w) => ({ ...w, text: "End." })),
+      1,
+    ),
+  ).toBeNull();
 });
 
 test("corrected captions keep the times of words that did not change", () => {
@@ -151,7 +194,7 @@ test("a separate voice is never cut or moved by a new length", () => {
 test("a new speed keeps keyframes on the same pictures", () => {
   let { doc, clipId } = add(emptyProject(), talk, 0);
   const clip = () => clipOf(doc, clipId) as AnimatedClip & SourcedClip;
-  doc = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], { scale: 2 }, 6000));
+  doc = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], 6000));
   doc = run(doc, speedOps(doc, [clip()], 2));
   expect(clip().transform.keyframes.scale!.map((k) => k.atMs)).toEqual([3000]);
 });

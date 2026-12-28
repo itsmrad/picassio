@@ -23,6 +23,7 @@ import { type Option, Select } from "../ui/select.tsx";
 import { useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
+import { forgetDraft } from "./draft.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
 import { Sounds, useAddSound } from "./sounds.tsx";
@@ -106,11 +107,12 @@ export function useLibrary(projectId: string) {
     void readAgain(queries, ["assets", projectId]);
   }, [saved, used, queries, projectId]);
 
-  // Another project starts afresh.
+  // Another project starts afresh, and so does another person who signs in on this page.
   useEffect(
     () => () => {
       show(START);
       forgetStock();
+      forgetDraft();
     },
     [],
   );

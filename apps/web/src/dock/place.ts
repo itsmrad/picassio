@@ -90,7 +90,8 @@ export function placeAsset(
   role: TrackRole = roleOf(asset),
 ): { ops: OpInput[]; clipId: string } {
   const durationMs = Math.max(1, asset.durationMs ?? PICTURE_MS);
-  const name = withoutEnding(asset.name);
+  // A file can have a longer name than a clip.
+  const name = withoutEnding(asset.name).slice(0, 200);
   const clip = { type: asset.kind, name, assetId: asset.id, durationMs };
   const { ops, clipId } = placeClip(doc, clip, role, atMs);
   if (!doc.assets[asset.id]) ops.unshift({ type: "asset.add", asset });

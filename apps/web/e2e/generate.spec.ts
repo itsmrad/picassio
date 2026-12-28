@@ -65,6 +65,25 @@ test("things are made for a price shown before, survive a reload, and go on the 
   expect(await clips()).toHaveLength(1);
 });
 
+test("what was typed for one project is gone in the next, also for the next person", async ({
+  page,
+  project: _,
+}) => {
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await page.getByLabel("Prompt").fill("A secret plan");
+  const editor = page.url();
+  // Without loading the page again, which would forget everything.
+  await page.evaluate(() => {
+    history.pushState(null, "", "/");
+  });
+  await expect(page.getByLabel("Prompt")).toHaveCount(0);
+  await page.evaluate((url) => {
+    history.pushState(null, "", url);
+  }, editor);
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await expect(page.getByLabel("Prompt")).toHaveValue("");
+});
+
 test("a voice is heard before it is chosen", async ({ page, project: _ }) => {
   // Voices need a key, so having one and the samples are made up here.
   await page.route("**/api/generate/models*", async (route) => {

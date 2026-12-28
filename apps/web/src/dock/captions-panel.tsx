@@ -1,7 +1,6 @@
 import {
   type CaptionLook,
   type ClipOf,
-  captionCues,
   captionLook,
   captionWords,
   newCaptionStyle,
@@ -25,6 +24,7 @@ import { Select } from "../ui/select.tsx";
 import { CaptionGallery } from "./caption-gallery.tsx";
 import { CaptionLook as LookFields } from "./caption-sections.tsx";
 import { CleanUp, cutVideo } from "./clean-up.tsx";
+import { cuesThatFit, TOO_MANY_CUES } from "./clip-edits.ts";
 import { aboutHowLong, dollars } from "./draft.ts";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
@@ -81,31 +81,36 @@ export function CaptionsPanel() {
   };
   const addCaptions = () => {
     const { track, ops } = captionTrack(doc);
-    const captionStyle = newCaptionStyle(doc, track);
-    const clips = captionCues(spoken, captionStyle.wordsPerCue);
-    commit("Add captions", [
+    const style = newCaptionStyle(doc, track);
+    const cues = cuesThatFit(spoken, style.wordsPerCue);
+    if (!cues) return say(TOO_MANY_CUES, "error");
+    const { clips, wordsPerCue, notice } = cues;
+    const captionStyle = { ...style, wordsPerCue };
+    const added = commit("Add captions", [
       ...ops,
       { type: "track.update", trackId: track.id, patch: { captionStyle, hidden: false } },
       { type: "captions.set", trackId: track.id, clips },
     ]);
+    if (added && notice) say(notice);
   };
   const choose = (look: CaptionLook) => {
     if (!track) return;
-    const captionStyle = captionLook(doc, look);
-    const { wordsPerCue } = captionStyle;
+    const style = captionLook(doc, look);
     // Grouping again would undo captions that were split or joined by hand.
-    const clips =
-      wordsPerCue !== captionStyleOf(track).wordsPerCue &&
-      captionCues(captionWords(doc, track.id), wordsPerCue);
-    commit("Change caption look", [
+    const regroup = style.wordsPerCue !== captionStyleOf(track).wordsPerCue;
+    const cues = regroup ? cuesThatFit(captionWords(doc, track.id), style.wordsPerCue) : undefined;
+    if (cues === null) return say(TOO_MANY_CUES, "error");
+    const captionStyle = { ...style, wordsPerCue: cues?.wordsPerCue ?? style.wordsPerCue };
+    const changed = commit("Change caption look", [
       { type: "track.update", trackId: track.id, patch: { captionStyle } },
-      ...(clips ? [{ type: "captions.set" as const, trackId: track.id, clips }] : []),
+      ...(cues ? [{ type: "captions.set" as const, trackId: track.id, clips: cues.clips }] : []),
     ]);
+    if (changed && cues?.notice) say(cues.notice);
   };
   const importFile = async (chosen: File) => {
     try {
       const clips = readSubtitles(await chosen.text());
-      setCaptions(`Import ${chosen.name}`, clips);
+      setCaptions(`Import ${chosen.name}`.slice(0, 200), clips);
     } catch (error) {
       say((error as Error).message, "error");
     }
