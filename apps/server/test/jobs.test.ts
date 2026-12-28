@@ -142,6 +142,40 @@ test("reports progress, cancels, and runs again on request", async () => {
   await reach(job.id, "cancelled");
 });
 
+test("says how long it still takes only when that was measured, and what there is to see", async () => {
+  const queue = worker();
+  let go = () => {};
+  const steps: Array<Parameters<JobContext["progress"]>> = [
+    [0.1, "Drawing", { leftMs: 90_000, result: { stills: ["film/dig?at=1"] } }],
+    [0.2, "Drawing"],
+  ];
+  queue.handle("shown", async ({ progress }) => {
+    for (const step of steps) {
+      progress(...step);
+      await new Promise<void>((resolve) => {
+        go = resolve;
+      });
+    }
+    return { done: true };
+  });
+  await queue.start(1);
+  const { body: project } = await ana("POST", "/api/projects", { name: "Waiting" });
+  await enqueue("shown", { projectId: project.id });
+  const now = async () =>
+    (await ana("GET", `/api/projects/${project.id}/jobs?type=shown&unfinished=true`)).body[0];
+  await until(async () => (await now())?.progress === 0.1);
+  const first = await now();
+  expect(first.leftMs).toBeGreaterThan(60_000);
+  expect(first.leftMs).toBeLessThanOrEqual(90_000);
+  go();
+  await until(async () => (await now())?.progress === 0.2);
+  // Nobody can know after a moment. The pictures stay.
+  expect(await now()).toMatchObject({ leftMs: null, result: { stills: ["film/dig?at=1"] } });
+  go();
+  await until(async () => !(await now()));
+  await queue.stop();
+});
+
 const worker = () => {
   const { database, events, log } = server.services;
   return new Jobs(database, events, log);

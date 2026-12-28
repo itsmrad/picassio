@@ -51,4 +51,4 @@ export function agentTools(_services: Services): AgentTool[] {
   ];
 }
 
-export { type AgentTool, type ToolResult, withRevision } from "./tool.ts";
+export { type AgentTool, type Tell, type ToolResult, withRevision } from "./tool.ts";

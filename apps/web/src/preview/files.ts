@@ -1,7 +1,15 @@
 import { type Asset, fileUrl, type Known, madeFile, type PreviewFile } from "../dock/assets.ts";
 import { ApiError, api, read } from "../lib/api.ts";
+import {
+  howFar,
+  isFilm,
+  isGoing,
+  type Making,
+  stepOf,
+  stillAt,
+  stillUrl,
+} from "../making/making.ts";
 import { openFile, type Picture, type SourceFile, UnplayableError } from "./media.ts";
-import { lacksPreview, type Preparing } from "./preparing.ts";
 
 /** The files a project uses: opened when they are first needed, closed when there are too many. */
 
@@ -77,6 +85,8 @@ export class Shelf<T> {
       started.value.then(
         (value) => {
           if (this.closed) return this.kind.close(value);
+          // Another file has the same address by now.
+          if (this.opening.get(assetId) !== started) return this.kind.close(value);
           started.waiting = value;
           this.takeOver(assetId);
         },
@@ -97,6 +107,15 @@ export class Shelf<T> {
   leaveParts() {
     const old = [...this.open].filter(([, { file }]) => file === "parts");
     for (const [assetId] of old) this.ready(assetId)?.catch(() => {});
+  }
+
+  /** Its address has another file now, so it is opened again. */
+  replace(assetId: string) {
+    const open = this.open.get(assetId);
+    this.open.delete(assetId);
+    this.opening.delete(assetId);
+    if (open && this.kind.busy(open.value)) this.leaving.add(open.value);
+    else if (open) this.kind.close(open.value);
   }
 
   /**
@@ -145,8 +164,10 @@ export class Shelf<T> {
 }
 
 export class Files {
-  /** Set this again whenever it changes: files are opened once they are made. */
-  known: Known & { preparing?: Preparing } = { isPending: true };
+  private known: Known & { makings?: Making[] } = { isPending: true };
+  /** By address: a picture that stands for a film until it plays. Null while it loads. */
+  private readonly standIns = new Map<string, Awaited<ReturnType<typeof readPicture>> | null>();
+  private readonly onNews: () => void;
   /** Addresses of files that cannot play here, so that the next best one is taken. */
   private readonly unplayable = new Set<string>();
   private readonly problems = new Map<string, string>();
@@ -155,6 +176,7 @@ export class Files {
   readonly stills: Shelf<Picture & { image: ImageBitmap }>;
 
   constructor(onProblem: () => void) {
+    this.onNews = onProblem;
     const explain = async (assetId: string, error: unknown) => {
       this.problems.set(assetId, await problemWith(assetId, error));
       onProblem();
@@ -219,6 +241,35 @@ export class Files {
     );
   }
 
+  /** Call this whenever something changes: files are opened once they are made. */
+  know(now: Files["known"]) {
+    const before = this.known.data;
+    for (const { id, better } of now.data ?? []) {
+      if (better && before?.some((a) => a.id === id && !a.better)) this.media.replace(id);
+    }
+    this.known = now;
+  }
+
+  /** The picture of the shot at this moment, for a film that cannot be played yet. */
+  standIn(assetId: string, sourceMs: number): Picture | null {
+    const asset = this.known.data?.find((a) => a.id === assetId);
+    const still = stillAt(asset?.stills, sourceMs);
+    if (!still || !asset?.projectId) return null;
+    const url = stillUrl(asset.projectId, still.still);
+    const known = this.standIns.get(url);
+    if (known !== undefined) return known;
+    this.standIns.set(url, null);
+    readPicture(url).then(
+      (picture) => {
+        if (!this.standIns.has(url)) return picture.image.close();
+        this.standIns.set(url, picture);
+        this.onNews();
+      },
+      () => void setTimeout(() => this.standIns.delete(url), RETRY_MS),
+    );
+    return null;
+  }
+
   /** A graphic can hold a video where a picture belongs. */
   private isVideo(assetId: string) {
     return this.known.data?.find((a) => a.id === assetId)?.kind === "video";
@@ -227,12 +278,14 @@ export class Files {
   /** Why a file cannot be shown or heard, for people. `missing`: its picture is not here. */
   problemOf(assetId: string, missing = false): string | null {
     const asset = this.known.data?.find((a) => a.id === assetId);
-    const preparing = this.known.preparing?.[assetId];
-    const waits = asset && (missing || !this.media.has(assetId)) && unfinished(asset, preparing);
+    const making = this.known.makings?.find((one) => one.assetId === assetId && isGoing(one));
+    const waits = asset && (missing || !this.media.has(assetId)) && unfinished(asset, making);
     return waits || (this.problems.get(assetId) ?? null);
   }
 
   close() {
+    for (const picture of this.standIns.values()) picture?.image.close();
+    this.standIns.clear();
     this.media.close();
     this.stills.close();
   }
@@ -247,15 +300,21 @@ const urlOf = (assetId: string, file: PreviewFile) =>
 class PartError extends Error {}
 
 /** What to say about a file that the server has not made, or cannot make. */
-function unfinished(asset: Asset, percent?: number): string | null {
+function unfinished(asset: Asset, making?: Making): string | null {
   const { name, status, error } = asset;
   if (status === "failed") return `"${name}" cannot be used. ${error ?? "Upload it again."}`;
   if (!lacksPreview(asset)) return null;
   // The server gives a file without a preview an error only when none will come.
   if (status === "ready" && error) return `"${name}" has no preview. ${error}`;
-  const share = percent ? `, ${percent}% done` : "";
-  return `"${name}" is getting ready${share}. It plays here as soon as it is.`;
+  if (making && isFilm(making)) {
+    const far = making.status === "running" ? `, ${howFar(making)}` : "";
+    return `"${name}": ${stepOf(making)}${far}. You see a picture of each shot until it plays.`;
+  }
+  const far = making && making.progress > 0 ? `, ${howFar(making)}` : "";
+  return `"${name}" is getting ready${far}. It plays here as soon as it is.`;
 }
+const lacksPreview = ({ kind, files }: Asset) =>
+  !files.includes(kind === "image" ? "original" : "proxy");
 
 /** A video inside a graphic stands still at its start, as in the export. */
 async function firstPicture(assetId: string) {
@@ -271,9 +330,10 @@ async function firstPicture(assetId: string) {
   }
 }
 
-async function readStill(assetId: string) {
-  const response = await fetch(fileUrl(assetId, "original"));
-  if (!response.ok) throw new Error(`No picture for ${assetId}`);
+const readStill = (assetId: string) => readPicture(fileUrl(assetId, "original"));
+async function readPicture(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`No picture at ${url}`);
   const blob = await response.blob();
   const full = await createImageBitmap(blob).catch(() => {
     throw new UnplayableError();

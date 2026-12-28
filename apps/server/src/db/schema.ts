@@ -357,6 +357,22 @@ export const scenes = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.name] })],
 );
 
+/** The newest picture of each shot, for people who wait for the film. */
+export const sceneStills = pgTable(
+  "scene_stills",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    scene: text("scene").notNull(),
+    shot: text("shot").notNull(),
+    /** A small JPEG, as base64. */
+    picture: text("picture").notNull(),
+    updatedAt,
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.scene, t.shot] })],
+);
+
 // Working together ------------------------------------------------------------------------------
 
 /**
@@ -708,6 +724,8 @@ export const jobs = pgTable(
     priority: integer("priority").notNull().default(0),
     progress: real("progress").notNull().default(0),
     message: text("message"),
+    /** When it will be done, from how fast it goes. Null while nobody can know. */
+    readyAt: time("ready_at"),
     result: jsonb("result").$type<Record<string, unknown>>(),
     error: text("error"),
     attempts: integer("attempts").notNull().default(0),

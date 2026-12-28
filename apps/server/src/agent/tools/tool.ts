@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { AppError } from "../../errors.ts";
+import type { ProgressMore } from "../../jobs/queue.ts";
 import type { EditSession } from "../session.ts";
 import { mainClipsSince, mainTrack } from "../view.ts";
 
@@ -11,11 +12,16 @@ export interface ToolResult {
   images?: { mime: string; data: Buffer; caption: string }[];
 }
 
+/** Tells the person who waits what a tool is doing right now, in a few words. */
+export type Tell = (text: string, more?: ProgressMore) => void;
+
 /** One thing a helper can do. The chat, and programs connected from outside, use the same list. */
 export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   name: string;
   /** Shown to the person while it runs. */
   title: string;
+  /** What the model does with the answer. Shown to the person until the next step. */
+  after?: string;
   description: string;
   /** Said instead to programs connected from outside, which have no chat messages. */
   outside?: string;
@@ -24,7 +30,12 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   does: "read" | "edit" | "generate" | "export";
   /** Also makes projects: a key must be allowed to edit, and not be limited to one project. */
   makesProjects?: boolean;
-  run(session: EditSession, input: z.output<Input>, signal?: AbortSignal): Promise<ToolResult>;
+  run(
+    session: EditSession,
+    input: z.output<Input>,
+    signal?: AbortSignal,
+    tell?: Tell,
+  ): Promise<ToolResult>;
 }
 
 /** For programs, which have to name the revision an edit was planned on. */
@@ -48,10 +59,10 @@ export function refuseInReview({ options }: EditSession) {
  * that moves main clips also answers with where they are now.
  */
 export function defineTool<Input extends z.ZodObject>(tool: AgentTool<Input>): AgentTool {
-  const run: typeof tool.run = async (session, input, signal) => {
+  const run: typeof tool.run = async (session, input, signal, tell) => {
     if (tool.does === "generate" || tool.does === "export") refuseInReview(session);
     const before = mainTrack(session);
-    const result = await tool.run(session, input, signal);
+    const result = await tool.run(session, input, signal, tell);
     if (tool.does !== "edit") return result;
     return { ...result, text: result.text + mainClipsSince(before, session) };
   };

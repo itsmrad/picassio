@@ -19,7 +19,13 @@ import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession, mediaRun } from "./session.ts";
 import { type Call, serveTools } from "./tool-server.ts";
-import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
+import {
+  type AgentTool,
+  agentTools,
+  type Tell,
+  type ToolResult,
+  withRevision,
+} from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
 
@@ -36,14 +42,16 @@ const SAVE_MS = 1000;
 const CACHED = { anthropic: { cacheControl: { type: "ephemeral" as const } } };
 
 /** Answers one chat message. Runs as a job, so it goes on when the browser is closed. */
-export async function runTurn(services: Services, { job, signal }: JobContext) {
+export async function runTurn(services: Services, { job, signal, progress }: JobContext) {
   const { chats, projects } = services;
   const { chatId, messageId, groupId } = job.payload as Record<string, string>;
   const chat = await chats.get(chatId!, job.ownerId);
   const message = await chats.message(chatId!, messageId!, job.ownerId);
   // Stopped or started over before this job began.
   if (message.groupId !== groupId || !["queued", "running"].includes(message.status)) return {};
-  const answer = new Answer(services, chat, message);
+  // The answer as a whole has no measure, but some of its steps do.
+  const tell: Tell = (text, more) => progress(0, text, { leftMs: null, ...more });
+  const answer = new Answer(services, chat, message, tell);
   const started = Date.now();
   const program = findProgram(services.config, message.model!);
   const cost = async () => {
@@ -159,7 +167,9 @@ async function converse(
     model,
     instructions: { role: "system", content: INSTRUCTIONS, providerOptions: CACHED },
     messages,
-    tools: Object.fromEntries(list.map((t) => [t.name, asSdkTool(t, session, results)])) as ToolSet,
+    tools: Object.fromEntries(
+      list.map((t) => [t.name, asSdkTool(t, session, results, answer.tell)]),
+    ) as ToolSet,
     stopWhen: isStepCount(MAX_STEPS),
     reasoning: "medium",
     maxOutputTokens,
@@ -182,6 +192,10 @@ async function converse(
         break;
       case "text-delta":
         answer.type(part.text);
+        break;
+      // A whole story takes the model minutes to write, so it shows from its first word.
+      case "tool-input-start":
+        await answer.toolStarted(part.id, part.toolName, titles.get(part.toolName));
         break;
       case "tool-call":
         await answer.toolStarted(part.toolCallId, part.toolName, titles.get(part.toolName));
@@ -244,7 +258,7 @@ async function converseWithProgram(
         session.refuseIfNot(revision as number);
       };
       const result = await actAs(keyId, () =>
-        act(session, tool, tool.input.parse(input), results, id, both, planned),
+        act(session, tool, tool.input.parse(input), results, id, both, answer.tell, planned),
       );
       await answer.toolEnded(id, "done", result);
       return withRevision(session, tool, result);
@@ -286,6 +300,7 @@ function act(
   results: Results,
   id: string,
   signal: AbortSignal | undefined,
+  tell: Tell,
   planned = () => {},
 ) {
   return session.inTurn(async () => {
@@ -296,7 +311,7 @@ function act(
         session.refuseIfOutdated();
       }
       const before = session.made.length;
-      const result = await tool.run(session, input, signal);
+      const result = await tool.run(session, input, signal, tell);
       const made = session.made.slice(before).join("; ");
       const told = { ...result, said: result.said ?? (made || undefined) };
       results.set(id, { tool, result: told });
@@ -314,13 +329,21 @@ function act(
   });
 }
 
-function asSdkTool(agentTool: AgentTool, session: EditSession, results: Results) {
+function asSdkTool(agentTool: AgentTool, session: EditSession, results: Results, tell: Tell) {
   const { description, input } = agentTool;
   return tool({
     description,
     inputSchema: input,
     execute: (args, { abortSignal, toolCallId }) =>
-      act(session, agentTool, args as Record<string, unknown>, results, toolCallId, abortSignal),
+      act(
+        session,
+        agentTool,
+        args as Record<string, unknown>,
+        results,
+        toolCallId,
+        abortSignal,
+        tell,
+      ),
     toModelOutput: ({ output }) => {
       const { text, images = [] } = output as ToolResult;
       if (!images.length) return { type: "text", value: text };
@@ -373,15 +396,19 @@ class Answer {
   private readonly services: Services;
   private readonly chat: Chat;
   private readonly message: ChatMessage;
+  readonly tell: Tell;
   private readonly parts: ChatPart[];
   private unsent = "";
   private timer: NodeJS.Timeout | undefined;
   private sending: Promise<unknown> = Promise.resolve();
   private saving: NodeJS.Timeout | undefined;
   private inText = false;
+  private readonly next: Map<string, string | undefined>;
 
-  constructor(services: Services, chat: Chat, message: ChatMessage) {
+  constructor(services: Services, chat: Chat, message: ChatMessage, tell: Tell) {
+    this.tell = tell;
     this.services = services;
+    this.next = new Map(agentTools(services).map(({ name, after }) => [name, after]));
     this.chat = chat;
     this.message = message;
     // Steps finished before an interruption stay visible. Half-typed text is written again.
@@ -445,6 +472,7 @@ class Answer {
 
   async toolStarted(id: string, name: string, title = name) {
     if (this.parts.some((p) => p.type === "tool" && p.id === id)) return;
+    this.tell(title);
     this.newText();
     this.parts.push({ type: "tool", id, name, title, status: "running" });
     await this.save();
@@ -453,6 +481,7 @@ class Answer {
   async toolEnded(id: string, status: "done" | "failed", { text, said }: ToolResult) {
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
     if (part?.type !== "tool" || part.status !== "running") return;
+    this.tell(this.next.get(part.name) ?? "Working out the next step");
     Object.assign(part, { status, summary: text.slice(0, 4000), ...(said && { said }) });
     await this.save();
   }

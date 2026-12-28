@@ -1,7 +1,10 @@
 import type { Role } from "./access/project.ts";
+import { BETTER } from "./assets/service.ts";
 import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
+import { leftMs } from "./jobs/queue.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
+import type { FilmedScene } from "./scenes/film.ts";
 import { copyOf } from "./smart/stored.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
 import { partsOf } from "./style/parts.ts";
@@ -43,6 +46,10 @@ export function shownAsset(asset: typeof assets.$inferSelect, userId: string | n
         }
       : null,
     copyOf: copyOf(asset),
+    /** Whether a better copy took the place of the first one, so that pages open it again. */
+    better: !!files.proxy?.includes(BETTER),
+    /** One picture of each shot, until there is a film to play. */
+    stills: (!files.proxy && (generation?.scene as FilmedScene | undefined)?.stills) || [],
     /** Who made it, for stock media. */
     attribution: asset.attribution,
   };
@@ -64,6 +71,7 @@ export function shownJob(job: typeof jobs.$inferSelect) {
   return {
     ...{ id, type, projectId, status, progress, message, result, error },
     assetId: typeof assetId === "string" ? assetId : null,
+    leftMs: leftMs(job),
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
   };

@@ -118,6 +118,15 @@ waits for jobs it starts, such as an answer in the chat, says `waitsForJobs`: th
 their own, or they could hold the places their jobs need. The rest use this machine, so
 `WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
 
+People see how slow work goes in one way. A handler calls `progress(share, message)`, where the message is the
+step in plain words, such as "Filming a quick draft". `jobs/pace.ts` measures how fast the share grows and saves
+when the job will be ready; `leftMs` is null until enough was measured, and nobody guesses a number. Services
+outside do not say how far they are, so their jobs take the usual time of the last ones, if there were three. An
+answer in the chat is a job too: its tools `tell` the step, and its `result.stills` are the shots it has looked at. A film's
+`result.atMs` is where the shot begins that is being drawn.
+`apps/web/src/making` keeps one list of this for a project. The chat, the preview, and the library read it, and
+`news.ts` tells a screen reader of a new step or once a minute, and everybody of the end, also in the tab's name.
+
 ## Runs
 
 A run (`apps/server/src/studio/runs.ts`) is a graph of tasks that together make a video. Each started
@@ -278,6 +287,8 @@ answers with everything that is wrong at once.
 - `stage.ts` draws a moment with three.js. It runs only in the browser that films, never in the web app.
 - `scenes/browser.ts` starts that Chromium: its own sandbox on, no network, no secrets, a limit for memory. It
   is ended by its process group. Every file it asks for is answered from this repository.
+- `scene_look` also keeps one plain picture of each shot in `scene_stills`. The film lists them as `stills`, and
+  the preview shows the one of the moment until the draft plays.
 - `scenes/film.ts` is the job. A small draft comes first, then the full size, one film at a time per person.
   Shots that did not change are cut out of the older film.
 - `score.ts` plays the music note by note, so it needs no service and is silent before a big moment.
@@ -586,7 +597,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
+| `projects`, `scenes`, `scene_stills`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |

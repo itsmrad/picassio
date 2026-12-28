@@ -7,9 +7,10 @@ import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
 import { inFamily, may, requireRight } from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { jobs, workers } from "../db/schema.ts";
+import { assets, jobs, workers } from "../db/schema.ts";
 import { AppError, notFound, PlainError, reasonFor } from "../errors.ts";
 import type { Events } from "../events.ts";
+import { Pace } from "./pace.ts";
 
 export type Job = typeof jobs.$inferSelect;
 
@@ -18,7 +19,13 @@ export interface JobContext {
   /** Aborted when the user cancels, the worker shuts down, or the lease is lost. */
   signal: AbortSignal;
   /** 0 to 1. Cheap to call often: writes are limited to a few per second. */
-  progress(fraction: number, message?: string): void;
+  progress(fraction: number, message?: string, more?: ProgressMore): void;
+}
+export interface ProgressMore {
+  /** How long it still takes, from a handler that measures it. Null when nobody knows. */
+  leftMs?: number | null;
+  /** What there is to see so far. The result takes its place when the job ends. */
+  result?: Record<string, unknown>;
 }
 export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | undefined>;
 export interface HandlerOptions {
@@ -58,6 +65,12 @@ export interface EnqueueInput {
 
 /** The file that a job works on, when it is about one. */
 const assetOf = ({ payload: { assetId } }: Job) => (typeof assetId === "string" ? { assetId } : {});
+
+/** How long it still takes, or null when nobody knows. */
+export const leftMs = ({ status, readyAt }: Pick<Job, "status" | "readyAt">) => {
+  const left = status === "running" && readyAt ? readyAt.getTime() - Date.now() : 0;
+  return left > 0 ? left : null;
+};
 
 /** Throw this from a handler when trying again cannot help. */
 export class PermanentError extends PlainError {
@@ -205,6 +218,25 @@ export class Jobs {
       .limit(limit);
   }
 
+  /** How long this person's last jobs with the same model took. Null when there are too few. */
+  async usualMs(ownerId: string, type: string, model: string): Promise<number | null> {
+    const took = sql<number>`extract(epoch from ${jobs.finishedAt} - ${jobs.startedAt})::float8 * 1000`;
+    const rows = await this.db
+      .select({ took })
+      .from(jobs)
+      .innerJoin(assets, eq(assets.id, sql`${jobs.payload} ->> 'assetId'`))
+      .where(
+        and(
+          ...[eq(jobs.ownerId, ownerId), eq(jobs.type, type), eq(jobs.status, "succeeded")],
+          sql`${assets.generation} -> 'request' ->> 'model' = ${model}`,
+        ),
+      )
+      .orderBy(desc(jobs.finishedAt))
+      .limit(9);
+    if (rows.length < 3) return null;
+    return rows.map((row) => row.took).sort((a, b) => a - b)[Math.floor(rows.length / 2)]!;
+  }
+
   /** Ids of the jobs whose idempotency key begins like this. */
   async withKeys(ownerId: string, beginning: string): Promise<string[]> {
     const rows = await this.db
@@ -216,7 +248,13 @@ export class Jobs {
     return rows.map(({ id }) => id);
   }
 
-  async list(ownerId: string, projectId: string, type?: string, before?: string) {
+  async list(
+    ownerId: string,
+    projectId: string,
+    type?: string,
+    before?: string,
+    unfinished = false,
+  ) {
     return this.db
       .select()
       .from(jobs)
@@ -226,6 +264,7 @@ export class Jobs {
           eq(jobs.projectId, projectId),
           may(ownerId, "read", projectId),
           type ? ofKind(type) : undefined,
+          unfinished ? UNFINISHED : undefined,
           await olderThan(this.db, jobs, eq(jobs.ownerId, ownerId), before),
         ),
       )
@@ -337,6 +376,7 @@ export class Jobs {
           error: null,
           progress: 0,
           message: null,
+          readyAt: null,
           cancelRequested: false,
           runAt: sql`now()`,
           finishedAt: null,
@@ -358,7 +398,10 @@ export class Jobs {
         ownerId: job.ownerId,
         projectId: job.projectId,
         type: "job",
-        data: { id, type, status, progress, message, error, result, ...assetOf(job) },
+        data: {
+          ...{ id, type, status, progress, message, error, result, leftMs: leftMs(job) },
+          ...assetOf(job),
+        },
       },
       tx,
     );
@@ -557,6 +600,7 @@ export class Jobs {
         // New for every run, so that a run that lost its lease cannot pass for the one after it.
         workerId: randomUUID(),
         attempts: sql`${jobs.attempts} + 1`,
+        readyAt: null,
         leaseUntil: lease,
         startedAt: sql`coalesce(${jobs.startedAt}, now())`,
       })
@@ -574,7 +618,8 @@ export class Jobs {
         error: "The worker stopped too many times while running this.",
       });
     }
-    let pending: { progress: number; message?: string } | null = null;
+    let pending: Partial<Pick<Job, "progress" | "message" | "result" | "readyAt">> | null = null;
+    const pace = new Pace();
     let lastRenewal = Date.now();
     const beat = setInterval(async () => {
       const due = Date.now() - lastRenewal > LEASE_MS / 3;
@@ -591,11 +636,15 @@ export class Jobs {
         if (!row) controller.abort("lost");
         else if (row.cancelRequested) controller.abort("cancelled");
         else if (update) {
+          const { readyAt: _, ...news } = update;
           await this.events.live({
             ownerId: job.ownerId,
             projectId: job.projectId,
             type: "job",
-            data: { id: job.id, type: job.type, status: "running", ...update, ...assetOf(job) },
+            data: {
+              ...{ id: job.id, type: job.type, status: "running", ...news, leftMs: leftMs(row) },
+              ...assetOf(job),
+            },
           });
         }
       } catch (error) {
@@ -612,8 +661,15 @@ export class Jobs {
         this.handlers.get(job.type)!.run({
           job,
           signal: controller.signal,
-          progress: (progress, message) => {
-            pending = { progress: Math.min(1, Math.max(0, progress)), ...(message && { message }) };
+          progress: (fraction, message, { leftMs, result } = {}) => {
+            const progress = Math.min(1, Math.max(0, fraction));
+            const left = leftMs === undefined ? pace.left(progress) : leftMs;
+            pending = {
+              ...pending,
+              ...{ progress, readyAt: left ? new Date(Date.now() + left) : null },
+              ...(message && { message }),
+              ...(result && { result }),
+            };
           },
         }),
       );
@@ -671,6 +727,7 @@ export class Jobs {
         .update(jobs)
         .set({
           ...change,
+          readyAt: null,
           ...(final && { finishedAt: sql`now()`, leaseUntil: null }),
           ...(waitMs !== undefined && { runAt: fromNow(waitMs) }),
         })

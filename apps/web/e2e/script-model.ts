@@ -16,6 +16,12 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     steps: [["One moment. ".repeat(40)]],
   },
   {
+    // Its story is never finished within a test.
+    when: /film a story/i,
+    pauseMs: 250,
+    steps: [[{ tool: "scene", input: { name: "One moment. ".repeat(200) } }]],
+  },
+  {
     when: /quieter/,
     pauseMs: 5,
     steps: [

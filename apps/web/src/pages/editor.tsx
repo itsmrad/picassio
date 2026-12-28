@@ -17,6 +17,7 @@ import {
 } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { useMakingNews } from "../making/news.ts";
 import { openKeys, saysSettings } from "../settings/key-link.tsx";
 import { useDroppedFiles, useNoFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
@@ -191,7 +192,9 @@ function Workspace() {
   useRecordings();
   const told = useEditor((s) => s.told);
   const isViewer = useEditor((s) => s.role === "viewer");
-  useAssetNews(useEditor((s) => s.projectId));
+  const projectId = useEditor((s) => s.projectId);
+  useAssetNews(projectId);
+  useMakingNews(projectId);
   return (
     <div className="flex h-full flex-col gap-px">
       <p aria-live="polite" data-told className="sr-only">

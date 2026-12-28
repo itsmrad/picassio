@@ -18,6 +18,7 @@ vi.mock("../src/chat/mark.ts", () => ({ useMarkEdit: () => () => {}, useMarkOps:
 const linksIn = (text: string) => {
   const turn: Turn = {
     ...{ id: "t", prompt: "Hi", attachments: [], mode: "edit", status: "done", groupId: "g" },
+    jobId: null,
     ...{ parts: [{ type: "text", text }], error: null, errorCode: null, proposal: null },
     ...{ costUsd: null, retried: false, startedAt: "", durationMs: null },
   };

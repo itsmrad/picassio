@@ -1,9 +1,9 @@
 import type { FilmInput } from "@picassio/scenes";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, notInArray, sql } from "drizzle-orm";
 
 import { may, requireRight } from "../access/project.ts";
 import type { Database } from "../db/client.ts";
-import { scenes } from "../db/schema.ts";
+import { sceneStills, scenes } from "../db/schema.ts";
 import { PACE_TOLD, type SeenShots } from "./seen.ts";
 
 export type Scene = typeof scenes.$inferSelect;
@@ -65,8 +65,63 @@ export class Scenes {
           set: { film, kept, seen, updatedAt: new Date() },
         })
         .returning();
+      await tx
+        .delete(sceneStills)
+        .where(
+          and(
+            ...[eq(sceneStills.projectId, projectId), eq(sceneStills.scene, name)],
+            isNew ? undefined : notInArray(sceneStills.shot, ids),
+          ),
+        );
       return saved!;
     });
+  }
+
+  /**
+   * Keeps the newest picture of a shot, for people who wait, and answers with its address below
+   * `/projects/:id/stills/`. For somebody who may only look, nothing is kept.
+   */
+  async keepStill(ownerId: string, projectId: string, name: string, shot: string, jpeg: string) {
+    const at = new Date();
+    const mine = may(ownerId, "edit", scenes.projectId);
+    const rows = await this.db
+      .insert(sceneStills)
+      .select(
+        // In the order of the columns.
+        sql`select ${scenes.projectId}, ${scenes.name}, ${shot}::text, ${jpeg}::text,
+              ${at.toISOString()}::timestamptz
+            from ${scenes}
+            where ${scenes.projectId} = ${projectId} and ${scenes.name} = ${name} and ${mine}`,
+      )
+      .onConflictDoUpdate({
+        target: [sceneStills.projectId, sceneStills.scene, sceneStills.shot],
+        set: { picture: jpeg, updatedAt: at },
+      })
+      .returning({ shot: sceneStills.shot });
+    return rows.length ? addressOf(name, shot, at) : undefined;
+  }
+
+  /** Where the pictures of a scene are, by shot. */
+  async stills(projectId: string, name: string): Promise<Map<string, string>> {
+    const { shot, updatedAt } = sceneStills;
+    const rows = await this.db
+      .select({ shot, updatedAt })
+      .from(sceneStills)
+      .where(and(eq(sceneStills.projectId, projectId), eq(sceneStills.scene, name)));
+    return new Map(rows.map((row) => [row.shot, addressOf(name, row.shot, row.updatedAt)]));
+  }
+
+  async still(userId: string, projectId: string, name: string, shot: string) {
+    const [row] = await this.db
+      .select({ picture: sceneStills.picture })
+      .from(sceneStills)
+      .where(
+        and(
+          ...[eq(sceneStills.projectId, projectId), eq(sceneStills.scene, name)],
+          ...[eq(sceneStills.shot, shot), may(userId, "read", sceneStills.projectId)],
+        ),
+      );
+    return row?.picture;
   }
 
   /** Keeps what was seen of these shots. For somebody who may only look, nothing is kept. */
@@ -103,6 +158,10 @@ export class Scenes {
     };
   }
 }
+
+/** The time at its end makes browsers ask again for a picture that is new. */
+const addressOf = (scene: string, shot: string, at: Date) =>
+  `${scene}/${encodeURIComponent(shot)}?at=${at.getTime()}`;
 
 function without<T>(all: Record<string, T>, here: Record<string, T>): Record<string, T> {
   const gone = Object.entries(all).filter(([name]) => !Object.hasOwn(here, name));

@@ -2,6 +2,9 @@ import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil, RotateCcw } fro
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useEditor } from "../editor/store.ts";
+import { leftOf, type Making, stepOf } from "../making/making.ts";
+import { Stills } from "../making/making-list.tsx";
 import { saysSettings } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
@@ -29,6 +32,8 @@ interface Props {
   edits: Edit[];
   /** The last one can be tried again. */
   last: boolean;
+  /** What is being done for it right now. */
+  now?: Making;
   actions: TurnActions;
 }
 
@@ -36,11 +41,11 @@ const standing = (edits: Edit[]) => edits.filter((e) => !e.undone);
 
 /** One request, what was done about it, and what it changed. Drawn again only when it changed. */
 export const TurnView = memo(function TurnView(props: Props) {
-  const { turn, edits } = props;
+  const { turn, edits, now } = props;
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
       <Prompt {...props} />
-      <Progress turn={turn} />
+      <Progress turn={turn} now={now} />
       {!isActive(turn) && edits.length > 0 && <Summary {...props} />}
       {turn.proposal && <Proposal {...props} />}
       <Ending {...props} />
@@ -132,7 +137,7 @@ function Prompt({ turn, edits, actions }: Props) {
   );
 }
 
-function Progress({ turn }: { turn: Turn }) {
+function Progress({ turn, now }: { turn: Turn; now?: Making }) {
   const running = isActive(turn);
   // Runs of steps are shown together, between the text that was written around them.
   const groups: Array<{ key: number; text: string } | { key: number; steps: Step[] }> = [];
@@ -144,6 +149,7 @@ function Progress({ turn }: { turn: Turn }) {
     else groups.push({ key, steps: [part] });
   });
   const last = turn.parts.at(-1);
+  const said = now?.message ? [stepOf(now), leftOf(now.leftMs)].filter(Boolean).join(", ") : null;
   const quiet = running && (!last || (last.type === "step" && last.status !== "running"));
   return (
     <>
@@ -157,12 +163,20 @@ function Progress({ turn }: { turn: Turn }) {
       {quiet && (
         <p className="flex items-center gap-2 text-sm text-text-2">
           <LoaderCircle size={14} className="animate-spin" aria-hidden />
-          {last ? "Working out the next step" : "Reading your project"}
+          {said ?? (last ? "Working out the next step" : "Reading your project")}
         </p>
       )}
+      {!quiet && said && last?.type === "step" && now?.message !== last.text && (
+        <p className="pl-6 text-sm text-text-2">{said}</p>
+      )}
+      {now && <NowSeen one={now} />}
     </>
   );
 }
+
+const NowSeen = ({ one }: { one: Making }) => (
+  <Stills projectId={useEditor((s) => s.projectId)} one={one} />
+);
 
 const PROSE =
   "flex flex-col gap-2 break-words [&_a]:underline [&_a]:underline-offset-2 [&_code]:rounded-clip [&_code]:bg-bg-3 [&_code]:px-1 [&_code]:text-sm [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(ul,ol)]:flex [&_:is(ul,ol)]:flex-col [&_:is(ul,ol)]:gap-1 [&_:is(ul,ol)]:pl-4 [&_ol]:list-decimal [&_pre]:overflow-x-auto [&_strong]:font-semibold [&_table]:block [&_table]:overflow-x-auto [&_:is(td,th)]:pr-3 [&_:is(td,th)]:text-left [&_ul]:list-disc";

@@ -87,6 +87,18 @@ test("a fox that only shakes is not filmed as one that digs, and at last the use
   expect(told[8]).toContain("no hole and no bone");
   const pictures = JSON.stringify(claude.requests.at(-1)!.messages).split('"type":"image"').length;
   expect(pictures - 1).toBe(3);
+  // Whoever waits sees each shot that was looked at, and then the film has them until it is made.
+  const { body: turns } = await ana("GET", `/api/projects/${project.id}/jobs?type=chat.turn`);
+  expect(turns[0]).toMatchObject({ message: "Working out the next step", leftMs: null });
+  const { body: files } = await ana("GET", `/api/assets?projectId=${project.id}`);
+  const film = files.find((file: { stills: unknown[] }) => file.stills.length);
+  expect(film.stills.map(({ still }: { still: string }) => still.split("?")[0])).toEqual([
+    "film/dig",
+    "film/end",
+  ]);
+  expect(film.stills[0].atMs).toBe(0);
+  const still = await ana("GET", `/api/projects/${project.id}/stills/${film.stills[1].still}`);
+  expect(still.status).toBe(200);
   const [scene] = await server.services.scenes.list(ana.userId, project.id);
   expect(scene).toMatchObject({ assetId: expect.any(String), seen: { dig: { bad: 3 } } });
 });

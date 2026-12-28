@@ -508,13 +508,27 @@ export class Generate {
     // Another try has taken over, or this one had already finished.
     if (!asset || !this.isMaking(asset, tryId)) return { assetId };
     try {
-      await this.make(asset, signal, progress);
+      await this.make(asset, signal, await this.timed(job, asset, progress));
       return { assetId };
     } catch (error) {
       // Waiting and repeating has already been done where it is safe.
       if (error instanceof AppError) throw new PermanentError(error.message, { cause: error });
       throw error;
     }
+  }
+
+  /** Services do not say how far they are, so what is left comes from how long it took before. */
+  private async timed(
+    { type, ownerId }: JobContext["job"],
+    asset: Asset,
+    progress: JobContext["progress"],
+  ): Promise<JobContext["progress"]> {
+    if (type === "generate.server") return progress;
+    const { model } = generationOf(asset).request;
+    const usual = await this.deps.jobs.usualMs(ownerId, type, model);
+    const until = usual && Date.now() + usual;
+    return (part, message) =>
+      progress(part, message, { leftMs: until ? Math.max(0, until - Date.now()) : null });
   }
 
   private async make(

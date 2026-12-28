@@ -1,5 +1,11 @@
-import { expect, test } from "vitest";
-import { Shelf } from "../src/preview/files.ts";
+import { afterEach, expect, test, vi } from "vitest";
+import type { Asset } from "../src/dock/assets.ts";
+import { Files, Shelf } from "../src/preview/files.ts";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 type Name = "original" | "parts" | "proxy";
 
@@ -68,4 +74,25 @@ test("a copy takes over from its parts at once, even while they are read", async
   expect(parts.closed).toBe(true);
   expect(files.map((file) => file.name)).toEqual(["parts", "proxy"]);
   shelf.close();
+});
+
+test("a picture of a shot that is gone is asked for again only after a while", async () => {
+  vi.useFakeTimers();
+  const asked = vi.fn(async () => new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", asked);
+  const files = new Files(() => {});
+  const film = { id: "a", projectId: "p", stills: [{ atMs: 0, still: "film/dig?at=1" }] };
+  files.know({ isPending: false, data: [film as unknown as Asset] });
+  const redraw = async (times: number) => {
+    for (let i = 0; i < times; i++) {
+      expect(files.standIn("a", 0)).toBe(null);
+      await vi.advanceTimersByTimeAsync(20);
+    }
+  };
+  await redraw(50);
+  expect(asked).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(3000);
+  await redraw(50);
+  expect(asked).toHaveBeenCalledTimes(2);
+  files.close();
 });

@@ -4,6 +4,7 @@ import { AudioLines, Ellipsis, Image, Plus, TriangleAlert, Video, X } from "luci
 import { type ReactNode, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { api, auth, read } from "../lib/api.ts";
+import { howFar, isGoing, stepOf, stillAt, stillUrl, useMakings } from "../making/making.ts";
 import { ASSET_DRAG_TYPE } from "../timeline/drop.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -330,12 +331,16 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const Icon = KIND_ICON[asset.kind];
   const projectId = useEditor((s) => s.projectId);
   const fetching = isBeingFetched(asset);
+  const making = useMakings(projectId).find((one) => one.assetId === asset.id && isGoing(one));
+  const still = stillAt(asset.stills, 0);
   const job = useFetching(asset, fetching && isMine);
   const share = upload ? upload.sentBytes / upload.totalBytes : (job?.progress ?? 0);
   const status = fetching
     ? `Getting the video${job ? `, ${Math.floor(share * 100)}%` : ""}`
     : asset.status === "processing"
-      ? "Preparing"
+      ? making
+        ? [stepOf(making), howFar(making)].filter(Boolean).join(", ")
+        : "Preparing"
       : upload?.state === "queued"
         ? "Waiting"
         : upload?.state === "offline"
@@ -350,7 +355,15 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
   return (
     <li className="min-w-0">
       <Frame>
-        <Icon className="absolute inset-0 m-auto size-5 text-text-3" />
+        {still && asset.projectId ? (
+          <img
+            src={stillUrl(asset.projectId, still.still)}
+            alt=""
+            className="absolute inset-0 size-full object-contain"
+          />
+        ) : (
+          <Icon className="absolute inset-0 m-auto size-5 text-text-3" />
+        )}
         {(upload || (fetching && job)) && (
           <div className="absolute inset-x-2 bottom-2">
             <Progress value={share} label={`${fetching ? "Getting" : "Uploading"} ${asset.name}`} />

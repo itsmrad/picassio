@@ -166,6 +166,16 @@ const Asset = z.strictObject({
     .strictObject({ assetId: z.string(), edit: z.enum(["cleanVoice", "cutOut"]) })
     .nullable()
     .describe("The file that a one-click edit made this copy of, or null."),
+  better: z
+    .boolean()
+    .describe(
+      "A better copy took the place of the first one, as the full film does for its draft.",
+    ),
+  stills: z
+    .array(z.strictObject({ atMs: z.int(), still: z.string() }))
+    .describe(
+      "Of a film with 3D toys that cannot be played yet: a picture of each shot. Read it at /projects/:id/stills/ and still.",
+    ),
   attribution: z
     .strictObject({
       source: z.string().optional(),
@@ -283,6 +293,10 @@ const Job = z.strictObject({
   message: nullableText,
   result: z.record(z.string(), z.unknown()).nullable(),
   error: nullableText,
+  leftMs: z
+    .number()
+    .nullable()
+    .describe("About how long it still takes, from how fast it goes. Null when nobody knows."),
   createdAt: date,
   finishedAt: date.nullable(),
 });
@@ -706,7 +720,16 @@ export const NOTES: Record<string, Note> = {
     answer: Comment,
   },
   "DELETE /projects/:id/comments/:commentId": { title: "Delete a comment", answer: Ok },
-  "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
+  "GET /projects/:id/jobs": {
+    title: "List a project's jobs",
+    about: "With unfinished=true, only those that wait or run.",
+    answer: z.array(Job),
+  },
+  "GET /projects/:id/stills/:scene/:shot": {
+    title: "Read a picture of a shot",
+    about: "Of a scene with 3D toys, as it was last looked at. A film lists them in stills.",
+    answers: "file",
+  },
   "POST /projects/:id/exports": {
     title: "Export a project",
     about:

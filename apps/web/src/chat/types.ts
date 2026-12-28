@@ -43,6 +43,8 @@ export interface Turn {
   errorCode: string | null;
   /** Its edits carry this id in the project's history. */
   groupId: string;
+  /** The work on it, in the list of what is being made. */
+  jobId: string | null;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
   costUsd: number | null;
   /** Written by a program on this computer, with the person's own subscription. */
