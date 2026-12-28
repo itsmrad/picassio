@@ -118,6 +118,7 @@ export async function createServices(
     styles,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
-  jobs.handle(TURN_JOB, (context) => runTurn(services, context));
+  // Waits for a model, so it must not queue behind exports. `Chats` limits how many a person has.
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waits: true });
   return services;
 }

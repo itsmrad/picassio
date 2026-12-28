@@ -61,6 +61,12 @@ const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/,
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
 
+  if (config.NODE_ENV === "production" && new URL(config.APP_URL).protocol === "http:") {
+    log.warn(
+      "APP_URL starts with http, so sign-in cookies can be read on the way. Before other people use this server, put HTTPS in front of it and set APP_URL to the https address.",
+    );
+  }
+
   // Programs use /api/v1. Today that is the same routes; a breaking change would get its own.
   const getPath = (request: Request) =>
     new URL(request.url).pathname.replace(/^\/api\/v1\//, "/api/");

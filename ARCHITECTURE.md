@@ -77,7 +77,8 @@ and do not take a place from renders. `stopped` cleans up after a job that faile
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
-use this machine, so `WORKER_CONCURRENCY` limits them.
+use this machine, so `WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a
+person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 

@@ -62,6 +62,9 @@ TRUSTED_PROXY=172.16.0.0/12,192.168.0.0/16
 Then run `docker compose up --detach --wait` again. The proxy must add the caller's address to
 `X-Forwarded-For`, let requests of 16 MB through, and not hold back answers from `/api/events`.
 
+`APP_URL` must start with `https`. With `http`, sign-in cookies can be read on the way, and the server
+warns about it when it starts.
+
 **Anyone who can open the page can sign up**, and email addresses are not checked.
 
 ## Useful settings
