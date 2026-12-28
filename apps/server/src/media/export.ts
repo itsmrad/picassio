@@ -393,7 +393,7 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     let done = missing.reduce((left, p) => left - (p.to - p.from), to - from);
     const report = () => progress((done / (to - from)) * 0.95, "Rendering");
     report();
-    const threads = await threadsWhenFree(size, {
+    const { threads, done: over } = await threadsWhenFree(size, {
       signal,
       onWait: () => progress(done / (to - from), "Waiting for free memory"),
     });
@@ -405,7 +405,7 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
         done += count;
         report();
       },
-    });
+    }).finally(over);
     return parts;
   };
 

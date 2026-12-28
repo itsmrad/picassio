@@ -21,6 +21,8 @@ import {
 } from "./server.ts";
 
 const steps = process.argv.slice(2).map(Number);
+/** Web processes on the one database. People are spread over them, and hear of news from another. */
+const WEBS = Number(process.env.LOAD_WEBS ?? 1);
 const SECONDS = 20;
 const SETTLE_MS = 3000;
 const EDIT_EVERY_MS = 500;
@@ -34,7 +36,7 @@ type Took = { action: Action; ms: number };
 const picture = makePicture();
 const lab = await openLab();
 try {
-  const web = await lab.start("web");
+  const webs = await Promise.all(Array.from({ length: WEBS }, (_, nth) => lab.start("web", nth)));
   const worker = await lab.start("worker");
   const people: { person: Person; projectId: string }[] = [];
   const most = Math.max(...steps);
@@ -52,7 +54,7 @@ try {
     () => false,
   );
 
-  console.log(`\nMachine load before: ${machineLoad()}. Times in ms.\n`);
+  console.log(`\nWeb processes: ${WEBS}. Machine load before: ${machineLoad()}. Times in ms.\n`);
   heading([
     ...["People", "Requests/s", "p50", "p95", "p99", "Errors", "Edit p95", "Open p95"],
     ...["Media p95", "Start page p95", "Upload p95", "News p95"],
@@ -74,7 +76,7 @@ try {
       ...[of("edit"), of("open"), of("media"), of("start page"), of("upload")],
       percentile(result.news, 0.95),
       ...result.cpu.map((share) => `${(share * 100).toFixed(0)}%`),
-      ...[usageOf(web.pid!).memoryMb, usageOf(worker.pid!).memoryMb],
+      ...[sum(webs.map((web) => usageOf(web.pid!).memoryMb)), usageOf(worker.pid!).memoryMb],
       ...[result.connections, machineLoad()],
     ]);
     if (result.lateMs > 50) console.log(`This script itself was up to ${result.lateMs} ms late.`);
@@ -124,9 +126,10 @@ try {
     };
 
     const streams: (() => void)[] = [];
-    const work = crowd.map(async ({ person, projectId }) => {
+    const work = crowd.map(async ({ person: { through }, projectId }, i) => {
       await sleep(Math.random() * 1500);
-      const stream = await listen(person, projectId, (type, data) => {
+      const person = through(i % WEBS);
+      const stream = await listen(through((i + 1) % WEBS), projectId, (type, data) => {
         if (type !== "project.revision") return;
         const { label } = JSON.parse(data) as { label: string };
         const at = sent.get(label);
@@ -157,7 +160,7 @@ try {
 
     await sleep(SETTLE_MS);
     const usage = () => [
-      usageOf(web.pid!).seconds,
+      sum(webs.map((web) => usageOf(web.pid!).seconds)),
       usageOf(worker.pid!).seconds,
       databaseSeconds(lab.name),
     ];
@@ -182,6 +185,10 @@ try {
   }
 } finally {
   await lab.close();
+}
+
+function sum(values: number[]) {
+  return values.reduce((total, value) => total + value, 0);
 }
 
 /** Everyone gets a copy of the same project, nine more on their start page, and 60 files. */

@@ -72,7 +72,7 @@ passwords.
 ## More workers
 
 On the same machine: `docker compose up --detach --scale worker=3`. Each worker does
-`WORKER_CONCURRENCY` jobs at a time, 2 unless you change it. If a worker dies, another one takes over
+`WORKER_CONCURRENCY` jobs at a time, 3 unless you change it. If a worker dies, another one takes over
 its jobs.
 
 On another machine, run the same image with `ROLE=worker` and the same `DATABASE_URL`, `ENCRYPTION_KEY`,
