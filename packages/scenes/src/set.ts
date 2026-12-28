@@ -217,6 +217,20 @@ interface Around extends Pick<StageSet, "walls" | "loose" | "lamps"> {
 }
 const forward = new THREE.Vector3(0, 0, 1);
 
+/**
+ * Gives back the memory of what is not drawn any more. three.js would hold it until the end of the
+ * film. A place that is kept for later stays. What others use too is only loaded again.
+ */
+export function forget(root: THREE.Object3D) {
+  if (root instanceof THREE.Mesh) {
+    root.geometry.dispose();
+    const { map, uniforms } = root.material;
+    for (const picture of [map, uniforms?.picture?.value]) picture?.dispose();
+  }
+  if (root instanceof THREE.InstancedMesh) root.dispose();
+  for (const it of root.children) if (!it.userData.isKept) forget(it);
+}
+
 const known = new Map<string, Around>();
 /** A town takes a second to build, and most stories come back to it. Only one shot is drawn at a time. */
 function surround(world: World, place: Place, name: string): Around {
@@ -224,8 +238,13 @@ function surround(world: World, place: Place, name: string): Around {
   let made = known.get(key);
   if (!made) {
     // Two places are what a story goes to and fro between. More would fill the memory.
-    if (known.size > 2) known.delete(known.keys().next().value!);
+    if (known.size > 2) {
+      const [oldest, gone] = known.entries().next().value!;
+      known.delete(oldest);
+      for (const it of gone.things) forget(it);
+    }
     made = around(world, place, name);
+    for (const it of made.things) it.userData.isKept = true;
     known.set(key, made);
   }
   return made;

@@ -11,7 +11,7 @@ import { MOOD } from "./moods.ts";
 import type { PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import type { Camera, Film } from "./schema.ts";
-import { buildSet, buildSky, buildWeather, type Lamp, type StageSet } from "./set.ts";
+import { buildSet, buildSky, buildWeather, forget, type Lamp, type StageSet } from "./set.ts";
 import { wander } from "./sums.ts";
 import { FEET, LAMPS, light, SHADOWS } from "./toy.ts";
 
@@ -105,9 +105,7 @@ export function openStage(
   /** Draws one moment, and answers with the faces in it that look this way. */
   function draw(shot: PlannedShot, t: number): FaceBox[] {
     if (now?.shot !== shot) {
-      now?.built.scene.traverse((it) => {
-        if (it instanceof THREE.InstancedMesh) it.dispose();
-      });
+      if (now) for (const it of [now.built.scene, now.built.effects.over]) forget(it);
       now = { shot, built: build(shot) };
     }
     const { scene, set, bodies, lamps, drops, mood, acting, deeds, effects } = now.built;

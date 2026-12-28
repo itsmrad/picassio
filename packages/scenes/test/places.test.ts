@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { Acting } from "../src/act.ts";
 import { viewAt } from "../src/camera.ts";
 import { Film, type FilmInput, planFilm } from "../src/index.ts";
-import { buildSet } from "../src/set.ts";
+import { buildSet, forget } from "../src/set.ts";
 import { clearWay } from "../src/stage.ts";
 import { WORLDS } from "../src/worlds/all.ts";
 
@@ -85,5 +85,51 @@ describe.each(Object.keys(WORLDS))("%s", (from) => {
       }
     }
     expect(hidden).toEqual([]);
+  });
+});
+
+describe("memory is given back", () => {
+  const placeOf = (from: string) => ({
+    ...planFilm(
+      Film.parse({
+        ...{ title: "Test", cast: { ann: { kind: "person" } } },
+        places: { here: { from, props: [{ prop: "table", at: [0, 0, 0] }] } },
+        shots: [{ id: "a", place: "here", seconds: 1 }],
+      }),
+    ).plan.shots[0]!.place,
+    crowd: 1,
+  });
+  /** How many shapes there are below these, and how many of them have been given back so far. */
+  const watched = (roots: THREE.Object3D[]) => {
+    const shapes = new Set<THREE.BufferGeometry>();
+    let gone = 0;
+    for (const root of roots)
+      root.traverse((it) => {
+        if (!(it instanceof THREE.Mesh) || shapes.has(it.geometry)) return;
+        shapes.add(it.geometry);
+        it.geometry.addEventListener("dispose", () => gone++);
+      });
+    return () => ({ all: shapes.size, gone });
+  };
+
+  test("of a place, once the film has gone on to others", () => {
+    const { root } = buildSet(placeOf("bakery"), "first");
+    const place = watched(root.children.filter((it) => it.userData.isKept));
+    for (const name of ["a", "b"]) buildSet(placeOf("kitchen"), name);
+    expect(place()).toMatchObject({ gone: 0 });
+    for (const name of ["c", "d"]) buildSet(placeOf("kitchen"), name);
+    expect(place().all).toBeGreaterThan(20);
+    expect(place().gone).toBeGreaterThanOrEqual(place().all);
+  });
+
+  test("of a shot, but its place stays for the next one", () => {
+    const { root } = buildSet(placeOf("office"), "here");
+    const isKept = (it: THREE.Object3D) => !!it.userData.isKept;
+    const place = watched(root.children.filter(isKept));
+    const own = watched(root.children.filter((it) => !isKept(it)));
+    forget(root);
+    expect(own().all).toBeGreaterThan(3);
+    expect(own().gone).toBeGreaterThanOrEqual(own().all);
+    expect(place()).toMatchObject({ gone: 0 });
   });
 });
