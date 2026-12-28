@@ -1,4 +1,4 @@
-import type { assets, jobs, usage } from "./db/schema.ts";
+import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
@@ -42,6 +42,11 @@ export function shownAsset(asset: typeof assets.$inferSelect, userId: string | n
     /** Who made it, for stock media. */
     attribution: asset.attribution,
   };
+}
+
+export function shownComment(comment: typeof comments.$inferSelect) {
+  const { id, atMs, text, done, createdAt } = comment;
+  return { id, atMs, text, done, createdAt };
 }
 
 export function shownJob(job: typeof jobs.$inferSelect) {

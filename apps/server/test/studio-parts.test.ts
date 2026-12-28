@@ -18,7 +18,7 @@ import {
   type Piece,
   replaceScenes,
   timingOf,
-  varyArt,
+  varyLooks,
 } from "../src/studio/assemble.ts";
 import { Scene, SceneDraft } from "../src/studio/plan.ts";
 import { pronounce, shareOut, spread } from "../src/studio/studio.ts";
@@ -34,22 +34,12 @@ const draft = (narration: string, extra = {}) =>
 const scene = (id: string, extra = {}) =>
   Scene.parse({ ...draft(`Words of ${id} are here.`), id, chapter: 0, ...extra });
 
-test("one artwork fills two scenes in a row at most, and no scene goes without", () => {
-  const graphics = ["title", "title", "compare", "number", ...Array(20).fill("end"), "process"].map(
-    (template, i) => ({
-      ...piece(`s0${i}`, 1000),
-      graphic: { template, theme: "newsprint", content: {} },
-    }),
-  );
-  const art = varyArt(graphics).map(({ graphic }) => resolveTheme(graphic.theme).art);
-  expect(art[0]).toBe(resolveTheme("newsprint").art);
-  expect(art[1]).toBe(art[0]);
-  // It shows only a corner of the artwork, which stays the same through the whole video.
-  expect(art[2]).toBe(art[0]);
-  expect(art[3]).not.toBe(art[0]);
-  expect(art).not.toContain("none");
-  // It shows no artwork, so it keeps the theme by name.
-  expect(varyArt(graphics).at(-1)!.graphic.theme).toBe("newsprint");
+test("the background changes from scene to scene, and stays while a scene continues", () => {
+  const pieces = [false, false, true, false].map((continues, i) => ({
+    ...piece(`s0${i}`, 1000),
+    scene: scene(`s0${i}`, { continues }),
+  }));
+  expect(varyLooks(pieces).map(({ graphic }) => graphic.look)).toEqual([0, 1, 1, 2]);
 });
 
 test("captions take their colours from the theme and keep clear of the edge", () => {
@@ -111,6 +101,23 @@ test("scenes follow each other with their voices and captions", () => {
   expect(clips("voice").map((c) => c.startMs)).toEqual([100, 4450]);
   expect(clips("captions")).toHaveLength(2);
   expect(after.markers.map((m) => m.atMs)).toEqual([0, 4350]);
+});
+
+test("the first frame shows the first item, and the others keep their time", () => {
+  const listed = (id: string) => {
+    const { graphic, ...rest } = piece(id, 4000);
+    return { ...rest, graphic: { ...graphic, template: "list", beats: [300, 2000] } };
+  };
+  const doc = emptyProject();
+  const pieces = [listed("s01"), listed("s02")];
+  const after = applyOps(doc, assemble(doc, "run_1", pieces, look));
+  const [first, second] = after.tracks.find((t) => t.role === "main")!.clips;
+  expect(first).toMatchObject({ startMs: 0, offsetMs: 800, graphic: { beats: [1100, 2800] } });
+  expect(second).toMatchObject({ offsetMs: 0, graphic: { beats: [300, 2000] } });
+  // It is still so after the scene was made again.
+  const { ops } = replaceScenes(after, "run_1", [pieces[0]!], look);
+  const again = findClip(applyOps(after, ops), "run_1_s01_picture")!.clip;
+  expect(again).toMatchObject({ offsetMs: 800, graphic: { beats: [1100, 2800] } });
 });
 
 test("a scene waits for a last item that is named late", () => {

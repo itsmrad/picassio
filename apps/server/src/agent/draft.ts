@@ -2,6 +2,7 @@ import {
   applyOps,
   type Clip,
   clipEnd,
+  freeOnTop,
   isFree,
   mergeRanges,
   newId,
@@ -17,13 +18,17 @@ import {
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
+import { cutTo, oneLine } from "./view.ts";
 
 /** Turns an edit that cannot be made into an answer that says what to do differently. */
 export function orRefuse<T>(edit: () => T): T {
   try {
     return edit();
   } catch (error) {
-    if (error instanceof OpError) throw new AppError(422, error.code, error.message);
+    if (error instanceof OpError) {
+      // It can hold the name of a file or a track.
+      throw new AppError(422, error.code, cutTo(oneLine(error.message), 600));
+    }
     if (error instanceof z.ZodError) {
       const issues = error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`);
       throw new AppError(422, "invalid", `This is not possible. ${issues.join("; ")}`);
@@ -78,10 +83,16 @@ export class Draft {
     this.do(...last.map(([startMs, endMs]) => ({ type: "range.delete" as const, startMs, endMs })));
   }
 
-  /** An unlocked track of this kind with room for a clip. Adds one next to its kind if needed. */
+  /**
+   * An unlocked track of this kind with room for a clip. An overlay is never put under another
+   * picture. Adds a track next to its kind if needed.
+   */
   trackFor(role: TrackRole, startMs: number, durationMs: number): Track {
     const { tracks } = this.doc;
-    const free = tracks.find((t) => t.role === role && !t.locked && isFree(t, startMs, durationMs));
+    const free =
+      role === "overlay"
+        ? freeOnTop(this.doc, startMs, durationMs)
+        : tracks.find((t) => t.role === role && !t.locked && isFree(t, startMs, durationMs));
     if (free) return free;
     const same = tracks.findLastIndex((t) => t.role === role);
     const number = tracks.filter((t) => t.role === role).length + 1;

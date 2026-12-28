@@ -150,6 +150,10 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "GET /projects/:id/jobs": { needs: "read" },
   "GET /projects/:id/exports": { needs: "read" },
   "GET /projects/:id/people": { needs: "read" },
+  "GET /projects/:id/comments": { needs: "read" },
+  "POST /projects/:id/comments": { needs: "read", body: { atMs: 0, text: "Shorter" } },
+  "PATCH /projects/:id/comments/:commentId": { needs: "edit", body: { done: true } },
+  "DELETE /projects/:id/comments/:commentId": { needs: "edit" },
   "GET /projects/:id/package": { needs: "read" },
   "GET /projects/:id/package/:file": { needs: "read" },
   "GET /projects/:id/captions/:format": { needs: "read" },
@@ -215,9 +219,12 @@ test("every route about a project gives each role what it may do, and outsiders 
       .select()
       .from(projectInvites)
       .where(eq(projectInvites.projectId, id));
+    const words = { atMs: 0, text: "Louder" };
+    const comment = await ana("POST", `/api/projects/${id}/comments`, words);
     const [method, route] = name.split(" ") as [string, string];
     const path = route
       .replace(":versionId", version)
+      .replace(":commentId", comment.body.id)
       .replace(":inviteId", pending!.id)
       .replace(":userId", bo.userId)
       .replace(":format", "srt")
