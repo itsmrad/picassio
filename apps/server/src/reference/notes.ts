@@ -567,6 +567,18 @@ export const NOTES: Record<string, Note> = {
     about: "Uses the same settings, except for those you send. This costs money.",
     answer: Asset,
   },
+  "GET /generate/voices/:voiceId/sample": {
+    title: "Listen to a voice",
+    about: "Free. Only for voices whose sample is true in the list of models.",
+    answers: "file",
+  },
+  "POST /generate/:assetId/transcript/estimate": {
+    title: "Ask what a transcript would cost",
+    about: "Nothing is made or charged.",
+    answer: Estimate.extend({
+      provider: z.string().nullable().describe("Null when this server does it, for free."),
+    }),
+  },
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
     about:

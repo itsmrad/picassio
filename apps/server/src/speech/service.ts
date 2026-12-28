@@ -4,14 +4,14 @@ import { join } from "node:path";
 import type { TranscriptWord } from "@picassio/core";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
-import { wasFree } from "../ai/http.ts";
+import { callProvider, cutShort, wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
 import { jobs as jobTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
-import { AppError } from "../errors.ts";
+import { AppError, notFound } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import { convert } from "../media/convert.ts";
@@ -21,6 +21,7 @@ import { elevenlabsListener } from "./elevenlabs.ts";
 import { openRecording, type Recording } from "./pcm.ts";
 import { SARVAM_LANGUAGES, sarvamListener } from "./sarvam.ts";
 import type { Listener, Transcript } from "./types.ts";
+import { VOICES } from "./voices.ts";
 import { localWhisper } from "./whisper.ts";
 
 const LISTENERS: Partial<Record<ProviderId, Listener>> = {
@@ -38,6 +39,7 @@ interface TranscribeWork {
   /** Set just before the sound leaves, so from then on it may have to be paid for. */
   sent?: boolean;
 }
+const costOf = (listener: Listener, seconds: number) => (listener.usdPerMinute * seconds) / 60;
 const RATE = 16_000;
 const LONGEST_MS = 3 * 3600_000;
 
@@ -54,6 +56,7 @@ export class Speech {
     storage: Storage;
   };
 
+  private readonly samples = new Map<string, Uint8Array<ArrayBuffer>>();
   /** Used when there is no key for a provider. */
   local: Listener | null;
 
@@ -89,18 +92,8 @@ export class Speech {
     ownerId: string,
     options: { language?: string; runId?: string } = {},
   ): Promise<Job> {
-    const { assets, database, jobs } = this.deps;
-    const asset = await assets.get(assetId, ownerId);
-    if (asset.status !== "ready") {
-      throw new AppError(409, "not_ready", "Wait until the file is ready, then try again.");
-    }
-    if (!asset.hasAudio && asset.kind !== "audio") {
-      throw new AppError(422, "silent", "This file has no sound.");
-    }
-    if ((asset.durationMs ?? 0) > LONGEST_MS) {
-      throw new AppError(422, "too_long", "Transcripts can cover up to three hours.");
-    }
-    const { provider } = await this.chooseListener(ownerId, options.language);
+    const { database, jobs } = this.deps;
+    const { asset, provider } = await this.checkSound(assetId, ownerId, options.language);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // One request at a time, or two would both see that nothing is on its way.
@@ -139,6 +132,56 @@ export class Speech {
         tx,
       );
     });
+  }
+
+  /** What a transcript would cost, and about how long it takes. No provider: here, for free. */
+  async estimate(assetId: string, ownerId: string, language?: string) {
+    const { asset, provider } = await this.checkSound(assetId, ownerId, language);
+    const listener = provider ? LISTENERS[provider]! : this.local!;
+    const long = (asset.durationMs ?? 0) / 1000;
+    const seconds = Math.ceil(5 + long * (provider ? 0.1 : 0.5));
+    return { provider, model: listener.model, usd: costOf(listener, long), seconds };
+  }
+
+  /** A voice's own sample, so that it can be heard before anything is paid for. */
+  async sample(ownerId: string, voiceId: string): Promise<Uint8Array<ArrayBuffer>> {
+    const voice = VOICES.elevenlabs.find((v) => v.id === voiceId);
+    if (!voice?.sample) throw notFound("Sample");
+    const known = this.samples.get(voiceId);
+    if (known) return known;
+    const { key } = await this.deps.ai.keyFor(ownerId, "elevenlabs");
+    const about = await callProvider(
+      "elevenlabs",
+      `https://api.elevenlabs.io/v1/voices/${voiceId}`,
+      { headers: { "xi-api-key": key }, timeoutMs: 15_000 },
+    );
+    const { preview_url } = (await cutShort(about).json()) as { preview_url?: string };
+    if (!preview_url) throw notFound("Sample");
+    try {
+      const sound = await fetch(preview_url, { signal: AbortSignal.timeout(15_000) });
+      if (!sound.ok) throw new Error(`The sample answered ${sound.status}`);
+      const bytes = new Uint8Array(await cutShort(sound).arrayBuffer());
+      // Its address changes, so the sound is kept and not the address. All of them are about 1 MB.
+      this.samples.set(voiceId, bytes);
+      return bytes;
+    } catch {
+      throw new AppError(502, "unavailable", "The sample did not arrive. Try again.");
+    }
+  }
+
+  /** Refuses what cannot be written down, and finds who would do it. */
+  private async checkSound(assetId: string, ownerId: string, language?: string) {
+    const asset = await this.deps.assets.get(assetId, ownerId);
+    if (asset.status !== "ready") {
+      throw new AppError(409, "not_ready", "Wait until the file is ready, then try again.");
+    }
+    if (!asset.hasAudio && asset.kind !== "audio") {
+      throw new AppError(422, "silent", "This file has no sound.");
+    }
+    if ((asset.durationMs ?? 0) > LONGEST_MS) {
+      throw new AppError(422, "too_long", "Transcripts can cover up to three hours.");
+    }
+    return { asset, ...(await this.chooseListener(ownerId, language)) };
   }
 
   private async runJob({ job, signal, progress }: JobContext) {
@@ -202,7 +245,7 @@ export class Speech {
     if (paidBy !== work.paidBy) throw changed();
     const seconds = sound.samples / sound.rate;
     const units = { seconds };
-    const costUsd = (listener.usdPerMinute * seconds) / 60;
+    const costUsd = costOf(listener, seconds);
     const reservation = await spending.reserve(
       { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId, workerId },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },

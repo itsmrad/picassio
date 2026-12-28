@@ -805,6 +805,30 @@ test("other people cannot use, repeat, or vary an asset", async () => {
   for (const { status } of await Promise.all(attempts)) expect(status).toBe(404);
 });
 
+test("a voice can be heard for free, and is fetched once", async () => {
+  const id = "EXAVITQu4vr4xnSDxMaL";
+  const about = `https://api.elevenlabs.io/v1/voices/${id}`;
+  const preview = "https://storage.googleapis.com/eleven-public-prod/a.mp3";
+  answers[`GET ${about}`] = () => json({ preview_url: preview });
+  answers[`GET ${preview}`] = () => new Response(null, { status: 404 });
+  const listen = (voice: string) => ana("GET", `/api/generate/voices/${voice}/sample`);
+  expect((await listen(id)).body.error.message).toBe("The sample did not arrive. Try again.");
+  calls = [];
+  answers[`GET ${preview}`] = () => new Response("sound");
+  for (let i = 0; i < 2; i++) {
+    const { status, headers, body } = await listen(id);
+    expect(status).toBe(200);
+    expect(headers.get("content-type")).toBe("audio/mpeg");
+    expect(body).toBe("sound");
+  }
+  expect(calls.map((call) => call.url)).toEqual([about, preview]);
+  const { voices } = (await ana("GET", "/api/generate/models?kind=voice")).body[0];
+  expect(voices[0]).toMatchObject({ name: "George", sample: true });
+  // Only voices from our list, so nothing else can be asked for.
+  expect((await listen("somebody")).status).toBe(404);
+  expect((await listen("shubh_en_narration")).status).toBe(404);
+});
+
 test("the price is known before anything is made, and matches the list", async () => {
   const price = async (request: object) =>
     (await ana("POST", "/api/generate/estimate", { prompt: "x", ...request })).body.usd;
@@ -921,6 +945,8 @@ test("without a key, English is written down here for free, and other languages 
     await database.db.delete(usage);
     // Other languages would come out as made-up English, so it is not guessed.
     expect((await ask({})).body.error.code).toBe("choose_language");
+    const price = await ana("POST", `/api/generate/${id}/transcript/estimate`, { language: "en" });
+    expect(price.body).toEqual({ provider: null, model: "stand-in", usd: 0, seconds: 6 });
     const presses = await Promise.all([1, 2, 3].map(() => ask({ language: "en" })));
     const { body } = presses[0]!;
     await until(async () => heard.length > 0);
@@ -1030,6 +1056,9 @@ test("a transcript that may have been made is counted, and never made twice", as
       error: "The key for transcripts changed. Start it again.",
     });
   }
+  const { body: price } = await ana("POST", `/api/generate/${id}/transcript/estimate`, {});
+  expect(price).toMatchObject({ provider: "elevenlabs", usd: expect.any(Number) });
+  // Asking for the price costs nothing.
   expect(calls).toHaveLength(0);
 
   // Cut off before, or in the middle of, the answer.
@@ -1073,6 +1102,10 @@ test("a transcript that may have been made is counted, and never made twice", as
     await jobs.retry(again, ana.userId);
     expect((await end(again)).status).toBe("succeeded");
   }
+  const paid = (await books()).filter((row) => row.status === "spent");
+  expect(paid).toHaveLength(2);
+  expect(price.usd).toBeGreaterThan(0);
+  for (const { costUsd } of paid) expect(costUsd).toBeCloseTo(price.usd, 6);
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
 }, 30_000);
 
