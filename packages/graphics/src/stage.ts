@@ -211,6 +211,11 @@ export class Stage {
     return index === 0 && count > 1 ? Math.min(said, OPENING_MS) : said;
   }
 
+  /** Whether a voice or a person decides when the items come. */
+  get timed(): boolean {
+    return !!this.beats?.length;
+  }
+
   /** When item `index` of `count` is talked about, however late that is. */
   moment(index: number, count: number, firstMs = 450): number {
     const said = this.beats?.[index];

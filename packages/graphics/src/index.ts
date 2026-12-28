@@ -18,6 +18,7 @@ import { code } from "./templates/code.ts";
 import { compare } from "./templates/compare.ts";
 import { crowd } from "./templates/crowd.ts";
 import { dialogue } from "./templates/dialogue.ts";
+import { drawing } from "./templates/drawing.ts";
 import { end } from "./templates/end.ts";
 import { fill } from "./templates/fill.ts";
 import { hook } from "./templates/hook.ts";
@@ -46,6 +47,7 @@ export { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } f
 
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
   [
+    drawing,
     hook,
     sentence,
     title,
@@ -101,7 +103,7 @@ export interface GraphicSpec {
 }
 
 /** Give this to every graphic that is new or that somebody changes. */
-export const EDITION = 2;
+export const EDITION = 2 as const;
 
 const Spec = z.strictObject({
   template: z.string(),
