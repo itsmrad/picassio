@@ -119,7 +119,7 @@ test("a sound that is written near a contact is brought to it, and one that stan
       does: [{ who: "ivy", do: "knock", to: "door", at: 1, for: 0.9 }],
       sounds: [
         { sound: "knock", at: 1, word: "KNOCK", hit: true },
-        { sound: "whoosh-soft", at: 1.05 },
+        { sound: "pop", at: 1.05, word: "2" },
         { sound: "knock", at: 2.6 },
       ],
     },
@@ -131,9 +131,9 @@ test("a sound that is written near a contact is brought to it, and one that stan
   // It is not heard twice.
   const track = heardIn({ shots, sound });
   expect(track.map((h) => h.at)).toEqual([
-    ...[expect.closeTo(first!.at, 3), expect.closeTo(second!.at, 3), 2.6],
+    ...[1.05, expect.closeTo(first!.at, 3), expect.closeTo(second!.at, 3), 2.6],
   ]);
-  expect(track[0]!.louder).toBeGreaterThan(track[1]!.louder);
+  expect(track[1]!.louder).toBeGreaterThan(track[2]!.louder);
 });
 
 test("each sound is whole, begins at once, and is never the same twice", () => {
@@ -183,6 +183,6 @@ test("no place is dead silent, and all draw back before a big moment", () => {
 test("a word that is drawn sounds like what it says", () => {
   const words = ["CRASH", "Booom!", "SPLASH", "Pop", "ding dong", "STRING", "HMM"];
   expect(words.map(soundOfWord)).toEqual([
-    ...["clatter", "boom", "splash", "pop", "ding", "blip", "blip"],
+    ...["clatter", "boom", "splash", "pop", "ding", undefined, undefined],
   ]);
 });

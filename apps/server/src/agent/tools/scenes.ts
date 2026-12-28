@@ -428,7 +428,7 @@ async function soundsOf(session: EditSession, film: FilmInput) {
   const files = new Map(library.map((asset) => [asset.id, asset]));
   for (const name of new Set(film.shots.flatMap((s) => (s.sounds ?? []).map((n) => n.sound)))) {
     // What our code makes lies on the track of contacts, and the rest is a file already.
-    const sound = findSound(name);
+    const sound = Object.hasOwn(MADE, name) ? undefined : findSound(name);
     if (sound) files.set(name, await services.assets.addSound(ownerId, sound.id, projectId));
   }
   return files;

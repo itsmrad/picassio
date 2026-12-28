@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { emptyProject, findSound } from "@picassio/core";
 import { Film, type FilmInput, planFilm, type Voices } from "@picassio/scenes";
 import { playRooms } from "@picassio/scenes/foley/rooms";
+import { MADE } from "@picassio/scenes/foley/sounds";
 import { heardIn, playFoley } from "@picassio/scenes/foley/track";
 import { playScore, type Sound, waveFile } from "@picassio/scenes/score";
 import { Draft } from "../src/agent/draft.ts";
@@ -50,7 +51,8 @@ export async function mixScene(input: FilmInput, out: string, spoken: string) {
   const { plan, problems } = planFilm(film, voices);
   if (problems.length) throw new Error(problems.join("\n"));
   for (const { sound } of plan.sound.noises)
-    if (findSound(sound)) await take(sound, join(import.meta.dirname, `../library/${sound}.webm`));
+    if (findSound(sound) && !Object.hasOwn(MADE, sound))
+      await take(sound, join(import.meta.dirname, `../library/${sound}.webm`));
 
   /** Through the same file format as in the app. */
   const played = async (name: string, playing: Generator<undefined, Sound | undefined>) => {

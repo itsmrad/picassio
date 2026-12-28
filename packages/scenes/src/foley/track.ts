@@ -48,11 +48,16 @@ export function heardIn({ shots, sound }: Pick<FilmPlan, "shots" | "sound">): He
     const louder = (hit ? BIG : 0) - quieter;
     const room = roomOf(shot.place);
     const made = Object.hasOwn(MADE, name) ? MADE[name]! : undefined;
+    const spoken = word ? soundOfWord(word) : undefined;
+    // A word that names a sound of its own needs no pop.
+    if (name === "pop" && spoken) {
+      found.push({ ...SMALL, at, sound: spoken, louder, why: `the word ${word}`, room });
+      continue;
+    }
     // What somebody does there sounds already, so what was written for it only says how loud.
     const same = found.find((c) => made?.sound === c.sound && Math.abs(c.at - at) < 0.01);
     if (same) same.louder += louder;
     else if (made) found.push({ ...SMALL, at, sound: made.sound, louder, why: name, room });
-    const spoken = word ? soundOfWord(word) : undefined;
     if (spoken && spoken !== made?.sound && spoken !== same?.sound)
       found.push({
         ...SMALL,

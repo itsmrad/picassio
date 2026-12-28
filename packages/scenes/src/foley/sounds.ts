@@ -301,20 +301,6 @@ export const KINDS = {
       m.tone(0, base * 5.4, 0.15, 16);
     },
   },
-  /** For a word that names no sound: two small notes, up. */
-  blip: {
-    ...{ long: 0.5, db: -16 },
-    make(m) {
-      const base = m.near(587, 0.08);
-      for (const [at, times] of [
-        [0, 1],
-        [0.075, 1.5],
-      ] as const) {
-        m.tone(at, base * times, 0.7, 15);
-        m.tone(at, base * times * 3.93, 0.2, 40);
-      }
-    },
-  },
   grow: {
     ...{ long: ({ seconds }) => clamp(seconds, 0.3, 1.2), db: -18 },
     make(m, { seconds }) {
@@ -357,6 +343,8 @@ export const MADE: Record<string, { about: string; sound: SoundName; stuff?: Stu
   boing: { about: "a spring, funny", sound: "boing" },
   gulp: { about: "somebody swallows", sound: "gulp" },
   munch: { about: "one bite", sound: "munch" },
+  pop: { about: "for a word or a thing that appears", sound: "pop" },
+  click: { about: "a switch", sound: "switch" },
 };
 
 const WORDS: [RegExp, SoundName][] = [
@@ -366,9 +354,10 @@ const WORDS: [RegExp, SoundName][] = [
   [/sla+m/i, "slam"],
   [/spla+sh|splosh|plop|drip|bloo+p|blub/i, "splash"],
   [/boi+ng|bou?nce|spro/i, "boing"],
+  [/bo+nk|do+nk/i, "bounce"],
   [/poo+f|puff/i, "poof"],
   [/po+p|po+w/i, "pop"],
-  [/di+ng|ti+ng|ri+ng|pi+ng|do+ng|bell/i, "ding"],
+  [/di+ng|ti+ng|cli+nk|ri+ng|pi+ng|do+ng|bell/i, "ding"],
   [/whoo+sh|zoo+m|swi+sh|swoo+sh|zi+p/i, "swish"],
   [/crea+k|squea+k/i, "creak"],
   [/mu+nch|cru+nch|cho+mp|no+m|bi+te/i, "munch"],
@@ -376,7 +365,6 @@ const WORDS: [RegExp, SoundName][] = [
   [/bu*z+|za+p/i, "buzz"],
   [/cli+ck|ti+ck|sna+p/i, "switch"],
 ];
-/** The small funny sound of a word that is drawn in the picture. */
-export const soundOfWord = (word: string): SoundName =>
-  WORDS.find(([like]) => word.split(/[^a-z]+/i).some((w) => w.match(like)?.index === 0))?.[1] ??
-  "blip";
+/** The small funny sound that a word in the picture names, if it names one. */
+export const soundOfWord = (word: string): SoundName | undefined =>
+  WORDS.find(([like]) => word.split(/[^a-z]+/i).some((w) => w.match(like)?.index === 0))?.[1];

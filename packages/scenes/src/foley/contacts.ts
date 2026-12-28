@@ -409,8 +409,8 @@ function flickers({ who, at, for: long }: PlannedDeed): number[] {
 type Noise = PlannedSound["noises"][number];
 /** A sound that is written this near to a contact, in seconds, is meant for it. */
 const NEAR = 0.35;
-/** What cannot belong to a touch, because it leads to one or goes past. */
-const FREE = /whoosh|riser|creak/;
+/** What is the sound of a touch. A pop or a bell belongs to a word, and stays where it is. */
+const TOUCHES = /^(knock|step|rattle|tap|slam|clatter|splash|munch|click|thud-soft|hit-deep)$/;
 
 /** Brings what is written for a contact to the moment at which it is seen. */
 export function onContacts(noises: Noise[], shots: PlannedShot[]): Noise[] {
@@ -420,7 +420,7 @@ export function onContacts(noises: Noise[], shots: PlannedShot[]): Noise[] {
       .map((c) => ({ ...c, shot, at: c.at + shot.from / 24 })),
   );
   return noises.map((noise) => {
-    if (FREE.test(noise.sound)) return noise;
+    if (!TOUCHES.test(noise.sound)) return noise;
     const shot = shots.findLast((one) => one.from / 24 <= noise.from + 0.001);
     const near = all
       .filter((c) => c.shot === shot)
