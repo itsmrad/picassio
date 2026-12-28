@@ -320,6 +320,12 @@ test("guessing one account's password is slowed from everywhere, but not for its
   const known = [...owner.cookies.keys()].find((name) => name.includes("known"))!;
   other.cookies.set(known, [...other.cookies].find(([name]) => name.includes("known"))![1]);
   expect((await other.post("sign-in/email", { email, password })).status).toBe(429);
+  const signed = owner.cookies.get(known)!;
+  other.cookies.set(
+    known,
+    signed.replace(/^./, (first) => (first === "a" ? "b" : "a")),
+  );
+  expect((await other.post("sign-in/email", { email, password })).status).toBe(429);
 
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 15 * 60_000 });
   try {

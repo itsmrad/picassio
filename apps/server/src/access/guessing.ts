@@ -30,7 +30,8 @@ export function slowGuessing() {
   const counted = async (c: Context, id: string) => {
     const browser = await c.getSignedCookie(cookieFor(c, id).name, c.context.secret);
     // The signature does not cover the cookie's name, so the account is in the value as well.
-    return browser?.startsWith(`${id}.`) ? browser : id;
+    if (!browser) return id;
+    return browser.startsWith(`${id}.`) ? browser : id;
   };
 
   const plugin: BetterAuthPlugin = {
