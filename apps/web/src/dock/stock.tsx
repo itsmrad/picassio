@@ -11,6 +11,7 @@ import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
+import { isFocusFree } from "../ui/keep-focus.ts";
 import { type Option, Select } from "../ui/select.tsx";
 import { applyStarted, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
@@ -77,14 +78,15 @@ export function Stock() {
   const list = useRef<HTMLUListElement>(null);
   /** How many there were when more were asked for. */
   const before = useRef<number>(undefined);
+  const more = useRef<HTMLButtonElement>(null);
   const pages = data?.pages.length;
-  // The button moves away or is gone, so the first new one takes the focus.
+  // The button moves away or is gone, so the first new one takes the focus, unless the person went on.
   useEffect(() => {
     if (before.current === undefined) return;
     const { children, lastElementChild } = list.current ?? {};
     const next = children?.[before.current] ?? lastElementChild;
     before.current = undefined;
-    next?.querySelector("a")?.focus();
+    if (isFocusFree() || document.activeElement === more.current) next?.querySelector("a")?.focus();
   }, [pages]);
 
   const search = (event: FormEvent<HTMLFormElement>) => {
@@ -161,6 +163,7 @@ export function Stock() {
             )}
             {hasNextPage && (
               <Button
+                ref={more}
                 className="mt-4 w-full"
                 busy={isFetching}
                 onClick={() => {
