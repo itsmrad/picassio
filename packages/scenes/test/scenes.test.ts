@@ -129,6 +129,31 @@ test("refuses what nobody does on purpose, and says what to do", () => {
   expect(checkFilm(film.plan).faults.join("\n")).toContain("the box hides the face of ivy");
 });
 
+test("refuses a picture that stands still, and an end without a face to read", () => {
+  const faults = (...shots: object[]) =>
+    checkFilm(plan({ shots: shots as FilmInput["shots"] }).plan).faults.join("\n");
+  const door = {
+    ...{ id: "door", place: "bakery", seconds: 3, camera: { on: "door", size: "medium" } },
+    only: ["ivy"],
+  };
+  const rattles = { who: "door", do: "try-handle", at: 1 };
+  const [first] = SHOP.shots;
+  expect(faults(first!, { ...door, does: [rattles] }, first!)).toContain(
+    "shot door: nobody is in the picture for 3.0s, and little moves",
+  );
+  expect(faults(first!, { ...door, seconds: 1.5, does: [rattles] }, first!)).toBe("");
+  const opens = [rattles, { who: "door", do: "open", at: 1.8 }];
+  expect(faults(first!, { ...door, does: opens }, first!)).toBe("");
+
+  const still = shot({ id: "still", says: [], seconds: 3 });
+  expect(faults(first!, still, first!)).toContain("shot still: nothing moves from 0.0s on");
+  const reacts = { ...still, does: [{ who: "ivy", do: "feel", feeling: "scared", at: 1 }] };
+  expect(faults(first!, reacts, first!)).toBe("");
+
+  const far = shot({ id: "far", camera: { size: "wide" }, does: [{ who: "ivy", do: "wave" }] });
+  expect(faults(first!, far)).toContain("shot far: it is the last picture, and no face in it");
+});
+
 test("knows a picture that is nearly black from a dark one with somebody in it", () => {
   const drawn = (lit: number) =>
     Uint8ClampedArray.from({ length: 400 * 4 }, (_, i) => (i / 4 < lit * 400 ? 120 : 12));

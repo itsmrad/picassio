@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { Acting } from "./act.ts";
 import { faceOf } from "./animals.ts";
 import { personBetween, propBetween, propBounds, type View, viewAt } from "./camera.ts";
-import type { FilmPlan, PlannedShot } from "./plan.ts";
+import type { FilmPlan, PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import { PROPS } from "./ready.ts";
 import { SHAPES } from "./shapes.ts";
@@ -27,6 +27,11 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
     const acting = new Acting(shot);
     checkFaces(shot, acting, shape, refuse, say);
     checkRoom(shot, acting, refuse);
+    checkLife(shot, acting, shape, refuse);
+    if (i > 0 && i === shots.length - 1 && !endsOnFace(shot, acting, shape))
+      refuse(
+        "it is the last picture, and no face in it is close enough to read. Come closer to whoever it is about, with the size medium or close.",
+      );
     if (!movesSoon(shot, acting, shape))
       say(
         "nothing moves in the first half second. Let somebody act at 0, or the camera move more.",
@@ -34,10 +39,6 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
     if (shot.seconds > 4.5 && !shot.says.length)
       say(
         `it stands for ${shot.seconds.toFixed(1)}s and nobody speaks. Two seconds hold people better.`,
-      );
-    if (!Object.keys(shot.cast).length && shot.seconds > 2.2)
-      say(
-        `nobody is in it for ${shot.seconds.toFixed(1)}s. Put somebody in it, or make it 1 to 2 seconds.`,
       );
     if (!i && shot.seconds > 1.5 && !opensOnFace(shot, acting, shape))
       refuse("it is the first picture and shows no face. Begin with somebody we can look at.");
@@ -110,15 +111,20 @@ function lensOf(acting: Acting, t: number, shape: FilmPlan["shape"]) {
   return { view, camera };
 }
 
-/** Of the height of the picture. A smaller face is a dot on a phone. */
+/** Of the height of the picture. A smaller face is a dot on a phone, and one below the second tells no feeling. */
 const SMALLEST_FACE = 0.05;
+const READABLE_FACE = 0.1;
+/** How much of a face may lie under the captions: the chin, but not the mouth. */
+const COVERED = { flaw: 0.2, fault: 0.4 };
 
 interface Seen {
   id: string;
   /** Why we cannot see the face well, and what to do about it. */
   fault?: { kind: "out" | "cut" | "small" | "hidden" | "flat" | "back"; text: string };
-  /** The captions lie over the mouth. */
-  isRead: boolean;
+  /** Of the height of the picture. */
+  high: number;
+  /** How much of the face the captions lie over, while they are there. */
+  covered: number;
   /** Cut in half by the edge, near and large. */
   isHalf: boolean;
 }
@@ -142,12 +148,7 @@ function facesAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t:
     const edge = new THREE.Vector3(...face)
       .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), half)
       .project(camera);
-    const chin = isFlat ? [Math.sin(pose.yaw), 0, Math.cos(pose.yaw)] : [0, -1, 0];
-    const mouth = new THREE.Vector3(...face)
-      .addScaledVector(new THREE.Vector3(...chin), half * 0.6)
-      .project(camera);
     const [top, foot] = CAPTIONS[shape === "9:16" ? "tall" : "wide"];
-    const down = 0.5 - mouth.y / 2;
     const isSaid = shot.says.some((l) => t >= l.at && t < l.at + l.seconds);
     const wide = Math.abs(edge.x - middle.x);
     const high = wide * camera.aspect;
@@ -155,6 +156,8 @@ function facesAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t:
     const isCut =
       Math.max(Math.abs(middle.x) + wide * 0.85, Math.abs(middle.y) + high * 0.7) > 1 &&
       shot.camera.size !== "eyes";
+    // Both from the top of the picture, as the captions are.
+    const chin = 0.5 - middle.y / 2 + high / 2;
     const hider = isOut ? undefined : hiddenBy(acting, id, t, view, half);
     const fault = (): Seen["fault"] => {
       if (isOut)
@@ -193,7 +196,11 @@ function facesAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t:
       {
         id,
         fault: fault(),
-        isRead: isSaid && turned < 1.2 && down > top && down < foot && Math.abs(mouth.x) < 0.6,
+        high,
+        covered:
+          isSaid && turned < 1.4 && Math.abs(middle.x) - wide < 0.6
+            ? Math.max(0, Math.min(foot, chin) - Math.max(top, chin - high)) / high
+            : 0,
         isHalf: !isOut && isCut && wide > 0.12,
       },
     ];
@@ -264,14 +271,19 @@ function checkFaces(
   }
   const said = new Set<string>();
   for (const seen of moments)
-    for (const { id, fault, isRead, isHalf } of seen) {
-      const once = (kind: string, text: string) => {
-        if (!said.has(id + kind)) say(text);
-        said.add(id + kind);
+    for (const { id, fault, covered, isHalf } of seen) {
+      const once = (kind: string, text: string, isFault = false) => {
+        const key = `${id} ${kind} ${isFault}`;
+        if (!said.has(key)) (isFault ? refuse : say)(text);
+        said.add(key);
       };
       if (wanted.includes(id) && fault) once(fault.kind, fault.text);
-      if ((wanted.includes(id) || id === main) && !fault && isRead)
-        once("read", `the captions cover the mouth of ${id}. Use another size, or a lower camera.`);
+      if (fault?.kind !== "out" && covered > COVERED.flaw)
+        once(
+          "read",
+          `the captions lie over the face of ${id}. Put the camera "on" them alone, use another size, or let nobody speak in this shot.`,
+          covered > COVERED.fault,
+        );
       if (isHalf && !wanted.includes(id) && id !== main)
         once(
           "half",
@@ -280,6 +292,62 @@ function checkFaces(
     }
   const isSomebodySeen = moments.some((seen) => seen.some(({ fault }) => fault?.kind !== "out"));
   if (!main && on === undefined && !isSomebodySeen) refuse("nobody can be seen in it.");
+}
+
+/** Too small to carry a picture in which nobody is. */
+const SMALL = ["blink", "stare", "shiver", "nod", "look", "shake", "try-handle", "glow"];
+/** Longest time in which nothing moves, in seconds, and longest for a picture of things. */
+const STILL = 2;
+const THINGS = 2.2;
+/** Of its distance, how far the camera goes in a second when we notice that it moves. */
+const MOVING = 0.04;
+
+/** A picture that stands still, or in which nobody is, for longer than people wait. */
+function checkLife(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], refuse: Say) {
+  const isThere = (who: string) =>
+    !!shot.cast[who] || shot.place.props.some((prop) => prop.id === who);
+  const deeds = shot.does.filter((d) => isThere(d.who));
+  const isSmall = (d: PlannedDeed) =>
+    SMALL.includes(d.do) || (d.do === "open" && (d.times ?? 1) < 0.3);
+  const isSeen = SAMPLES.some((k) =>
+    facesAt(shot, acting, shape, k * shot.seconds).some(({ fault }) => fault?.kind !== "out"),
+  );
+  if (!isSeen && shot.seconds > THINGS && deeds.every(isSmall)) {
+    refuse(
+      `nobody is in the picture for ${shot.seconds.toFixed(1)}s, and little moves. Make it 1 to 2 seconds, show who hears or sees it, or let something large happen, such as a door that opens.`,
+    );
+    return;
+  }
+  const step = 0.1;
+  const lively = (t: number) =>
+    deeds.some((d) => !["blink", "stare"].includes(d.do) && t >= d.at && t <= d.at + d.for + 0.3) ||
+    shot.says.some((l) => !l.unseen && shot.cast[l.who] && t >= l.at && t <= l.at + l.seconds) ||
+    cameraSpeed(acting, t, step, shape) > MOVING;
+  let from = 0;
+  for (let t = 0; t <= shot.seconds + 0.001; t += step) {
+    if (lively(t)) from = t;
+    else if (t - from >= STILL - 0.001) {
+      refuse(
+        `nothing moves from ${from.toFixed(1)}s on for ${STILL} seconds. Let somebody act or feel something there, move the camera more, or make the shot shorter.`,
+      );
+      return;
+    }
+  }
+}
+
+/** How far the camera goes in a second, compared with how far away it looks. */
+function cameraSpeed(acting: Acting, t: number, step: number, shape: FilmPlan["shape"]) {
+  const [a, b] = [viewAt(acting, t, shape), viewAt(acting, t + step, shape)];
+  const apart = (one: Way, two: Way) => Math.hypot(...one.map((v, i) => v - two[i]!));
+  return (apart(a.eye, b.eye) + apart(a.look, b.look)) / apart(a.eye, a.look) / step;
+}
+
+function endsOnFace(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"]) {
+  return [0.5, 0.9].some((k) =>
+    facesAt(shot, acting, shape, k * shot.seconds).some(
+      ({ fault, high }) => !fault && high >= READABLE_FACE,
+    ),
+  );
 }
 
 /** Where somebody stands inside a thing, a wall, or another person, or in the air. */
