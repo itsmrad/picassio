@@ -16,9 +16,24 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64)
     platform=linuxarm64
     sha256=4d1269102e02fc809d6564c8c914b955e8210c7cda4a0ae6abaa8601a6388c0f ;;
+  Darwin-*)
+    # No published macOS build has rubberband, so this one is Homebrew's: it checks the download, but
+    # the version is the newest it has. The plain "ffmpeg" there lacks zimg and rubberband.
+    if ! command -v brew >/dev/null; then
+      echo "Install Homebrew from https://brew.sh, then run this again." >&2
+      exit 1
+    fi
+    brew list ffmpeg-full >/dev/null 2>&1 || brew install ffmpeg-full
+    mkdir -p "$folder"
+    for program in ffmpeg ffprobe; do
+      ln -sf "$(brew --prefix ffmpeg-full)/bin/$program" "$folder/$program"
+    done
+    "$folder/ffmpeg" -version | head -n 1
+    echo "Installed in $folder"
+    exit ;;
   *)
-    echo "No pinned build for this system. Install FFmpeg 9 with x264, zimg, and rubberband yourself," >&2
-    echo "for example with 'brew install ffmpeg-full', and set FFMPEG_PATH and FFPROBE_PATH." >&2
+    echo "No build for this system. Install FFmpeg 9 with x264, zimg, and rubberband yourself," >&2
+    echo "and set FFMPEG_PATH and FFPROBE_PATH to it in .env.local." >&2
     exit 1 ;;
 esac
 

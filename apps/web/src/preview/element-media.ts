@@ -22,6 +22,10 @@ function element(url: string, ms: number) {
   video.src = url;
   // A little into the frame, because browsers round.
   video.currentTime = (ms + 2) / 1000;
+  // WebKit draws nothing from a video that is not in the page.
+  video.ariaHidden = "true";
+  video.style.cssText = "position:fixed;width:2px;height:2px;z-index:-1;pointer-events:none";
+  document.body.append(video);
   return video;
 }
 
@@ -47,6 +51,7 @@ function release(video: HTMLVideoElement) {
   video.pause();
   video.removeAttribute("src");
   video.load();
+  video.remove();
 }
 
 export async function openInElement(url: string, onFault: OnFault): Promise<SourceFile> {

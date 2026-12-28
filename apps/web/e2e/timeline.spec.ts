@@ -237,14 +237,70 @@ test("zooming keeps the time under the pointer", async ({ project }) => {
   const { page, open } = project;
   await open(three(project));
   const c = (await project.clip("c").boundingBox())!;
-  await page.mouse.move(c.x, c.y + 10);
+  // Some browsers give the pointer in whole pixels.
+  const at = Math.ceil(c.x);
+  await page.mouse.move(at, c.y + 10);
   await page.keyboard.down("Control");
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
   await page.waitForTimeout(200);
   const zoomed = (await project.clip("c").boundingBox())!;
   expect(zoomed.width).toBeGreaterThan(c.width * 3);
-  expect(Math.abs(zoomed.x - c.x)).toBeLessThan(2);
+  const same = at - ((at - c.x) * zoomed.width) / c.width;
+  expect(Math.abs(zoomed.x - same)).toBeLessThan(2);
+});
+
+test("pinching in Safari zooms the timeline, not the page", async ({ project }) => {
+  await project.open(three(project));
+  const c = (await project.clip("c").boundingBox())!;
+  const pageKept = await project.clip("c").evaluate((clip, clientX) => {
+    const pinch = (type: string, scale: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX });
+      return clip.dispatchEvent(Object.assign(event, { scale }));
+    };
+    return pinch("gesturestart", 1) || pinch("gesturechange", 1.5) || pinch("gesturechange", 2);
+  }, c.x);
+  expect(pageKept).toBe(false);
+  await expect
+    .poll(async () => (await project.clip("c").boundingBox())!.width / c.width)
+    .toBeCloseTo(2, 1);
+  expect(Math.abs((await project.clip("c").boundingBox())!.x - c.x)).toBeLessThan(2);
+});
+
+test("two fingers in Safari zoom once, though it reports them twice", async ({ project }) => {
+  await project.open(three(project));
+  const c = (await project.clip("c").boundingBox())!;
+  const wider = async () => (await project.clip("c").boundingBox())!.width / c.width;
+  const send = (events: { type: string; fingers?: number[]; scale?: number }[]) =>
+    project.clip("c").evaluate(
+      (clip, { events, x }) =>
+        events.map(({ type, fingers, scale }) => {
+          const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x });
+          const touches = fingers?.map((clientX) => ({ clientX: x + clientX }));
+          return clip.dispatchEvent(Object.assign(event, touches ? { touches } : { scale }));
+        }),
+      { events, x: c.x },
+    );
+  const pageKept = await send([
+    { type: "touchstart", fingers: [-50, 50] },
+    { type: "gesturestart", scale: 1 },
+    { type: "touchmove", fingers: [-75, 75] },
+    { type: "gesturechange", scale: 1.5 },
+    { type: "touchmove", fingers: [-100, 100] },
+    { type: "gesturechange", scale: 2 },
+  ]);
+  expect(pageKept).not.toContain(true);
+  await expect.poll(wider).toBeCloseTo(2, 1);
+  await project.page.waitForTimeout(200);
+  expect(await wider()).toBeCloseTo(2, 1);
+
+  // With the fingers up, a trackpad on the same tablet zooms again.
+  await send([
+    { type: "touchend", fingers: [] },
+    { type: "gesturestart", scale: 1 },
+    { type: "gesturechange", scale: 1.5 },
+  ]);
+  await expect.poll(wider).toBeCloseTo(3, 1);
 });
 
 test("a drag goes on from what someone else changed meanwhile", async ({ project }) => {
@@ -676,6 +732,10 @@ test("keys nudge what is selected by exactly one frame", async ({ project }) => 
 });
 
 test.describe("with a finger", () => {
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "only Chromium lets a test move a finger",
+  );
   test.use({ hasTouch: true, viewport: { width: 1024, height: 768 } });
 
   test("scroll, select, move, trim, and pinch", async ({ project }) => {
