@@ -67,6 +67,6 @@ test("the kit names each way, and leaves its text for whoever chooses it", () =>
   for (const [name, { about, text }] of Object.entries(WAYS)) {
     expect(kit).toContain(`${name}: ${about}`);
     expect(kit).not.toContain(text);
-    expect(text.length).toBeLessThan(5000);
+    expect(text.length).toBeLessThan(6500);
   }
 });

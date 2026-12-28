@@ -10,6 +10,9 @@ export const quiet: Way = {
   },
   text: `QUIET: an eerie or tender story, held by faces and silence. 25 to 40 seconds.
 
+If the user told a story, it stays theirs: the same people, events, order, and end, and their best sentences. Skip what follows until THE WORDS, and take the seconds that it needs.
+Otherwise it is another one than those this project has.
+
 BEFORE ANY SHOT, decide
 - One strange rule or fact that is true here.
 - One person, what they want, and what they are bad at.

@@ -12,3 +12,12 @@ export interface Way {
 export type WayName = (typeof WAY_NAMES)[number];
 
 export const WAYS: Record<WayName, Way> = { town, quiet };
+
+interface Spoken {
+  text: string;
+}
+/** All that is said in a film, so that the next story becomes another one. */
+export const toldIn = (film: { narration?: Spoken[]; shots: { says?: Spoken[] }[] }) =>
+  [...(film.narration ?? []), ...film.shots.flatMap(({ says }) => says ?? [])]
+    .map(({ text }) => text)
+    .join(" ");

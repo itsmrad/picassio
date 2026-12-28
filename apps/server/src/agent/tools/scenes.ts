@@ -6,7 +6,7 @@ import { findSound } from "@picassio/core";
 import { type FilmInput, WAY_NAMES } from "@picassio/scenes";
 import { kitText } from "@picassio/scenes/kit";
 import { MADE } from "@picassio/scenes/score";
-import { WAYS } from "@picassio/scenes/ways";
+import { toldIn, WAYS } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -32,6 +32,9 @@ const NEVER = new AbortController().signal;
 const MAX_SCENE = 200_000;
 const MAX_SHOWN = 24_000;
 const MAX_KNOWN = 4000;
+/** Of the newest stories, enough of each to see its shape. */
+const MOST_TOLD = 6;
+const MAX_TOLD = 700;
 const MOST_FRAMES = 12;
 /** Browsers for looking, on this server at the same time. Each takes several cores for seconds. */
 const MOST_LOOKING = 2;
@@ -59,7 +62,13 @@ export const sceneKit = defineTool({
   async run(session, input, signal = NEVER) {
     const { config, scenes } = session.services;
     const { ownerId, projectId } = session.options;
-    if (input.way) return { text: WAYS[input.way].text };
+    if (input.way) {
+      const told = (await scenes.list(ownerId, projectId))
+        .slice(0, MOST_TOLD)
+        .map(({ name, film }) => `${name}: ${cutTo(toldIn(film), MAX_TOLD)}`);
+      const before = told.length && `STORIES OF THIS PROJECT\n${contained(told.join("\n"))}`;
+      return { text: [WAYS[input.way].text, before].filter(Boolean).join("\n\n") };
+    }
     if (input.scene) {
       const { film } = await sceneCalled(session, input.scene);
       const shown = input.shots
