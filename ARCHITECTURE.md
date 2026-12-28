@@ -187,6 +187,15 @@ top. The export window draws its preview from the same. The text to publish with
 (`smart/publish.ts`). The model names lines of what is said, never times, and `chaptersFrom` in
 `packages/core` keeps only chapters that video sites accept.
 
+A `clips.make` job (`smart/clips.ts`) turns one long video into short projects. It waits for the
+transcript, picks the clips (`smart/highlights.ts`), and starts one `smart.highlight` job for each. What is
+done is kept in the job's payload, so a worker that takes over does not start or pay for a finished step
+again. The model gives four scores for each clip, and `score` is our sum of them. It then reads every clip
+once more alone, and those that are not clear without the rest are dropped.
+
+An `asset.link` job (`assets/from-link.ts`) fetches a video from a link into the library, through the same
+gate as style examples (`style/import-link.ts`), and hands it over like the end of an upload.
+
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
 document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
