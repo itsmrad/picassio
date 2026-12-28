@@ -22,7 +22,7 @@ import {
   type Track,
   type Transform,
 } from "@picassio/core";
-import { animated } from "@picassio/render";
+import { animated } from "@picassio/render/animate";
 
 /** What the inspector's controls do to a project. Kept apart from the controls so it can be tested. */
 
