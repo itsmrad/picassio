@@ -247,18 +247,20 @@ inProject("a button that goes off or away leaves the focus near it", async ({ pa
   await expect(history.getByRole("tabpanel")).toBeFocused();
   await keyboard.press("Escape");
 
-  // Deleting a track takes its settings along.
+  // Deleting a track takes its settings along. The two sounds overlap, so each has its own track.
   const { tracks } = await project.doc();
   const { name } = tracks.find((t) => t.role === "sfx")!;
   await page.getByRole("button", { name, exact: true }).press("Enter");
   await page.getByRole("button", { name: "Delete track and its clips" }).press("Enter");
-  await expect.poll(effects).toBe(0);
+  await expect.poll(effects).toBe(1);
   await expectFocusIn(page, "Timeline");
 });
 
 inProject("one Escape closes a dialog, also while a tooltip shows", async ({ page }) => {
-  await page.keyboard.press("?");
+  // On a control, so that it waits for the editor.
+  await page.getByRole("tab", { name: "Library" }).press("?");
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(dialog).toBeVisible();
   await tabTo(page, dialog.getByRole("button", { name: "Close" }));
   await expect(page.getByRole("tooltip")).toBeAttached();
   await page.keyboard.press("Escape");

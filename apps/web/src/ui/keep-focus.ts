@@ -2,6 +2,15 @@ import { focusHeading } from "./focus-heading.ts";
 
 const PLACES = "section, [role=tabpanel], [role=dialog], [data-region]";
 
+/** The next place around it. A popover sits at the end of the page, so go on from its button. */
+function placeAround(element: HTMLElement) {
+  const opener = element.id && document.querySelector(`[aria-controls="${element.id}"]`);
+  return (
+    element.parentElement?.closest<HTMLElement>(PLACES) ??
+    (opener ? opener.closest<HTMLElement>(PLACES) : null)
+  );
+}
+
 /**
  * A button that is gone or off once it was pressed, such as Cancel, drops the focus, and the next
  * Tab would start at the top of the page. This gives it to the nearest place around the button.
@@ -15,10 +24,10 @@ export function keepFocus() {
   document.addEventListener("focusin", ({ target }) => {
     held = target as HTMLElement;
     places = [];
-    let around = held.parentElement?.closest<HTMLElement>(PLACES);
-    while (around) {
+    let around = placeAround(held);
+    while (around && !places.includes(around)) {
       places.push(around);
-      around = around.parentElement?.closest<HTMLElement>(PLACES);
+      around = placeAround(around);
     }
   });
   // A click beside every control means to have no focus.
