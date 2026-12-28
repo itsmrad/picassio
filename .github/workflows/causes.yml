@@ -13,9 +13,7 @@ jobs:
           - { name: firefox-now-1, browser: firefox, sound: pulse }
           - { name: firefox-now-2, browser: firefox, sound: pulse }
           - { name: firefox-inside, browser: firefox, sound: pulse, prefs: '{"media.cubeb.sandbox":false}' }
-          - { name: firefox-inside-2, browser: firefox, sound: pulse, prefs: '{"media.cubeb.sandbox":false}' }
           - { name: firefox-pipewire, browser: firefox, sound: pipewire }
-          - { name: firefox-pipewire-2, browser: firefox, sound: pipewire }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
