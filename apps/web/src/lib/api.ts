@@ -25,15 +25,23 @@ interface JsonResponse<T> {
   json(): Promise<T>;
 }
 
+export const unreachable = () =>
+  new ApiError(0, "offline", "Can't reach the server. Check your connection.");
+
 /** The answer's data, or an ApiError whose message can be shown as it is. */
 export async function read<T>(request: Promise<JsonResponse<T>>): Promise<T> {
   let response: JsonResponse<T>;
   try {
     response = await request;
   } catch {
-    throw new ApiError(0, "offline", "Can't reach the server. Check your connection.");
+    throw unreachable();
   }
-  if (response.ok) return response.json();
+  if (response.ok) {
+    // Cut off on the way, or not from our server at all.
+    return response.json().catch(() => {
+      throw unreachable();
+    });
+  }
   // The session ended. Asking for it again shows the way to sign in.
   if (response.status === 401) auth.$store.notify("$sessionSignal");
   const body = (await response.json().catch(() => null)) as {
