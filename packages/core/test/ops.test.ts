@@ -143,6 +143,8 @@ describe("range.delete", () => {
       ["u", 4000, 5000],
     ]);
     expect(after([18_000, 19_500], title("t", 17_000, 3000))).toEqual([["t", 17_000, 18_500]]);
+    // One that already ran past the end of the video does not run further past it.
+    expect(after([18_000, 19_500], title("t", 17_500, 3000))).toEqual([["t", 17_500, 19_000]]);
     // A long one stays in step with its scene.
     expect(after(pause, title("t", 1000, 9000))).toEqual([["t", 1000, 8000]]);
     // Cut at an edge, it belongs partly to what is gone.

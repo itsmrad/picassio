@@ -616,7 +616,7 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
       } else if (track !== main && clip.startMs < from && end > to && isStill(clip)) {
         // Stays one clip, for as long as before if nothing comes after it too soon.
         const next = track.clips[first + i + 1]?.startMs ?? Number.POSITIVE_INFINITY;
-        const until = Math.min(next, end <= videoEnd ? videoEnd : next) - length;
+        const until = Math.min(next, Math.max(end, videoEnd)) - length;
         const seenMs = Math.min(clip.durationMs, SEEN_MS, until - clip.startMs);
         clip.durationMs = Math.max(clip.durationMs - length, seenMs);
         kept.push(clip);
