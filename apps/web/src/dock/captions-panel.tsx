@@ -1,10 +1,10 @@
 import {
   type CaptionLook,
-  CaptionStyle,
   type ClipOf,
   captionCues,
   captionLook,
   captionWords,
+  newCaptionStyle,
   type SpokenWord,
   spokenWords,
 } from "@picassio/core";
@@ -15,6 +15,7 @@ import { useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
+import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Menu } from "../ui/menu.tsx";
@@ -24,8 +25,7 @@ import { Select } from "../ui/select.tsx";
 import { CaptionGallery } from "./caption-gallery.tsx";
 import { CaptionLook as LookFields } from "./caption-sections.tsx";
 import { CleanUp } from "./clean-up.tsx";
-import { aboutHowLong, dollars, providerName } from "./draft.ts";
-import { same } from "./fields.tsx";
+import { aboutHowLong, dollars } from "./draft.ts";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
 import {
@@ -90,9 +90,7 @@ export function CaptionsPanel() {
   };
   const addCaptions = () => {
     const { track, ops } = captionTrack(doc);
-    // An untouched style becomes one that suits the shape of the picture.
-    const untouched = same(captionStyleOf(track), CaptionStyle.parse({}));
-    const captionStyle = untouched ? captionLook(doc, "classic") : captionStyleOf(track);
+    const captionStyle = newCaptionStyle(doc, track);
     const clips = captionCues(spoken, captionStyle.wordsPerCue);
     commit("Add captions", [
       ...ops,
@@ -321,10 +319,16 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
                   <Progress value={job.progress} label={`Listening to ${name}`} />
                 </>
               )}
-              {job?.status === "failed" && (
-                <p className="mt-0.5 text-danger text-sm">{job.error}</p>
+              {job?.status === "failed" && job.error && (
+                <p className="mt-0.5 text-danger text-sm">
+                  <KeyMessage>{job.error}</KeyMessage>
+                </p>
               )}
-              {problem && <p className="mt-0.5 text-danger text-sm">{problem}</p>}
+              {problem && (
+                <p className="mt-0.5 text-danger text-sm">
+                  <KeyMessage>{problem}</KeyMessage>
+                </p>
+              )}
             </li>
           );
         })}
@@ -354,7 +358,7 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
       )}
       {refused ? (
         <p role="alert" className="mt-2 text-danger text-sm">
-          {refused}
+          <KeyMessage>{refused}</KeyMessage>
         </p>
       ) : (
         priced.length > 0 && (

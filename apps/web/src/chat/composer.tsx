@@ -29,7 +29,17 @@ const NOTES: Record<Engine["tier"], string> = {
   fast: "For quick, simple edits.",
 };
 
-const usualCost = (usd: number) => (usd < 0.001 ? dollars(usd) : `about ${dollars(usd)}`);
+/** Nobody has tried these with this app, so only say who runs them. */
+const ELSEWHERE: Record<string, string> = {
+  custom: "From your own service.",
+  openrouter: "Through OpenRouter.",
+};
+const noteOn = ({ id, tier }: Engine) => ELSEWHERE[id.split("/")[0]!] ?? NOTES[tier];
+
+function usualCost(usd: number | null) {
+  if (usd === null) return "price not known";
+  return usd < 0.001 ? dollars(usd) : `about ${dollars(usd)}`;
+}
 
 /** Where a request is written. The clips selected on the timeline go with it unless removed. */
 export function Composer(props: Props) {
@@ -56,7 +66,7 @@ export function Composer(props: Props) {
 
   return (
     <form
-      className="m-3 flex flex-none flex-col gap-1 rounded-dialog border border-line-control bg-bg-2 p-2 focus-within:border-focus"
+      className="m-3 flex flex-none flex-col gap-1 rounded-dialog border border-line-control bg-bg-2 p-2 has-[textarea:focus]:outline-2 has-[textarea:focus]:outline-focus"
       onSubmit={(e) => {
         e.preventDefault();
         void send();
@@ -129,7 +139,7 @@ export function Composer(props: Props) {
           options={engines.map((e) => ({
             value: e.id,
             label: e.label,
-            note: NOTES[e.tier],
+            note: noteOn(e),
             aside: usualCost(e.typicalUsd),
           }))}
         />

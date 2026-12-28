@@ -7,6 +7,9 @@ const PAUSE_MS = 200;
 /**
  * Quieter than the loud parts by this much. Measured in December 2026 on 7 people reading 100 seconds
  * each: of 73 pauses of 0.6 s or more, 33 showed between the words before, and all of them with this.
+ * shortcut: compared with the loud parts of the whole sound, so a much quieter second person can lose
+ * up to 0.2 s of a word, and steady noise less than this below the speech hides every pause. Compare
+ * with the seconds around each moment when either is reported.
  */
 const QUIET_DB = 28;
 /** A click or a lip sound does not end a pause. */

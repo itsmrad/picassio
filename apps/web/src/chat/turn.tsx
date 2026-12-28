@@ -1,8 +1,9 @@
-import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil } from "lucide-react";
+import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil, RotateCcw } from "lucide-react";
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { useAttachmentName } from "./attach.tsx";
@@ -18,7 +19,8 @@ export interface TurnActions {
   /** False when it could not be undone. */
   undo(turn: Turn): Promise<boolean>;
   decide(turn: Turn, accept: boolean): void;
-  openSettings(): void;
+  /** Where the key is that the message is about. */
+  openSettings(message: string): void;
 }
 interface Props {
   turn: Turn;
@@ -190,13 +192,12 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
     <ul className="flex flex-col gap-1">
       {steps.map((step) => (
         <li key={step.id} className="grid grid-cols-[16px_1fr] gap-2 text-sm text-text-2">
-          <StepIcon status={step.status} />
+          <StepIcon status={step.status} open={open} />
           <span className="break-words">
             {step.text}
-            <span className="sr-only">
-              {step.status === "failed" && " (did not work)"}
-              {step.status === "running" && " (in progress)"}
-            </span>
+            {step.status === "failed" && " did not work"}
+            {step.status === "corrected" && ", tried again"}
+            {step.status === "running" && <span className="sr-only"> (in progress)</span>}
           </span>
         </li>
       ))}
@@ -219,10 +220,20 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
   );
 }
 
-function StepIcon({ status }: { status: Step["status"] }) {
+function StepIcon({ status, open }: { status: Step["status"]; open: boolean }) {
   if (status === "running")
     return <LoaderCircle size={14} className="mt-px animate-spin" aria-hidden />;
-  if (status === "failed") return <CircleAlert size={14} className="mt-px text-warn" aria-hidden />;
+  if (status === "corrected")
+    return <RotateCcw size={14} className="mt-px text-text-3" aria-hidden />;
+  // Until the answer ends, the model may still put it right.
+  if (status === "failed")
+    return (
+      <CircleAlert
+        size={14}
+        className={cx("mt-px", open ? "text-text-3" : "text-warn")}
+        aria-hidden
+      />
+    );
   return <Check size={14} className="mt-px text-ok" aria-hidden />;
 }
 
@@ -329,7 +340,9 @@ function Ending({ turn, edits, last, actions }: Props) {
   }
   if (turn.status === "done") return <Line text={spent} />;
   const failed = turn.status === "failed";
-  const settings = ["no_key", "bad_key", "platform_limit"].includes(turn.errorCode ?? "");
+  const settings = ["no_key", "bad_key", "unreadable_key", "platform_limit"].includes(
+    turn.errorCode ?? "",
+  );
   return (
     <>
       <p role="status" className="grid grid-cols-[16px_1fr] gap-2 text-sm">
@@ -346,7 +359,7 @@ function Ending({ turn, edits, last, actions }: Props) {
       </p>
       <Line text={spent}>
         {settings && (
-          <Button size="sm" look="primary" onClick={actions.openSettings}>
+          <Button size="sm" look="primary" onClick={() => actions.openSettings(turn.error ?? "")}>
             Open Settings
           </Button>
         )}

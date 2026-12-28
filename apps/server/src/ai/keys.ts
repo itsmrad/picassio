@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { type Asker, lockAsker } from "../access/asker.ts";
 import type { Database } from "../db/client.ts";
 import { type CustomModel, providerKeys } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -80,7 +81,9 @@ export class ProviderKeys {
   }
 
   /** Checks a key with its provider, then saves it in place of any earlier one. */
-  async save(ownerId: string, provider: ProviderId, input: KeyInput) {
+  async save(asker: Asker, provider: ProviderId, given: KeyInput) {
+    const ownerId = asker.userId;
+    const input = { ...given, baseUrl: given.baseUrl?.replace(/\/+$/, "") };
     if (provider === "custom") {
       if (!input.baseUrl || !input.models?.length) {
         throw new AppError(422, "incomplete", "Add the address and at least one model name.");
@@ -94,15 +97,18 @@ export class ProviderKeys {
       sealedKey: seal(key, this.config.ENCRYPTION_KEY, [ownerId, provider]),
       // Four characters of a short key would give too much of it away.
       lastFour: key.length >= 16 ? key.slice(-4) : "",
-      baseUrl: custom ? input.baseUrl!.replace(/\/+$/, "") : null,
+      baseUrl: custom ? input.baseUrl! : null,
       models: custom ? input.models! : null,
       checkedAt: new Date(),
     };
-    const [row] = await this.database.db
-      .insert(providerKeys)
-      .values({ ownerId, provider, ...values })
-      .onConflictDoUpdate({ target: [providerKeys.ownerId, providerKeys.provider], set: values })
-      .returning();
+    const [row] = await this.database.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      return tx
+        .insert(providerKeys)
+        .values({ ownerId, provider, ...values })
+        .onConflictDoUpdate({ target: [providerKeys.ownerId, providerKeys.provider], set: values })
+        .returning();
+    });
     return { ...view(row!), ...checked };
   }
 
@@ -149,7 +155,7 @@ export class ProviderKeys {
       throw new AppError(
         422,
         "unreadable_key",
-        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again.`,
+        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again in Settings.`,
       );
     }
   }

@@ -39,12 +39,12 @@ export const providerRoutes = ({ ai }: Services) =>
       valid("json", z.object({ models: z.array(z.string().max(200)).max(5) })),
       async (c) => {
         const { models } = c.req.valid("json");
-        await ai.setFallbacks(c.get("userId"), models);
+        await ai.setFallbacks(c.get("asker"), models);
         return c.json({ models });
       },
     )
     .put("/:id/key", provider, valid("json", KeyInput), async (c) =>
-      c.json(await ai.keys.save(c.get("userId"), c.req.valid("param").id, c.req.valid("json"))),
+      c.json(await ai.keys.save(c.get("asker"), c.req.valid("param").id, c.req.valid("json"))),
     )
     .post("/:id/test", provider, async (c) =>
       c.json(await ai.keys.test(c.get("userId"), c.req.valid("param").id)),

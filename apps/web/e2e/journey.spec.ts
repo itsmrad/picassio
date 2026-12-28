@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ClipOf, ProjectDoc } from "@picassio/core";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "./base.ts";
 import { FFMPEG } from "./ffmpeg.ts";
 import { newProject, signUp } from "./helpers.ts";
 import { media, upload } from "./setup.ts";

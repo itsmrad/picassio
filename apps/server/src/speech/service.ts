@@ -2,14 +2,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TranscriptWord } from "@picassio/core";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { callProvider, cutShort, wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
-import { jobs as jobTable } from "../db/schema.ts";
+import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
@@ -43,6 +43,16 @@ const costOf = (listener: Listener, seconds: number) => (listener.usdPerMinute *
 const RATE = 16_000;
 const LONGEST_MS = 3 * 3600_000;
 
+/** Transcripts of a file that are waiting or being made. */
+const underWay = (assetId: string, ownerId: string) =>
+  and(
+    eq(jobTable.ownerId, ownerId),
+    inArray(jobTable.type, ["asset.transcribe", "asset.transcribe.local"]),
+    inArray(jobTable.status, ["queued", "running"]),
+    eq(jobTable.cancelRequested, false),
+    sql`${jobTable.payload}->>'assetId' = ${assetId}`,
+  );
+
 export class Speech {
   private readonly deps: {
     ai: Ai;
@@ -66,6 +76,7 @@ export class Speech {
     this.local = LOCAL_SPEECH ? localWhisper(MODELS_DIR) : null;
     deps.jobs.handle("asset.transcribe", (job) => this.runJob(job), {
       waits: true,
+      perPerson: 4,
       stopped: (job) => this.jobStopped(job),
     });
     // It uses four cores and over a gigabyte of memory.
@@ -84,8 +95,8 @@ export class Speech {
   }
 
   /**
-   * Writes down what is said in an asset, with the time of every word. Asked twice, it answers with
-   * the job that is already on its way.
+   * Writes down what is said in an asset, with the time of every word. Asked again while that is
+   * still going on, it answers with the same job, so that a double click is not paid for twice.
    */
   async transcribe(
     assetId: string,
@@ -96,20 +107,9 @@ export class Speech {
     const { asset, provider } = await this.checkSound(assetId, ownerId, options.language);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
-      // One request at a time, or two would both see that nothing is on its way.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`transcript:${assetId}`}))`);
-      const [onItsWay] = await tx
-        .select()
-        .from(jobTable)
-        .where(
-          and(
-            eq(jobTable.ownerId, ownerId),
-            inArray(jobTable.type, ["asset.transcribe", "asset.transcribe.local"]),
-            inArray(jobTable.status, ["queued", "running"]),
-            eq(jobTable.cancelRequested, false),
-            sql`${jobTable.payload}->>'assetId' = ${assetId}`,
-          ),
-        );
+      // Requests for one file wait for each other here.
+      await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("update");
+      const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
       if (onItsWay) {
         const { language } = onItsWay.payload as { language?: string };
         if (!options.language || options.language === language) return onItsWay;
@@ -189,6 +189,17 @@ export class Speech {
     const { assets, ffmpeg, storage } = this.deps;
     // An earlier try stopped while listening. Its answer is lost, but may have to be paid for.
     if (payload.sent) throw new PermanentError("The server stopped while listening. Try again.");
+    const { db } = this.deps.database;
+    const newer = and(
+      underWay(payload.assetId, job.ownerId),
+      // The database keeps a finer time than `job` does, so by time alone the job would find itself.
+      ne(jobTable.id, job.id),
+      gt(jobTable.createdAt, job.createdAt),
+    );
+    // "Try again" on an old one, while a new one is being made: both would be paid for.
+    if ((await db.select().from(jobTable).where(newer)).length) {
+      throw new PermanentError("Another transcript of this file is being made.");
+    }
     const asset = await assets.get(payload.assetId, job.ownerId);
     const folder = await mkdtemp(join(tmpdir(), "picassio-listen-"));
     try {
@@ -226,6 +237,9 @@ export class Speech {
     const { ai, assets, spending } = this.deps;
     const { ownerId, id: jobId, workerId } = job;
     const done = async (transcript: Transcript) => {
+      // Stopped meanwhile, so another one may have taken its place. A server that shuts down still
+      // keeps what was paid for.
+      if (signal.reason !== "shutdown") signal.throwIfAborted();
       await assets.update(asset.id, { transcript });
       const { language, words } = transcript;
       return { assetId: asset.id, language, words: words.length };

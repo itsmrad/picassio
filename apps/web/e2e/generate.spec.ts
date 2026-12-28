@@ -8,6 +8,8 @@ test("things are made for a price shown before, survive a reload, and go on the 
   const prompt = page.getByLabel("Prompt");
   const generate = page.getByRole("button", { name: /^Generate/ });
   const made = (text: string) => page.getByRole("listitem").filter({ hasText: text });
+  // The price is there before the words are.
+  await expect(generate).toHaveText(/under \$0\.01/);
   await expect(generate).toBeDisabled();
 
   // A picture, straight to the timeline.

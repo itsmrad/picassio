@@ -207,8 +207,11 @@ export const webhooks = pgTable(
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
-/** `reference`: a video to learn a style from. It never appears in the library or in a project. */
-export type AssetSource = "upload" | "generated" | "stock" | "export" | "reference";
+/**
+ * `edited`: made from another asset, named in `generation.from`.
+ * `reference`: a video to learn a style from. It never appears in the library or in a project.
+ */
+export type AssetSource = "upload" | "generated" | "stock" | "export" | "edited" | "reference";
 /** Files derived from the original. Values are storage keys. */
 export interface AssetFiles {
   original?: string;
@@ -241,6 +244,8 @@ export const assets = pgTable(
     fps: real("fps"),
     hasAudio: boolean("has_audio").notNull().default(false),
     files: jsonb("files").$type<AssetFiles>().notNull().default({}),
+    /** Of the original. null for older files until someone asks, see `Assets.contentHash`. */
+    sha256: text("sha256"),
     transcript: jsonb("transcript").$type<{ language: string; words: TranscriptWord[] }>(),
     /** For generated media: what made it, so it can be repeated or varied. */
     generation: jsonb("generation").$type<Record<string, unknown>>(),

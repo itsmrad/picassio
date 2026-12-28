@@ -8,15 +8,19 @@ You need:
 
 - [Node](https://nodejs.org) 24 or newer
 - [bun](https://bun.sh), to install packages
-- [FFmpeg](https://ffmpeg.org) 7 or newer (both `ffmpeg` and `ffprobe`)
+- [FFmpeg](https://ffmpeg.org) 7 or newer (both `ffmpeg` and `ffprobe`), built with x264, zimg, and
+  rubberband
 
 ```sh
+git clone https://github.com/itsmrad/picassio.git
+cd picassio
 bun install
 ```
 
-On Linux, `scripts/install-ffmpeg` installs the FFmpeg version we test with. On macOS and Windows,
-install FFmpeg yourself. If it is not on your `PATH`, set `FFMPEG_PATH` and `FFPROBE_PATH` in a file
-named `.env.local`.
+On Linux, `scripts/install-ffmpeg` installs the FFmpeg version we test with, and Picassio finds it by
+itself. The one from `apt` is often too old. On a Mac, run `brew install ffmpeg-full` (you need
+[Homebrew](https://brew.sh)). On Windows, install a full build. If it is not on your `PATH`, set
+`FFMPEG_PATH` and `FFPROBE_PATH` in a file named `.env.local`.
 
 ## 2. Start
 
@@ -57,7 +61,6 @@ Picassio saves every change by itself. The top bar says **Saved**. To go back on
 
 ## What is not in the app yet
 
-The editor cannot yet export a finished video file, and it has no chat. **Settings** has no place for
-keys.
+**Settings** has no place for keys yet.
 
-Next: [editing on the timeline](timeline.md). Then [captions and text](captions-and-text.md).
+Next: [your first video](first-video.md), up to the downloaded file, and [editing on the timeline](timeline.md). Then [captions and text](captions-and-text.md).

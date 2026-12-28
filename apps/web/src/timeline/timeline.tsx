@@ -2,6 +2,7 @@ import { type ProjectDoc, projectDurationMs } from "@picassio/core";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useUploads } from "../dock/uploads.ts";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useOptions } from "../preview/options.ts";
@@ -11,7 +12,7 @@ import { clipMenu } from "./clip-menu.ts";
 import { cancelDrag, rowTops, startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
-import { endKeyMode, gridKey, keepFocus, shortcuts } from "./keys.ts";
+import { endKeyMode, gridKey, keepFocus, menuCloses, menuOpens, shortcuts } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
 import { Ruler } from "./ruler.tsx";
@@ -62,6 +63,7 @@ export function Timeline() {
   const { fromMs, toMs } = useNearby();
   const scroller = useRef<HTMLDivElement>(null);
   const carrying = useView((s) => s.lifted !== null);
+  const expecting = useView((s) => s.arriving.length > 0);
   const grid = useRef<HTMLDivElement>(null);
   const [said, announce] = useState("");
   const rows = rowsOf(doc);
@@ -86,6 +88,7 @@ export function Timeline() {
     flushSync(() => view.setState({ focused: id }));
     const clip = scroller.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
     clip?.focus();
+    clip?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, []);
   useEffect(() => keepFocus(editor, grid.current!, focusClip), [editor, focusClip]);
 
@@ -103,6 +106,7 @@ export function Timeline() {
     if (!onScrollbar && !(e.target as HTMLElement).closest("button, input")) e.preventDefault();
   };
   const onContextMenu = (e: React.MouseEvent) => {
+    menuOpens();
     const id = (e.target as HTMLElement).closest<HTMLElement>("[data-clip]")?.dataset.clip;
     if (!id) editor.getState().select([]);
     else if (!selected.has(id)) editor.getState().select([id]);
@@ -114,11 +118,13 @@ export function Timeline() {
         <Shortcut key={combo} combo={combo} label={label} run={run} />
       ))}
       <Toolbar />
-      <ContextMenu items={() => clipMenu(editor)}>
+      <ContextMenu items={() => clipMenu(editor)} onOpenChange={(open) => !open && menuCloses()}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: everything done here with a pointer also has a key or a menu entry */}
         <div
           ref={scroller}
           className="relative min-h-0 flex-1 overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
+          // A clip that takes the focus must not end up under the names or the ruler.
+          style={{ scrollPadding: `${TOP_PX}px 0 0 ${HEADER_PX}px` }}
           onPointerDown={onPointerDown}
           onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
@@ -155,7 +161,7 @@ export function Timeline() {
               style={{ top: RULER_PX, height: MARKERS_PX + ROW_GAP_PX }}
             >
               <div
-                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-5"
+                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-6"
                 style={{ width: HEADER_PX }}
               >
                 Markers
@@ -170,9 +176,10 @@ export function Timeline() {
               ref={grid}
               role="grid"
               aria-label="Tracks"
+              aria-description="Arrow keys go from clip to clip. Space selects, G moves, T trims, Shift+F10 opens the menu."
               aria-multiselectable
               tabIndex={0}
-              className={`focus-visible:outline-none ${carrying ? "making-room" : ""}`}
+              className={`-outline-offset-2 ${carrying ? "making-room" : ""}`}
               onFocus={(e) => {
                 if (e.target !== e.currentTarget)
                   return view.setState({ focused: clipAt(e.target) });
@@ -184,8 +191,11 @@ export function Timeline() {
                 if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
               }}
               onBlur={(e) => {
-                view.setState({ focused: clipAt(e.relatedTarget) });
                 endKeyMode();
+                // Its menu gives the focus back, so the clip has to stay drawn.
+                if (e.relatedTarget?.closest("[role=menu]")) return;
+                // When the whole window loses focus, the clip is still the active element.
+                view.setState({ focused: clipAt(e.relatedTarget ?? document.activeElement) });
               }}
             >
               {rows.map((track) => (
@@ -226,8 +236,9 @@ export function Timeline() {
               ))}
             </div>
             <Overlays fps={fps} />
+            <ArrivingFiles doc={doc} />
           </div>
-          {!hasClips && (
+          {!hasClips && !expecting && (
             <p
               className="pointer-events-none sticky left-0 z-10 -mt-24 w-full text-center text-text-2"
               style={{ width: viewWidth + HEADER_PX }}
@@ -459,6 +470,47 @@ function Overlays({ fps }: { fps: number }) {
     </div>
   );
 }
+
+/** Files on their way, where they were dropped. */
+function ArrivingFiles({ doc }: { doc: ProjectDoc }) {
+  const arriving = useView((s) => s.arriving);
+  const pxPerMs = useView((s) => s.pxPerMs);
+  const uploads = useUploads((s) => s.uploads);
+  if (!arriving.length) return null;
+  const rows = rowTops(doc);
+  return arriving.map(({ assetId, name, trackId, ms }, i) => {
+    const row = rows.find((r) => r.track.id === trackId) ?? rows.at(-1);
+    if (!row) return null;
+    const before = arriving.slice(0, i).filter((a) => a.trackId === trackId && a.ms === ms).length;
+    const upload = uploads[assetId];
+    const share = upload ? Math.floor((100 * upload.sentBytes) / upload.totalBytes) : 100;
+    const status = !upload
+      ? "Preparing"
+      : upload.state === "failed"
+        ? "Stopped. See the library."
+        : upload.state === "offline"
+          ? `Offline, at ${share}%`
+          : `Uploading, ${share}%`;
+    return (
+      <div
+        key={assetId}
+        data-testid="arriving"
+        title={name}
+        className="pointer-events-none absolute z-10 flex flex-col justify-center overflow-hidden rounded-clip border border-mark border-dashed bg-bg-2/90 px-2 text-xs leading-tight"
+        style={{
+          left: HEADER_PX + ms * pxPerMs + before * (ARRIVING_PX + 2),
+          top: TOP_PX + row.top,
+          width: ARRIVING_PX,
+          height: row.bottom - row.top,
+        }}
+      >
+        <span className="truncate">{name}</span>
+        <span className="truncate text-text-2">{status}</span>
+      </div>
+    );
+  });
+}
+const ARRIVING_PX = 150;
 
 function Hint() {
   const hint = useView((s) => s.hint);
