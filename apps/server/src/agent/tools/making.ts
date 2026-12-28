@@ -12,6 +12,7 @@ import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
+import { filmingState } from "./scenes.ts";
 import { defineTool } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
 
@@ -188,7 +189,7 @@ export const generateMedia = defineTool({
 });
 
 /** A voice by its name or id, with the model that has it. Or the list, to choose from. */
-async function findVoice(
+export async function findVoice(
   session: EditSession,
   request: GenerateRequest,
   wanted: string,
@@ -305,10 +306,13 @@ export const progress = defineTool({
       actor
         ? `, download from ${services.config.APP_URL}/api/assets/${id}/download with your key`
         : "";
+    const filming = new Map(
+      await Promise.all(files.map(async (a) => [a.id, await filmingState(session, a)] as const)),
+    );
     const lines = [
       ...files.map(
         (a) =>
-          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a, writing.includes(a.id))}`,
+          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${filming.get(a.id) ?? fileState(a, writing.includes(a.id))}`,
       ),
       ...(await clips()).map((job) => clipsState(session, job)),
       ...exports.map((job) => `Export ${exportState(job, link)}`),

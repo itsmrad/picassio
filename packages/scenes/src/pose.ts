@@ -1,0 +1,44 @@
+/** What a figure does with its body at one moment. Written by `act.ts`, shown by `figure.ts`. */
+export type Way = [number, number, number];
+export interface Face {
+  /** Lids: 0 shut, 1 wide open. */
+  open: number;
+  /** Brows: 1 worried, -1 angry. */
+  worry: number;
+  lift: number;
+  pupil: number;
+  /** Corners of the mouth: 1 up, -1 down. */
+  smile: number;
+  /** How far the mouth is open. */
+  talk: number;
+  /** One brow higher than the other. */
+  doubt: number;
+}
+export interface Pose {
+  at: Way;
+  yaw: number;
+  /** Leaning forward and to the side, in radians. */
+  lean: number;
+  tilt: number;
+  size: number;
+  /** Below 1 pressed together, above 1 stretched. */
+  squash: number;
+  /** Which way each arm points, from the shoulder, seen from the body. */
+  armL: Way;
+  armR: Way;
+  /** Legs forward, in radians. */
+  legL: number;
+  legR: number;
+  /** Turned left, nodding down, and leaning over. */
+  head: Way;
+  /** Where the eyes look: left and up, -1 to 1. */
+  eyes: [number, number];
+  face: Face;
+  glow: number;
+  glowColour: string;
+  hidden: boolean;
+  /** Goes on by itself, for tails, wings, and ears. */
+  t: number;
+  /** 0 to 1, how fast they walk. */
+  pace: number;
+}

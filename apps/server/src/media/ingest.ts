@@ -3,7 +3,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
-import { type Asset, hashOf } from "../assets/service.ts";
+import { type Asset, BETTER, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
 import { PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -44,6 +44,13 @@ const NO_SOUND = "The sound was left out, because it stops for more than 20 minu
 export const DISK_FULL = "The server has run out of disk space. Please try again later.";
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
+export interface IngestPayload {
+  assetId: string;
+  path: string;
+  /** It takes the place of a smaller file that the asset has now. */
+  again?: boolean;
+}
+
 /**
  * Stores an uploaded file and makes its previews. The asset becomes `ready` as soon as the original
  * and a thumbnail are stored; `proxy`, `strip`, and `peaks` appear in `files` as they are finished.
@@ -57,7 +64,7 @@ export async function ingest(
   }: Omit<JobContext, "job"> & { job: Pick<Job, "payload" | "ownerId" | "projectId"> },
 ) {
   const { assets, storage, ffmpeg } = services;
-  const { assetId, path: upload } = job.payload as { assetId: string; path: string };
+  const { assetId, path: upload, again } = job.payload as unknown as IngestPayload;
   // For whoever has it now: the person who added it may have left the project meanwhile.
   const asset = await assets.forCleanUp(assetId);
   if (!asset || asset.deletedAt) throw new PermanentError("This file was deleted.");
@@ -65,17 +72,17 @@ export async function ingest(
   // Without a usable original there is no point in making previews.
   const failure = new AbortController();
   const signal = AbortSignal.any([jobSignal, failure.signal]);
-  let ready = asset.status === "ready";
+  let ready = asset.status === "ready" && !again;
   try {
     const path = await locate(services, asset, upload, join(work, "original"), signal);
     const info = await inspect(ffmpeg, path, signal);
     const mime = info.mimes.includes(asset.mime) ? asset.mime : info.mimes[0]!;
     // Parts from an earlier try are made again.
-    let files: AssetFiles = { ...asset.files, parts: undefined };
+    let files: AssetFiles = again ? {} : { ...asset.files, parts: undefined };
     await assets.update(assetId, {
-      ...(!ready && { status: "processing" }),
+      // A better file for one that people already play takes its place when it is there.
+      ...(!again && { files, ...(!ready && { status: "processing" }) }),
       error: null,
-      files,
       kind: info.kind,
       mime,
       durationMs: info.kind === "image" ? null : info.durationMs,
@@ -86,18 +93,18 @@ export async function ingest(
     });
 
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
-      const key = `assets/${assetId}/${name}${ending}`;
+      const key = `assets/${assetId}/${name}${again ? BETTER : ""}${ending}`;
       await storage.putFile(key, file, type, { finished: true });
       files = { ...files, [name]: key, ...(name === "proxy" && { parts: undefined }) };
       if (ready) await assets.update(assetId, { files });
     };
 
     const usable = together([
-      asset.files.original ? undefined : add("original", path, mime),
+      files.original ? undefined : add("original", path, mime),
       makeThumb(ffmpeg, path, info, join(work, "thumb.jpg"), signal).then((thumb) =>
         thumb ? add("thumb", thumb, "image/jpeg") : undefined,
       ),
-      asset.sha256 ?? hashOf(createReadStream(path, { signal })),
+      (!again && asset.sha256) || hashOf(createReadStream(path, { signal })),
     ]).then(async ([, , sha256]) => {
       ready = true;
       await assets.update(assetId, { files, sha256, status: "ready" });
@@ -173,6 +180,7 @@ export async function ingest(
     failure.signal.throwIfAborted();
     for (const result of results) if (result.status === "rejected") throw result.reason;
     await assets.update(assetId, { files });
+    if (again) await storage.remove(Object.values(asset.files));
     await rm(upload, { force: true });
     return { assetId };
   } catch (error) {

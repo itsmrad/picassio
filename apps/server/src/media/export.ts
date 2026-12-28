@@ -17,6 +17,7 @@ import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError, inQuotes, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
+import { sceneOf } from "../scenes/film.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
 import {
@@ -66,7 +67,11 @@ export async function requestExport(
   if (FORMATS[format].kind === "audio" && !hasSound(doc)) {
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
-  await sources(services, partOf(doc, plan), ownerId);
+  for (const asset of await sources(services, partOf(doc, plan), ownerId)) {
+    if (!sceneOf(asset)?.draft) continue;
+    const text = `${inQuotes(asset.name)} is still being filmed in full size. Export it when that is done.`;
+    throw new AppError(409, "not_ready", text);
+  }
   const bytes = expectedBytes(plan, settings);
   const checkRoom = async (tx: Db | Tx) =>
     assets.checkRoom(ownerId, bytes + (await unfinishedBytes(tx, ownerId)), tx);
