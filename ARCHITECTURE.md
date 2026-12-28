@@ -219,6 +219,10 @@ style is undone, and a part the videos do not show clearly is left alone, each w
 `use.ts` does this in a job and commits one edit, so one undo takes it back.
 `made.ts` remembers what styles have set, so that everything else counts as set by hand, and stays.
 
+A style can be shared with a link (`shares`, as for videos). `withoutSources` in `style/service.ts` is
+all that leaves the account: numbers, choices, and colours, never evidence, notes, or free text. The
+public page and the copy both use it. A copy belongs to whoever took it and has no tie to the link.
+
 After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
 could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
 how close edited footage comes to its reference.

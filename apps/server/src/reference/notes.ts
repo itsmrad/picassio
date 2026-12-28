@@ -329,7 +329,8 @@ const VideoEstimate = z.strictObject({
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({
   id: z.string(),
-  assetId: z.string(),
+  assetId: nullableText.describe("The video it opens."),
+  styleId: nullableText.describe("The style it opens."),
   title: z.string(),
   comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
@@ -885,12 +886,22 @@ export const NOTES: Record<string, Note> = {
     about: "Server-sent events for one project, or for the account without projectId.",
     answers: "events",
   },
-  "GET /shares": { title: "Read a video's public link", answer: Share.nullable() },
+  "GET /shares": {
+    title: "Read the public link of a video or a style",
+    about: "Name one of the two.",
+    answer: Share.nullable(),
+  },
   "POST /shares": {
-    title: "Make a public link to a video",
+    title: "Make a public link to a video or a style",
     about:
-      "Anyone with the link can watch. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change either; without comments, that stays as it is.",
+      "Anyone with the link can watch the video, or see the style and take a copy. A style's link shows its name and values, never its videos. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change the title or comments; without comments, that stays as it is.",
     answer: Share,
+  },
+  "POST /shares/:id/copy": {
+    title: "Copy a shared style",
+    about:
+      "id is the last part of the link. The copy is yours, and stays when the link ends. Its values count as chosen, so new videos do not change them.",
+    answer: Style,
   },
   "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },
   "GET /styles": {
