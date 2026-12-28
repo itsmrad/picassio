@@ -271,9 +271,10 @@ describe("applying a style", () => {
   });
 
   test("filler words that came back are not said to be gone", () => {
-    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, text: "um" } : w));
+    const filler = { text: "um", language: "en" };
+    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, ...filler } : w));
     const cut = { ...context, transcripts: new Map([["talk", um]]), parts: ["pauses"] as const };
-    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "um" went too');
+    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "uh" went too');
 
     const even = um.map((w, i) => ({ ...w, startMs: i * 500, endMs: i * 500 + 350 }));
     const same = { ...cut, transcripts: new Map([["talk", even]]) };
