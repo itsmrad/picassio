@@ -74,6 +74,15 @@ const Env = z.object({
   /** Openverse answers only a few searches a day without these. They are free. */
   OPENVERSE_CLIENT_ID: z.string().optional(),
   OPENVERSE_CLIENT_SECRET: z.string().optional(),
+  /**
+   * How to reach whoever runs this server, an email or web address. Only Wikimedia sees it. Without
+   * it they get APP_URL, and on your own computer that means few searches a minute.
+   */
+  CONTACT: z
+    .string()
+    .max(200)
+    .regex(/^[\x20-\x7e]+$/)
+    .optional(),
   /** Lets users connect models on this machine or network. Only for a server you use alone. */
   ALLOW_LOCAL_MODELS: z.stringbool().default(false),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */

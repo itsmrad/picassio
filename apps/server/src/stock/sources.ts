@@ -56,8 +56,9 @@ export interface Page {
   more: boolean;
 }
 
-/** Wikimedia refuses programs that do not say whose they are. */
-export const ourName = ({ APP_URL }: Pick<Config, "APP_URL">) => `Picassio/1.0 (${APP_URL})`;
+/** Wikimedia answers twenty times as often when a program says how to reach its owner. */
+export const ourName = ({ APP_URL, CONTACT }: Pick<Config, "APP_URL" | "CONTACT">) =>
+  `Picassio/1.0 (${CONTACT ?? APP_URL})`;
 
 const PER_PAGE = 20;
 async function ask<T>(provider: ProviderId, url: string, key: string, inHeader = true): Promise<T> {
@@ -448,9 +449,11 @@ const LARGE = 3840;
 const ARTICLES = 4;
 const MOST_NAMES = 50;
 /** How long to leave the search alone after it said that it is too busy. */
-const REST_MS = 10_000;
+const REST_MS = 30_000;
 /** The least they ask to wait before the same question is asked again. */
 const BUSY_MS = 5000;
+/** When they ask to wait longer than this, somebody is told instead of kept waiting. */
+const LONGEST_WAIT_MS = 15_000;
 const noAnswer = () =>
   new AppError(502, "unavailable", "Wikimedia Commons did not answer. Try again in a minute.");
 
@@ -514,17 +517,27 @@ function commonsItem(page: CommonsPage, kind: AssetKind): StockFile | undefined 
 function commons(config: Config): Source {
   let last: Promise<unknown> = Promise.resolve();
   let restUntil = 0;
+  let waitUntil = 0;
   /** They ask for one request at a time. */
   const call = <T>(site: string, values: Record<string, string | number>): Promise<T> => {
     const next = last.then(async () => {
       const query = params({ action: "query", format: "json", formatversion: 2, ...values });
-      const response = await fetch(`https://${site}/w/api.php?${query}`, {
-        headers: { "user-agent": ourName(config) },
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000),
-      }).catch(() => undefined);
-      if (response?.ok) return (await response.json()) as T;
-      await response?.body?.cancel();
+      for (const isLast of [false, true]) {
+        const wait = waitUntil - Date.now();
+        if (wait > LONGEST_WAIT_MS) break;
+        if (wait > 0) await sleep(wait);
+        const response = await fetch(`https://${site}/w/api.php?${query}`, {
+          headers: { "user-agent": ourName(config) },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        }).catch(() => undefined);
+        if (response?.ok) return (await response.json()) as T;
+        await response?.body?.cancel();
+        if (response?.status !== 429 && response?.status !== 503) break;
+        const asked = Number(response.headers.get("retry-after")) * 1000 || 0;
+        waitUntil = Date.now() + Math.max(BUSY_MS, asked);
+        if (isLast) break;
+      }
       throw noAnswer();
     });
     last = next.catch(() => {});

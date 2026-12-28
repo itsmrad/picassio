@@ -59,6 +59,9 @@ let asked: { host: string; words: URLSearchParams; agent: string | null }[] = []
 let files: Record<string, Made[]> = {};
 let articles: Record<string, Made[]> = {};
 let isBusy = false;
+/** How many more times they answer that we ask too often. */
+let refusals = 0;
+let waitFor = "1";
 
 const all = () => [...Object.values(files), ...Object.values(articles)].flat();
 function wikimedia(host: string, words: URLSearchParams): object {
@@ -88,6 +91,9 @@ beforeAll(async () => {
     const agent = new Headers(init.headers).get("user-agent");
     asked.push({ host: url.hostname, words: url.searchParams, agent });
     if (url.hostname !== "upload.wikimedia.org") {
+      if (refusals && refusals--) {
+        return new Response("", { status: 429, headers: { "retry-after": waitFor } });
+      }
       return Response.json(wikimedia(url.hostname, url.searchParams));
     }
     const id = Number(/(\d+)\.jpg$/.exec(url.pathname)![1]);
@@ -112,6 +118,7 @@ beforeEach(() => {
   files = {};
   articles = {};
   isBusy = false;
+  refusals = 0;
   // So that it does not remember being told to wait.
   const { config, stock } = server.services;
   stock["sources"].commons = stockSources(config).commons;
@@ -155,6 +162,21 @@ test("when the search is too busy, the pictures of the articles about it are use
     "en.wikipedia.org",
   ]);
 });
+
+test("when they ask to wait, nothing is asked meanwhile", async () => {
+  files.owl = [{ id: 15, name: "Owl" }];
+  refusals = 1;
+  const started = Date.now();
+  expect((await search("owl")).items).toHaveLength(1);
+  expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
+
+  refusals = 1;
+  waitFor = "60";
+  asked = [];
+  expect((await search("heron")).error.message).toContain("Try again in a minute");
+  expect((await search("stork")).error.message).toContain("Try again in a minute");
+  expect(asked).toHaveLength(1);
+}, 20_000);
 
 test("ranking: words, shape, and size", () => {
   expect(sharedWords("great white sharks", "The Great White Shark (2)")).toBe(1);
