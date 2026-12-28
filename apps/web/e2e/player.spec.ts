@@ -526,6 +526,35 @@ test("standing still on a part, the copy is opened before the part is deleted", 
   await page.keyboard.press("Space");
 });
 
+test("sound goes on from the copy when a part is gone before that is open", async ({ project }) => {
+  const { page, assets, open } = project;
+  const { made } = await beforeCopy(project, ["original", "thumb", "parts"]);
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route(proxyOf(project), async (route) => {
+    await arrived;
+    await route.continue();
+  });
+  await listenIn(page);
+  await open([video(project, { inMs: 1000 })]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  await page.route(`**/api/assets/${assets.counter.id}/parts/*`, (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.keyboard.press("Space");
+  await made();
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
+  arrive();
+  // It beeps every second, and only the first beeps can fall in the time without a file.
+  const { beeps } = await record(page, 4000);
+  expect(beeps.length).toBeGreaterThanOrEqual(3);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+});
+
 test("a deleted file and one the browser cannot play say so", async ({ project }) => {
   const { page, assets, open } = project;
   await page.addInitScript(() => {
