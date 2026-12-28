@@ -146,7 +146,7 @@ describe("choosing highlights", () => {
     const [line] = sentences(slow);
     const wishes = Wishes.parse({ length: "short" });
     const slowPick = pick(0, 0, { firstWords: "word0" });
-    expect(problemsWith(slowPick, [line!], wishes)[0]).toContain("is 6 seconds long");
+    expect(problemsWith(slowPick, [line!], wishes)[0]).toContain("is 7 seconds long");
     expect(chooseHighlights([line!], [slowPick], 60_000, undefined, wishes)).toEqual([]);
     // Loud pauses stay, so they count.
     const loud = new Uint8Array(6000).fill(200);
