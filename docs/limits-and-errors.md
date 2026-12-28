@@ -56,6 +56,9 @@ Do this only if that answer had `effects`. With empty `effects`, as after sendin
 Edits that share a `groupId` are undone together. Without a revision, the last edit by any program or
 the chat is undone, never one that a person made by hand.
 
+Give the undo a new `commitId` of its own, not that of the edit. If no answer comes, send the same undo
+again: it is done once. Redo works the same way.
+
 ## Request limits
 
 | For | Requests a minute |
