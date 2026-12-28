@@ -193,7 +193,7 @@ uploads files made to do harm: add one there when you accept a new kind of file.
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
 is `ready` once the original and a thumbnail are stored. That takes seconds and has places of its own, so
 no upload waits for long work. The job then goes on as `asset.ingest.previews`, or for more than three
-minutes of film as `asset.ingest.film`, so that short files and exports do not wait for films. `proxy`, `strip`, and `peaks` follow, and each
+minutes of film as `asset.ingest.film`, so that short files and exports do not wait for films. Films get half as many places as `WORKER_CONCURRENCY`. `proxy`, `strip`, and `peaks` follow, and each
 one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.

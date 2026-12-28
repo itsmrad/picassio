@@ -33,8 +33,10 @@ export function registerMediaJobs(services: Services) {
     { places: 4, perPerson: 2, stopped },
   );
   jobs.handle(PREVIEWS, previews, { perPerson: 2, stopped });
-  // These take many minutes. A short file, or an export, must not wait behind them.
-  jobs.handle(FILM, previews, { places: config.WORKER_CONCURRENCY, perPerson: 2, stopped });
+  // These take many minutes. A short file, or an export, must not wait behind them, and gets the
+  // larger share of the machine.
+  const films = Math.ceil(config.WORKER_CONCURRENCY / 2);
+  jobs.handle(FILM, previews, { places: films, perPerson: 2, stopped });
   jobs.handle(LINK_JOB, (context) => fetchLink(services, context), {
     ...{ waits: true, perPerson: 2 },
     stopped: (job) => linkStopped(services, job),
