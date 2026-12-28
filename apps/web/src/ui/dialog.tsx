@@ -16,14 +16,30 @@ interface Props {
   footer?: ReactNode;
   /** Pixels. */
   width?: number;
+  /** Only the content, near the top of the window. The title is read by screen readers. */
+  bare?: boolean;
+  /** Runs once the dialog is gone and the focus is back. */
+  onClosed?(): void;
 }
 
-/** What to give the focus back to. An item in a menu is gone by then, but its button is not. */
-function opener() {
-  const menu = document.activeElement?.closest("[role=menu]");
-  const button = menu && document.getElementById(menu.getAttribute("aria-labelledby") ?? "");
-  return (button ?? document.activeElement) as HTMLElement | null;
+/** What to give the focus back to: the first that is still there. */
+function openers() {
+  const now = document.activeElement as HTMLElement | null;
+  // An item in a menu, or a field in a popover, is gone by then, but its button is not.
+  const menu = now?.closest("[role=menu]");
+  const popover = now?.closest("[role=dialog]");
+  const button = menu ? document.getElementById(menu.getAttribute("aria-labelledby") ?? "") : now;
+  return [
+    button,
+    popover && document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(popover.id)}"]`),
+    // What the dialog deleted may have held the button.
+    button?.closest<HTMLElement>("[data-region]"),
+  ];
 }
+
+/** A popover that fades out is on the page for a moment more, but cannot keep the focus. */
+const isStillThere = (element: Element | null | undefined) =>
+  element?.isConnected && !element.closest("[role=dialog][data-state=closed]");
 
 export function Dialog({
   open,
@@ -33,15 +49,13 @@ export function Dialog({
   children,
   footer,
   width = 440,
+  bare,
+  onClosed,
 }: Props) {
   const wasOpen = useRef(false);
-  const openedBy = useRef<HTMLElement | null>(null);
-  const panel = useRef<HTMLElement | null>(null);
+  const openedBy = useRef<ReturnType<typeof openers>>([]);
   // While drawing, because by the time an effect runs `autoFocus` has moved the focus.
-  if (open && !wasOpen.current) {
-    openedBy.current = opener();
-    panel.current = openedBy.current?.closest<HTMLElement>("[data-region]") ?? null;
-  }
+  if (open && !wasOpen.current) openedBy.current = openers();
   wasOpen.current = open;
   return (
     <Radix.Root open={open} onOpenChange={(next) => !next && onClose?.()}>
@@ -57,26 +71,27 @@ export function Dialog({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            // What it deleted may have held the button.
-            if (openedBy.current?.isConnected) openedBy.current.focus();
-            else if (panel.current?.isConnected) panel.current.focus();
+            const back = openedBy.current.find(isStillThere);
+            if (back) back.focus();
             else focusHeading();
+            onClosed?.();
           }}
           {...(!description && { "aria-describedby": undefined })}
           style={{ maxWidth: width }}
           className={cx(
-            "fixed top-1/2 left-1/2 z-40 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-1/2 animate-fade flex-col",
+            "fixed left-1/2 z-40 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-x-1/2 animate-fade flex-col",
+            bare ? "top-4 sm:top-[12dvh]" : "top-1/2 -translate-y-1/2",
             "rounded-dialog bg-bg-1 shadow-float outline outline-line focus-visible:outline-1 focus-visible:outline-line",
           )}
         >
-          <header className="flex shrink-0 items-start gap-2 px-4 pt-4 pb-3">
+          <header className={bare ? "sr-only" : "flex shrink-0 items-start gap-2 px-4 pt-4 pb-3"}>
             <div className="grid flex-1 gap-1">
               <Radix.Title className="font-semibold text-lg">{title}</Radix.Title>
               {description && (
                 <Radix.Description className="text-text-2">{description}</Radix.Description>
               )}
             </div>
-            {onClose && (
+            {onClose && !bare && (
               <Radix.Close asChild>
                 <IconButton
                   label="Close"
@@ -88,7 +103,9 @@ export function Dialog({
               </Radix.Close>
             )}
           </header>
-          {children && <div className="min-h-0 overflow-y-auto px-4 pt-1 pb-4">{children}</div>}
+          {bare
+            ? children
+            : children && <div className="min-h-0 overflow-y-auto px-4 pt-1 pb-4">{children}</div>}
           {footer && (
             <footer className="flex shrink-0 justify-end gap-2 px-4 pb-4">{footer}</footer>
           )}

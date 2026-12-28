@@ -1,7 +1,8 @@
-import { lazy, type ReactNode, Suspense, useEffect } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
 import { useEditor } from "../editor/store.ts";
+import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
-import { Library, useLibrary } from "./library.tsx";
+import { FilePicker, Library, upload, useLibrary } from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
 import { usePlacing } from "./use-generated.ts";
 
@@ -19,38 +20,50 @@ const Generate = lazy(async () => ({ default: (await load.generate()).Generate }
 
 /**
  * The panel on the right. Selecting a clip never switches tabs, adding something to fill in does.
- * On a phone there is no room beside it, so the chat is its first tab.
+ * On a phone there is no room beside it, so the chat is its first tab. `onShow` brings it on screen.
  */
-export function Dock({ chat }: { chat?: ReactNode }) {
+export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);
   usePlacing(projectId);
+  const picker = useRef<HTMLInputElement>(null);
+  const pick = () => picker.current?.click();
+  const uploadMedia = () => {
+    openTab("library");
+    onShow();
+    pick();
+  };
+  useActions([{ label: "Upload media", group: "Library", run: uploadMedia }]);
   const tab = useDock((s) => (s.tab === "chat" && !chat ? "library" : s.tab));
   // Once the project is open, so that every tab also works when the connection drops later.
   useEffect(() => {
     for (const panel of Object.values(load)) panel().catch(() => {});
   }, []);
   return (
-    <Tabs
-      label="Dock"
-      value={tab}
-      onChange={openTab}
-      tabs={[
-        ...(chat
-          ? [{ value: "chat" as const, label: "Chat", content: later(chat), keep: true }]
-          : []),
-        { value: "inspect", label: "Inspect", content: later(<Inspector />) },
-        { value: "library", label: "Library", content: <Library /> },
-        { value: "captions", label: "Captions", content: later(<CaptionsPanel />) },
-        {
-          value: "graphics",
-          label: "Graphics",
-          // What was added holds example words, so its form comes next.
-          content: later(<Graphics onAdded={showForm} />),
-        },
-        { value: "generate", label: "Generate", content: later(<Generate />) },
-      ]}
-    />
+    <>
+      <FilePicker ref={picker} onFiles={(files) => void upload(projectId, files)} />
+      <Tabs
+        label="Dock"
+        onFound={onShow}
+        value={tab}
+        onChange={openTab}
+        tabs={[
+          ...(chat
+            ? [{ value: "chat" as const, label: "Chat", content: later(chat), keep: true }]
+            : []),
+          { value: "inspect", label: "Inspect", content: later(<Inspector />) },
+          { value: "library", label: "Library", content: <Library onUpload={pick} /> },
+          { value: "captions", label: "Captions", content: later(<CaptionsPanel />) },
+          {
+            value: "graphics",
+            label: "Graphics",
+            // What was added holds example words, so its form comes next.
+            content: later(<Graphics onAdded={showForm} />),
+          },
+          { value: "generate", label: "Generate", content: later(<Generate />) },
+        ]}
+      />
+    </>
   );
 }
 
