@@ -1,6 +1,7 @@
 import { del, get as getFile, set as keepFile, keys, createStore as openFiles } from "idb-keyval";
 import { create } from "zustand";
 import { ApiError, api, read } from "../lib/api.ts";
+import { toast } from "../ui/toast.tsx";
 
 /**
  * Sends files in parts, two files at a time. A lost connection pauses an upload; the file is kept
@@ -85,6 +86,15 @@ export async function addFiles(
       problems.push(`We can't read ${file.name}. Use MP4, MOV, WebM, JPG, PNG, MP3 or WAV.`);
       continue;
     }
+    // A folder can be named like a video. Only reading it tells.
+    const readable = await file
+      .slice(0, 1)
+      .arrayBuffer()
+      .then(Boolean, () => false);
+    if (!readable) {
+      problems.push(`We can't open ${file.name}. If it is a folder, add the files in it.`);
+      continue;
+    }
     if (!file.size) {
       problems.push(`${file.name} is empty.`);
       continue;
@@ -108,6 +118,15 @@ export async function addFiles(
     }
   }
   return problems;
+}
+
+/** Says what `addFiles` returned: a message for each file, and never so many that they hide the work. */
+export function sayProblems(problems: string[]) {
+  const shown =
+    problems.length > 3
+      ? [...problems.slice(0, 2), `${problems.length - 2} more files were not added.`]
+      : problems;
+  for (const text of shown) toast(text, { kind: "error" });
 }
 
 function begin(assetId: string, file: File) {

@@ -21,7 +21,7 @@ import {
 import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
 import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
-import { mostThreads, NoMemory, renderParts, renderThreads } from "./render-pool.ts";
+import { mostThreads, NoMemory, renderParts, threadsWhenFree } from "./render-pool.ts";
 import type { Part } from "./render-worker.ts";
 
 const HOUR = 3600_000;
@@ -172,7 +172,9 @@ export async function runExport(services: Services, context: JobContext) {
     await rm(work, { recursive: true, force: true });
     return { assetId: asset.id, revision };
   } catch (error) {
-    if (signal.aborted || error instanceof PermanentError || error instanceof NoMemory) throw error;
+    if (signal.aborted || error instanceof PermanentError) throw error;
+    // It has waited long enough.
+    if (error instanceof NoMemory) throw new PermanentError(error.message);
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (/No space left/i.test(String(error))) {
@@ -308,7 +310,10 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     let done = missing.reduce((left, p) => left - (p.to - p.from), to - from);
     const report = () => progress((done / (to - from)) * 0.95, "Rendering");
     report();
-    const threads = renderThreads(size);
+    const threads = await threadsWhenFree(size, {
+      signal,
+      onWait: () => progress(done / (to - from), "Waiting for free memory"),
+    });
     const perThread = Math.ceil(availableParallelism() / mostThreads());
     const encoder = pictureEncoder(settings, plan, perThread);
     await renderParts({ ...renderWork, encoder }, missing, {
