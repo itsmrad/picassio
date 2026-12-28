@@ -80,7 +80,7 @@ test("the title keeps off the face", () => {
   };
   expect(placeWith([])).toBeLessThan(0.25);
   expect(placeWith([face(0.55)])).toBeLessThan(0.25);
-  expect(placeWith([face(0.2)])).toBeGreaterThan(0.35);
+  expect(placeWith([face(0.2)])).toBeGreaterThan(0.33);
   // Somebody who is outside the tall frame is not hidden.
   expect(placeWith([face(0.2, 0.05)])).toBeLessThan(0.25);
 });

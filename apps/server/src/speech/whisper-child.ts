@@ -33,16 +33,16 @@ process.on("message", async ({ samples, languages }: Question) => {
 });
 /** The first thing the model writes about any sound is its language. */
 async function languagesOf(
-  { processor, model }: Awaited<typeof model>,
+  { processor, model: whisper }: Awaited<typeof model>,
   samples: Float32Array,
 ): Promise<Record<string, number>> {
   const { input_features } = await processor(samples);
-  const { decoder_start_token_id, lang_to_id } = model.generation_config as unknown as {
+  const { decoder_start_token_id, lang_to_id } = whisper.generation_config as unknown as {
     decoder_start_token_id: number;
     lang_to_id: Record<string, number>;
   };
   const start = new Tensor("int64", [BigInt(decoder_start_token_id)], [1, 1]);
-  const { logits } = await model({ input_features, decoder_input_ids: start });
+  const { logits } = await whisper({ input_features, decoder_input_ids: start });
   const marks = Object.entries(lang_to_id).map(([name, id]) => [name, logits.data[id]] as const);
   const highest = Math.max(...marks.map(([, value]) => value));
   const sum = marks.reduce((total, [, value]) => total + Math.exp(value - highest), 0);

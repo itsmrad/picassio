@@ -57,6 +57,7 @@ beforeEach(() => {
   }));
   vi.spyOn(ai, "model").mockResolvedValue(new MockLanguageModelV4({ doStream: model }));
   vi.spyOn(ai, "keyFor").mockResolvedValue({ key: "test", paidBy: "platform" });
+  vi.spyOn(ai, "hasKey").mockResolvedValue(true);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -147,7 +148,7 @@ test("clips are not made while the user reviews, or for more than a message may 
   const reviewing = await longTalk({ propose: true });
   await expect(reviewing.use("make_clips", { file: "talk.mp4" })).rejects.toThrow("review first");
   const real = speech.local;
-  vi.spyOn(ai, "hasKey").mockResolvedValue(false);
+  vi.spyOn(ai, "hasKey").mockImplementation(async (_, provider) => provider === "anthropic");
   speech.local = { model: "dear", usdPerMinute: 1, listen: vi.fn() };
   try {
     const { use, groupId, session } = await longTalk({}, false);
@@ -222,12 +223,14 @@ test("picks that lie over each other are sent back", async () => {
 test("a video that has no parts to pick is refused in plain words", async () => {
   const { session, talk, use } = await longTalk({ isProgram: true });
   const { assets } = server.services;
-  const refusal = async (change: object, input = {}) => {
+  await expect(use("make_clips", { file: "talk.mp4", part: 2 })).rejects.toThrow(
+    "The talk has only one part.",
+  );
+  const refusal = async (change: Parameters<typeof assets.update>[1]) => {
     await assets.update(talk.id, change);
     await session.reloadFiles();
-    return expect(use("make_clips", { file: "talk.mp4", ...input })).rejects;
+    return expect(use("make_clips", { file: "talk.mp4" })).rejects;
   };
-  await (await refusal({}, { part: 2 })).toThrow("The talk has only one part.");
   const silent = { transcript: { language: "en", words: [] } };
   await (await refusal(silent)).toThrow("We found no part that works as a short clip.");
   await (await refusal({ durationMs: 20_000, transcript: null })).toThrow("already short");

@@ -124,7 +124,7 @@ const Picks = z.object({ clips: z.array(Pick) });
 export const FIELDS = `- firstLine, lastLine: the numbers of the lines it starts in and ends with.
 - firstWords: the first four to six words of the clip, copied exactly from its first line.
 - leaveOut: the numbers of lines in between that are cut out, or []. Take out a line that wanders off, repeats, or only agrees. What stays must follow on by itself, and must mean what the speaker meant.
-- title: it stands large on the picture during the first seconds. Two to six words in the language of the transcript, such as a reader stops for: the surprise, the question, or the lesson, in plain words. True to what is said, and not the words the clip opens with.
+- title: it stands large on the picture during the first seconds. Four to seven words in the language of the transcript that make a reader stop: the surprise, the question, or the lesson, in plain words. Name what is in this clip and no other: the number, the thing, the claim. A line that could stand on any clip of this recording is wrong. True to what is said, and not the words the clip opens with.
 - reason: one short sentence on why someone would stop and watch.
 - scores: each 0 to 100, compared with the other clips. hook: how much the first two seconds make a stranger stay. flow: how well a stranger can follow it from its first word to its last. value: what the viewer learns or feels. share: how likely someone is to send it to a friend.`;
 const FORM = `Answer with JSON only:
@@ -137,7 +137,7 @@ export const pickRules = ({ length, count }: Wishes) => {
 
 A good clip:
 - Has a point that a stranger cares about: a surprising fact, a story with a turn, a strong opinion with its reason, advice that can be used, or a funny exchange.
-- Opens on a strong line that needs nothing said before it: a bold claim, a question, a surprising fact, or the start of a story.
+- Opens on a strong line that needs nothing said before it: a bold claim, a number, a question, a confession, or the start of a story.
 - Is one complete thought, and ends when the point is made.
 - Is ${LENGTHS[length].ask}. Work it out from the times.
 
@@ -155,7 +155,7 @@ You get each clip with the lines around it. Lines with ">" are in the clip. For 
 1. Read only its own lines, from the first word, as that stranger. Who speaks of what, and why does it matter? Words such as "it", "that", "he", "they", "there", or "the second one" must point at something said inside the clip. A story needs its beginning: what the person wanted, or where they were.
 2. Set the start. The first line is a whole sentence that says or asks something a stranger wants to hear more about. When the clip is an answer and the question names the subject, start with the question, also when it is not in the clip yet. Leave out a lead-in such as "so", "and", "well", or "um" by starting right after it. Never start in the middle of a sentence. Leave out a slow start: of two starts that a stranger understands, take the later one, closer to the surprise.
 3. Tighten the middle. Take out lines that wander off, repeat, or only agree. A clip that says it in half the time is better.
-4. Set the end. Stop on the sentence where the point lands: the outcome, the lesson, or the joke. Leave out what follows, such as agreement, thanks, or the next question. If the story or the joke is not over, go on until it is. The last sentence must sound like an ending.
+4. Set the end. Stop on the sentence where the point lands: the outcome, the lesson, or the joke. Leave out what follows, such as agreement, thanks, or the next question. If the story or the joke is not over, go on until it is. The last sentence must sound like an ending. When a clip is too long, take from its start or its middle, never from its ending.
 5. Leave the clip out if no start and end make it clear, complete, and worth a stranger's time. Fewer good clips are better than one that makes no sense.
 
 Each clip is ${LENGTHS[length].ask}. Clips must not overlap. Give the best ${count ?? MOST} at most.
