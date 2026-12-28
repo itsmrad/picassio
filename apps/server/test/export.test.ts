@@ -327,14 +327,30 @@ test("an export waits until there is memory for it", async () => {
   const looks = [1e8, 64e9];
   const onWait = vi.fn();
   const { signal } = new AbortController();
-  expect(await threadsWhenFree(hd, { signal, onWait, free: () => looks.shift()! })).toBe(
-    mostThreads(),
-  );
+  const { threads, done } = await threadsWhenFree(hd, {
+    ...{ signal, onWait, free: () => looks.shift()! },
+  });
+  done();
+  expect(threads).toBe(mostThreads());
   expect(onWait).toHaveBeenCalledTimes(1);
   // No machine has this much, so it says so at once.
   const wall = { width: 1_000_000, height: 1_000_000 };
   await expect(threadsWhenFree(wall, { signal, onWait })).rejects.toThrow("too little free memory");
   expect(onWait).toHaveBeenCalledTimes(1);
+}, 20_000);
+
+test("two exports that begin together share the memory", async () => {
+  const hd = { width: 1920, height: 1080 };
+  const { signal } = new AbortController();
+  const ask = () => threadsWhenFree(hd, { signal, onWait: vi.fn(), free: () => 6e9 });
+  const [first, second] = [await ask(), await ask()];
+  expect(first.threads).toBe(Math.min(3, mostThreads()));
+  expect(second.threads).toBe(1);
+  first.done();
+  second.done();
+  const after = await ask();
+  expect(after.threads).toBe(first.threads);
+  after.done();
 }, 20_000);
 
 test("see-through videos stay see-through, from import to export", async () => {

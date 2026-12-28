@@ -290,6 +290,29 @@ test("runs a job again when its start could not be announced", async () => {
   await queue.stop();
 });
 
+test("long jobs leave a place for short ones", async () => {
+  const queue = worker();
+  const seen: string[] = [];
+  const end = new AbortController();
+  const wait = async ({ job }: { job: Job }) => {
+    seen.push(job.type);
+    if (job.type === "hours" && !end.signal.aborted)
+      await new Promise((done) => end.signal.addEventListener("abort", done));
+    return {};
+  };
+  queue.handle("hours", wait, { long: true });
+  queue.handle("seconds", wait);
+  const slow = [await enqueue("hours"), await enqueue("hours"), await enqueue("hours")];
+  await queue.start(3);
+  await until(async () => seen.length === 2);
+  const quick = await enqueue("seconds");
+  await reach(quick.id, "succeeded");
+  expect(seen).toEqual(["hours", "hours", "seconds"]);
+  end.abort();
+  for (const { id } of slow) await reach(id, "succeeded");
+  await queue.stop();
+});
+
 test("thousands of jobs from one person do not slow down the next person's", async () => {
   const queue = worker();
   queue.handle("crowded", async () => ({}), { waits: true, perPerson: 1 });
