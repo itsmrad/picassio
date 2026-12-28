@@ -2,6 +2,8 @@ import { type ComponentType, type FormEvent, useState } from "react";
 import { Link, Redirect } from "wouter";
 import { auth } from "../lib/api.ts";
 import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
+import { sections } from "../settings/index.ts";
+import { moneySections } from "../settings/money.ts";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { Field } from "../ui/field.tsx";
@@ -14,6 +16,8 @@ import { Page, signOut } from "./page.tsx";
 const SECTIONS: { id: string; label: string; Section: ComponentType }[] = [
   { id: "account", label: "Account", Section: Account },
   { id: "appearance", label: "Appearance", Section: Appearance },
+  ...moneySections,
+  ...sections,
 ];
 
 export function SettingsPage({ section }: { section?: string }) {
@@ -62,7 +66,8 @@ function Appearance() {
         value={theme}
         onChange={setTheme}
         options={THEMES}
-        className="max-w-90"
+        // Wider for longer words, so each has the same room around it.
+        className="max-w-90 *:flex-auto"
       />
     </section>
   );

@@ -133,7 +133,7 @@ export function createEditor(
         step("Undone.", async () => {
           try {
             const result = await sync.undo(groupId, !groupId && skip);
-            set((s) => ({ undoneAt: s.revision }));
+            set({ undoneAt: result.revision });
             return result;
           } catch (error) {
             const { code, message } = error as { code?: string; message: string };

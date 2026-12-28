@@ -575,3 +575,42 @@ test("the focused clip keeps focus while it is out of sight", async ({ project }
   await expect(project.clip("v2")).toBeFocused();
   await expect(project.clip("v2")).toBeInViewport();
 });
+
+test("the menu of a clip out of sight opens at the clip, and gives the focus back", async ({
+  project,
+}) => {
+  const { page, open, elsewhere } = project;
+  const text = (id: string, startMs: number, durationMs: number) => ({
+    type: "clip.add" as const,
+    trackId: "trk_overlay",
+    clip: { type: "text" as const, id, text: id, startMs, durationMs },
+  });
+  await open([text("short", 0, 1000), text("long", 1000, 60_000)]);
+  const menu = page.getByRole("menu");
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await expect(project.clip("short")).toBeFocused();
+  for (let i = 0; i < 8; i++) await page.keyboard.press("=");
+  await page.waitForTimeout(300);
+  const names = (await page.getByRole("rowheader").first().boundingBox())!;
+  for (const id of ["short", "long"]) {
+    await page.keyboard.press("Home");
+    await page.keyboard.press("End");
+    await expect(project.clip("short")).not.toBeInViewport();
+    await page.keyboard.press("Shift+F10");
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(project.clip(id)).toBeInViewport();
+    expect((await menu.boundingBox())!.x).toBeGreaterThanOrEqual(names.x + names.width);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(project.clip(id)).toBeFocused();
+    if (id === "short") await page.keyboard.press("ArrowRight");
+  }
+
+  // Deleting the clip later leaves other menus alone.
+  await page.getByRole("button", { name: "View options" }).press("Enter");
+  await expect(menu).toBeVisible();
+  await elsewhere([{ type: "clip.remove", clipIds: ["long"] }]);
+  await expect(project.clip("long")).toHaveCount(0);
+  await page.waitForTimeout(100);
+  await expect(menu).toBeVisible();
+});

@@ -10,7 +10,7 @@ import { assets as assetTable, jobs } from "../src/db/schema.ts";
 import type { Job } from "../src/jobs/queue.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
-import { planSmartEdit, registerSmartJobs } from "../src/smart/index.ts";
+import { planSmartEdit, registerSmartJobs, SMART_EDITS } from "../src/smart/index.ts";
 import { lookKey } from "../src/smart/stored.ts";
 import { cleanFileJob } from "../src/smart/voice.ts";
 import { testServer, until, VOICE } from "./helpers.ts";
@@ -62,6 +62,20 @@ const finished = (jobId: string) =>
     const job = (await ana("GET", `/api/jobs/${jobId}`)).body;
     return job.finishedAt && job;
   }, 50_000);
+
+it("does one edit of a kind at a time for each person, so that others get their turn", async () => {
+  const { id } = (await ana("POST", "/api/projects", { name: "Busy" })).body;
+  let [now, most] = [0, 0];
+  const plan = vi.spyOn(SMART_EDITS.reframe, "plan").mockImplementation(async () => {
+    most = Math.max(most, ++now);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    now--;
+    return { ops: [], summary: "" };
+  });
+  await Promise.all(Array.from({ length: 4 }, () => run("reframe", id)));
+  expect([plan.mock.calls.length, most]).toEqual([4, 1]);
+  plan.mockRestore();
+});
 
 it("reframes an imported video in the background, and undoes it in one step", async () => {
   // A black card, a busy picture, and a slide on which nothing moves, for a second each.

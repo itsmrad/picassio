@@ -1,13 +1,6 @@
-import { Clip } from "@picassio/core";
+import { Clip, SAFE } from "@picassio/core";
 import { expect, test } from "vitest";
-import {
-  contains,
-  type PlacedClip,
-  placeOp,
-  SAFE,
-  snapAngle,
-  snapBox,
-} from "../src/preview/stage.ts";
+import { contains, type PlacedClip, placeOp, snapAngle, snapBox } from "../src/preview/stage.ts";
 
 const canvas = { width: 1080, height: 1920, fps: 30 as const, background: "#000000" };
 const box = { x: 540, y: 960, width: 400, height: 100, rotation: 0 };

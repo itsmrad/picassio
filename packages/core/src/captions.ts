@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { newId } from "./ids.ts";
-import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc } from "./schema.ts";
+import { same } from "./same.ts";
+import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc, type Track } from "./schema.ts";
 import type { SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
@@ -92,7 +93,10 @@ const LOOKS: Record<CaptionLook, z.input<typeof CaptionStyle>> = {
 };
 
 /** A look at the size and place that suit the shape of the picture. */
-export function captionLook(doc: ProjectDoc, look: CaptionLook): CaptionStyle {
+export function captionLook(
+  doc: { canvas: { width: number; height: number } },
+  look: CaptionLook,
+): CaptionStyle {
   const style = CaptionStyle.parse(LOOKS[look]);
   if (!isTall(doc.canvas)) return style;
   return { ...style, ...tallCaptions(style) };
@@ -104,16 +108,40 @@ export const isTall = (canvas: { width: number; height: number }) =>
 /** On a phone, buttons and descriptions cover the bottom third and the right edge. */
 export const SAFE = { top: 0.15, bottom: 0.65, left: 0.08, right: 0.82 };
 
+/** Lines of Hindi, Tamil, and other tall scripts are this much higher. */
+export const TALL_SCRIPT = 1.25;
+
+/** The nearest height at which two lines of captions stay clear of what phone apps show. */
+export function safeCaptionY({ y, text }: Pick<CaptionStyle, "y" | "text">): number {
+  const room = text.size * (text.lineHeight * TALL_SCRIPT + 0.6 * (text.background?.padding ?? 0));
+  // Text too large for the free area starts from its top.
+  const inside = Math.max(SAFE.top, Math.min(SAFE.bottom - room, Math.max(SAFE.top + room, y)));
+  return Math.round(inside * 1000) / 1000;
+}
+
 export function tallCaptions(style: CaptionStyle): Partial<CaptionStyle> {
-  return {
-    y: Math.min(style.y, SAFE.bottom - 0.03),
-    wordsPerCue: Math.min(style.wordsPerCue, 4),
-    text: {
-      ...style.text,
-      size: Math.max(0.03, Math.round(style.text.size * 0.75 * 1000) / 1000),
-      maxWidth: Math.min(style.text.maxWidth, 2 * (SAFE.right - 0.5)),
-    },
+  const text = {
+    ...style.text,
+    size: Math.max(0.03, Math.round(style.text.size * 0.75 * 1000) / 1000),
+    maxWidth: Math.min(style.text.maxWidth, 2 * (SAFE.right - 0.5)),
   };
+  return {
+    y: safeCaptionY({ y: style.y, text }),
+    wordsPerCue: Math.min(style.wordsPerCue, 4),
+    text,
+  };
+}
+
+/** What captions get when nobody chose a style, on a wide and on a tall picture. */
+const NOT_CHOSEN = [
+  { width: 16, height: 9 },
+  { width: 9, height: 16 },
+].map((canvas) => captionLook({ canvas }, "classic"));
+
+/** The style for the first captions of a track: the chosen one, or one that suits the picture. */
+export function newCaptionStyle(doc: ProjectDoc, { captionStyle }: Track): CaptionStyle {
+  const chosen = captionStyle && !NOT_CHOSEN.some((style) => same(captionStyle, style));
+  return chosen ? captionStyle : captionLook(doc, "classic");
 }
 
 /**
