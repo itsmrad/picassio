@@ -352,6 +352,35 @@ test("two servers edit one project, and neither works on what it remembers", asy
   }
 });
 
+test("a server that knows nothing reads the same project after every edit", async () => {
+  const id = await newProject();
+  const { database, events } = server.services;
+  const { db } = database;
+  await commit(
+    id,
+    [0, 1, 2, 3].map((n) => text(`clp_${n}`, n * 1000)),
+  );
+  const steps = [
+    () => commit(id, [{ type: "clip.update", clipId: "clp_1", patch: { text: "New" } }]),
+    () => commit(id, [{ type: "clip.remove", clipIds: ["clp_3"] }]),
+    () => ana("POST", `/api/projects/${id}/undo`, {}),
+    () => ana("POST", `/api/projects/${id}/redo`, {}),
+    () => commit(id, [text("clp_3", 3000, "Again")]),
+    () => commit(id, [text("clp_x", 9000)]),
+    () => commit(id, [{ type: "clip.remove", clipIds: ["clp_x"] }]),
+  ];
+  const behind = new Set<number>();
+  for (let n = 0; n < 50; n++) {
+    expect((await steps[n % steps.length]!()).status).toBe(200);
+    const read = await new Projects(database, events).get(id, ana.userId);
+    const { doc, revision } = await open(id);
+    expect({ doc: read.doc, revision: read.revision }).toEqual({ doc, revision });
+    const [row] = await db.select().from(projects).where(eq(projects.id, id));
+    behind.add(row!.docBehind);
+  }
+  expect([...behind].sort((a, b) => a - b)).toEqual(Array.from({ length: 20 }, (_, n) => n));
+});
+
 test("a database that went back to a backup is believed", async () => {
   const id = await newProject();
   const { db } = server.services.database;
