@@ -47,7 +47,7 @@ test("a part that is slow shows that it is loading, and one that is lost can be 
   const slow = new Promise<void>((resolve) => {
     arrive = resolve;
   });
-  await page.route("**/assets/stock-*.js", async (route) => {
+  await page.route(/\/assets\/(stock|comment-box)-[^/]*\.js$/, async (route) => {
     await slow;
     await route.continue();
   });
@@ -58,7 +58,14 @@ test("a part that is slow shows that it is loading, and one that is lost can be 
   const library = page.getByRole("tabpanel", { name: "Library" });
   await library.getByRole("radio", { name: "Stock" }).click();
   await expect(library.getByRole("status").filter({ hasText: "Loading" })).toBeVisible();
+  const add = page.getByRole("button", { name: "Add comment" });
+  await add.click();
+  const comment = page.getByRole("dialog", { name: /^New comment at/ });
+  await expect(comment.getByRole("status")).toBeVisible();
   arrive();
+  await expect(comment.getByRole("textbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
   await expect(library.getByLabel("Search stock media")).toBeVisible();
 
   const record = async () => {

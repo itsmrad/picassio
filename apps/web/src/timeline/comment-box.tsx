@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { ago } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
@@ -69,6 +69,11 @@ interface WriteProps {
 }
 export function Write({ label, unsent, onSave }: WriteProps) {
   const [busy, setBusy] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  // On a slow connection the popover opened without it, and has the focus itself.
+  useEffect(() => {
+    if (document.activeElement === field.current?.closest("[role=dialog]")) field.current?.focus();
+  }, []);
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (!unsent.current.trim()) return;
@@ -79,7 +84,7 @@ export function Write({ label, unsent, onSave }: WriteProps) {
   return (
     <form onSubmit={send} className="flex flex-col gap-2">
       <Textarea
-        autoFocus
+        ref={field}
         aria-label={label}
         placeholder="What should change here?"
         rows={3}
