@@ -161,6 +161,12 @@ export async function resumeUploads(unfinished: { id: string; sizeBytes: number 
       (r) => r.received,
       () => 0,
     );
+    // Asked last: the upload may have finished, here or in another tab, since the list was read.
+    const status = await read(api.assets[":id"].$get({ param: { id } })).then(
+      (asset) => asset.status,
+      () => "uploading",
+    );
+    if (uploadOf(id) || status !== "uploading") continue;
     useUploads.setState(({ uploads }) => ({
       uploads: {
         [id]: { assetId: id, sentBytes: received, totalBytes: sizeBytes, state: "lost" },
