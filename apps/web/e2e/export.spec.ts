@@ -69,7 +69,11 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   ).toBeVisible();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   await expect(item.getByLabel("Public link")).toHaveValue(url);
-  expect((await fetch(url)).status).toBe(200);
+  const stranger = await page.context().newPage();
+  const played = stranger.waitForResponse((response) => response.url().endsWith("/video"));
+  await stranger.goto(url);
+  expect((await played).ok()).toBe(true);
+  await stranger.close();
   await item.getByRole("button", { name: "Stop sharing" }).click();
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
   expect((await fetch(url)).status).toBe(404);
