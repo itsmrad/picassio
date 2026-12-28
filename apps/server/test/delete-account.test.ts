@@ -67,7 +67,19 @@ const everyFile = () =>
 const remove = (person: Person, password = PASSWORD) =>
   person("POST", "/api/account/delete", { password });
 const isGone = async ({ userId }: Person) => {
+  const t0 = Date.now();
+  const hung = setTimeout(() => say(`HUNG in finishAll after 4 s`), 4000);
+  if (since.id !== userId) Object.assign(since, { id: userId, at: Date.now(), told: false });
+  if (!since.told && Date.now() - since.at > 4000) {
+    since.told = true;
+    const { execSync } = await import("node:child_process");
+    say("STUCK processes " + execSync("ps -eo pid,ppid,stat,etimes,time,args | grep -E 'ffmpeg|ffprobe' | grep -v grep | cut -c1-400 || true; uptime").toString());
+    say("STUCK jobs " + JSON.stringify(await db().select().from(schema.jobs).where(eq(schema.jobs.ownerId, userId))).slice(0, 5000));
+  }
   await server.services.accounts.finishAll();
+  clearTimeout(hung);
+  const left = await db().select({ t: schema.jobs.type, s: schema.jobs.status, c: schema.jobs.cancelRequested, o: schema.jobs.ownerId, p: schema.jobs.progress, m: schema.jobs.message, e: schema.jobs.error }).from(schema.jobs).where(sql`${schema.jobs.status} in ('queued','running')`);
+  say(`${expect.getState().currentTestName?.slice(0, 50)} ${Date.now() - t0}ms ${userId.slice(0, 5)} ${JSON.stringify(left)}`);
   return !(await db().$count(schema.user, eq(schema.user.id, userId)));
 };
 const emailOf = async ({ userId }: Person) =>
@@ -661,3 +673,11 @@ test("whoever worked in a project keeps their own files when its owner's account
   expect(await opens(bob, hers)).toBe(404);
   expect(everyFile().filter((file) => file.includes(hers))).toEqual([]);
 }, 60_000);
+
+import { appendFileSync } from "node:fs";
+const since = { id: "", at: 0, told: false };
+const say = (x: string) => appendFileSync(process.env.ROUNDS!, `${Date.now() % 1000000} ${x}\n`);
+beforeAll(() => {
+  const { log } = server.services as any;
+  for (const level of ["warn", "error"]) log[level] = (...a: any[]) => say(level + " " + String(a[0]?.err?.stack ?? a[0]?.err ?? "").slice(0, 700).replaceAll("\n", " / ") + " cause " + String(a[0]?.err?.cause ?? "").slice(0, 300) + " | " + a[1]);
+});

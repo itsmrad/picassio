@@ -4,8 +4,8 @@ on:
 jobs:
   look:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    strategy: { fail-fast: false, matrix: { part: [1, 2, 3] } }
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { part: [1, 2, 3, 4, 5, 6] } }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -22,11 +22,14 @@ jobs:
           path: ~/.cache/picassio/models
           key: models-${{ hashFiles('apps/server/src/smart/models.ts') }}
       - run: cd apps/server && npx tsx scripts/fetch-models.ts
-      - working-directory: apps/server
-        run: |
-          for i in 1 2 3 4; do
-            for n in a b c; do ROUNDS=/tmp/z-$i$n timeout 150 npx vitest run test/zz-delete.test.ts > /tmp/l-$i$n 2>&1 & done
-            for n in d e; do ROUNDS=/tmp/z-$i$n timeout 150 npx vitest run test/studio-film.test.ts -t "stopped halfway" > /tmp/l-$i$n 2>&1 & done
-            wait
-          done
-          for f in /tmp/l-*; do echo "== $f"; grep -E "Tests |AssertionError|Timed out" $f; z=${f/l-/z-}; grep -E "FILM|TASK|JOB|HUNG" $z | cut -c1-1500; grep whoever $z | awk 'NR<=3||NR%60==0' | cut -c1-600; grep -E " (warn|error) " $z | cut -c8-900 | sort | uniq -c | sort -rn | head -4; done
+      - run: npm run build
+      - run: npx playwright install --with-deps --only-shell chromium
+        working-directory: packages/render
+      - run: npm test > /tmp/log 2>&1 || true
+        env: { ROUNDS: /tmp/rounds }
+      - run: |
+          grep -E "FAIL|Tests |AssertionError|Timed out" /tmp/log
+          grep -E "FILM|TASK|JOB|HUNG" /tmp/rounds | cut -c1-1500
+          grep -A40 STUCK /tmp/rounds | cut -c1-5000 | head -120
+          grep whoever /tmp/rounds | awk 'NR<=3||NR%60==0' | cut -c1-600
+          grep -E " (warn|error) " /tmp/rounds | cut -c8-900 | sort | uniq -c | sort -rn | head -5
