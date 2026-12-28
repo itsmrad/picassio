@@ -9,6 +9,8 @@ export interface Moment {
   why: string;
 }
 
+/** When a viewer decides whether to stay. */
+export const OPENING_MS = [0, 1000, 2500];
 /** More of them cost more to look at than they tell. */
 const MOST = 16;
 /** Closer than this, two pictures show the same. */
@@ -23,8 +25,11 @@ export function momentsOf(doc: ProjectDoc): Moment[] {
   if (!length) return [];
   const last = Math.max(0, Math.round(length - 2 * frameMs(doc.canvas)));
   const all: (Moment & { rank: number })[] = [
-    { atMs: 0, why: "first picture", rank: RANK.first },
-    { atMs: Math.min(1000, last), why: "after a second", rank: RANK.first },
+    ...OPENING_MS.map((ms) => ({
+      atMs: Math.min(ms, last),
+      why: ms ? "the opening" : "first picture",
+      rank: RANK.first,
+    })),
     { atMs: last, why: "last picture", rank: RANK.end },
     ...shownClips(doc)
       .filter((clip) => clip.startMs < length)

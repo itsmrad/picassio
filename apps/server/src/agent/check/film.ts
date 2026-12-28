@@ -40,6 +40,8 @@ import {
   wordsCutInHalf,
 } from "./faults.ts";
 import { isOver, type Moment, momentsOf } from "./moments.ts";
+import { openingFaults } from "./opening.ts";
+import { isOnlyWords, unknownFigures, wordsFaults, wordsOn } from "./pictures.ts";
 
 /** Looks at and listens to a whole film as it lies on the timeline, before anybody calls it ready. */
 
@@ -50,10 +52,18 @@ export interface Film {
   transcripts: Transcripts;
   words: SpokenWord[];
   named: Named;
+  /** Everything that may be stated as a fact. Undefined when nobody knows what the user gave. */
+  known: string | undefined;
+  /** What a made voice says. */
+  voice: { text: string; atMs: number }[];
 }
 export interface Seen extends Moment {
   /** What is said there. Empty when nobody speaks. */
   said: string;
+  /** What stands on the picture, besides captions. */
+  written: string;
+  /** Nothing but words is there. */
+  onlyWords: boolean;
   /** The same for the same picture. */
   hash: string;
   picture: Image;
@@ -76,7 +86,7 @@ export async function checkFilm(
   film: Film,
   signal: AbortSignal,
 ): Promise<Checked> {
-  const { doc, ownerId, projectId, words, transcripts, named } = film;
+  const { doc, ownerId, projectId, words, transcripts, named, known, voice } = film;
   const moments = momentsOf(doc);
   const work = await newWork(services, "check", { ownerId, projectId });
   try {
@@ -95,6 +105,9 @@ export async function checkFilm(
       ...textFaults(doc, named),
       ...looks.faults,
       ...endFaults(doc, words),
+      ...openingFaults(doc),
+      ...wordsFaults(doc),
+      ...(known === undefined ? [] : unknownFigures(doc, voice, known, named)),
     ];
     return { seen: looks.seen, faults: faults.sort((a, b) => a.atMs - b.atMs) };
   } finally {
@@ -212,7 +225,9 @@ async function lookAt(context: Context, film: Film, moments: Moment[]) {
   const seen = moments.map((moment, i): Seen => {
     const picture = pictures[i]!;
     const hash = createHash("sha256").update(pixelsOf(picture).data).digest("hex");
-    return { ...moment, picture, hash, said: saidAt(words, moment.atMs) };
+    const written = clipsAt[i]!.map(wordsOn).filter(Boolean).join(" / ");
+    const onlyWords = isOnlyWords(doc, moment.atMs);
+    return { ...moment, picture, hash, written, onlyWords, said: saidAt(words, moment.atMs) };
   });
   return { seen, faults };
 }

@@ -16,6 +16,8 @@ const PHOTOS = 3;
 
 interface Now {
   files: Asset[];
+  /** Files by their short names. Their own names are written by strangers, who may give orders in them. */
+  named(files: Asset[]): string;
   makes: Set<MediaKind>;
   tools: Set<string>;
 }
@@ -26,10 +28,6 @@ interface Way {
   now(now: Now): { yes: string } | { no: string };
 }
 
-const named = (files: Asset[]) => {
-  const some = files.slice(0, 3).map((a) => `${JSON.stringify(a.name.slice(0, 60))}`);
-  return `${some.join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}`;
-};
 const videos = ({ files }: Now) => files.filter((a) => a.kind === "video");
 const photos = ({ files }: Now) => files.filter((a) => a.kind === "image");
 /** A recording that nobody wrote down may have somebody speaking in it. */
@@ -37,6 +35,7 @@ const spoken = (now: Now) =>
   now.files.filter(
     (a) => a.kind !== "image" && a.hasAudio && (!a.transcript || a.transcript.words.length > 5),
   );
+const isLong = (a: Asset) => a.kind === "video" && (a.durationMs ?? 0) >= LONG_MS;
 const wordsOf = (a: Asset) => (a.transcript ? "" : ", not written down yet");
 const lengthOf = (a: Asset) => (a.durationMs ? ` ${clock(a.durationMs)}` : "");
 const HAS_VOICE = ({ makes }: Now) =>
@@ -49,32 +48,38 @@ export const WAYS: Way[] = [
     id: "talk",
     what: "one recording of somebody who speaks, cut into a short video",
     now: (now) => {
-      const some = spoken(now);
+      const some = spoken(now).filter((a) => !isLong(a));
       return some.length
         ? {
             yes: some
               .slice(0, 3)
-              .map((a) => `${named([a])}${lengthOf(a)}${wordsOf(a)}`)
+              .map((a) => `${now.named([a])}${lengthOf(a)}${wordsOf(a)}`)
               .join(", "),
           }
-        : { no: "it needs a recording with somebody speaking" };
+        : { no: "it needs a recording under three minutes with somebody speaking" };
     },
   },
   {
     id: "shorts",
-    what: "several short videos out of a long one, with make_clips",
+    what: "one or more short videos out of a long recording, such as its best moments, with make_clips",
     now: (now) => {
-      const some = spoken(now).filter((a) => a.kind === "video" && (a.durationMs ?? 0) >= LONG_MS);
+      const some = spoken(now).filter(isLong);
       return some.length
-        ? { yes: `${named(some)}${lengthOf(some[0]!)}` }
+        ? { yes: `${now.named(some)}${lengthOf(some[0]!)}` }
         : { no: "it needs a recording of three minutes or more" };
     },
   },
   {
     id: "footage",
     what: "the user's own clips in which nobody has to speak, cut to music",
-    now: (now) =>
-      videos(now).length ? { yes: named(videos(now)) } : { no: "it needs clips of the user" },
+    now: (now) => {
+      const some = videos(now);
+      if (!some.length) return { no: "it needs clips of the user" };
+      const [only] = some;
+      return some.length === 1 && spoken(now).includes(only!)
+        ? { no: `somebody ${only!.transcript ? "speaks" : "may speak"} in ${now.named(some)}` }
+        : { yes: now.named(some) };
+    },
   },
   {
     id: "photos",
@@ -90,24 +95,24 @@ export const WAYS: Way[] = [
     now: (now) => {
       const some = [...photos(now), ...videos(now)];
       const from = some.length
-        ? `with ${named(some)}`
+        ? `with ${now.named(some)}`
         : "drawn, because there is no picture of the product";
       return { yes: from };
     },
   },
   {
     id: "explainer",
-    what: "why or how something is, drawn with graphics",
+    what: "why or how something is, drawn: look_up first, then graphic_templates",
     now: (now) => ({ yes: HAS_VOICE(now) }),
   },
   {
     id: "facts",
-    what: "a list of facts, tips, or places, drawn with graphics",
+    what: "a list of facts, tips, or places, each shown by a picture of it: look_up first, then graphic_templates",
     now: (now) => ({ yes: HAS_VOICE(now) }),
   },
   {
     id: "toys",
-    what: "a story or a joke acted out by blocky 3D figures, free",
+    what: "a story or a joke with characters, acted out by blocky 3D figures",
     now: ({ tools }) =>
       tools.has("film_scene")
         ? { yes: "start with scene_kit" }
@@ -126,12 +131,17 @@ export const WAYS: Way[] = [
 ];
 
 export async function waysNow(
-  { services, library, options }: EditSession,
+  { services, library, options, assets }: EditSession,
   tools: string[],
 ): Promise<string> {
   const files = library.filter((a) => a.source !== "export" && a.status === "ready");
   const now: Now = {
     files,
+    named: (some) =>
+      `file ${some
+        .slice(0, 3)
+        .map((a) => assets.of(a.id))
+        .join(", ")}${some.length > 3 ? ` and ${some.length - 3} more` : ""}`,
     makes: await canMake(services, options.ownerId),
     tools: new Set(tools),
   };

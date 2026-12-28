@@ -14,6 +14,7 @@ import {
 } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
+import type { Article } from "../facts/articles.ts";
 import type { Services } from "../services.ts";
 import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
@@ -70,6 +71,10 @@ export class EditSession {
   readonly translated = new Map<CaptionLanguage, Translated>();
   /** What was seen when the whole film was looked at last. */
   check: FilmCheck | undefined;
+  /** The articles that were read for this answer. */
+  readonly opened: Article[] = [];
+  /** What the user wrote, and what the film said before. Without it, nobody knows which facts are the user's. */
+  given: string | undefined;
   /** Every edit so far, in words for people. */
   readonly made: string[] = [];
   private transcripts: Transcripts = new Map();

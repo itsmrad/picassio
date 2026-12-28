@@ -13,10 +13,13 @@ import {
   soundFaults,
 } from "../src/agent/check/faults.ts";
 import { momentsOf } from "../src/agent/check/moments.ts";
+import { openingFaults } from "../src/agent/check/opening.ts";
+import { judgedFaults, unknownFigures, wordsFaults } from "../src/agent/check/pictures.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { waysNow } from "../src/agent/ways.ts";
 import { Assets } from "../src/assets/service.ts";
+import { Articles, partsAbout } from "../src/facts/articles.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { PAINTING, testServer, until, VOICE } from "./helpers.ts";
 
@@ -138,7 +141,7 @@ test("the moments are the start, every shot and text, and the end, and long shot
   const moments = momentsOf(session.doc);
   expect(moments[0]).toEqual({ atMs: 0, why: "first picture" });
   expect(moments.at(-1)!.atMs).toBeGreaterThan(19_900);
-  expect(moments.map((m) => m.atMs)).toEqual(expect.arrayContaining([1000, 2000, 12_000]));
+  expect(moments.map((m) => m.atMs)).toEqual(expect.arrayContaining([1000, 2500, 12_000]));
   const gaps = moments.slice(1).map((m, i) => m.atMs - moments[i]!.atMs);
   expect(Math.max(...gaps)).toBeLessThanOrEqual(6000);
   const many = await film({ main: Array.from({ length: 60 }, (_, i) => text(i * 1000, 1000)) });
@@ -164,7 +167,7 @@ test("a film with faults is seen once, repaired twice at most, and looked at onl
         {
           ...{ type: "text", text: "Who is she, and why is everybody looking at her?" },
           ...{ startMs: 0, durationMs: 800, transform: { x: 0.5, y: 0.35 } },
-          style: { size: 0.06, background: { color: "#ffffff" } },
+          style: { size: 0.06, background: { color: "#ffffff", padding: 0.3, radius: 0.1 } },
         },
       ],
     },
@@ -176,17 +179,22 @@ test("a film with faults is seen once, repaired twice at most, and looked at onl
   expect(first.text).toMatch(/The music is/);
   expect(first.text).toMatch(/Nobody can read "Who is she/);
   expect(first.text).toMatch(/covers a face/);
-  expect(first.text).toContain("Repair what is wrong now");
+  expect(first.text).toContain("Now call check_film with your answer");
   expect(first.images).toHaveLength(1);
-  // Nothing new: no pictures are paid for again.
-  const same = await use("check_film");
+  // Whoever only looks has said nothing yet.
+  await expect(use("check_film")).rejects.toThrow("Answer for every picture");
+  const verdict = { shows: "a woman", fits: true, only_here: true, source: "no fact" };
+  const pictures = Array.from({ length: 16 }, (_, i) => ({ n: i + 1, ...verdict }));
+  const same = await use("check_film", { pictures });
   expect(same.images).toBeUndefined();
+  expect(same.text).toContain("Repair all that is wrong now");
   expect(session.check!.rounds).toBe(1);
 
   await use("sound", { track: "music", mute: true });
   const second = await use("check_film");
   expect(second.text).not.toMatch(/The music is/);
   expect(second.text).toContain("The pictures are the ones that you saw.");
+  expect(second.images).toHaveLength(0);
   await use("sound", { track: "music", volume_db: -30 });
   const third = await use("check_film");
   expect(third.text).toContain("repair nothing more");
@@ -212,11 +220,109 @@ test("only much new work has to be looked at", async () => {
 
 test("the ways say what can be done with what is there", async () => {
   const { session } = await film({});
-  session.library = session.library.filter((a) => a.name === "talk.wav");
+  const id = await importFile("me.wav", "audio/wav", ["-f", "lavfi", "-i", "sine=300:d=6"]);
+  session.library = await server.services.assets.getMany([id], ownerId);
   const ways = await waysNow(session, ["cut"]);
-  expect(ways).toMatch(/^talk: .*Possible: "talk.wav" 0:06, not written down yet\.$/m);
+  expect(ways).toMatch(/^talk: .*Possible: file \w+ 0:06, not written down yet\.$/m);
+  expect(ways).toMatch(/^shorts: .*Not now/m);
+  // The same words about a recording never fit two ways.
+  const [recording] = session.library;
+  session.library = [{ ...recording!, name: "me.mp4", kind: "video", durationMs: 200_000 }];
+  const long = await waysNow(session, []);
+  expect(long).toMatch(/^shorts: .*Possible: file \w+ 3:20/m);
+  expect(long).toMatch(/^talk: .*Not now/m);
+  expect(long).toMatch(/^footage: .*Not now: somebody may speak in file \w+/m);
+  // Strangers name files, so the names stand only where they are marked as material.
+  expect(long).not.toContain("me.mp4");
   expect(ways).toMatch(/^photos: .*Not now: it needs 3 photos/m);
   expect(ways).toMatch(/^clips: .*Not now: it needs a key/m);
   expect(ways).toMatch(/^toys: .*Not now/m);
   expect(await waysNow(session, ["film_scene"])).toMatch(/^toys: .*Possible/m);
+});
+
+test("a film that opens on words, or is mostly words, fails", async () => {
+  const words = (startMs: number, durationMs: number) => ({
+    ...{ type: "graphic", startMs, durationMs },
+    graphic: { template: "title", content: { title: "Sharks" }, ground: "base" },
+  });
+  const people = (startMs: number, durationMs: number) => ({
+    ...{ type: "graphic", startMs, durationMs },
+    graphic: {
+      template: "crowd",
+      content: { headline: "1 in 4 of us", count: 1, of: 4 },
+      ground: "base",
+    },
+  });
+  const docOf = async (main: object[]) => (await film({ main })).session.doc;
+  const bad = await docOf([words(0, 3000), people(3000, 9000)]);
+  expect(openingFaults(bad)).toMatchObject([
+    { atMs: 0, isSure: true, what: expect.stringContaining("at 0s, 1s, 2.5s") },
+  ]);
+  expect(wordsFaults(bad)).toEqual([]);
+  const good = await docOf([people(0, 9000), words(9000, 3000)]);
+  expect(openingFaults(good)).toEqual([]);
+  expect(wordsFaults(good)).toEqual([]);
+  // Words that come too soon, and words all the way.
+  const early = await docOf([people(0, 2000), words(2000, 9000)]);
+  expect(openingFaults(early)[0]!.atMs).toBe(2500);
+  expect(wordsFaults(early)[0]!.what).toBe(
+    "For 9 of 11s there is only text to read, and nothing to look at.",
+  );
+});
+
+test("a figure needs somebody who gave it", async () => {
+  const main = [
+    {
+      ...{ type: "graphic", startMs: 0, durationMs: 4000 },
+      graphic: { template: "number", content: { value: 65_000, suffix: " km", label: "Long" } },
+    },
+  ];
+  const { session } = await film({ main });
+  const faults = (known: string) => unknownFigures(session.doc, [], known, () => "abc");
+  expect(faults("5 facts about the sea")[0]!.what).toMatch(/^Nobody gave 65000 km in abc/);
+  expect(faults("The ridge is about 65,000 km long.")).toEqual([]);
+  const voice = [{ text: "It weighs 900 tons.", atMs: 700 }];
+  const said = unknownFigures((await film({})).session.doc, voice, "", () => "");
+  expect(said).toMatchObject([{ atMs: 700, isSure: true }]);
+});
+
+test("what the assistant says about the pictures decides", () => {
+  const good = { shows: "a shark", fits: true, only_here: true, source: "S1" };
+  const at = (atMs: number, more = {}, onlyWords = false) => ({
+    ...{ atMs, onlyWords },
+    verdict: { ...good, ...more },
+  });
+  const fine = [at(0), at(4000), at(8000), at(12_000)];
+  expect(judgedFaults(fine, 1)).toEqual([]);
+  // One weak picture late in a film is a matter of taste, and one in the opening is not.
+  expect(judgedFaults([...fine, at(16_000, { only_here: false })], 1)).toMatchObject([
+    { atMs: 16_000, isSure: false },
+  ]);
+  expect(judgedFaults([...fine, at(1000, { fits: false })], 1)).toMatchObject([{ isSure: true }]);
+  // Calling words a picture does not make them one.
+  expect(judgedFaults([at(0, {}, true)], 1)).toMatchObject([{ isSure: true }]);
+  expect(judgedFaults([at(9000, { source: "S2" })], 1)[0]!.what).toContain("has no source");
+});
+
+test("an article is opened, and only what is about the question is read", async () => {
+  const long = (text: string) => `${text} ${"More about it follows here. ".repeat(3)}`;
+  const extract = [
+    long("The Greenland shark is a large shark."),
+    "== Life ==",
+    long("It swims slowly."),
+    long("Its lifespan is at least 272 years."),
+    long("People eat it."),
+    long("It was found in 1801."),
+  ].join("\n");
+  expect(partsAbout(extract, "Greenland shark lifespan")).toContain("272 years");
+  const articles = new Articles(server.services.config);
+  const page = { title: "Greenland shark", fullurl: "https://en.wikipedia.org/wiki/G", extract };
+  articles.fetch = async () => Response.json({ query: { pages: [page] } });
+  server.services.articles = articles;
+  const { session, use } = await film({});
+  const { text } = await use("look_up", { about: ["Greenland shark lifespan"] });
+  expect(text).toMatch(/S1, "Greenland shark"/);
+  expect(session.opened).toHaveLength(1);
+  articles.fetch = async () => new Response("", { status: 500 });
+  expect((await use("look_up", { about: ["sea"] })).text).toContain("no answer now");
 });

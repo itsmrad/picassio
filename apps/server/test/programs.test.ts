@@ -110,6 +110,8 @@ test("a new film is looked at before the user reads that it is ready, a small cu
   ]);
   expect(textOf(film)).toContain("Now it is ready.");
   expect(textOf(film)).not.toContain("Ready!");
+  // It did not repair it, so the user hears what is wrong.
+  expect(textOf(film)).toMatch(/Not right yet: at 0:00, the film opens on words over a background/);
   await ask(PROGRAMS[0]!, [cut(0, 1), { say: "Cut." }]);
   expect((await answered()).parts).toMatchObject([
     { type: "tool", name: "cut" },

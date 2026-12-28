@@ -25,7 +25,7 @@ export function isMuchChanged(before: ProjectDoc, now: ProjectDoc, tools: string
   const isNew = (clip: (typeof old)[number]) =>
     !ids.has(clip.id) && !(isSourced(clip) && files.has(clip.assetId));
   const added = shownClips(now).filter(isNew);
-  // One file put on an empty timeline is a file, and not a film yet.
-  if (!old.length && added.length < 2) return false;
+  // One file more is a file that somebody wanted there, and not a new film.
+  if (added.length < 2) return false;
   return added.reduce((sum, clip) => sum + clip.durationMs, 0) >= length * NEW_SHARE;
 }

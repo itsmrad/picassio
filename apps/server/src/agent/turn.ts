@@ -16,6 +16,7 @@ import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
 import { isMuchChanged } from "./check/changed.ts";
+import { wordsOn } from "./check/pictures.ts";
 import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import {
@@ -27,7 +28,7 @@ import {
 } from "./prompt.ts";
 import { EditSession, mediaRun } from "./session.ts";
 import { type Call, serveTools } from "./tool-server.ts";
-import { stillWrong } from "./tools/check.ts";
+import { showAgain, stillWrong } from "./tools/check.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
@@ -82,6 +83,9 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       hasUndone: done.some((r) => r.kind === "undo"),
       earlierTries: job.payload.earlierTries as string[] | undefined,
     });
+    const asked = [...older, request!].filter((m) => m.role === "user").map(textOf);
+    const written = session.doc.tracks.flatMap((t) => t.clips.map(wordsOn));
+    session.given = [...asked, ...written].filter(Boolean).join("\n");
     await answer.start();
     const exportsOf = (exports: Job[]) =>
       exports.map((e) => exportOf(session!, e.payload.settings as ExportSettings));
@@ -117,6 +121,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     if (stopped !== "steps" && needsLook(session, before, results)) {
       // Nobody has seen what this calls ready, so the user does not read it yet.
       const early = await answer.takeBack();
+      showAgain(session);
       const request = lookFirst(session);
       stopped = await talk([
         ...messages,
@@ -163,7 +168,9 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
 
 /** A new film, or one that is mostly new, that nobody has looked at since. */
 function needsLook(session: EditSession, before: ProjectDoc, results: Results) {
-  if (session.check || session.options.propose) return false;
+  if (session.options.propose) return false;
+  // It saw the pictures, and said nothing about them.
+  if (session.check) return session.check.waiting.length > 0;
   // It is not complete before its files are there.
   if (session.startedMedia.some((a) => a.status !== "ready" && a.status !== "failed")) return false;
   const tools = [...results.values()].flatMap(({ tool }) =>
