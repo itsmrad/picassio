@@ -417,7 +417,6 @@ test("a film that failed says why in the chat and the library, and one click fil
   const notice = page.getByRole("alert").filter({ hasText: '"Intro.mp4" is not finished.' });
   await expect(notice).toContainText(why);
   await expect(page.getByRole("button", { name: "Film it again" })).toHaveCount(2);
-  await page.screenshot({ path: "/tmp/t6-film-failed.png" });
   await notice.getByRole("button", { name: "Film it again" }).click();
   await expect(page.getByText(why)).toHaveCount(0);
   expect(asked).toEqual([expect.stringContaining(`/api/assets/${intro!.id}/film-again`)]);
