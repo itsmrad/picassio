@@ -169,6 +169,19 @@ test("a reset confirms the address too", async () => {
   expect(await signIn(email, NEXT)).toBe(200);
 });
 
+test("the address of a deleted account is new again, and must be confirmed again", async () => {
+  const old = await join("lou");
+  expect((await old("POST", "/api/account/delete", { password: PASSWORD })).status).toBe(200);
+  const again = { name: "Lou", email: old.email, password: NEXT };
+  expect((await post("sign-up/email", again)).body.token).toBeNull();
+  const link = await linkFor(old.email, 2);
+  expect(link).toContain("/confirm-email?token=");
+  expect(await signIn(old.email, NEXT)).toBe(401);
+  expect((await confirm(link)).status).toBe(200);
+  expect(await signIn(old.email, NEXT)).toBe(200);
+  expect(await signIn(old.email, PASSWORD)).toBe(401);
+});
+
 test("Google never opens an account that someone else made with the address", async () => {
   // Someone signs up with an address that is not theirs, and its owner confirms it.
   const stranger = await server.signUp("owner");

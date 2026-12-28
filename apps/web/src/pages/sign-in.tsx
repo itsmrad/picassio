@@ -163,6 +163,12 @@ function SignInForm({ again }: { again?: string }) {
           Forgot password?
         </a>
       )}
+      {isNew && setup.data?.confirmFirst === false && (
+        <p className="text-text-2">
+          This server cannot send email. Keep your password safe: if you forget it, only the person
+          who runs the server can help.
+        </p>
+      )}
       <Button type="submit" look="primary" size="lg" busy={busy}>
         {isNew ? "Create account" : "Sign in"}
       </Button>

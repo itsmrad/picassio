@@ -3,6 +3,7 @@ import { openMailbox } from "../../server/test/mailbox.ts";
 import { startProcess } from "../../server/test/process.ts";
 import { test as base, expect, type Page } from "./base.ts";
 import { PASSWORD } from "./helpers.ts";
+import { freePort } from "./server.ts";
 
 /** Lets a test sign a link that is already too old. */
 const SECRET = "only-for-browser-tests-0123456789abcdef";
@@ -20,7 +21,11 @@ const test = base.extend<object, { mailbox: Awaited<ReturnType<typeof openMailbo
     ],
     url: [
       async ({ mailbox }, use) => {
-        const { url, close } = await startProcess({
+        // Known before it starts, because links and allowed pages follow its address.
+        const port = await freePort();
+        const url = `http://localhost:${port}`;
+        const { close } = await startProcess({
+          ...{ PORT: String(port), APP_URL: url },
           ...{
             SMTP_URL: mailbox.url,
             MAIL_FROM: "Picassio <hello@example.com>",
@@ -185,6 +190,19 @@ test("the pages say when the server cannot send email", async ({ page }) => {
   await expect(page.getByText("The link goes to its log.")).toBeVisible();
   await page.getByRole("button", { name: "Send link" }).click();
   await expect(page.getByText("the link is in the server's log")).toBeVisible();
+
+  const say = page.getByText("This server cannot send email. Keep your password safe");
+  const create = page.getByRole("button", { name: "Create an account" });
+  await page.goto("/");
+  await create.click();
+  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(say).toBeHidden();
+  await page.route("**/api/setup", (route) =>
+    route.fulfill({ json: { google: false, confirmFirst: false } }),
+  );
+  await page.reload();
+  await create.click();
+  await expect(say).toBeVisible();
 });
 
 test("no connection is said, and the address stays", async ({ page }) => {

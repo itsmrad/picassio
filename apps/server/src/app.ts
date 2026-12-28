@@ -92,6 +92,11 @@ export function createApp(services: Services) {
       "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the sign-in limit for all. Set it to the address of the HTTPS proxy in front of this server.",
     );
   }
+  if (config.NODE_ENV === "production" && !config.SMTP_URL) {
+    log.warn(
+      "SMTP_URL is not set, so this server cannot send email. People can sign up, but nobody confirms their address or can reset a forgotten password. Set SMTP_URL and MAIL_FROM to those of any mail server.",
+    );
+  }
   for (const name of ["ALLOW_LOCAL_MODELS", "WEBHOOK_ALLOW_PRIVATE"] as const) {
     if (!config[name] || isAtHome(config.APP_URL)) continue;
     log.warn(
