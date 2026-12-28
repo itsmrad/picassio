@@ -1,21 +1,42 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fetchLink, LINK_JOB, linkStopped } from "../assets/from-link.ts";
+import { GoOnAs, type Job, type JobContext } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { exportStopped, forgetSnapshots, forgetUnasked, runExport } from "./export.ts";
 import { findChip } from "./hardware.ts";
-import { ingest, ingestStopped } from "./ingest.ts";
+import { ingestStopped, makePreviews, makeReady } from "./ingest.ts";
+
+const PREVIEWS = "asset.ingest.previews";
+const FILM = "asset.ingest.film";
+/** From this length on, the previews of a file wait only for those of other long files. */
+const FILM_MS = 3 * 60_000;
 
 /** Registers the jobs that work on media files. */
 export function registerMediaJobs(services: Services) {
   const { jobs, config, log, ffmpeg } = services;
   const chip = findChip(ffmpeg, config.HARDWARE_ENCODING);
   chip.then((encoder) => log.info({ encoder }, "hardware video encoder"));
-  jobs.handle("asset.ingest", (context) => ingest(services, context), {
-    // A long film takes many minutes, and other people's files wait in the same queue.
-    perPerson: 2,
-    stopped: (job) => ingestStopped(services, job),
-  });
+  const stopped = (job: Job) => ingestStopped(services, job);
+  const resultOf = ({ job }: JobContext) => ({ assetId: job.payload.assetId });
+  const previews = async (context: JobContext) => {
+    const { limitMs } = context.job.payload as { limitMs: number };
+    await makePreviews(services, context, limitMs);
+    return resultOf(context);
+  };
+  jobs.handle(
+    "asset.ingest",
+    async (context) => {
+      const { kind, durationMs, limitMs } = await makeReady(services, context);
+      if (kind === "image") return resultOf(context);
+      return new GoOnAs(durationMs > FILM_MS ? FILM : PREVIEWS, { limitMs });
+    },
+    // Takes seconds, and people wait for it before they can begin.
+    { places: 4, perPerson: 2, stopped },
+  );
+  jobs.handle(PREVIEWS, previews, { perPerson: 2, stopped });
+  // These take many minutes. A short file, or an export, must not wait behind them.
+  jobs.handle(FILM, previews, { places: config.WORKER_CONCURRENCY, perPerson: 2, stopped });
   jobs.handle(LINK_JOB, (context) => fetchLink(services, context), {
     ...{ waits: true, perPerson: 2 },
     stopped: (job) => linkStopped(services, job),

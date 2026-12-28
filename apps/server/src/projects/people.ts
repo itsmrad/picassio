@@ -18,7 +18,7 @@ import { assets, jobs, projectInvites, projectMembers, projects, user } from "..
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
-import type { Jobs } from "../jobs/queue.ts";
+import { type Jobs, ofKind } from "../jobs/queue.ts";
 import { createMail } from "../mail.ts";
 import type { Runs } from "../studio/runs.ts";
 
@@ -304,7 +304,7 @@ export class People {
           and(
             eq(jobs.projectId, projectId),
             eq(jobs.ownerId, userId),
-            eq(jobs.type, "asset.ingest"),
+            ofKind("asset.ingest"),
             inArray(jobs.status, ["queued", "running"]),
           ),
         );

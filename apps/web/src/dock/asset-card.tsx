@@ -4,6 +4,7 @@ import { AudioLines, Ellipsis, Image, Plus, TriangleAlert, Video, X } from "luci
 import { type ReactNode, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { api, auth, read } from "../lib/api.ts";
+import { lacksPreview } from "../preview/preparing.ts";
 import { ASSET_DRAG_TYPE } from "../timeline/drop.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -11,8 +12,9 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { type Asset, applyAsset, fileUrl, rightsTo } from "./assets.ts";
+import { type Asset, applyAsset, fileUrl, isPreparing, rightsTo } from "./assets.ts";
 import { clock } from "./clock.ts";
+import { prepareAgain, useCanPrepareAgain, useStuckFiles } from "./import.ts";
 import { FilePicker, useAddOnTop, useAddToTimeline } from "./library.tsx";
 import { Listen } from "./listen.tsx";
 import { useDock } from "./open.ts";
@@ -59,8 +61,10 @@ function useAssetActions(asset: Asset) {
 
 export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
   const upload = useUploads((s) => s.uploads[asset.id]);
+  const stuck = useStuckFiles((s) => s.text);
   // First, because it can have been uploaded elsewhere after it stopped here.
   if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
+  if (isPreparing(asset) && stuck) return <Problem asset={asset} />;
   if (asset.status === "failed" || upload?.state === "failed" || upload?.state === "lost")
     return <Problem asset={asset} upload={upload} />;
   return <ArrivingCard asset={asset} upload={upload} />;
@@ -74,6 +78,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const add = useAddToTimeline();
   const addOnTop = useAddOnTop();
   const { remove } = useAssetActions(asset);
+  const queries = useQueryClient();
   const rights = useRights(asset);
   const editor = useEditorStore();
   const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
@@ -162,6 +167,15 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
             "separator",
             rights.mayChange && { label: "Rename", onSelect: () => setDialog("rename") },
             rights.mayChange && { label: "Tags", onSelect: () => setDialog("tags") },
+            rights.isMine &&
+              !!asset.error &&
+              lacksPreview(asset) && {
+                label: "Make the preview again",
+                onSelect: () =>
+                  void prepareAgain(queries, asset).catch((e) =>
+                    editor.getState().say(e.message, "error"),
+                  ),
+              },
             {
               label: "Download",
               onSelect: () => window.location.assign(`/api/assets/${asset.id}/download`),
@@ -363,6 +377,16 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const picker = useRef<HTMLInputElement>(null);
   const [checking, setChecking] = useState(false);
   const lost = upload?.state === "lost";
+  const stuck = useStuckFiles();
+  const queries = useQueryClient();
+  const canPrepareAgain = useCanPrepareAgain(asset);
+  const waits = isPreparing(asset);
+  const again = async () => {
+    if (waits) return stuck.again();
+    setChecking(true);
+    await prepareAgain(queries, asset).catch((e) => editor.getState().say(e.message, "error"));
+    setChecking(false);
+  };
   const goOnWith = async (file: File) => {
     const { say } = editor.getState();
     setChecking(true);
@@ -376,7 +400,10 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
   };
   const text = lost
     ? `Stopped at ${Math.floor((upload.sentBytes / upload.totalBytes) * 100)}%. Choose the same file to continue.`
-    : (upload?.error ?? asset.error ?? "This file could not be used. Upload it again.");
+    : (waits && stuck.text) ||
+      upload?.error ||
+      asset.error ||
+      "This file could not be used. Upload it again.";
   return (
     <li className="col-span-2 rounded-control bg-bg-2 p-3">
       <p className="flex items-center gap-2 text-sm">
@@ -399,6 +426,11 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
         )}
         {upload?.state === "failed" && (
           <Button size="sm" onClick={() => retryUpload(asset.id)}>
+            Try again
+          </Button>
+        )}
+        {(waits || canPrepareAgain) && (
+          <Button size="sm" busy={checking} onClick={again}>
             Try again
           </Button>
         )}

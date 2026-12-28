@@ -4,6 +4,7 @@ import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resi
 import { useLocation } from "wouter";
 import { useAssetNews } from "../dock/assets.ts";
 import { Dock } from "../dock/dock.tsx";
+import { useWatchedFiles } from "../dock/import.ts";
 import { forgetDraft } from "../dock/kept-draft.ts";
 import { startDock, startsWithBrief, useDock } from "../dock/open.ts";
 import { useRecordings } from "../dock/recording.ts";
@@ -189,7 +190,9 @@ function Workspace() {
   useRecordings();
   const told = useEditor((s) => s.told);
   const isViewer = useEditor((s) => s.role === "viewer");
-  useAssetNews(useEditor((s) => s.projectId));
+  const projectId = useEditor((s) => s.projectId);
+  useAssetNews(projectId);
+  useWatchedFiles(projectId);
   return (
     <div className="flex h-full flex-col gap-px">
       <p aria-live="polite" data-told className="sr-only">

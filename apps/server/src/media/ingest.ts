@@ -6,7 +6,7 @@ import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { type Asset, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
 import { PlainError } from "../errors.ts";
-import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
+import { canRetry, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, plainSound, seconds, TO_JPEG } from "./ffmpeg.ts";
@@ -44,36 +44,27 @@ const NO_SOUND = "The sound was left out, because it stops for more than 20 minu
 export const DISK_FULL = "The server has run out of disk space. Please try again later.";
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
+type Context = Omit<JobContext, "job"> & { job: Pick<Job, "payload" | "ownerId" | "projectId"> };
+
 /**
  * Stores an uploaded file and makes its previews. The asset becomes `ready` as soon as the original
  * and a thumbnail are stored; `proxy`, `strip`, and `peaks` appear in `files` as they are finished.
  */
-export async function ingest(
-  services: Services,
-  {
-    job,
-    signal: jobSignal,
-    progress,
-  }: Omit<JobContext, "job"> & { job: Pick<Job, "payload" | "ownerId" | "projectId"> },
-) {
-  const { assets, storage, ffmpeg } = services;
-  const { assetId, path: upload } = job.payload as { assetId: string; path: string };
-  // For whoever has it now: the person who added it may have left the project meanwhile.
-  const asset = await assets.forCleanUp(assetId);
-  if (!asset || asset.deletedAt) throw new PermanentError("This file was deleted.");
-  const work = await newWork(services, "ingest", job);
-  // Without a usable original there is no point in making previews.
-  const failure = new AbortController();
-  const signal = AbortSignal.any([jobSignal, failure.signal]);
-  let ready = asset.status === "ready";
-  try {
-    const path = await locate(services, asset, upload, join(work, "original"), signal);
+export async function ingest(services: Services, context: Context) {
+  const { kind, limitMs } = await makeReady(services, context);
+  if (kind !== "image") await makePreviews(services, context, limitMs);
+}
+
+/** The first and quick part: from here on people can work with the file. */
+export const makeReady = (services: Services, context: Context) =>
+  onAsset(services, context, async ({ asset, path, work, signal }) => {
+    const { assets, storage, ffmpeg } = services;
     const info = await inspect(ffmpeg, path, signal);
     const mime = info.mimes.includes(asset.mime) ? asset.mime : info.mimes[0]!;
     // Parts from an earlier try are made again.
-    let files: AssetFiles = { ...asset.files, parts: undefined };
-    await assets.update(assetId, {
-      ...(!ready && { status: "processing" }),
+    const files: AssetFiles = { ...asset.files, parts: undefined };
+    await assets.update(asset.id, {
+      ...(asset.status !== "ready" && { status: "processing" }),
       error: null,
       files,
       kind: info.kind,
@@ -84,24 +75,38 @@ export async function ingest(
       fps: info.kind === "video" ? info.video!.fps : null,
       hasAudio: info.audio !== null,
     });
-
-    const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
-      const key = `assets/${assetId}/${name}${ending}`;
+    const add = async (name: "original" | "thumb", file: string, type: string) => {
+      const key = `assets/${asset.id}/${name}`;
       await storage.putFile(key, file, type, { finished: true });
-      files = { ...files, [name]: key, ...(name === "proxy" && { parts: undefined }) };
-      if (ready) await assets.update(assetId, { files });
+      files[name] = key;
     };
-
-    const usable = together([
+    const [, , sha256] = await together([
       asset.files.original ? undefined : add("original", path, mime),
       makeThumb(ffmpeg, path, info, join(work, "thumb.jpg"), signal).then((thumb) =>
         thumb ? add("thumb", thumb, "image/jpeg") : undefined,
       ),
       asset.sha256 ?? hashOf(createReadStream(path, { signal })),
-    ]).then(async ([, , sha256]) => {
-      ready = true;
-      await assets.update(assetId, { files, sha256, status: "ready" });
-    });
+    ]);
+    await assets.update(asset.id, { files, sha256, status: "ready" });
+    if (info.kind === "image") await rm(uploadOf(context.job), { force: true });
+    return info;
+  });
+
+/** The second part. The file is in use by now, so what fails here leaves it as it is. */
+export const makePreviews = (services: Services, context: Context, limitMs: number) =>
+  onAsset(services, context, async ({ asset, path, work, signal, fail }) => {
+    const { assets, storage, ffmpeg } = services;
+    const assetId = asset.id;
+    const info: Accepted = { ...(await ffmpeg.probe(path, { signal })), kind: asset.kind, limitMs };
+    // Parts from an earlier try are made again.
+    let files: AssetFiles = { ...asset.files, parts: undefined };
+    const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
+      const key = `assets/${assetId}/${name}${ending}`;
+      await storage.putFile(key, file, type, { finished: true });
+      files = { ...files, [name]: key, ...(name === "proxy" && { parts: undefined }) };
+      await assets.update(assetId, { files });
+    };
+
     // A video with a very long gap in its sound is still good to look at.
     let leftOut = false;
     const hasGap = (error: unknown) => error instanceof FfmpegError && error.reason === "gap";
@@ -111,7 +116,7 @@ export async function ingest(
       leftOut = true;
       // Whoever opened the first parts expects sound in the rest.
       files = { ...files, parts: undefined };
-      await assets.update(assetId, { hasAudio: false, ...(ready && { files }) });
+      await assets.update(assetId, { hasAudio: false, files });
     };
     const parts = assets.partsPath(assetId);
     const tryProxy = () =>
@@ -119,10 +124,10 @@ export async function ingest(
         signal,
         parts,
         onProgress: (ms) => {
-          progress(ms / info.durationMs, "Making a smooth preview");
+          context.progress(ms / info.durationMs, "Making a smooth preview");
           if (files.parts || !existsSync(join(parts, PARTS_LIST))) return;
           files = { ...files, parts: `assets/${assetId}/parts` };
-          if (ready) assets.update(assetId, { files }).catch((error) => failure.abort(error));
+          assets.update(assetId, { files }).catch(fail);
         },
       });
     const copy = tryProxy()
@@ -130,7 +135,7 @@ export async function ingest(
         await leaveOutSound(error);
         return tryProxy();
       })
-      .then(async (file) => file && { file, small: await ffmpeg.probe(file, { signal }) });
+      .then(async (file) => ({ file, small: await ffmpeg.probe(file, { signal }) }));
     const waveform = (file: string, audio: AudioInfo) =>
       makePeaks(ffmpeg, file, audio, join(work, "peaks"), info.limitMs, signal);
     const peaks =
@@ -138,14 +143,12 @@ export async function ingest(
       waveform(path, info.audio)
         .catch(async (error) => {
           // The preview copy can hold a longer gap, and has the silence written out.
-          const made = hasGap(error) && (await copy);
-          if (!made) throw error;
-          return made.small.audio && waveform(made.file, made.small.audio);
+          if (!hasGap(error)) throw error;
+          const { file, small } = await copy;
+          return small.audio && waveform(file, small.audio);
         })
         .then((file) => (file ? add("peaks", file, "application/octet-stream") : undefined));
-    const proxy = copy.then(async (made) => {
-      if (!made) return;
-      const { file, small } = made;
+    const proxy = copy.then(async ({ file, small }) => {
       const { durationMs } = small;
       let note = leftOut ? NO_SOUND : null;
       if (durationMs < info.durationMs * 0.9) {
@@ -167,14 +170,44 @@ export async function ingest(
         "image/jpeg",
       );
     });
-    usable.catch((error) => failure.abort(error));
     // Everything has to stop before the work folder is removed.
-    const results = await Promise.allSettled([usable, peaks, proxy]);
-    failure.signal.throwIfAborted();
-    for (const result of results) if (result.status === "rejected") throw result.reason;
+    await together([peaks, proxy]);
     await assets.update(assetId, { files });
-    await rm(upload, { force: true });
-    return { assetId };
+    await rm(uploadOf(context.job), { force: true });
+  });
+
+const uploadOf = ({ payload }: Pick<Job, "payload">) => (payload as { path: string }).path;
+
+interface AssetWork {
+  asset: Asset;
+  /** The file, on this machine. */
+  path: string;
+  /** A folder that goes when the work ends. */
+  work: string;
+  signal: AbortSignal;
+  /** Stops all that is under way. */
+  fail(error: unknown): void;
+}
+
+/** Gives work on a file what it needs, and says why it failed in words for people. */
+async function onAsset<T>(
+  services: Services,
+  { job, signal: jobSignal }: Context,
+  task: (work: AssetWork) => Promise<T>,
+): Promise<T> {
+  const { assets } = services;
+  const { assetId } = job.payload as { assetId: string };
+  // For whoever has it now: the person who added it may have left the project meanwhile.
+  const asset = await assets.forCleanUp(assetId);
+  if (!asset || asset.deletedAt) throw new PermanentError("This file was deleted.");
+  const ready = asset.status === "ready";
+  const work = await newWork(services, "ingest", job);
+  const failure = new AbortController();
+  const fail = (error: unknown) => failure.abort(error);
+  const signal = AbortSignal.any([jobSignal, failure.signal]);
+  try {
+    const path = await locate(services, asset, uploadOf(job), join(work, "original"), signal);
+    return await task({ asset, path, work, signal, fail });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new PlainError(DISK_FULL);
     if (!(error instanceof FfmpegError)) throw error;
@@ -207,8 +240,7 @@ export async function ingestStopped({ assets }: Services, job: Job) {
   const asset = await assets.forCleanUp(assetId);
   const cancelled = job.status === "cancelled";
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
-  const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;
-  if (!canRetry) await rm(upload, { force: true });
+  if (!canRetry(job) || asset?.deletedAt) await rm(upload, { force: true });
   await rm(assets.partsPath(assetId), { recursive: true, force: true });
   if (asset?.status === "ready") {
     const files = { ...asset.files, parts: undefined };
@@ -360,8 +392,7 @@ async function makeProxy(
   info: Accepted,
   to: string,
   { parts, ...options }: { parts: string; signal: AbortSignal; onProgress: (ms: number) => void },
-): Promise<string | null> {
-  if (info.kind === "image") return null;
+): Promise<string> {
   const video = info.kind === "video" ? info.video : null;
   // The copy takes less room than the original, also when that is long and strongly compressed.
   const original = ((await stat(path)).size * 8) / info.durationMs;

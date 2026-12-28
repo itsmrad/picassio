@@ -37,7 +37,7 @@ export function usePreparing(projectId: string, assets: Asset[] | undefined): Pr
       {
         job: (event) => {
           // The kind of job takes the place of the kind of event.
-          if (event.type !== "asset.ingest") return;
+          if (!event.type.startsWith("asset.ingest")) return;
           const news = event as unknown as News;
           queries.setQueryData<Preparing>(queryKey, (known) => after(known ?? NOTHING, news));
         },
