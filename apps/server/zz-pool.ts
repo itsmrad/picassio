@@ -18,4 +18,4 @@ const a = cpu(), t = performance.now();
 await renderParts({ programs, doc, files, size, fps, encoder } as any, parts, { signal: new AbortController().signal, threads, onFrames: () => {} });
 const w = (performance.now() - t) / 1000, b = cpu();
 console.log(`cores ${availableParallelism()} (usual threads ${mostThreads()}), threads ${threads}, encoder threads ${per}: ${(secs * fps / w).toFixed(1)} frames/s, machine busy ${(100 * (1 - (b.idle - a.idle) / (b.all - a.all))).toFixed(0)}%`);
-const { createHash } = await import("node:crypto"); const h = createHash("md5"); for (const p of parts) { h.update(readFileSync(p.path)); rmSync(p.path); } console.log(`frames md5 ${h.digest("hex")}`);
+const { createHash } = await import("node:crypto"); const h = createHash("md5"); let size2 = 0; for (const p of parts) { size2 += readFileSync(p.path).length; h.update(readFileSync(p.path)); rmSync(p.path); } console.log(`frames size ${(size2 * 8 / secs / 1e6).toFixed(1)} Mbit/s, processor ${(1000 * availableParallelism() * (1 - (b.idle - a.idle) / (b.all - a.all)) * w / (secs * fps)).toFixed(0)} ms per frame, md5 ${h.digest("hex")}`);

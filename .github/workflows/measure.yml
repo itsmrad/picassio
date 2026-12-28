@@ -4,7 +4,7 @@ jobs:
   measure:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { what: [prof, pool, plain] } }
+    strategy: { fail-fast: false, matrix: { what: [calm] } }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -19,12 +19,8 @@ jobs:
       - run: |
           export FFMPEG_PATH=~/.cache/picassio/bin/ffmpeg FFPROBE_PATH=~/.cache/picassio/bin/ffprobe
           lscpu | grep -E "Model name|^CPU\(s\)|Thread"; free -g | head -2
-          $FFMPEG_PATH -v error -f lavfi -i "gradients=s=1920x1080:r=25:d=62:speed=0.02:n=6,noise=alls=5:allf=t" -f lavfi -i "sine=300:d=62" -c:v libx264 -preset veryfast -b:v 4M -g 125 -c:a aac /tmp/film.mp4
+          $FFMPEG_PATH -v error -f lavfi -i "gradients=s=1920x1080:r=25:d=62:speed=0.02:n=6,noise=alls=5:allf=t,gblur=sigma=2,drawbox=x=300+200*sin(t):y=200+100*cos(t):w=500:h=600:color=white@0.5:t=fill" -f lavfi -i "sine=300:d=62" -c:v libx264 -preset veryfast -b:v 4M -g 125 -c:a aac /tmp/film.mp4
           ls -la /tmp/film.mp4
           cd apps/server
           use() { cp zz-var/$1/*.ts src/media/; echo "frames == $1"; }
-          case ${{ matrix.what }} in
-            prof) for v in v0 v1 v2; do use $v; node zz-prof.ts /tmp/film.mp4 20 captions; done;;
-            pool) for i in 1 2 3; do for v in v0 v1 v2; do use $v; node zz-pool.ts /tmp/film.mp4 48 1 4; done; done;;
-            plain) for i in 1 2 3; do for v in v0 v1 v2; do use $v; PLAIN=1 node zz-pool.ts /tmp/film.mp4 48 1 4; done; done;;
-          esac
+          for i in 1 2 3; do for v in v0 v1; do use $v; for t in "1 4" "2 2"; do node zz-pool.ts /tmp/film.mp4 48 $t; done; done; done
