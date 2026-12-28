@@ -34,6 +34,8 @@ const TYPE_BY_ENDING: Record<string, string> = {
   aac: "audio/aac",
   wav: "audio/wav",
   ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
   flac: "audio/flac",
 };
 export const ACCEPT = Object.keys(TYPE_BY_ENDING)
@@ -83,7 +85,11 @@ export async function addFiles(
   for (const file of chosen) {
     const mime = mediaType(file);
     if (!mime) {
-      problems.push(`We can't read ${file.name}. Use MP4, MOV, WebM, JPG, PNG, MP3 or WAV.`);
+      problems.push(
+        /\.(zip|json)$/i.test(file.name)
+          ? `To open ${file.name}, go to all projects and choose New project, Open a project file.`
+          : `We can't read ${file.name}. Use MP4, MOV, WebM, JPG, PNG, MP3 or WAV.`,
+      );
       continue;
     }
     // A folder can be named like a video. Only reading it tells.

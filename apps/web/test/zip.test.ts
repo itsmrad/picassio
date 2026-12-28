@@ -20,8 +20,30 @@ test.each([
   const zip = new Blob([readFileSync(join(dir, `${name}.zip`))]);
   const files = await openZip(zip);
   expect(files.size).toBe(2);
-  expect(await (await files.get("project.json")!()).text()).toBe(FILES["project.json"]);
-  expect(await (await [...files.values()][1]!()).text()).toBe("sea");
+  expect(await (await files.get("project.json")!(8000)).text()).toBe(FILES["project.json"]);
+  expect(await (await [...files.values()][1]!(3)).text()).toBe("sea");
+});
+
+test("stops unpacking soon after the most bytes that are wanted", async () => {
+  writeFileSync(join(dir, "zeros"), new Uint8Array(20_000_000));
+  execFileSync("zip", ["-q", "zeros.zip", "zeros"], { cwd: dir });
+  const files = await openZip(new Blob([readFileSync(join(dir, "zeros.zip"))]));
+  const { size } = await files.get("zeros")!(1000);
+  expect(size).toBeGreaterThan(1000);
+  expect(size).toBeLessThan(1_000_000);
+});
+
+test("says when a zip is damaged", async () => {
+  execFileSync("zip", ["-q", "whole.zip", "project.json"], { cwd: dir });
+  const whole = readFileSync(join(dir, "whole.zip"));
+  const content = Buffer.from(whole);
+  content.fill(0xff, 45, 80);
+  const files = await openZip(new Blob([content]));
+  await expect(files.get("project.json")!(8000)).rejects.toThrow("The zip is damaged.");
+  // A name that is longer than the rest of the list.
+  const list = Buffer.from(whole);
+  list.writeUInt16LE(0xffff, list.lastIndexOf("PK\x01\x02", undefined, "latin1") + 28);
+  await expect(openZip(new Blob([list]))).rejects.toThrow("The zip is damaged.");
 });
 
 test("says when it is not a whole zip", async () => {

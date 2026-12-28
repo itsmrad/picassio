@@ -65,12 +65,12 @@ export function Dialog({
           {...(!description && { "aria-describedby": undefined })}
           style={{ maxWidth: width }}
           className={cx(
-            "fixed top-1/2 left-1/2 z-40 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-1/2 animate-fade flex-col",
+            "fixed top-1/2 left-1/2 z-40 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-1/2 animate-fade flex-col wrap-break-word",
             "rounded-dialog bg-bg-1 shadow-float outline outline-line focus-visible:outline-1 focus-visible:outline-line",
           )}
         >
           <header className="flex shrink-0 items-start gap-2 px-4 pt-4 pb-3">
-            <div className="grid flex-1 gap-1">
+            <div className="grid min-w-0 flex-1 gap-1 wrap-anywhere">
               <Radix.Title className="font-semibold text-lg">{title}</Radix.Title>
               {description && (
                 <Radix.Description className="text-text-2">{description}</Radix.Description>
