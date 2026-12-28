@@ -39,12 +39,6 @@ export const toPost = defineTool({
     cover: Time.describe(
       "The best picture: one face, large and clear, with a strong feeling, or the thing itself. Not during a cut",
     ),
-    cover_words: z
-      .string()
-      .trim()
-      .max(40)
-      .default("")
-      .describe("Two to five words written on the cover. Leave out if the picture says it"),
   }),
   does: "edit",
   async run(session, input, signal = new AbortController().signal) {
@@ -52,13 +46,12 @@ export const toPost = defineTool({
     const { services, options, durationMs } = session;
     if (!durationMs) throw new AppError(422, "empty", "The timeline is empty.");
     const hashtags = hashtagsFrom(input.hashtags);
-    const atMs = Math.min(session.at(input.cover), Math.max(0, durationMs - 100));
-    const cover = { atMs, title: input.cover_words };
-    const pictures = await picturesOf(session, cover, signal);
+    const coverMs = Math.min(session.at(input.cover), Math.max(0, durationMs - 100));
+    const pictures = await picturesOf(session, coverMs, signal);
     const written = {
       titles: [input.title],
       description: `${input.text}\n\n${hashtags.map((tag) => `#${tag}`).join(" ")}`,
-      ...{ tags: hashtags, chapters: [], revision: session.revision, cover },
+      ...{ tags: hashtags, chapters: [], revision: session.revision, coverMs },
     };
     await keepPublishText(services, options, written);
     const problems = [
@@ -71,7 +64,7 @@ export const toPost = defineTool({
           ? "This is the cover. If the face is small, hidden, blurred, or has its eyes shut, call this again with another moment."
           : "The cover cannot be shown before the files are ready.",
         problems.length &&
-          `The first second and the length decide who stays:\n${problems.map((one) => `- ${one}`).join("\n")}\nRepair it if it is not meant so.`,
+          `The first second and the length decide who stays:\n${problems.map((one) => `- ${one}`).join("\n")}\nRepair it once, unless it is meant so.`,
         `End your answer with this, as it stands. Only the bold words may be in the language of the user:\n\n${toCopy(written)}`,
       ]
         .filter(Boolean)
@@ -79,7 +72,7 @@ export const toPost = defineTool({
       said: "Wrote the text to post, and chose the cover",
       ...(pictures && {
         images: [
-          { mime: "image/jpeg", data: pictures[2]!, caption: `The cover, at ${sec(atMs)}s:` },
+          { mime: "image/jpeg", data: pictures[2]!, caption: `The cover, at ${sec(coverMs)}s:` },
         ],
       }),
     };
@@ -114,7 +107,7 @@ function lengthProblems({ durationMs, doc }: EditSession): string[] {
 /** The start, half a second later, and the cover. Nothing while a file is not ready. */
 async function picturesOf(
   { services, options, doc }: EditSession,
-  cover: { atMs: number; title: string },
+  coverMs: number,
   signal: AbortSignal,
 ) {
   const { ownerId, projectId } = options;
@@ -123,8 +116,8 @@ async function picturesOf(
   }
   looking.add(ownerId);
   try {
-    const times = [0, SOON_MS, cover.atMs];
-    const shown = withCover(doc, cover.title, cover.atMs);
+    const times = [0, SOON_MS, coverMs];
+    const shown = withCover(doc, "", coverMs);
     return await lookAt(services, { doc: shown, ownerId, projectId, times }, signal);
   } catch (error) {
     if (error instanceof AppError && error.code === "not_ready") return undefined;

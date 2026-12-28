@@ -44,6 +44,18 @@ test("a request edits the project, and one click undoes the whole turn", async (
   expect(await seconds(page)).toBe(24);
 });
 
+test("a text to post has a button that copies it", async ({ page, browserName }) => {
+  const canReadClipboard = browserName === "chromium";
+  if (canReadClipboard)
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await say(page, "Make it ready to post");
+  const done = turn(page, "done");
+  await expect(done.getByRole("textbox")).toHaveValue("Who burnt the rice?");
+  await done.getByRole("button", { name: /^Copy/ }).click();
+  if (canReadClipboard)
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Who burnt the rice?");
+});
+
 test("a reload in the middle of an answer picks it up where it is", async ({ page }) => {
   await say(page, "Explain it slowly");
   await expect(turn(page, "running").getByText("One moment.")).toBeVisible();

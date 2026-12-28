@@ -597,7 +597,7 @@ test("a finished video gets a title, a text, hashtags, and a cover, kept where t
   expect(kept).toMatchObject({
     titles: [post.title],
     description: `${post.text}\n\n#Rice #farmland #चावल`,
-    cover: { atMs: 4000, title: "" },
+    coverMs: 4000,
   });
   await expect(use("to_post", { ...post, hashtags: ["a?b", "one", "two"] })).rejects.toThrow(
     "cannot be a hashtag",
