@@ -616,6 +616,9 @@ test("empty places: under the tracks, between clips, and with a right-click", as
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000"]);
   await page.keyboard.press(`${mod}+z`);
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 8000-12000"]);
+  // The server has it a moment before the screen.
+  const c = project.clip("c");
+  await expect.poll(async () => (await c.boundingBox())!.x).toBeGreaterThan(b.x + b.width - 1);
   await page.mouse.click(b.x + b.width / 2, b.y + 30, { button: "right" });
   await page.getByRole("menuitem", { name: "Close this gap" }).click();
   await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000"]);
