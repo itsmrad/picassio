@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TranscriptWord } from "@picassio/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
@@ -80,13 +80,16 @@ export class Speech {
     return { asset, words: asset.transcript?.words ?? [] };
   }
 
-  /** Writes down what is said in an asset, with the time of every word. */
+  /**
+   * Writes down what is said in an asset, with the time of every word. Asked twice, it answers with
+   * the job that is already on its way.
+   */
   async transcribe(
     assetId: string,
     ownerId: string,
     options: { language?: string; runId?: string } = {},
   ): Promise<Job> {
-    const { assets, jobs } = this.deps;
+    const { assets, database, jobs } = this.deps;
     const asset = await assets.get(assetId, ownerId);
     if (asset.status !== "ready") {
       throw new AppError(409, "not_ready", "Wait until the file is ready, then try again.");
@@ -99,14 +102,34 @@ export class Speech {
     }
     const { provider } = await this.chooseListener(ownerId, options.language);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
-    return jobs.enqueue({
-      type: provider ? "asset.transcribe" : "asset.transcribe.local",
-      ownerId,
-      projectId: asset.projectId,
-      payload: { assetId, ...options, provider, paidBy },
-      priority: 5,
-      // Shown in the usage list once each, so a crash must not repeat it more than needed.
-      maxAttempts: 2,
+    return database.db.transaction(async (tx) => {
+      // One request at a time, or two would both see that nothing is on its way.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`transcript:${assetId}`}))`);
+      const [onItsWay] = await tx
+        .select()
+        .from(jobTable)
+        .where(
+          and(
+            eq(jobTable.ownerId, ownerId),
+            inArray(jobTable.type, ["asset.transcribe", "asset.transcribe.local"]),
+            inArray(jobTable.status, ["queued", "running"]),
+            eq(jobTable.cancelRequested, false),
+            sql`${jobTable.payload}->>'assetId' = ${assetId}`,
+          ),
+        );
+      if (onItsWay) return onItsWay;
+      return jobs.enqueue(
+        {
+          type: provider ? "asset.transcribe" : "asset.transcribe.local",
+          ownerId,
+          projectId: asset.projectId,
+          payload: { assetId, ...options, provider, paidBy },
+          priority: 5,
+          // Shown in the usage list once each, so a crash must not repeat it more than needed.
+          maxAttempts: 2,
+        },
+        tx,
+      );
     });
   }
 

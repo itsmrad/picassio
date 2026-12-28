@@ -10,6 +10,7 @@ import type { TranscriptWord } from "@picassio/core";
 import { saveTo } from "../download.ts";
 import { AppError } from "../errors.ts";
 import { findParts, lengthMs, readPart } from "./pcm.ts";
+import { leaveOutQuiet } from "./quiet.ts";
 import type { Listener } from "./types.ts";
 
 const MODEL = "onnx-community/whisper-base_timestamped";
@@ -114,13 +115,21 @@ export function localWhisper(folder: string): Listener {
           const samples = Float32Array.from(part.samples, (s) => s / 32_768);
           const offset = (start / sound.rate) * 1000;
           const longest = lengthMs(part);
-          for (const { text, timestamp } of await hear(engine, samples, signal)) {
-            const [from, to] = timestamp;
-            const at = (seconds: number | null) =>
-              Math.round(
-                offset + Math.max(0, Math.min(longest, (seconds ?? longest) * 1000) - LATE_MS),
-              );
-            words.push({ text: text.trim(), startMs: at(from), endMs: at(to) });
+          const at = (seconds: number | null) =>
+            Math.max(0, Math.min(longest, (seconds ?? longest) * 1000) - LATE_MS);
+          const heard = (await hear(engine, samples, signal)).map(
+            ({ text, timestamp: [from, to] }) => ({
+              text: text.trim(),
+              startMs: at(from),
+              endMs: at(to),
+            }),
+          );
+          for (const { text, startMs, endMs } of leaveOutQuiet(heard, part)) {
+            words.push({
+              text,
+              startMs: Math.round(offset + startMs),
+              endMs: Math.round(offset + endMs),
+            });
           }
         }
       } catch (error) {
