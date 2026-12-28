@@ -1,6 +1,7 @@
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { projectMembers } from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -59,7 +60,7 @@ it("says on the video why it could not be fetched, and can try again", async () 
   const { asset, job } = (await add({ url })).body;
   expect(await settled(asset.id)).toMatchObject({
     status: "failed",
-    error: expect.stringContaining("private or no longer there"),
+    error: "This video is private. Ask its owner for the file, and upload that instead.",
   });
   const film = join(server.services.config.DATA_DIR, "film.mp4");
   await program(`cp ${film} video.mp4; echo Found`);
@@ -68,7 +69,9 @@ it("says on the video why it could not be fetched, and can try again", async () 
 }, 40_000);
 
 it("refuses other links, other people's projects, and a video that does not fit", async () => {
-  expect((await add({ url: "https://example.com/a.mp4" })).status).toBe(422);
+  for (const other of ["https://example.com/a.mp4", "http://169.254.169.254/latest", "a.mp4"]) {
+    expect((await add({ url: other })).status).toBe(422);
+  }
   const ben = await server.signUp("ben");
   const theirs = (await ben("POST", "/api/projects", { name: "Mine" })).body.id;
   expect((await add({ url, projectId: theirs })).status).toBe(404);
@@ -78,4 +81,20 @@ it("refuses other links, other people's projects, and a video that does not fit"
   const { asset } = (await add({ url })).body;
   expect((await settled(asset.id)).error).toContain("up to 3 hours");
   config.MAX_UPLOAD_BYTES = MAX_UPLOAD_BYTES;
+});
+
+it("lets an editor of a project add a video, and not somebody who may only look", async () => {
+  await program(`cp ${join(server.services.config.DATA_DIR, "film.mp4")} video.mp4; echo Found`);
+  const { id: projectId } = (await ana("POST", "/api/projects", { name: "Ours" })).body;
+  for (const [role, status] of [
+    ["viewer", 403],
+    ["editor", 202],
+  ] as const) {
+    const guest = await server.signUp(role);
+    const { db } = server.services.database;
+    await db.insert(projectMembers).values({ projectId, userId: guest.userId, role });
+    const answer = await guest("POST", "/api/assets/from-link", { url, projectId });
+    expect([role, answer.status]).toEqual([role, status]);
+  }
+  expect((await ana("GET", `/api/assets?projectId=${projectId}`)).body).toHaveLength(1);
 });

@@ -4,6 +4,7 @@ import { readdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { type AddressInfo, BlockList, connect, isIP } from "node:net";
 import { isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
 import { AppError } from "../errors.ts";
 import { PermanentError } from "../jobs/queue.ts";
 
@@ -32,6 +33,12 @@ const HOSTS = [
 export function readLink(text: string): VideoLink {
   const refuse = () =>
     new AppError(422, "bad_link", "Paste the link of one YouTube or Instagram video.");
+  const unknownSite = () =>
+    new AppError(
+      422,
+      "unknown_site",
+      "We can get videos only from YouTube and Instagram. Download this one yourself and upload the file instead.",
+    );
   let url: URL;
   try {
     url = new URL(text.trim());
@@ -61,7 +68,7 @@ export function readLink(text: string): VideoLink {
     if (path[0] === "share" || id === "audio") throw refuse();
     return { site: "Instagram", url: `https://www.instagram.com/reel/${id}/` };
   }
-  throw refuse();
+  throw unknownSite();
 }
 
 interface Options {
@@ -79,6 +86,8 @@ interface Options {
   timeoutMs?: number;
   /** The picture to prefer, by its shorter side. */
   height?: number;
+  /** From 0 to 1, while it downloads. */
+  progress?(fraction: number): void;
 }
 
 export async function importLink(link: VideoLink, wanted: Options) {
@@ -89,6 +98,9 @@ export async function importLink(link: VideoLink, wanted: Options) {
   try {
     const { code, output, errors, tooLarge } = await download(link, gate.port, options);
     if (tooLarge) throw new PermanentError(TOO_LONG);
+    if (code === STILL_LIVE) {
+      throw new PermanentError("This video is still live. Add its link again when it has ended.");
+    }
     if (code !== 0) throw new PermanentError(explain(link, errors));
     // The program ends normally when the video is over a limit. When only the picture is, its sound
     // is left under a longer name, such as "video.f140.m4a".
@@ -101,14 +113,21 @@ export async function importLink(link: VideoLink, wanted: Options) {
   }
 }
 
+/** What the program ends with when a video is one that `--break-match-filters` leaves out. */
+const STILL_LIVE = 101;
+/** Before each line that says how far it is, to tell them from the title. */
+const DONE = "done:";
+
 function download(link: VideoLink, gatePort: number, options: Options & typeof EXAMPLE) {
   const { program, ffmpeg, cookies, dir, signal, maxBytes, maxMinutes, height } = options;
   const args = [
-    ...["--ignore-config", "--no-playlist", "--no-cache-dir", "--no-progress", "--no-warnings"],
+    ...["--ignore-config", "--no-playlist", "--no-cache-dir", "--no-warnings"],
+    ...["--progress", "--newline", "--progress-template", `download:${DONE}%(progress._percent)s`],
     ...["--use-extractors", link.site.toLowerCase(), "--proxy", `http://127.0.0.1:${gatePort}`],
     ...["--js-runtimes", `node:${process.execPath}`, "--downloader", "native"],
     ...["--socket-timeout", "20", "--retries", "2", "--extractor-retries", "1"],
-    ...["--match-filters", `!is_live & duration<=?${maxMinutes * 60}`],
+    ...["--match-filters", `duration<=?${maxMinutes * 60}`],
+    ...["--break-match-filters", "!is_live"],
     ...["--max-filesize", String(maxBytes), "--playlist-items", "1"],
     ...["-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "-S", `res:${height},vcodec:h264`],
     ...["--merge-output-format", "mp4", "-o", "video.%(ext)s", "-P", dir],
@@ -152,9 +171,15 @@ function download(link: VideoLink, gatePort: number, options: Options & typeof E
       clearInterval(watch);
       signal?.removeEventListener("abort", kill);
     };
-    let [output, errors] = ["", ""];
-    child.stdout.setEncoding("utf8").on("data", (text) => {
-      output = (output + text).slice(0, 10_000);
+    let [output, errors, done] = ["", "", 0];
+    createInterface(child.stdout).on("line", (line) => {
+      if (!line.startsWith(DONE)) {
+        output = `${output}${line}\n`.slice(0, 10_000);
+        return;
+      }
+      // Picture and sound can come one after the other, each from 0 to 100. The picture is most of it.
+      done = Math.max(done, Number.parseFloat(line.slice(DONE.length)) || 0);
+      options.progress?.(Math.min(1, done / 100));
     });
     child.stderr.setEncoding("utf8").on("data", (text) => {
       errors = (errors + text).slice(-10_000);
@@ -183,19 +208,53 @@ const NOT_SET_UP =
 const lengthOf = (minutes: number) =>
   minutes < 120 ? `${minutes} minutes` : `${minutes / 60} hours`;
 
+/** The first that fits counts: a private video, for one, also asks to sign in. */
+const REASONS: [RegExp, (site: string) => string][] = [
+  [/No such file|not found: node|env: /i, () => NOT_SET_UP],
+  [
+    /rate.?limit|HTTP Error 429|too many requests/i,
+    (site) =>
+      `${site} gets too many requests from our server right now. Try again in an hour, or upload the file instead.`,
+  ],
+  [
+    /private|who follow this account/i,
+    () => "This video is private. Ask its owner for the file, and upload that instead.",
+  ],
+  [
+    // Instagram answers the same for a post that is hidden and one that is gone.
+    /empty media/i,
+    (site) =>
+      `${site} does not show this video without an account, or it was removed. Check the link, or upload the file instead.`,
+  ],
+  [
+    /confirm your age|age.restricted|members|log.?in|registered users/i,
+    (site) =>
+      `${site} shows this video only to people who sign in. Download it yourself and upload the file instead.`,
+  ],
+  [
+    /not a bot|sign in|cookies|not granting|HTTP Error 403/i,
+    (site) =>
+      `${site} does not let our server fetch this video. Download it yourself and upload the file instead.`,
+  ],
+  [
+    /no video in this post|no video formats|only images/i,
+    () => "There is no video behind this link. Paste the link of a video.",
+  ],
+  [
+    /live event|premieres in/i,
+    () => "This video has not started yet. Add its link again when it has ended.",
+  ],
+  [
+    /unavailable|not available|removed|does not exist|terminated|HTTP Error 404/i,
+    () => "This video is no longer there. Check the link, or upload the file instead.",
+  ],
+];
+
 function explain({ site }: VideoLink, errors: string): string {
-  if (/No such file|not found: node|env: /i.test(errors)) return NOT_SET_UP;
-  if (
-    /not a bot|sign in|log.?in|cookies|empty media|not granting|HTTP Error (403|429)|rate.?limit/i.test(
-      errors,
-    )
-  ) {
-    return `${site} does not let our server fetch this video. Download it yourself and upload the file instead.`;
-  }
-  if (/private|unavailable|removed|does not exist|HTTP Error 404/i.test(errors)) {
-    return "This video is private or no longer there. Check the link, or upload the file.";
-  }
-  return `We could not fetch this video from ${site}. Upload the file instead.`;
+  // What follows is advice to whoever runs the program, with words such as "cookies" in it.
+  const said = errors.replace(/\.? *Use --cookies[\s\S]*/, "");
+  const reason = REASONS.find(([pattern]) => pattern.test(said))?.[1];
+  return reason?.(site) ?? `We could not fetch this video from ${site}. Upload the file instead.`;
 }
 
 /**

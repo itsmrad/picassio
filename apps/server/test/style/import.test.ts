@@ -41,7 +41,9 @@ describe("reading a link", () => {
     // Neither holds the id of a video.
     "https://www.instagram.com/share/reel/BAx1b2c3d4",
     "https://www.instagram.com/reels/audio/1234567890/",
-  ])("refuses %s", (typed) => expect(() => readLink(typed)).toThrow("Paste the link"));
+  ])("refuses %s", (typed) =>
+    expect(() => readLink(typed)).toThrow(/Paste the link of one|only from YouTube/),
+  );
 });
 
 describe("the gate the download program goes through", () => {
@@ -83,6 +85,11 @@ describe("the gate the download program goes through", () => {
   });
 });
 
+test("says which sites it knows", () => {
+  expect(() => readLink("https://example.com/a.mp4")).toThrow("only from YouTube and Instagram");
+  expect(() => readLink("https://www.youtube.com/@somebody")).toThrow("Paste the link of one");
+});
+
 test("says what to do when a site refuses this server", async () => {
   const dir = await mkdtemp(join(tmpdir(), "picassio-link-"));
   const program = join(dir, "refused");
@@ -113,6 +120,51 @@ describe("the download program", () => {
       return false;
     }
   };
+
+  // What the program really says, shortened.
+  const advice = "Use --cookies-from-browser or --cookies for the authentication. See https://x";
+  test.each([
+    ["[youtube] a: Private video. Please sign in", "This video is private."],
+    ["This content is only available for registered users who follow this account", "is private."],
+    ["[youtube] a: This video is unavailable", "This video is no longer there."],
+    [
+      "[youtube] a: Video unavailable. This video has been removed",
+      "This video is no longer there.",
+    ],
+    [
+      "[Instagram] a: Instagram sent an empty media response",
+      "without an account, or it was removed",
+    ],
+    ["[youtube] a: Sign in to confirm your age", "only to people who sign in"],
+    ["[Instagram] a: You need to log in to access this content", "only to people who sign in"],
+    ["[youtube] a: Sign in to confirm you're not a bot", "does not let our server fetch"],
+    ["Unable to download webpage: HTTP Error 429: Too Many Requests", "Try again in an hour"],
+    ["You have exceeded the rate-limit for accessing posts anonymously", "Try again in an hour"],
+    ["[Instagram] a: There is no video in this post", "There is no video behind this link."],
+    ["[youtube] a: Premieres in 3 hours", "has not started yet"],
+    ["Something new", "We could not fetch this video from YouTube. Upload the file instead."],
+  ])("%s", async (says, expected) => {
+    const options = await pretend(`cat >&2 <<'EOF'\nERROR: ${says}. ${advice}\nEOF\nexit 1`);
+    const error = await importLink(link, options).catch((e: Error) => e.message);
+    expect(error).toContain(expected);
+    // One or two short sentences, and none of the program's own words.
+    expect(error).not.toContain("cookies");
+  });
+
+  test("says that a video is still live", async () => {
+    await expect(importLink(link, await pretend("exit 101"))).rejects.toThrow("still live");
+  });
+
+  test("tells how far it is, and never goes back", async () => {
+    const lines = ["Title", "done:NA", "done:40.5", "done:100.0", "done:3.0"];
+    const options = await pretend(
+      `echo film > video.mp4; ${lines.map((l) => `echo ${l}`).join(";")}`,
+    );
+    const told: number[] = [];
+    const { title } = await importLink(link, { ...options, progress: (done) => told.push(done) });
+    expect(title).toBe("Title");
+    expect(told).toEqual([0, 0.405, 1, 1]);
+  });
 
   test("is stopped together with the programs it started", async () => {
     const options = await pretend("sleep 60 &\necho $! > child\nwait");

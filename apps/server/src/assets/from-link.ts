@@ -70,13 +70,14 @@ export async function fetchLink(services: Services, { job, signal, progress }: J
   // An earlier try got as far as handing it over.
   if (asset.sizeBytes) return { assetId };
   await assets.update(assetId, { status: "processing", error: null });
-  progress(0.05, "Fetching the video");
+  progress(0.05, "Getting the video");
   const dir = await newWork(services, "link", asset);
   try {
     const { path, title } = await importLink(readLink(url), {
       ...{ program: config.YTDLP_PATH, ffmpeg: config.FFMPEG_PATH, dir, signal },
       cookies: config.IMPORT_COOKIES_FILE,
       ...{ ...LIMITS, maxBytes: config.MAX_UPLOAD_BYTES },
+      progress: (done) => progress(0.05 + done * 0.9, "Getting the video"),
     });
     const { size: sizeBytes } = await stat(path);
     await find();
