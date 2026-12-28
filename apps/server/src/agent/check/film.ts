@@ -35,6 +35,7 @@ import {
   pictureFaults,
   STEP_MS,
   saidAt,
+  shownClips,
   soundFaults,
   textFaults,
   voiceRanges,
@@ -230,7 +231,8 @@ async function lookAt(context: Context, film: Film, moments: Moment[]) {
   const seen = moments.map((moment, i): Seen => {
     const picture = pictures[i]!;
     const hash = createHash("sha256").update(pixelsOf(picture).data).digest("hex");
-    const written = clipsAt[i]!.map(wordsOn).filter(Boolean).join(" / ");
+    const there = shownClips(doc).filter((clip) => isOver(clip, moment.atMs));
+    const written = there.map(wordsOn).filter(Boolean).join(" / ");
     const onlyWords = isOnlyWords(doc, moment.atMs);
     return { ...moment, picture, hash, written, onlyWords, said: saidAt(words, moment.atMs) };
   });
