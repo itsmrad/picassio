@@ -49,3 +49,11 @@ Files stay on your own server or in your own bucket. Only you can open them, exc
 Picassio comes with a small library of music and effects that you may use in any video. In the
 **Library**, choose **Music** or **Effects**, then **Add**. A program uses `GET /api/v1/sounds` and
 `POST /api/v1/sounds/:id`.
+
+## Free pictures, clips, and sounds by others
+
+A program can search them with `GET /api/v1/stock?query=beach&kind=image` (`video` and `audio` too),
+then add one with `POST /api/v1/stock`, sending its `source`, `kind`, and `id`. There is no screen for
+this yet. Pictures and sounds come from Openverse without a key; video needs a free Pexels or Pixabay
+key, which you can add under **Settings**, **Your keys**. Each result names its author, licence, and
+page: show them where the licence asks for it.
