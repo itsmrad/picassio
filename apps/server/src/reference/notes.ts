@@ -538,13 +538,13 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/undo": {
     title: "Undo",
     about:
-      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those. Send a new commitId, not that of the edit, and the same one again if no answer came: the undo is then done once.",
+      "Reverses the edit whose revision you send, or the group of edits you name. Without either, it reverses the last edit made by a program or the chat, never one a person made by hand. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those. Send a new commitId, not that of the edit, and the same one again if no answer came: the undo is then done once.",
     answer: Commit,
   },
   "POST /projects/:id/redo": {
     title: "Redo",
     about:
-      "Takes back the last undo. Send a new commitId, and the same one again if no answer came: the redo is then done once.",
+      "Brings back what a program undid last, unless a program or the chat has made an edit since. Send a new commitId, and the same one again if no answer came: the redo is then done once.",
     answer: Commit,
   },
   "GET /projects/:id/history": { title: "Read the history", answer: z.array(Revision) },
@@ -723,7 +723,7 @@ export const NOTES: Record<string, Note> = {
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
     about:
-      "This can cost money. Without a key for it, English is written down for free. The words are in the media details when the job is done.",
+      "This can cost money. Without a key for it, English is written down for free: send language en, or it is refused with choose_language. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /usage": {

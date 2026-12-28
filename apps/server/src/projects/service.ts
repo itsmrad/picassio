@@ -453,7 +453,8 @@ export class Projects {
 
   /**
    * Reverses the newest edit that is not undone, together with the rest of its group, or a chosen
-   * group such as one agent turn, or the change that a revision belongs to. Anything changed again
+   * group such as one agent turn, or the change that a revision belongs to. Without a choice, a
+   * program goes only through what programs did, never what a person did. Anything changed again
    * since then keeps its newer value. When later edits are in the way, it is refused with
    * `undo_blocked`, or with `skip` the edit before it is undone instead. `by` is the group that
    * asked for it.
@@ -486,7 +487,7 @@ export class Projects {
         options.groupId ? eq(revisions.groupId, options.groupId) : undefined,
         options.revision ? eq(revisions.revision, options.revision) : undefined,
       );
-      const wanted = [chosen];
+      const wanted = [chosen ?? own()];
       for (;;) {
         const [newest] = await tx
           .select()
@@ -595,7 +596,10 @@ export class Projects {
     });
   }
 
-  /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
+  /**
+   * Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. For a
+   * program, only what programs did counts, as for `undo`.
+   */
   async redo(
     projectId: string,
     ownerId: string,
@@ -603,33 +607,39 @@ export class Projects {
   ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
       if (commitId && (await this.savedAs(projectId, commitId, tx))) return unchanged(project);
-      const inProject = eq(revisions.projectId, projectId);
+      const mine = own();
       // Without what they changed, which can be large and is needed of one only.
+      const { revision, kind, author, label, targets } = revisions;
       const rows = await tx
-        .select({ revision: revisions.revision, kind: revisions.kind })
+        .select({ revision, kind, author, label, targets })
         .from(revisions)
-        .where(inProject)
+        .where(
+          and(
+            eq(revisions.projectId, projectId),
+            // Undos and redos by a person still count: they decide what is undone now.
+            mine && or(mine, ne(revisions.kind, "edit")),
+          ),
+        )
         .orderBy(desc(revisions.revision))
         .limit(1000);
-      let skip = 0;
-      let undo: number | undefined;
+      const settled = new Set<number>();
+      let last: (typeof rows)[number] | undefined;
       for (const row of rows) {
         if (row.kind === "edit") break;
-        if (row.kind === "redo") skip++;
-        else if (skip > 0) skip--;
-        else {
-          undo = row.revision;
+        const targets = row.targets ?? [];
+        const newest = !targets.some((target) => settled.has(target));
+        for (const target of targets) settled.add(target);
+        if (newest && row.kind === "undo" && (!mine || row.author === "agent")) {
+          last = row;
           break;
         }
       }
-      const [last] = undo
-        ? await tx
-            .select()
-            .from(revisions)
-            .where(and(inProject, eq(revisions.revision, undo)))
-        : [];
       if (!last?.targets) throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
-      const reversed = reverse(project.doc, [last.effects]);
+      const [undo] = await tx
+        .select({ effects: revisions.effects })
+        .from(revisions)
+        .where(and(eq(revisions.projectId, projectId), eq(revisions.revision, last.revision)));
+      const reversed = reverse(project.doc, [undo!.effects]);
       if (!reversed) {
         const text = `Later edits are in the way of "${last.label.replace("Undo", "Redo")}".`;
         throw new AppError(409, "redo_blocked", text);
@@ -834,8 +844,14 @@ const unchanged = ({ revision, doc, updatedAt }: Project): Written => ({
   effects: [],
 });
 
-/** An API key acts for a program, not for a person at the keyboard. */
-const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+/** An API key acts for a program, not for a person at the keyboard. Jobs remember the key. */
+export const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
+/**
+ * What undo and redo go through when nothing is chosen.
+ * shortcut: all programs and the chat count as one, tell them apart when revisions keep the key.
+ */
+const own = () => (currentKeyId() ? eq(revisions.author, "agent") : undefined);
 
 /** The first picture or video that is seen: its thumbnail stands for the project in lists. */
 function coverOf(doc: ProjectDoc): string | null {
