@@ -9,7 +9,7 @@ import {
 } from "@picassio/core";
 import { expect, test } from "vitest";
 import { fitIn, musicStart } from "../src/dock/fit.ts";
-import { placeAsset, roleOf } from "../src/dock/place.ts";
+import { placeAsset, placeOnTop, roleOf } from "../src/dock/place.ts";
 
 const run = (doc: ProjectDoc, ops: OpInput[]) =>
   applyOps(
@@ -38,6 +38,22 @@ const add = (doc: ProjectDoc, asset: AssetRef, atMs: number) => {
 };
 const spans = (doc: ProjectDoc, role: string) =>
   doc.tracks.find((t) => t.role === role)!.clips.map((c) => [c.startMs, clipEnd(c)]);
+
+test("on top goes over the talk from the playhead, and never plays alone after it", () => {
+  const { doc } = add(emptyProject(), talk, 0);
+  const still: AssetRef = { ...talk, id: "ast_still", kind: "image", durationMs: null };
+  const onTop = (atMs: number, isSticker = false, to = doc) =>
+    run(to, placeOnTop(to, still, atMs, isSticker).ops);
+  const sticker = onTop(3000, true);
+  expect(spans(sticker, "main")).toEqual([[0, 10_000]]);
+  expect(spans(sticker, "overlay")).toEqual([[3000, 7000]]);
+  const look = (from: ProjectDoc) => from.tracks.find((t) => t.role === "overlay")!.clips[0];
+  expect(look(sticker)).toMatchObject({ transform: { scale: 0.35, fit: "contain" } });
+  expect(look(onTop(3000))).toMatchObject({ transform: { scale: 1 } });
+  expect(spans(onTop(8000), "overlay")).toEqual([[8000, 10_000]]);
+  expect(spans(onTop(10_000), "overlay")).toEqual([[9000, 10_000]]);
+  expect(spans(onTop(0, false, emptyProject()), "overlay")).toEqual([[0, 4000]]);
+});
 
 test("video goes into the nearest cut and makes room, sound to a free place at the playhead", () => {
   let { doc } = add(emptyProject(), talk, 0);

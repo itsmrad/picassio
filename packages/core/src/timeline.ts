@@ -45,6 +45,9 @@ export const sourceTimeMs = (clip: SourcedClip, tMs: number) =>
 export const graphicLengthMs = (clip: ClipOf<"graphic">) =>
   clip.lengthMs ?? clip.offsetMs + clip.durationMs;
 
+/** Of a picture with a clear background that is put on top. The video stays visible around it. */
+export const STICKER_SCALE = 0.35;
+
 export const frameMs = (canvas: Pick<Canvas, "fps">) => 1000 / canvas.fps;
 
 /** Nearest frame boundary, in whole milliseconds. */

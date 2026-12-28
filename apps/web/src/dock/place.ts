@@ -6,14 +6,18 @@ import {
   nextFreeStart,
   type OpInput,
   type ProjectDoc,
+  STICKER_SCALE,
   snapToFrame,
   Track,
   type TrackRole,
 } from "@picassio/core";
 import { withoutEnding } from "../lib/format.ts";
 import { reach } from "./clip-edits.ts";
+import { picturesEnd } from "./fit.ts";
 
 const PICTURE_MS = 4000;
+/** A picture put on top at the end of the video starts this long before it. */
+const LEAST_MS = 1000;
 /** Sounds up to this long are usually effects; longer ones are music. */
 const EFFECT_MS = 10_000;
 
@@ -94,5 +98,18 @@ export function placeAsset(
   const clip = { type: asset.kind, name, assetId: asset.id, durationMs };
   const { ops, clipId } = placeClip(doc, clip, role, atMs);
   if (!doc.assets[asset.id]) ops.unshift({ type: "asset.add", asset });
+  return { ops, clipId };
+}
+
+/** Edits that show a picture or video over the others from `atMs`, and never after the video. */
+export function placeOnTop(doc: ProjectDoc, asset: AssetRef, atMs: number, isSticker: boolean) {
+  const end = picturesEnd(doc) || Number.POSITIVE_INFINITY;
+  const from = Math.min(atMs, snapToFrame(end - LEAST_MS, doc.canvas));
+  const { ops, clipId } = placeAsset(doc, asset, from, "overlay");
+  for (const op of ops) {
+    if (op.type !== "clip.add" || op.clip.type === "audio" || op.clip.type === "caption") continue;
+    op.clip.durationMs = Math.min(op.clip.durationMs, end - op.clip.startMs);
+    if (isSticker) op.clip.transform = { scale: STICKER_SCALE };
+  }
   return { ops, clipId };
 }

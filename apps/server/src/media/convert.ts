@@ -14,3 +14,18 @@ export async function convert(ffmpeg: Ffmpeg, args: string[], signal: AbortSigna
     throw new Error("This file could not be prepared. Try again.", { cause });
   }
 }
+
+/** Whether any part of a picture is. */
+export async function isSeeThrough(
+  ffmpeg: Ffmpeg,
+  path: string,
+  mime: string,
+  signal: AbortSignal,
+) {
+  if (!["image/png", "image/webp"].includes(mime)) return false;
+  const lowest = "metadata=print:key=lavfi.signalstats.YMIN:file=-";
+  const filter = `format=rgba,alphaextract,signalstats,${lowest}`;
+  const args = ["-i", path, "-vf", filter, "-frames:v", "1", "-f", "null", "-"];
+  const said = await convert(ffmpeg, args, signal);
+  return !/YMIN=255\b/.test(said.toString());
+}

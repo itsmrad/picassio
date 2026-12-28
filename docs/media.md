@@ -23,6 +23,8 @@ and the sound wave. You can use the file as soon as it shows its picture.
 - **This project** shows the media of this project. **Everything** shows all your media.
 - Search looks in names and tags. The menu on a file lets you add, rename, tag, download, or
   delete it.
+- **Add on top** in that menu shows a picture or video over the others, from the playhead. A picture
+  with a clear background is made small, like a sticker. Drag it in the preview to its place.
 
 ## Deleting
 

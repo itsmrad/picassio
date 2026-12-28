@@ -22,9 +22,9 @@ import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
 import { useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
-import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
+import { type Asset, applyAssetEvent, isSeeThrough, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
-import { placeAsset, roleOf } from "./place.ts";
+import { placeAsset, placeOnTop, roleOf } from "./place.ts";
 import { Sounds, useAddSound } from "./sounds.tsx";
 import { forgetStock, Stock } from "./stock.tsx";
 import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
@@ -196,6 +196,19 @@ export function useAddToTimeline() {
     if (!commit(`Add ${asset.name}`.slice(0, 200), ops)) return;
     select([placed.clipId]);
     if (notice) say(notice);
+  };
+}
+
+/** Shows a picture or video over the others at the playhead, and selects it. */
+export function useAddOnTop() {
+  const editor = useEditorStore();
+  return async (asset: Asset) => {
+    const { timeMs } = playback.getState();
+    // One that cannot be read here is still added, at full size.
+    const isSticker = await isSeeThrough(asset).catch(() => false);
+    const { doc, commit, select } = editor.getState();
+    const { ops, clipId } = placeOnTop(doc, refOf(asset), timeMs, isSticker);
+    if (commit(`Add ${asset.name}`.slice(0, 200), ops)) select([clipId]);
   };
 }
 
