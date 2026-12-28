@@ -232,6 +232,15 @@ test("a program that brings tools of its own is stopped", async () => {
 
 test("the list says whose money it is, and why a program cannot answer", async () => {
   const list = async () => (await ana("GET", "/api/chats/models")).body.models.slice(-2);
+  // What the provider said last stays in the list until the program answers again.
+  for (const model of PROGRAMS) {
+    const { ask, answered } = await newChat();
+    await ask(model, [{ fails: "Your subscription has ended." }]);
+    await answered();
+    expect((await list())[PROGRAMS.indexOf(model)].unavailable).toContain("plan has ended");
+    await ask(model, []);
+    await answered();
+  }
   expect(await list()).toMatchObject([
     {
       id: PROGRAMS[0],

@@ -1,9 +1,11 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
+import { valid } from "./valid.ts";
 
 /** How to connect a program to this server. The page puts a new API key in place of YOUR_KEY. */
-export const connectionRoutes = ({ config }: Pick<Services, "config">) => {
+export const connectionRoutes = ({ config, programTokens }: Services) => {
   const url = new URL("/mcp", config.APP_URL).href;
   const programs = [
     {
@@ -20,5 +22,20 @@ export const connectionRoutes = ({ config }: Pick<Services, "config">) => {
         "Codex reads the key from PICASSIO_API_KEY each time it starts, so add the first line to your shell's startup file.",
     },
   ];
-  return new Hono<AppEnv>().get("/", (c) => c.json({ url, programs }));
+  return (
+    new Hono<AppEnv>()
+      .get("/", (c) => c.json({ url, programs }))
+      /** The person's own token for Claude Code in the chat. Never for API keys. */
+      .get("/token", async (c) => c.json({ token: await programTokens.state(c.get("userId")) }))
+      .put(
+        "/token",
+        valid("json", z.strictObject({ token: z.string().trim().min(1).max(1000) })),
+        async (c) => c.json(await programTokens.save(c.get("asker"), c.req.valid("json").token)),
+      )
+      .post("/token/test", async (c) => c.json(await programTokens.test(c.get("userId"))))
+      .delete("/token", async (c) => {
+        await programTokens.remove(c.get("userId"));
+        return c.json({ ok: true });
+      })
+  );
 };

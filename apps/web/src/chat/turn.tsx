@@ -341,9 +341,14 @@ function Ending({ turn, edits, last, actions }: Props) {
   }
   if (turn.status === "done") return <Line text={spent} />;
   const failed = turn.status === "failed";
-  const settings = ["no_key", "bad_key", "unreadable_key", "platform_limit"].includes(
-    turn.errorCode ?? "",
-  );
+  const settings = [
+    "no_key",
+    "bad_key",
+    "bad_token",
+    "signed_out",
+    "unreadable_key",
+    "platform_limit",
+  ].includes(turn.errorCode ?? "");
   return (
     <>
       <p role="status" className="grid grid-cols-[16px_1fr] gap-2 text-sm">

@@ -388,6 +388,12 @@ on the computer that runs the server (`agent/programs.ts`). They appear in the l
 the person's own subscription. We never read or keep the sign-in: we only ask the program whether
 somebody is signed in.
 
+A person can also save a token of their own, made with `claude setup-token` (`agent/program-tokens.ts`).
+It is sealed like a provider's key and lies in the same table, but `ai/` does not know it: we never call
+Anthropic with it. It goes to Claude Code only, in the environment and never in an argument, for messages of
+its owner. The program then gets a settings folder of its own, so that a refused token does not fall back to the
+sign-in of the computer.
+
 - The server refuses to start with it in production, or when `APP_URL` is not on this computer. It then
   listens on 127.0.0.1 only, and the chat refuses requests that a proxy or tunnel passed on. It cannot
   see what does not say so: with `vite --host`, or a tunnel that adds no headers (`ssh -R`), signed-in

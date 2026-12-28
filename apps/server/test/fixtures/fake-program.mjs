@@ -4,15 +4,36 @@
  * uses our tools with a real client. What it does is a plan at the end of the request, as JSON.
  */
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 const args = process.argv.slice(2);
-if (["auth status", "login status"].includes(args.join(" "))) process.exit(0);
+if (["auth status", "login status", "--version"].includes(args.join(" "))) process.exit(0);
 const isCodex = args[0] === "exec";
 const print = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
 const prompt = readFileSync(0, "utf8");
+const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+
+/** What the real one says about a token that has one of these words in it. */
+const REFUSALS = {
+  refused: [401, "Failed to authenticate. API Error: 401 OAuth access token is invalid."],
+  expired: [401, "Failed to authenticate. API Error: 401 OAuth token has expired."],
+  limited: [429, "You've hit your limit · resets 3pm (Asia/Kolkata) · /upgrade for more"],
+  ended: [403, "Your subscription has ended."],
+};
+const refusal = Object.entries(REFUSALS).find(([word]) => token?.includes(word))?.[1];
+if (refusal) {
+  const [api_error_status, result] = refusal;
+  print({ type: "result", subtype: "success", is_error: true, api_error_status, result });
+  process.exit(1);
+}
+// Asked only whether it can answer.
+if (!prompt.includes("PLAN")) {
+  print({ type: "system", subtype: "init", tools: [] });
+  print({ type: "result", subtype: "success", is_error: false });
+  process.exit(0);
+}
 const plan = JSON.parse(prompt.slice(prompt.lastIndexOf("PLAN") + 4));
 
 function toolsAt() {
@@ -75,7 +96,9 @@ for (const step of plan) {
   if (step.show)
     say(
       JSON.stringify({
-        ...{ args, env: Object.keys(process.env), prompt, pid: process.pid },
+        ...{ args, env: Object.keys(process.env), prompt, pid: process.pid, token },
+        settings: process.env.CLAUDE_CONFIG_DIR,
+        hasSettings: existsSync(process.env.CLAUDE_CONFIG_DIR ?? ""),
         noProxy: [process.env.NO_PROXY, process.env.no_proxy],
       }),
     );

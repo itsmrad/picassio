@@ -13,6 +13,8 @@ import { valid } from "./valid.ts";
 
 /** Measured in docs/benchmarks/editing-agent.md. */
 const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
+const OTHER_COMPUTER =
+  "This uses a subscription on the computer that runs Picassio, so it works only there.";
 const inChat = { param: "id" };
 /** What an ordinary request used in that measurement. */
 const TYPICAL = { input: 0, cacheRead: 14_000, cacheWrite: 2000, output: 500 };
@@ -28,18 +30,15 @@ const PointedAt = z.strictObject({
 const providerOf = (modelId: string) => modelId.split("/")[0] as ProviderId;
 
 /** Chat about a project. Answers arrive through /api/events as chat.message and chat.typing. */
-export const chatRoutes = ({ chats, config, ai }: Services) => {
+export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
   /** A subscription is for one person, so nobody else on the network may use it up. */
   const requireThisComputer = (c: Context, id: string | undefined) => {
     if (!id || !findProgram(config, id) || madeHere(c)) return;
-    throw new AppError(
-      403,
-      "other_computer",
-      "This uses a subscription on the computer that runs Picassio, so it works only there. Pick another model.",
-    );
+    throw new AppError(403, "other_computer", `${OTHER_COMPUTER} Pick another model.`);
   };
   return new Hono<AppEnv>()
     .get("/models", requireScope("read", "filtered"), async (c) => {
+      const userId = c.get("userId");
       const local = await Promise.all(
         programs(config).map(async (program) => ({
           id: program.id,
@@ -47,10 +46,15 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
           tier: "own" as const,
           typicalUsd: null,
           paidBy: "subscription",
-          unavailable: await whyUnavailable(program, config),
+          unavailable: madeHere(c)
+            ? await whyUnavailable(
+                program,
+                config,
+                (await programTokens.has(userId, program)) ? userId : null,
+              )
+            : OTHER_COMPUTER,
         })),
       );
-      const userId = c.get("userId");
       const models = (await ai.models(userId)).map((m) => ({
         id: m.id,
         label: m.label,
