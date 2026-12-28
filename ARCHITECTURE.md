@@ -269,6 +269,8 @@ A project has one owner. Others join it by an invitation, as an editor or a view
 - A viewer only reads, comments too. An editor deletes their own comments and files, and the owner any.
 - Only the owner of a project makes, changes, or ends a public link to a file in it.
 - The clean-up (`Assets.usedBy`) keeps a removed file while a project of anyone who can use it does.
+- `Projects.purge` empties the bin. Files go back to whoever added them, and `keepForOwner` first lets
+  the owner's other projects go on using those of others.
 - Without a role, a project answers 404. A viewer who edits gets 403 `view_only`, and anyone but the
   owner gets 403 `owner_only` for the owner's things. A project in the bin is there only for its owner.
 - Removing a person cancels their jobs and runs in the project and closes their pages. What they added
