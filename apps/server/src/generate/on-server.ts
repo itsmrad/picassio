@@ -27,7 +27,6 @@ const LIMIT_MS = 30 * 60_000;
 /** How much of the time has passed when the steps begin, and when they end. */
 const STEPS_FROM = 0.05;
 const STEPS_TO = 0.78;
-const PRLIMIT = "/usr/bin/prlimit";
 
 type Limits = Pick<Config, "LOCAL_PICTURES_THREADS" | "LOCAL_PICTURES_MEMORY_GB">;
 
@@ -99,12 +98,16 @@ interface Drawing {
   onStep(done: number): void;
 }
 
+const PRLIMIT = "/usr/bin/prlimit";
+/** What to put before a command so that it gets no more memory than this, where the system can do that. */
+export const withMemory = (gigabytes: number) =>
+  existsSync(PRLIMIT) ? [PRLIMIT, `--data=${Math.floor(gigabytes * 1024 ** 3)}`] : [];
+
 /** Runs the program with the lowest priority, no shell, and none of our settings, which hold keys. */
 async function draw(command: string[], { signal, limitMs, memoryGb, onStep }: Drawing) {
   signal.throwIfAborted();
   // The model itself is read from the disk as needed, and does not count.
-  const memory = existsSync(PRLIMIT) ? [PRLIMIT, `--data=${Math.floor(memoryGb * 1024 ** 3)}`] : [];
-  const [program, ...args] = [...memory, "nice", "-n", "19", ...command];
+  const [program, ...args] = [...withMemory(memoryGb), "nice", "-n", "19", ...command];
   const child = spawn(program!, args, {
     env: { PATH: process.env.PATH },
     stdio: ["ignore", "pipe", "pipe"],
@@ -157,7 +160,7 @@ const FAILED = "This server could not make the picture. Try again, or choose ano
  * shortcut: one line for each process, so several workers on one machine make several pictures at
  * once. Lock a row in the database if anyone runs them so.
  */
-function line() {
+export function line() {
   const waiting: (() => void)[] = [];
   return async <T>(signal: AbortSignal, say: (before: number) => void, work: () => Promise<T>) => {
     signal.throwIfAborted();

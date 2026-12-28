@@ -28,7 +28,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
 };
 /** Not in the list above, because messages about keys also say "this server". */
 export const providerName = (id: string) =>
-  id === "server" ? "This server" : (PROVIDER_NAMES[id] ?? id);
+  id === "server" || id === "server-voice" ? "This server" : (PROVIDER_NAMES[id] ?? id);
 
 /**
  * Where to fix what a message about a key says: at the provider it names first. Read from the words,

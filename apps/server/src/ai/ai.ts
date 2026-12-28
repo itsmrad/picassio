@@ -34,7 +34,7 @@ import {
   wasFree,
 } from "./http.ts";
 import { type FoundKey, ProviderKeys } from "./keys.ts";
-import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
+import { isMadeHere, PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
 type LanguageModel = ReturnType<typeof wrapLanguageModel>;
@@ -113,8 +113,9 @@ export class Ai {
   async keyFor(ownerId: string, provider: ProviderId): Promise<FoundKey> {
     const found = await this.keys.find(ownerId, provider);
     if (found) return found;
-    if (provider === "server") {
-      const message = "This server makes no free pictures any more. Choose another model.";
+    if (isMadeHere(provider)) {
+      const what = provider === "server" ? "pictures" : "voices";
+      const message = `This server makes no free ${what} any more. Choose another model.`;
       throw new AppError(422, "not_possible", message);
     }
     const { label } = PROVIDERS[provider];
