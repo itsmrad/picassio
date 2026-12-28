@@ -1,4 +1,4 @@
-import type { assets, jobs } from "./db/schema.ts";
+import type { assets, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
@@ -66,17 +66,26 @@ export function shownTask(task: RunTask) {
   };
 }
 
+export function shownUsage(call: typeof usage.$inferSelect) {
+  const { id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units } = call;
+  return {
+    ...{ id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units },
+    createdAt: call.createdAt,
+  };
+}
+
 export function shownStyle(style: Style) {
   const { id, name, measured, chosen, createdAt, updatedAt } = style;
   return { id, name, values: effective(style), measured, chosen, createdAt, updatedAt };
 }
 
 /** Without the analysis, which has pictures in it and is read one at a time. */
-export function shownExample({ analysis, ...example }: Example) {
+export function shownExample({ analysis, ...example }: Example & { costUsd: number }) {
   const { id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt } = example;
   return {
     ...{ id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt },
     durationMs: analysis?.durationMs ?? null,
+    costUsd: example.costUsd,
     notes: analysis?.notes ?? [],
   };
 }
