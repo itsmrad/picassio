@@ -91,7 +91,7 @@ export const WAYS: Way[] = [
   },
   {
     id: "ad",
-    what: "something to sell: the product large, one promise, the price, what to do next",
+    what: "only when the user wants to sell something: the product large, one promise, the price, what to do next",
     now: (now) => {
       const some = [...photos(now), ...videos(now)];
       const from = some.length
@@ -151,7 +151,10 @@ export async function waysNow(
   }).join("\n");
 }
 
-async function canMake({ ai, generate }: Services, ownerId: string): Promise<Set<MediaKind>> {
+export async function canMake(
+  { ai, generate }: Services,
+  ownerId: string,
+): Promise<Set<MediaKind>> {
   const keys = await ai.keys.list(ownerId);
   const connected = new Set<string>(keys.filter((k) => k.saved || k.shared).map((k) => k.id));
   connected.add("server");

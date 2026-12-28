@@ -23,6 +23,7 @@ import type { Services } from "../../services.ts";
 import type { Box, Picture } from "../../smart/detect.ts";
 import { newWork } from "../../work.ts";
 import { sec } from "../time.ts";
+import { movementFaults, type Speaking, stillFaults, voiceFaults } from "./alive.ts";
 import {
   brokenOff,
   endFaults,
@@ -56,6 +57,7 @@ export interface Film {
   known: string | undefined;
   /** What a made voice says. */
   voice: { text: string; atMs: number }[];
+  speaking: Speaking;
 }
 export interface Seen extends Moment {
   /** What is said there. Empty when nobody speaks. */
@@ -86,7 +88,7 @@ export async function checkFilm(
   film: Film,
   signal: AbortSignal,
 ): Promise<Checked> {
-  const { doc, ownerId, projectId, words, transcripts, named, known, voice } = film;
+  const { doc, ownerId, projectId, words, transcripts, named, known, voice, speaking } = film;
   const moments = momentsOf(doc);
   const work = await newWork(services, "check", { ownerId, projectId });
   try {
@@ -99,6 +101,7 @@ export async function checkFilm(
     ]);
     const faults = [
       ...pictureFaults(frames, SWEEP.fps, words),
+      ...movementFaults(frames, SWEEP.fps, doc),
       ...soundFaults(loud, voiceRanges(doc, words)),
       ...brokenOff(doc, transcripts, loud.rest, named),
       ...wordsCutInHalf(doc, transcripts, named),
@@ -107,6 +110,8 @@ export async function checkFilm(
       ...endFaults(doc, words),
       ...openingFaults(doc),
       ...wordsFaults(doc),
+      ...voiceFaults(doc, speaking),
+      ...stillFaults(doc, speaking.own),
       ...(known === undefined ? [] : unknownFigures(doc, voice, known, named)),
     ];
     return { seen: looks.seen, faults: faults.sort((a, b) => a.atMs - b.atMs) };

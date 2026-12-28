@@ -400,6 +400,9 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   what is said, whether it could be in a film about something else, and which source a fact has.
   `openingFaults` (`check/opening.ts`) fails every film that opens on words over a background. It reads only
   the project. `check/pictures.ts` fails a film of mostly text, and figures that nobody gave.
+  `check/alive.ts` fails a film in which nobody speaks, unless the user wants that or it is their own photos or
+  footage, and pictures in which nothing happens for too long. Both read only the project, besides the movement
+  that the small pictures show.
   A film is repaired twice at most, and then the answer names what is still wrong.
   When an answer made most of a film and ends without it, `turn.ts` takes the last text back and asks for the
   look. `isMuchChanged` decides that, so a small edit stays fast.
