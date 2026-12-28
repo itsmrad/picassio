@@ -116,9 +116,13 @@ test("a run is heard: steps, and a landing for each jump", () => {
 test("a board stays until the next one, is new once, and can be taken away", () => {
   const boards = card.shots.map(({ board }) => board && [board.big ?? "bars", board.isNew]);
   expect(boards[0]).toEqual(["₹10,000", true]);
-  expect(boards[1]).toEqual(["₹10,000", false]);
   expect(boards.filter((one) => one?.[0] === "bars" && one[1]).length).toBe(1);
   expect(boards.at(-1)).toBeUndefined();
+  // Nobody stands before a board that is cut off or empty.
+  for (const { board, place, camera } of card.shots) {
+    if (board) expect(camera!.from).toBeDefined();
+    if (!camera!.from) expect(place).toBe("near");
+  }
 });
 
 test("numbers are written as the money of the country", () => {

@@ -36,7 +36,7 @@ export const boardProp: Prop = {
 
 const [W, H] = [1120, 800];
 /** How long it takes until all of it is there, in seconds. */
-const DRAWN = 0.9;
+const DRAWN = 0.75;
 
 export function buildBoard(board: Board, acting: Acting) {
   const root = new THREE.Group();
@@ -105,7 +105,7 @@ export function drawBoard(
   if (bars) drawBars(pen, bars, unit, [top, foot], k);
   else if (list) drawList(pen, list, [top, foot], k);
   else if (big) line(pen, big, (top + foot) / 2, 330, W - 110, "#d8344f", spring(k / 0.45));
-  if (small) line(pen, small, H - 70, 70, W - 90, INK, ease((k - 0.3) / 0.4));
+  if (small) line(pen, small, H - 74, 104, W - 90, INK, ease((k - 0.3) / 0.4));
 }
 
 function drawBars(
@@ -122,7 +122,10 @@ function drawBars(
   for (const [i, { label, value }] of bars.entries()) {
     // One after the other, so that the eye goes along.
     const own = ease((k * (bars.length + 1) - i) / 1.6);
-    const high = Math.max(6, room * (value / most) * own);
+    // It goes on from the bar before it, so that no number is ever shown that is less than that was.
+    const now = mix(bars[i - 1]?.value ?? 0, value, own);
+    const high = Math.max(6, room * (now / most));
+    if (own <= 0) continue;
     const x = 40 + i * each + each * 0.13;
     const wide = each * 0.74;
     pen.fillStyle = TONES[Math.round((i / Math.max(1, bars.length - 1)) * 3)]!;
@@ -137,8 +140,8 @@ function drawBars(
       pen.textBaseline = "middle";
       pen.fillText(text, x + wide / 2, y);
     };
-    if (own > 0.02) put(shown(unit, mix(0, value, own), value), floor - high - 40, 64, INK);
-    put(label, floor + 38, 54, INK);
+    put(shown(unit, now, value), floor - high - 42, 78, INK);
+    put(label, floor + 40, 64, INK);
   }
   pen.fillStyle = INK;
   pen.fillRect(30, floor, W - 60, 8);

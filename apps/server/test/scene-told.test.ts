@@ -47,7 +47,7 @@ test("a story over a run opens with a post, and its captions begin when that is 
   expect(captions[0]!.words[0]!.text).toMatch(/^My/);
   // Large, few words at a time, and always at the same height.
   expect(Math.max(...captions.map(({ words }) => words.length))).toBeLessThanOrEqual(2);
-  expect(new Set(captions.map(({ y, style }) => y ?? style.y)).size).toBe(1);
+  expect(new Set(captions.map(({ y }) => y)).size).toBe(1);
 });
 
 test("captions leave the board of two who explain free", () => {
@@ -66,5 +66,5 @@ test("captions leave the board of two who explain free", () => {
   expect(graphics).toEqual([]);
   const first = captions.filter(({ startMs }) => startMs < plan.shots[0]!.seconds * 1000);
   expect(first.length).toBeGreaterThan(0);
-  for (const { y, style } of first) expect(y ?? style.y).toBeGreaterThan(0.6);
+  for (const { y } of first) expect(y).toBeGreaterThan(0.6);
 });

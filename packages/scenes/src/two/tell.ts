@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { GESTURES } from "../run/tell.ts";
-import { Board, type Camera, FEELINGS, type FilmInput, type MOODS } from "../schema.ts";
+import { Board, FEELINGS, type FilmInput, type MOODS } from "../schema.ts";
 import { BOARD, boardProp, MIDDLE } from "./board.ts";
 import { phrasesOf, startsOn } from "./phrases.ts";
 
@@ -39,21 +39,23 @@ const TUNE = {
 };
 /** Both from the front, and between and over them the board. */
 const BOTH = {
-  from: [0, 3.05, 8.3],
-  to: [0, 3.05, 7.7],
-  look: [0, 2.85, 0],
-  lookTo: [0, 2.85, 0],
+  from: [0, 3.1, 6.7],
+  to: [0, 3.1, 6.2],
+  look: [0, 3.15, 0],
+  lookTo: [0, 3.15, 0],
   ...{ lens: 36, size: "place" },
 };
-/** The board alone, with the tops of their heads. */
-const NEAR_BOARD = {
-  from: [0, 3.9, 5.1],
-  to: [0, 3.95, 4.7],
-  look: [0, MIDDLE - 0.7, -1.5],
-  lookTo: [0, MIDDLE - 0.65, -1.5],
+/** The board, and under it the head of whoever speaks. */
+const underBoard = (x: number) => ({
+  from: [x * 0.35, 3.9, 5.2],
+  to: [x * 0.45, 3.9, 4.8],
+  look: [x * 0.12, MIDDLE - 0.72, -1.5],
+  lookTo: [x * 0.12, MIDDLE - 0.7, -1.5],
   ...{ lens: 36, size: "place", on: BOARD },
-};
+});
 const HALF = 1.12;
+/** The same place without the board. */
+const NEAR = "near";
 
 export function twoFilm({ title, cast, lines, place = "park", mood = "day" }: TwoStory): FilmInput {
   const [left, right] = Object.keys(cast) as [string, string];
@@ -67,47 +69,48 @@ export function twoFilm({ title, cast, lines, place = "park", mood = "day" }: Tw
       const isNew = !!own && !n && hasBoard;
       // The face of the one who hears it is the joke, so it gets the end of the line.
       const isReaction = !!reacts && n > 0 && n === all.length - 1;
-      const isLarge = !!(own?.bars || own?.list);
-      const alone = (on: string, size: Camera["size"], angle: number) => ({ on, size, angle });
+      const side = who === left ? 1 : -1;
       const views = [
-        alone(who, "medium", who === left ? 12 : -12),
-        alone(who, "close", who === left ? -10 : 10),
-        { ...alone(who, "medium", 0), over: other(who) },
+        { on: who, size: "medium", angle: 14 * side },
+        hasBoard ? underBoard(-side * HALF) : { on: who, size: "medium", angle: -8 * side },
+        { on: who, size: "close", angle: 10 * side, move: "push" },
       ];
       const camera =
-        isNew && isLarge
-          ? NEAR_BOARD
-          : isNew || (!i && !n)
-            ? BOTH
+        !i && !n
+          ? BOTH
+          : isNew
+            ? underBoard(-side * HALF)
             : isReaction
-              ? { ...alone(other(who), "close", 0), move: "push" }
+              ? { on: other(who), size: "close", angle: 0, move: "push" }
               : views[turn++ % views.length]!;
-      const isOver = "over" in camera;
+      const isWide = "from" in camera;
       const faces = (id: string) => ({
         at: [id === left ? -HALF : HALF, 0.3],
-        facing: isOver ? other(id) : id === left ? 24 : -24,
+        facing: id === left ? 24 : -24,
         ...(id === who && feeling && { feeling }),
         ...(id !== who && reacts && { feeling: reacts }),
       });
-      const looks = hasBoard && isNew;
       return {
-        ...{ id: `s${i + 1}${n ? String.fromCharCode(97 + n) : ""}`, place, on: startsOn(phrase) },
+        // Behind a single face half a board would only disturb.
+        ...{ id: `s${i + 1}${n ? String.fromCharCode(97 + n) : ""}`, on: startsOn(phrase) },
+        place: isWide ? place : NEAR,
         people: { [left]: faces(left), [right]: faces(right) },
-        ...("from" in camera || isOver ? {} : { only: [camera.on] }),
+        ...(!isWide && { only: [camera.on] }),
         camera: { shake: 0.2, ...camera },
         does: [
           ...(does && !n ? [{ who, do: does, at: 0.05 }] : []),
-          ...(looks && !does ? [{ who, do: "point", to: BOARD, at: 0.05, for: 1.3 }] : []),
-          ...(looks ? [{ who: other(who), do: "look", to: BOARD, at: 0.1 }] : []),
+          ...(isNew && !does ? [{ who, do: "point", to: BOARD, at: 0.05, for: 1.3 }] : []),
+          ...(isNew ? [{ who: other(who), do: "look", to: BOARD, at: 0.1 }] : []),
         ],
         effects: [],
-        ...(hasBoard && { board: { ...board, isNew } }),
+        ...(isWide && hasBoard && { board: { ...board, isNew } }),
       };
     });
   });
+  const there = { from: place, mood, crowd: 5 };
   return {
     ...{ title, way: "two", shape: "9:16", cast },
-    places: { [place]: { from: place, mood, crowd: 5, props: [boardProp] } },
+    places: { [place]: { ...there, props: [boardProp] }, [NEAR]: there },
     narration: lines.map(({ who, text }, i) => ({ who, text, pause: i ? 0.2 : 0.02 })),
     score: { tempo: TEMPO, parts: [{ ...TUNE, shot: shots[0]!.id }] },
     shots,

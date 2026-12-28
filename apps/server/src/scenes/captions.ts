@@ -76,7 +76,7 @@ export function stressed(words: SaidWord[]): SaidWord[] {
 }
 
 /** Over a run the words are the story, so they are larger, and one or two at a time. */
-const OVER_RUN = { size: 0.078, y: 0.4, letters: 9, words: 2 };
+const OVER_RUN = { size: 0.062, y: 0.27, letters: 10, words: 2 };
 /** Under the board of two who explain, and under their faces. */
 const UNDER_BOARD = 0.645;
 const isRun = ({ shots }: Pick<FilmPlan, "shots">) => !!shots[0]?.course;

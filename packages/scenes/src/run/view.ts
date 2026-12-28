@@ -9,7 +9,7 @@ import { onCourse } from "./course.ts";
 /** How far away the lens is, for each size. */
 const FAR = { eyes: 3, close: 3.6, medium: 4.8, full: 6.2, wide: 8.5, place: 7.4 };
 /** Degrees downwards: from behind the course has to be seen, and from the front the face. */
-const DOWN = { behind: 21, front: 4 };
+const DOWN = { behind: 30, front: 5 };
 
 /**
  * The camera of a course goes with the runner. `angle` is as everywhere: 0 is before the face, 180
@@ -30,8 +30,8 @@ export function runView(acting: Acting, t: number, shape: Film["shape"]): View {
   const far = FAR[c.size] * nearer;
   // They run away from the viewer, so what is before their face is further back.
   const [sin, cos] = [Math.sin(angle), -Math.cos(angle)];
-  // A jump is seen as a jump: the lens goes only part of the way.
-  const y = ground + 1.55 + (up - ground) * 0.3;
+  // A jump is seen as a jump: the lens goes most of the way.
+  const y = ground + 1.55 + (up - ground) * 0.65;
   const shake = c.shake * 0.05;
   const middle: Way = [x * 0.75 + wander(t * 2, `${id}x`) * shake, y, -behind * 1.6];
   const eye: Way = [
@@ -41,8 +41,9 @@ export function runView(acting: Acting, t: number, shape: Film["shape"]): View {
   ];
   const tall = height > width;
   const fov = tall ? 66 : 48;
-  // The higher the lens looks, the lower they stand in the picture.
-  const lift = Math.tan(radians(fov / 2)) * far * (tall ? 0.3 : 0.1);
+  // The higher the lens looks, the lower they stand in the picture: lowest under the post at the start.
+  const low = course!.start === 0 ? 0.5 : c.size === "close" ? 0.42 : 0.3;
+  const lift = Math.tan(radians(fov / 2)) * far * (tall ? low : 0.1);
   const look: Way = [middle[0], middle[1] + lift, middle[2]];
   return {
     ...{ eye, look, fov, lean: radians(c.lean) + wander(t, `${id}r`) * 0.008 },

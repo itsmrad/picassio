@@ -26,6 +26,8 @@ import {
 const WHITE = "#fff8ea";
 /** So deep under the course lies a sea of cloud. */
 const DEEP = -13;
+/** Nearer to the lens than this, in blocks, nothing is drawn that stands on the course. */
+const AT_LENS = 1.8;
 const hsl = (hue: number, full: number, light: number) =>
   `#${new THREE.Color().setHSL((((hue % 360) + 360) % 360) / 360, full, light).getHexString()}`;
 
@@ -195,7 +197,7 @@ function tower(high: number, tone: string, random: () => number): Piece[] {
   ];
 }
 
-type Stretch = { root: THREE.Group; ball?: THREE.Object3D };
+type Stretch = { root: THREE.Group; things: THREE.Object3D; ball?: THREE.Object3D };
 /** Building takes longer than drawing, and the next shot sees most of the same course. */
 const known = new Map<string, Stretch>();
 const MOST_KNOWN = 60;
@@ -210,13 +212,16 @@ function stretch(name: string, i: number): Stretch {
   }
   const root = new THREE.Group();
   const near = new THREE.Group();
-  near.add(...[...ground(name, i), ...obstacle(name, i)].map((piece) => pieceMesh(piece)));
-  root.add(joined(near));
+  near.add(...ground(name, i).map((piece) => pieceMesh(piece)));
+  const things = new THREE.Group();
+  things.add(...obstacle(name, i).map((piece) => pieceMesh(piece)));
+  const stands = joined(things);
+  root.add(joined(near), stands);
   const away = new THREE.Group();
   away.add(...farAway(beside(name, i)));
   away.traverse((it) => (it.castShadow = false));
   root.add(away);
-  const made: Stretch = { root };
+  const made: Stretch = { root, things: stands };
   if (obstacleAt(name, i) === "hammer") {
     const { x, up } = groundAt(name, i - 1);
     const swing = new THREE.Group();
@@ -280,7 +285,11 @@ export function buildCourse(shot: PlannedShot): StageSet {
     course.position.z = t * SPEED;
     course.clear();
     for (const i of inSight(t)) {
-      const { root, ball: hammer } = stretch(name, i);
+      const { root, things, ball: hammer } = stretch(name, i);
+      // What goes through the lens would fill the whole picture for a moment.
+      const middle = startOf(i) + (airOf(obstacleAt(name, i)) * SPEED) / 2;
+      things.visible = Math.abs(t * SPEED - middle - eye.z) > AT_LENS;
+      if (hammer) hammer.visible = things.visible;
       if (hammer) hammer.rotation.z = swingAt(i, t);
       course.add(root);
     }

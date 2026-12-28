@@ -62,15 +62,21 @@ const SIDE: View[] = [
 /** Which of them comes next when nothing asks for one. */
 const ORDER = [BEHIND, FRONT, BEHIND, SIDE] as const;
 
-/** Beside the runner, and ahead of them. */
-const ALONG: [number, number][] = [
-  [1.35, 1.6],
-  [-1.35, 2.6],
-];
-const PASSED: [number, number][] = [
+/** Beside the runner, and ahead of them: always on the far side of the lens, or they would hide the runner. */
+const ALONG = {
+  behind: [
+    [1.35, 1.6],
+    [-1.35, 2.6],
+  ],
+  front: [
+    [1.6, -0.9],
+    [-1.6, -1.3],
+  ],
+} as const;
+const PASSED = [
   [3.5, 11],
   [-3.5, 13],
-];
+] as const;
 
 /** Two beats for each jump. */
 const TEMPO = 120;
@@ -81,6 +87,7 @@ const TUNE = {
 };
 
 export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }: RunStory) {
+  const last = lines.length - 1;
   const taken = { behind: 0, front: 0, side: 0 };
   const next = (of: View[], name: keyof typeof taken) => of[taken[name]++ % of.length]!;
   let turn = 0;
@@ -94,17 +101,24 @@ export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }:
         ? BEHIND
         : !i && !n
           ? FRONT
-          : (feeling && !n) || (there.length && n % 2 === 0)
+          : (feeling && !n) || (there.length && n % 2 === 0) || i === last
             ? FRONT
             : ORDER[turn++ % ORDER.length]!;
       const name = kind === BEHIND ? "behind" : kind === FRONT ? "front" : "side";
       // Under the post there is room for one who is small, and from the front.
-      const view: View = !i && !n ? { angle: 14, size: "full" } : next(kind, name);
+      const view: View =
+        !i && !n
+          ? { angle: 14, size: "wide" }
+          : there.length && kind === FRONT
+            ? { angle: i % 2 ? 12 : -12, size: "full" }
+            : next(kind, name);
       const count = { runs: 0, stands: 0 };
       const people = Object.fromEntries(
         there.map(({ who, how, holds, feeling: own }) => {
-          const at = (how === "runs" ? ALONG : PASSED)[count[how]++ % 2]!;
-          const own_ = { at, ...(holds && { holds }), ...(own && { feeling: own }) };
+          const at = (how === "runs" ? ALONG[kind === FRONT ? "front" : "behind"] : PASSED)[
+            count[how]++ % 2
+          ];
+          const own_ = { at: [...at], ...(holds && { holds }), ...(own && { feeling: own }) };
           return [who, how === "runs" ? own_ : { ...own_, facing: RUNNER }];
         }),
       );
