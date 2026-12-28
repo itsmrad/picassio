@@ -192,8 +192,12 @@ export class Jobs {
       .limit(PAGE.jobs);
   }
 
-  /** The newest work on one file, whichever project it was asked for in. */
-  async ofAsset(ownerId: string, assetId: string, type?: string) {
+  /** The newest work on one file, in one project or whichever it was asked for in. */
+  async ofAsset(
+    ownerId: string,
+    assetId: string,
+    { type, projectId }: { type?: string; projectId?: string | null },
+  ) {
     return this.db
       .select()
       .from(jobs)
@@ -201,6 +205,7 @@ export class Jobs {
         and(
           eq(jobs.ownerId, ownerId),
           sql`${jobs.payload} ->> 'assetId' = ${assetId}`,
+          projectId ? eq(jobs.projectId, projectId) : undefined,
           type ? ofKind(type) : undefined,
         ),
       )

@@ -11,11 +11,12 @@ type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 const isActive = (job: Job) => job.status === "queued" || job.status === "running";
 
 const query = { type: "asset.transcribe" };
+const listOf = (projectId: string) => ["jobs", projectId, query.type];
 
 /** What is said in the project's files, and the work of writing it down. */
 export function useTranscripts(projectId: string, doc: ProjectDoc) {
   const queries = useQueryClient();
-  const jobsKey = ["jobs", projectId, "asset.transcribe"];
+  const jobsKey = listOf(projectId);
   return useSaid(projectId, talkingAssets(doc), jobsKey, async () => {
     const here = await read(api.projects[":id"].jobs.$get({ param: { id: projectId }, query }));
     // A file of another project has its job there.
@@ -123,12 +124,17 @@ function useSaid(
       const job = await read(
         api.generate[":assetId"].transcript.$post({ param: { assetId }, json: { language } }),
       );
-      // An answer still on its way does not know this one.
-      await queries.cancelQueries({ queryKey: jobsKey });
-      queries.setQueryData<Job[]>(jobsKey, (known = []) => [
-        job,
-        ...known.filter((k) => k.id !== job.id),
-      ]);
+      // Captions follows it in the project's list, also for a file of another project.
+      for (const queryKey of fresh ? [jobsKey, listOf(projectId)] : [jobsKey]) {
+        // An answer still on its way does not know this one.
+        await queries.cancelQueries({ queryKey });
+        queries.setQueryData<Job[]>(queryKey, (known = []) => [
+          job,
+          ...known.filter((k) => k.id !== job.id),
+        ]);
+        // The list may not have been read yet, and then this is not all of it.
+        queries.invalidateQueries({ queryKey });
+      }
     },
   };
 }

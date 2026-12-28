@@ -28,10 +28,14 @@ const LISTENERS: Partial<Record<ProviderId, Listener>> = {
   elevenlabs: elevenlabsListener,
   sarvam: sarvamListener,
 };
-/** What a transcript job carries. */
-interface TranscribeWork {
-  assetId: string;
+interface Wish {
   language?: string;
+  /** Listen even though the words are known. */
+  again?: boolean;
+}
+/** What a transcript job carries. */
+interface TranscribeWork extends Wish {
+  assetId: string;
   runId?: string;
   /** Chosen when it was asked for, so that it cannot move to another key while it waits. */
   provider: ProviderId | null;
@@ -40,8 +44,17 @@ interface TranscribeWork {
   sent?: boolean;
 }
 const costOf = (listener: Listener, seconds: number) => (listener.usdPerMinute * seconds) / 60;
+/** The words are known already, so nobody has to listen, or pay. */
+const isWritten = ({ transcript }: Asset, { language, again }: Wish) =>
+  !!transcript && !again && (!language || language === transcript.language);
 const RATE = 16_000;
 const LONGEST_MS = 3 * 3600_000;
+/** What a finished transcript job answers. */
+const wrote = (assetId: string, { language, words }: Transcript) => ({
+  assetId,
+  language,
+  words: words.length,
+});
 
 /** Transcripts of a file that are waiting or being made. */
 const underWay = (assetId: string, ownerId: string) =>
@@ -98,11 +111,12 @@ export class Speech {
   /**
    * Writes down what is said in an asset, with the time of every word. Asked again while that is
    * still going on, it answers with the same job, so that a double click is not paid for twice.
+   * Asked later, the job ends at once with the words that are there, unless it is to listen `again`.
    */
   async transcribe(
     assetId: string,
     ownerId: string,
-    options: { language?: string; runId?: string } = {},
+    options: Wish & { runId?: string } = {},
   ): Promise<Job> {
     const { database, jobs } = this.deps;
     const { asset, provider } = await this.checkSound(assetId, ownerId, options.language);
@@ -136,10 +150,11 @@ export class Speech {
   }
 
   /** What a transcript would cost, and about how long it takes. No provider: here, for free. */
-  async estimate(assetId: string, ownerId: string, language?: string) {
-    const { asset, provider } = await this.checkSound(assetId, ownerId, language);
+  async estimate(assetId: string, ownerId: string, wish: Wish) {
+    const { asset, provider } = await this.checkSound(assetId, ownerId, wish.language);
     const listener = provider ? LISTENERS[provider]! : this.local!;
     const long = (asset.durationMs ?? 0) / 1000;
+    if (isWritten(asset, wish)) return { provider, model: listener.model, usd: 0, seconds: 1 };
     const seconds = Math.ceil(5 + long * (provider ? 0.1 : 0.5));
     return { provider, model: listener.model, usd: costOf(listener, long), seconds };
   }
@@ -188,6 +203,9 @@ export class Speech {
   private async runJob({ job, signal, progress }: JobContext) {
     const payload = job.payload as unknown as TranscribeWork;
     const { assets, ffmpeg, storage } = this.deps;
+    const asset = await assets.get(payload.assetId, job.ownerId);
+    // Looked at here and not when it was asked for, so that "try again" is not paid for either.
+    if (isWritten(asset, payload)) return wrote(asset.id, asset.transcript!);
     // An earlier try stopped while listening. Its answer is lost, but may have to be paid for.
     if (payload.sent) throw new PermanentError("The server stopped while listening. Try again.");
     const { db } = this.deps.database;
@@ -201,7 +219,6 @@ export class Speech {
     if ((await db.select().from(jobTable).where(newer)).length) {
       throw new PermanentError("Another transcript of this file is being made.");
     }
-    const asset = await assets.get(payload.assetId, job.ownerId);
     const folder = await mkdtemp(join(tmpdir(), "picassio-listen-"));
     try {
       progress(0.05, "Reading the sound");
@@ -242,8 +259,7 @@ export class Speech {
       // keeps what was paid for.
       if (signal.reason !== "shutdown") signal.throwIfAborted();
       await assets.update(asset.id, { transcript });
-      const { language, words } = transcript;
-      return { assetId: asset.id, language, words: words.length };
+      return wrote(asset.id, transcript);
     };
     if (provider === null) {
       if (!this.local) throw new AppError(422, "no_key", "Add a key for ElevenLabs in Settings.");

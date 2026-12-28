@@ -71,7 +71,10 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
       valid("query", z.object({ type: z.string().optional() })),
       async (c) => {
         const { id } = await assets.get(c.req.param("id"), c.get("userId"));
-        const rows = await jobs.ofAsset(c.get("userId"), id, c.req.valid("query").type);
+        const { type } = c.req.valid("query");
+        // A key for one project may read a file of another that is used there, but not its work.
+        const projectId = c.get("grant")?.projectId;
+        const rows = await jobs.ofAsset(c.get("userId"), id, { type, projectId });
         return c.json(rows.map(shownJob));
       },
     )

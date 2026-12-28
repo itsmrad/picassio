@@ -43,6 +43,7 @@ export function Moments({ video }: { video: Video }) {
   const said = useTranscriptOf(projectId, video.id);
   const words = said.transcripts.get(video.id);
   const { job, unread, refetch, setJob } = useSearch(video.id);
+  const { made, make } = useMade(video.id);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const attempt = async (request: () => Promise<Job>) => {
@@ -58,7 +59,21 @@ export function Moments({ video }: { video: Video }) {
 
   const found = job?.status === "succeeded" && (job.result as unknown as Result).highlights;
   const count = found ? found.length : 0;
+  const title = found
+    ? count === 1
+      ? "1 moment found"
+      : `${count} moments found`
+    : SMART.moments.title;
   const failed = said.error ?? unread;
+  const loading = said.loading || job === undefined;
+  const status = () => {
+    if (failed) return null;
+    if (loading) return "Loading";
+    if (found) return readyOf(made) ?? title;
+    if (job && isActive(job))
+      return `${job.message ?? "Waiting to start"}. You can close this and come back.`;
+    return null;
+  };
   const body = () => {
     if (failed)
       return (
@@ -69,20 +84,12 @@ export function Moments({ video }: { video: Video }) {
           </Buttons>
         </>
       );
-    if (said.loading || job === undefined)
-      return (
-        <p role="status" className="text-text-2">
-          Loading
-        </p>
-      );
-    if (found) return <Found video={video} moments={found} />;
+    if (loading) return null;
+    if (found) return <Found video={video} moments={found} made={made} make={make} />;
     if (job && isActive(job))
       return (
-        <div className="flex flex-col gap-1.5">
+        <div className="mt-1.5 flex flex-col gap-1.5">
           <Progress value={job.progress} label={SMART.moments.title} />
-          <p role="status" className="text-sm text-text-2">
-            {job.message ?? "Waiting to start"}. You can close this and come back.
-          </p>
           <Problem>{problem}</Problem>
           <Buttons>
             <Button
@@ -123,15 +130,11 @@ export function Moments({ video }: { video: Video }) {
   };
   return (
     // One for every step, so that it knows what to give the focus back to.
-    <Dialog
-      open
-      onClose={close}
-      width={640}
-      title={
-        found ? (count === 1 ? "1 moment found" : `${count} moments found`) : SMART.moments.title
-      }
-      description={video.name}
-    >
+    <Dialog open onClose={close} width={640} title={title} description={video.name}>
+      {/* Always the same element, or a screen reader does not say what changed. */}
+      <p role="status" className={found ? "sr-only" : "text-text-2"}>
+        {status()}
+      </p>
       {body()}
     </Dialog>
   );
@@ -215,8 +218,12 @@ const Problem = ({ children }: { children?: string | null }) =>
   );
 
 /** What was found, best first. Each chosen moment becomes a project of its own. */
-function Found({ video, moments }: { video: Video; moments: Moment[] }) {
-  const { made, make } = useMade(video.id);
+function Found({
+  video,
+  moments,
+  made,
+  make,
+}: { video: Video; moments: Moment[] } & ReturnType<typeof useMade>) {
   const [chosen, setChosen] = useState<ReadonlySet<Moment>>(new Set());
   const [shape, setShape] = useState<Shape>("9:16");
   const [busy, setBusy] = useState(false);
@@ -326,6 +333,15 @@ interface MadeOne {
   job: Job;
 }
 
+/** Says how many of the projects are there. Null while there is none. */
+function readyOf(made: MadeOne[]) {
+  const ready = made.filter(({ job }) => job.status === "succeeded").length;
+  if (!ready) return null;
+  return made.length === 1
+    ? "The project is ready."
+    : `${ready} of ${made.length} projects are ready.`;
+}
+
 /** The projects made from this video since the page was opened. */
 function useMade(assetId: string) {
   const queries = useQueryClient();
@@ -387,6 +403,8 @@ function Made({ title, shape, job }: MadeOne & { title: string }) {
       </div>
     );
   return (
-    <p className="mt-1 pl-6 text-danger text-sm">{job.error ?? "The project was not made."}</p>
+    <p role="alert" className="mt-1 pl-6 text-danger text-sm">
+      {job.error ?? "The project was not made."}
+    </p>
   );
 }

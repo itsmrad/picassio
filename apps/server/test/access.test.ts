@@ -333,6 +333,14 @@ test("a key for one project works in that project, and cannot pull in outside me
     ops: [{ type: "asset.add", asset: ref(library) }],
   });
   expect((await key("GET", `/api/assets/${library}`)).status).toBe(200);
+  // The same for work on it: only what was asked for here.
+  const work = { type: "highlights.find", ownerId: ana.userId, payload: { assetId: library } };
+  await server.services.jobs.enqueue({ ...work, projectId: await makeProject("third") });
+  const here = await server.services.jobs.enqueue({ ...work, projectId: mine });
+  const jobsOf = async (send: typeof key | typeof ana) =>
+    (await send("GET", `/api/assets/${library}/jobs`)).body.map((job: { id: string }) => job.id);
+  expect(await jobsOf(key)).toEqual([here.id]);
+  expect(await jobsOf(ana)).toHaveLength(2);
   expect((await key("DELETE", `/api/assets/${library}`)).status).toBe(404);
   const history = (await ana("GET", `/api/projects/${mine}/history`)).body;
   expect(history.map((r: { author: string }) => r.author)).toEqual(["user", "agent"]);

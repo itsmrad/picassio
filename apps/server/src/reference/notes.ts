@@ -582,7 +582,8 @@ export const NOTES: Record<string, Note> = {
   },
   "GET /assets/:id/jobs": {
     title: "List the jobs of one file",
-    about: "The newest 100, from every project. For example, type=highlights.find.",
+    about:
+      "The newest 100, from every project the key can reach. For example, type=highlights.find.",
     answer: z.array(Job),
   },
   "GET /assets/:id/upload": {
@@ -680,7 +681,7 @@ export const NOTES: Record<string, Note> = {
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
     about:
-      "This can cost money. Without a key for it, English is written down for free. The words are in the media details when the job is done.",
+      "This can cost money. Without a key for it, English is written down for free. A transcript that is there already is not paid for again, unless again is true. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /usage": {
