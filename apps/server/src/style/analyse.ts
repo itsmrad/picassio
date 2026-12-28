@@ -1,7 +1,7 @@
 import type { TranscriptWord } from "@picassio/core";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
-import { FIELD_KEYS, FIELDS, type Measures, measure } from "./fields.ts";
+import { type CutKind, FIELD_KEYS, FIELDS, type Measures, measure } from "./fields.ts";
 import { breathe, eachCalmly } from "./measure/breathe.ts";
 import { readCaptions } from "./measure/captions.ts";
 import { type ColorStats, readColor } from "./measure/color.ts";
@@ -13,6 +13,15 @@ import { clamp, mean, median, mostCommon, quantile, round } from "./measure/numb
 import { planSpans, type Scan, scan, type VideoShape } from "./measure/scan.ts";
 import { readSound, type SoundStats } from "./measure/sound.ts";
 import { contactSheet, takeStills, thumbnails } from "./measure/stills.ts";
+import {
+  LONGEST_RECIPE_MS,
+  numberShots,
+  type RecipeFacts,
+  type RecipeMaterial,
+  type ShotPicture,
+  takeSheets,
+} from "./read-recipe.ts";
+import type { Recipe } from "./recipe.ts";
 
 /** Raise this when a measurement changes, so that saved results are made again. */
 export const ANALYSER_VERSION = 3;
@@ -33,6 +42,12 @@ export interface Analysis {
   notes: string[];
   /** Kept until a model has described it, so that it can be asked again without the video. */
   unseen?: About & { jpeg: string };
+  /** What kind of video it is, when that was asked for. The person may have corrected it. */
+  recipe?: Recipe;
+  /** A small picture of each shot of the recipe. */
+  shotPictures?: ShotPicture[];
+  /** The same as `unseen`, for the recipe. */
+  unread?: RecipeMaterial;
 }
 
 /** What a model is told about a sheet of pictures. */
@@ -50,10 +65,15 @@ interface Options {
   transcribe?: (path: string) => Promise<TranscriptWord[]>;
   /** One look at a sheet of pictures by a vision model. Left out: only plain measurements. */
   look?: (sheet: Buffer, about: About) => Promise<Look>;
+  /** Makes a recipe of what was measured and of pictures of every shot. Left out: no recipe. */
+  recipe?: (material: RecipeMaterial) => Promise<Recipe>;
+  /** What the words of `transcribe` are in. Asked after it. */
+  language?: () => { code: string; guessed: boolean };
 }
 
 const LONGEST_MS = 60 * 60_000;
 const STILLS = 16;
+const NOT_READ = "The shots could not be described, so there is no recipe yet.";
 const NOT_DESCRIBED = "The pictures could not be described, so layout and story were left out.";
 
 export async function analyse(path: string, options: Options): Promise<Analysis> {
@@ -114,6 +134,13 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
   hook(measures, cuts, heard?.stats ?? null);
   effects(measures);
 
+  const reading = options.recipe
+    ? read(path, info, options.recipe, options, notes, {
+        ...{ shots, words: heard?.words ?? null, stats: heard?.stats ?? null, measures },
+      })
+    : null;
+  // Waited for below. Until then, a failure must not stop the server.
+  reading?.catch(() => {});
   let looked = false;
   let unseen: Analysis["unseen"];
   if (options.look && stills.length) {
@@ -132,6 +159,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
       notes.push(NOT_DESCRIBED);
     }
   }
+  const recipe = await reading;
   options.progress?.(0.97);
   return {
     version: ANALYSER_VERSION,
@@ -145,6 +173,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
     looked,
     notes,
     ...(!looked && unseen && { unseen }),
+    ...recipe,
   };
 }
 
@@ -158,6 +187,81 @@ export function describe({ unseen, ...analysis }: Analysis, look: Look): Analysi
     looked: true,
     notes: analysis.notes.filter((note) => note !== NOT_DESCRIBED),
   };
+}
+
+/** Adds a recipe that was read later. */
+export const withRecipe = ({ unread: _, ...analysis }: Analysis, recipe: Recipe): Analysis => ({
+  ...analysis,
+  recipe,
+  notes: analysis.notes.filter((note) => note !== NOT_READ),
+});
+
+async function read(
+  path: string,
+  info: VideoShape,
+  makeRecipe: NonNullable<Options["recipe"]>,
+  { ffmpeg, signal, language }: Options,
+  notes: string[],
+  found: {
+    shots: Shot[];
+    words: TranscriptWord[] | null;
+    stats: SoundStats | null;
+    measures: Measures;
+  },
+): Promise<Pick<Analysis, "recipe" | "shotPictures" | "unread">> {
+  if (info.durationMs > LONGEST_RECIPE_MS) {
+    notes.push(`There is no recipe: use a video of up to ${LONGEST_RECIPE_MS / 60_000} minutes.`);
+    return {};
+  }
+  const { words, stats, measures } = found;
+  const durationMs = Math.round(info.durationMs);
+  const shots = numberShots(
+    found.shots
+      .filter(({ startMs }) => startMs < durationMs)
+      .map(({ startMs, endMs, opensWith, motion }) => ({
+        startMs,
+        // The last frame can end after the length that the file says.
+        endMs: Math.min(endMs, durationMs),
+        into: opensWith === "start" ? "cut" : (opensWith as CutKind),
+        camera: inWords(motion),
+      })),
+  );
+  if (shots.length < found.shots.length) {
+    notes.push(
+      `This video has ${found.shots.length} shots. Only the first ${shots.length} are in the recipe.`,
+    );
+  }
+  const spoken = language?.();
+  const facts: RecipeFacts = {
+    ...{ aspect: nameAspect(info), durationMs, shots },
+    // A video without sound has no words, which is known. A failure to listen is not.
+    words: stats ? words : [],
+    ...{ language: spoken?.code ?? "", languageGuessed: spoken?.guessed ?? false },
+    wordsPerMin: stats?.speech.exact ? stats.speech.wordsPerMin : null,
+    music: {
+      present: stats?.music.on ?? false,
+      sure: measures["music.on"]?.confidence ?? 0.9,
+      bpm: (measures["music.bpm"]?.confidence ?? 0) >= 0.45 ? measures["music.bpm"]!.value : null,
+    },
+  };
+  const { sheets, pictures } = await takeSheets(ffmpeg, path, info, shots, signal);
+  const material = { facts, sheets };
+  try {
+    return { recipe: await makeRecipe(material), shotPictures: pictures };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    notes.push(NOT_READ);
+    return { unread: material, shotPictures: pictures };
+  }
+}
+
+function inWords({ kind, drift, punches, followed }: ShotMotion): string {
+  if (followed < 0.3) return "could not be followed";
+  const zoom = drift
+    ? `slowly ${drift > 0 ? "closer" : "further away"}, ${Math.abs(round(drift, 1))}% each second`
+    : "";
+  const quick = punches.length ? `${punches.length} quick zooms` : "";
+  return [zoom || (kind === "zoom" ? "zoom" : kind), quick].filter(Boolean).join(", ");
 }
 
 async function hear(path: string, { ffmpeg, transcribe, signal }: Options, notes: string[]) {

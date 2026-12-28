@@ -176,10 +176,50 @@ export const Recipe = z
       if (shot.endMs > recipe.durationMs) wrong("A shot ends after the video.", "shots", i);
       if (shot.place && !places.has(shot.place)) wrong(`No place "${shot.place}".`, "shots", i);
       for (const who of [...shot.cast, ...shot.says.map((s) => s.who)]) {
-        if (who !== NARRATOR && !cast.has(who)) wrong(`No character "${who}".`, "shots", i);
+        if (who !== NARRATOR && !cast.has(who))
+          wrong(
+            `Shot ${shot.id} still has "${who}", who is not one of the characters.`,
+            "shots",
+            i,
+          );
       }
     });
     const total = recipe.format.beats.reduce((sum, beat) => sum + beat.share, 0);
     if (Math.abs(total - 1) > 0.05) wrong("The parts of the story must add up to 1.", "format");
   });
 export type Recipe = z.infer<typeof Recipe>;
+
+/** What a person sends to correct a recipe. Each part replaces the whole part. */
+export const RecipeChange = z
+  .strictObject({
+    kind: Recipe.shape.kind,
+    medium: Recipe.shape.medium,
+    look: Recipe.shape.look,
+    cast: Recipe.shape.cast,
+    places: Recipe.shape.places,
+    format: Recipe.shape.format,
+    shots: Recipe.shape.shots,
+    narrator: Recipe.shape.narrator,
+    music: Recipe.shape.music,
+  })
+  .partial();
+export type RecipeChange = z.infer<typeof RecipeChange>;
+
+/** Puts in what a person corrected, which is certain from then on. Says what is wrong, if anything. */
+export function correct(recipe: Recipe, change: RecipeChange) {
+  const next = { ...recipe, ...change, sure: { ...recipe.sure } };
+  for (const part of RECIPE_PARTS) {
+    if (change[part] !== undefined) next.sure[part] = { sure: 1, unclear: "" };
+  }
+  // Somebody or somewhere that was taken out also leaves the shots. Their words need a new speaker.
+  if (!change.shots) {
+    const cast = new Set(next.cast.map((c) => c.id));
+    const places = new Set(next.places.map((p) => p.id));
+    next.shots = recipe.shots.map(({ place, ...shot }) => ({
+      ...shot,
+      ...(place && places.has(place) && { place }),
+      cast: shot.cast.filter((name) => cast.has(name)),
+    }));
+  }
+  return Recipe.safeParse(next);
+}

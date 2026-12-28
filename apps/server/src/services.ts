@@ -111,7 +111,9 @@ export async function createServices(
   });
   const stock = new Stock({ ai, assets, config, database, jobs });
   const runs = new Runs({ database, events, jobs, spending, log });
-  const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
+  const styles = new Styles({
+    ...{ config, database, events, jobs, assets, storage, ffmpeg, ai, speech, log },
+  });
   const styleUse = new StyleUse({
     ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles, log },
   });

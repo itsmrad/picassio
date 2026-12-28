@@ -20,7 +20,7 @@ import type { Storage } from "../storage.ts";
 import { elevenlabsListener } from "./elevenlabs.ts";
 import { openRecording, type Recording } from "./pcm.ts";
 import { SARVAM_LANGUAGES, sarvamListener } from "./sarvam.ts";
-import type { Listener, Transcript } from "./types.ts";
+import type { Listener, ListenOptions, Transcript } from "./types.ts";
 import { VOICES } from "./voices.ts";
 import { localWhisper } from "./whisper.ts";
 
@@ -69,6 +69,7 @@ export class Speech {
   };
 
   private readonly samples = new Map<string, Uint8Array<ArrayBuffer>>();
+  private listening: Promise<unknown> = Promise.resolve();
   /** Used when there is no key for a provider. */
   local: Listener | null;
 
@@ -140,6 +141,58 @@ export class Speech {
         tx,
       );
     });
+  }
+
+  /**
+   * Writes down what is said in a file that is not in anybody's library. Without a key for a
+   * provider it listens here, and takes a language that nobody named for English.
+   */
+  async hear(
+    context: SpendContext,
+    path: string,
+    { language, signal }: { language?: string; signal: AbortSignal },
+  ): Promise<Transcript & { languageGuessed: boolean }> {
+    const { provider } = await this.chooseListener(context.ownerId, language).catch((error) => {
+      if (error instanceof AppError && error.code === "choose_language") return { provider: null };
+      throw error;
+    });
+    const folder = await mkdtemp(join(tmpdir(), "picassio-listen-"));
+    try {
+      const plain = join(folder, "sound");
+      const format = ["-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", plain];
+      await convert(this.deps.ffmpeg, ["-i", path, ...format], signal);
+      const sound = await openRecording(plain, RATE);
+      if (provider === null)
+        return { ...(await this.listenHere(sound, { signal })), languageGuessed: !language };
+      const listener = LISTENERS[provider]!;
+      const { key, paidBy } = await this.deps.ai.keyFor(context.ownerId, provider);
+      const seconds = sound.samples / sound.rate;
+      const costUsd = costOf(listener, seconds);
+      const call = { provider, model: listener.model, paidBy, maxUsd: costUsd };
+      const reservation = await this.deps.spending.reserve(context, call);
+      try {
+        await reservation.sent();
+        const transcript = await listener.listen(key, sound, { language, signal });
+        await reservation.settle(costUsd, { seconds });
+        return { ...transcript, languageGuessed: false };
+      } catch (error) {
+        await (wasFree(error) ? reservation.release() : reservation.close());
+        throw error;
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  }
+
+  /** The model here takes one recording at a time. */
+  private listenHere(sound: Recording, options: ListenOptions): Promise<Transcript> {
+    const turn = this.listening.then(() => {
+      options.signal?.throwIfAborted();
+      if (!this.local) throw new AppError(422, "no_key", "Add a key for ElevenLabs in Settings.");
+      return this.local.listen("", sound, options);
+    });
+    this.listening = turn.catch(() => {});
+    return turn;
   }
 
   /** What a transcript would cost, and about how long it takes. No provider: here, for free. */
@@ -257,10 +310,9 @@ export class Speech {
       return { assetId: asset.id, language, words: words.length };
     };
     if (provider === null) {
-      if (!this.local) throw new AppError(422, "no_key", "Add a key for ElevenLabs in Settings.");
       const say = (message: string, done = 0) => progress(done, message);
       // Free, so there is nothing to set aside or to count.
-      return done(await this.local.listen("", sound, { signal, say }));
+      return done(await this.listenHere(sound, { signal, say }));
     }
     const changed = () =>
       new AppError(409, "key_changed", "The key for transcripts changed. Start it again.");
