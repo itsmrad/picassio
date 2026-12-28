@@ -631,7 +631,9 @@ function behind(acting: Acting, t: number, near: string, face: Way, side: number
   const [dx, dz] = [from[0] - face[0], from[2] - face[2]];
   const long = Math.hypot(dx, dz) || 1;
   const [ux, uz] = [dx / long, dz / long];
-  const beside = side * 1.3 * size;
+  // Seen from the lens the listener stands beside the face, also when the two are near to each other.
+  const free = faceOf(acting.shot.cast[near]!).half * size + 0.3;
+  const beside = side * Math.max(1.3 * size, (free * (2.1 * size + long)) / long);
   return [
     from[0] + ux * 2.1 * size + uz * beside,
     Math.max(from[1] + 0.3 * size, face[1]),

@@ -11,6 +11,7 @@ import {
   REPAIRS,
   type SeenShots,
   standing,
+  toLookAt,
 } from "../src/scenes/seen.ts";
 
 const story: FilmInput = {
@@ -33,11 +34,13 @@ const story: FilmInput = {
   ],
 };
 const planOf = (film: FilmInput) => planFilm(FilmSchema.parse(film) as Film).plan;
-const toSee = (film: FilmInput) =>
-  heardIn(planOf(film)).map((heard, i) => {
+const toSee = (film: FilmInput) => {
+  const plan = planOf(film);
+  return heardIn(plan).map((heard, i) => {
     const { id } = film.shots[i]! as { id: string };
-    return { id, heard, look: lookOf(film, id, heard) };
+    return { id, heard, look: lookOf(film, plan, i, heard) };
   });
+};
 
 test("each shot stands with the words that are said in it, also when a sentence goes on after a cut", () => {
   const [a, b, c] = heardIn(planOf(story));
@@ -89,7 +92,7 @@ test("a shot that has changed is unseen again, and the others are not", () => {
   }
   const [, b] = heardIn(slower);
   expect(b![0]!.here).not.toBe(toSee(story)[1]!.heard[0]!.here);
-  expect(lookOf(story, "b", b!)).toBe(toSee(story)[1]!.look);
+  expect(lookOf(story, slower, 1, b!)).toBe(toSee(story)[1]!.look);
   // An answer about what is not there any more does not count.
   const { problems } = answered(seen, toSee(moved(story, 40)), [says("a", "yes")]);
   expect(problems).toEqual(["shot a: it changed since you saw it. Look at it again."]);
@@ -103,9 +106,18 @@ test("an answer has to say what is in the picture", () => {
   expect(ask(says("a", "yes", "two people stand"), says("b", "yes", "Two people stand."))).toBe(
     "shot b: you said the same of a. Say what is in this one.",
   );
+  // Nothing of the picture is named, or one sentence is used for two shots.
+  expect(ask(says("a", "yes", "The picture shows shot a very well"))).toContain(
+    "name who and what",
+  );
+  const cheer = (id: string) => says(id, "yes", `Shot ${id} clearly shows ivy, who knocks`);
+  expect(ask(cheer("a"), cheer("b"))).toContain("the same of a");
+  const { seen: later } = answered(seen, toSee(story), [cheer("a")]);
+  expect(answered(later, toSee(story), [cheer("b")]).problems[0]).toContain("the same of a");
+  expect(answered(later, toSee(story), [cheer("a")]).problems).toEqual([]);
   expect(ask({ ...says("a", "no"), fix: undefined })).toContain("what has to change");
   expect(ask(says("z", "yes"))).toContain("no such shot");
-  expect(ask(says("a", "yes"), says("b", "partly"))).toBe("");
+  expect(ask(says("a", "yes"), says("b", "partly", "tom looks at an empty tray"))).toBe("");
 });
 
 test("a shot that does not tell its sentence is repaired twice, and then filmed as a weak one", () => {
@@ -125,4 +137,27 @@ test("a shot that does not tell its sentence is repaired twice, and then filmed 
   const better = moved(film, 99);
   seen = answered(see(better, seen), toSee(better), [says("a", "yes")]).seen;
   expect(standing(seen, toSee(better))).toMatchObject({ toRepair: [], weak: [] });
+});
+
+test("a long story is looked at shot by shot, and those that nobody saw come first", () => {
+  const long = Array.from({ length: 41 }, (_, i) => ({ id: `s${i}`, look: "one", heard: [] }));
+  const first = toLookAt({}, long).slice(0, 40);
+  expect(first).toEqual(Array.from({ length: 40 }, (_, i) => i));
+  const seen: SeenShots = Object.fromEntries(first.map((i) => [`s${i}`, { look: "one", bad: 0 }]));
+  // Without an answer about the others too: the one left is not left out again.
+  expect(toLookAt(seen, long)[0]).toBe(40);
+  for (const one of Object.values(seen)) one.tells = "yes";
+  expect(toLookAt(seen, long)).toEqual([40]);
+  expect(toLookAt(seen, long, ["s3", "s2", "nobody"])).toEqual([2, 3]);
+  seen.s40 = { look: "one", tells: "yes" };
+  expect(toLookAt(seen, long)).toHaveLength(41);
+});
+
+test("another shape, and what an earlier shot leaves behind, are new pictures", () => {
+  const seen = see(story);
+  expect(standing(seen, toSee({ ...story, shape: "16:9" })).unseen).toEqual(["a", "b", "c"]);
+  const [a, ...rest] = story.shots;
+  const gives = { ...a!, does: [{ who: "tom", do: "take", thing: "apple", at: 0.2 }] };
+  const given = { ...story, shots: [gives, ...rest] } as FilmInput;
+  expect(standing(seen, toSee(given)).unseen).toEqual(["a", "b", "c"]);
 });

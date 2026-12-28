@@ -31,6 +31,8 @@ export interface SeenShot {
   fix?: string;
   /** How many times it was looked at and did not tell its sentence. */
   bad?: number;
+  /** How many times in a row it was written and could not be filmed as it is. */
+  wrong?: number;
 }
 export type SeenShots = Record<string, SeenShot>;
 
@@ -129,7 +131,8 @@ const contactOf = (deed: PlannedDeed & { contact?: number }) =>
   deed.contact ?? deed.at + deed.for / 2;
 
 /** What the pictures of a shot depend on, to know whether somebody saw them since the last change. */
-export function lookOf(film: FilmInput, id: string, heard: Heard[]): string {
+export function lookOf(film: FilmInput, plan: FilmPlan, i: number, heard: Heard[]): string {
+  const { id, before, place } = plan.shots[i]!;
   const { sounds, says, ...shot } = film.shots.find((one) => one.id === id)!;
   // Of the sounds only the large words are seen.
   const words = sounds?.filter(({ word }) => word).map(({ word, at, on }) => [word, at, on]);
@@ -148,10 +151,13 @@ export function lookOf(film: FilmInput, id: string, heard: Heard[]): string {
   const told = said?.length
     ? []
     : heard.map((h) => [h.who, [h.before, h.here, h.after].filter(Boolean).join(cut)]);
-  return createHash("sha256")
-    .update(JSON.stringify([shown, there, told]))
-    .digest("hex")
-    .slice(0, 24);
+  return (
+    createHash("sha256")
+      // An earlier shot can change this one: who holds what, what is open, and where things stand.
+      .update(JSON.stringify([shown, there, told, plan.shape, before, place.props]))
+      .digest("hex")
+      .slice(0, 24)
+  );
 }
 
 /** A shot that was just looked at. What was said about the same picture stays true. */
@@ -160,7 +166,7 @@ export const looked = (
   look: string,
   dark: string | undefined,
 ): SeenShot => ({
-  ...(old?.look === look ? old : { bad: old?.bad ?? 0 }),
+  ...(old?.look === look ? old : { bad: old?.bad ?? 0, wrong: old?.wrong }),
   look,
   dark,
 });
@@ -176,7 +182,13 @@ export interface ShotToSee {
 export function answered(seen: SeenShots, shots: ShotToSee[], answers: Answer[]) {
   const all = { ...seen };
   const problems: string[] = [];
-  const same = new Map<string, string>();
+  // Also what was said in another call.
+  const same = new Map(
+    shots.flatMap(({ id, look }) => {
+      const { look: then, sees } = seen[id] ?? {};
+      return sees && then === look ? [[named(sees, shots), id] as const] : [];
+    }),
+  );
   for (const { shot: id, sees, tells, fix } of answers) {
     const shot = shots.find((one) => one.id === id);
     const old = all[id];
@@ -185,8 +197,10 @@ export function answered(seen: SeenShots, shots: ShotToSee[], answers: Answer[])
       if (old?.look !== shot.look) return "it changed since you saw it. Look at it again.";
       if (sees.trim().length < 8 || repeats(sees, shot.heard))
         return "say what is in its frames, not what is said.";
-      const other = same.get(plain(sees));
-      if (other) return `you said the same of ${other}. Say what is in this one.`;
+      if (named(sees, shots).split(" ").length < 2)
+        return "name who and what is in its frames, and what they do.";
+      const other = same.get(named(sees, shots));
+      if (other && other !== id) return `you said the same of ${other}. Say what is in this one.`;
       if (tells !== "yes" && !fix) return "say in fix what has to change.";
       if (old.tells === "no" && tells !== "no")
         return "you saw that it does not tell its sentence, and it has not changed since.";
@@ -197,18 +211,45 @@ export function answered(seen: SeenShots, shots: ShotToSee[], answers: Answer[])
       problems.push(`shot ${id}: ${problem}`);
       continue;
     }
-    same.set(plain(sees), id);
+    same.set(named(sees, shots), id);
     const isNew = tells === "no" && old!.tells !== "no";
     all[id] = { ...old!, sees, tells, fix, bad: (old!.bad ?? 0) + (isNew ? 1 : 0) };
   }
   return { seen: all, problems };
 }
 
+const SAYS_NOTHING = new Set(
+  `a an the this that these it its is are was were be been has have shot picture frame frames image
+  scene shows show shown showing sees see seen visible clear clearly very quite really indeed well good
+  nice fine great perfect perfectly right correct correctly exactly sentence line story moment action
+  words said says spoken what which everything all as asked planned wanted expected intended tells tell
+  told told and in of on with for to from by at viewer understands understand works work looks look
+  matches match fits fit three before after here there content readable understandable okay ok yes`.split(
+    /\s+/,
+  ),
+);
+/** What an answer names, without the words that fit every picture and the names of the shots. */
+const named = (sees: string, shots: ShotToSee[]) =>
+  words(sees)
+    .filter((word) => !SAYS_NOTHING.has(word) && !shots.some(({ id }) => plain(id) === word))
+    .join(" ");
+
 const words = (text: string) => text.split(/\s+/).map(plain).filter(Boolean);
 /** Whether an answer only says the spoken words again. */
 function repeats(sees: string, heard: Heard[]) {
   const said = new Set(heard.flatMap((h) => words(`${h.before} ${h.here} ${h.after}`)));
   return words(sees).every((word) => said.has(word));
+}
+
+/** Which shots to look at next: first those that nobody saw, then those without an answer. */
+export function toLookAt(seen: SeenShots, shots: ShotToSee[], asked?: string[]): number[] {
+  const { unseen, unanswered } = standing(seen, shots);
+  const ids = shots.map(({ id }) => id);
+  const open = [...unseen, ...unanswered];
+  const wanted = asked ?? (open.length ? open : ids);
+  return [...new Set([...open, ...ids])]
+    .filter((id) => wanted.includes(id))
+    .map((id) => ids.indexOf(id));
 }
 
 /** What still has to be done about the shots of a film, by their ids. */
