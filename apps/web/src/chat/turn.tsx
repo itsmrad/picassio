@@ -2,15 +2,16 @@ import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil, RotateCcw } fro
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { saysSettings } from "../settings/key-link.tsx";
+import { KeyMessage, saysSettings } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { useAttachmentName } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
+import { OfferCard } from "./offer.tsx";
 import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
-import { countChanges, dollars, lasted, siteOf, tooLong } from "./words.ts";
+import { countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
 
 export interface TurnActions {
   stop(turn: Turn): void;
@@ -20,6 +21,7 @@ export interface TurnActions {
   /** False when it could not be undone. */
   undo(turn: Turn): Promise<boolean>;
   decide(turn: Turn, accept: boolean): void;
+  answerOffer(turn: Turn, step: Step, accept: boolean): Promise<boolean>;
   /** Where the key is that the message is about. */
   openSettings(message: string): void;
 }
@@ -29,6 +31,10 @@ interface Props {
   edits: Edit[];
   /** The last one can be tried again. */
   last: boolean;
+  /** It shows the newest price, and no answer is being written. */
+  canAgree: boolean;
+  /** A newer price took the place of the one it shows. */
+  outdated: boolean;
   actions: TurnActions;
 }
 
@@ -36,17 +42,30 @@ const standing = (edits: Edit[]) => edits.filter((e) => !e.undone);
 
 /** One request, what was done about it, and what it changed. Drawn again only when it changed. */
 export const TurnView = memo(function TurnView(props: Props) {
-  const { turn, edits } = props;
+  const { turn, edits, actions, canAgree, outdated } = props;
+  const priced = offerIn(turn);
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
       <Prompt {...props} />
       <Progress turn={turn} />
       {!isActive(turn) && edits.length > 0 && <Summary {...props} />}
       {turn.proposal && <Proposal {...props} />}
+      {priced?.offer && (
+        <OfferCard
+          offer={priced.offer}
+          open={canAgree}
+          outdated={outdated}
+          onAnswer={(accept) => actions.answerOffer(turn, priced, accept)}
+        />
+      )}
       <Ending {...props} />
     </article>
   );
 });
+
+/** The last price in an answer. */
+export const offerIn = ({ parts }: Turn): Step | undefined =>
+  parts.findLast((part) => part.type === "step" && part.offer) as Step | undefined;
 
 function Prompt({ turn, edits, actions }: Props) {
   const nameOf = useAttachmentName();
@@ -174,7 +193,7 @@ const Prose = memo(({ text }: { text: string }) => (
       components={{
         a: ({ href, children }) => (
           <a href={href} target="_blank" rel="noreferrer">
-            {children} <bdi>({siteOf(href)})</bdi>
+            {children} {!isSettings(href) && <bdi>({siteOf(href)})</bdi>}
           </a>
         ),
         // The text comes from a model: a picture in it could call out to any address.
@@ -199,12 +218,14 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
             {step.status === "failed" && " did not work"}
             {step.status === "corrected" && ", tried again"}
             {step.status === "running" && <span className="sr-only"> (in progress)</span>}
+            {step.why && <Why>{step.why}</Why>}
           </span>
         </li>
       ))}
     </ul>
   );
   if (open || steps.length <= 4) return list;
+  const reasons = [...new Set(steps.flatMap((s) => s.why ?? []))];
   return (
     <div className="flex flex-col gap-1">
       <button
@@ -216,10 +237,17 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
         <ChevronRight size={14} className={shown ? "rotate-90" : ""} aria-hidden />
         {steps.length} steps{failed ? `, ${failed} did not work` : ""}
       </button>
-      {shown && list}
+      {shown ? list : reasons.map((why) => <Why key={why}>{why}</Why>)}
     </div>
   );
 }
+
+/** What went wrong and what to do, with the way to Settings in it. */
+const Why = ({ children }: { children: string }) => (
+  <span className="block break-words text-sm text-text-1">
+    <KeyMessage>{children}</KeyMessage>
+  </span>
+);
 
 function StepIcon({ status, open }: { status: Step["status"]; open: boolean }) {
   if (status === "running")

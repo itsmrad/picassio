@@ -1,5 +1,6 @@
 import type { Asset } from "../assets/service.ts";
-import type { MediaKind } from "../generate/request.ts";
+import { whatIsReady } from "../generate/ready.ts";
+import { MediaKind } from "../generate/request.ts";
 import type { Services } from "../services.ts";
 import type { EditSession } from "./session.ts";
 import { clock } from "./time.ts";
@@ -153,12 +154,7 @@ export async function waysNow(
   }).join("\n");
 }
 
-export async function canMake(
-  { ai, generate }: Services,
-  ownerId: string,
-): Promise<Set<MediaKind>> {
-  const keys = await ai.keys.list(ownerId);
-  const connected = new Set<string>(keys.filter((k) => k.saved || k.shared).map((k) => k.id));
-  connected.add("server");
-  return new Set(generate.models().flatMap((m) => (connected.has(m.provider) ? [m.kind] : [])));
+export async function canMake(services: Services, ownerId: string): Promise<Set<MediaKind>> {
+  const ready = await whatIsReady(services, ownerId);
+  return new Set(MediaKind.options.filter((kind) => !ready[kind].problem));
 }

@@ -141,6 +141,47 @@ test.each(PROGRAMS)("%s gets none of our secrets, and none of its own tools", as
   expect(prompt).toMatch(/<conversation>\nUser: Do this[\s\S]*You: Hello\.\n<\/conversation>/);
 });
 
+test("a plan with nothing to pay says who does the work, and a long one is not cut short", async () => {
+  const { chat, ask, answered } = await newChat();
+  const lines = [{ label: "Story", text: "Drawn scenes about rice." }];
+  await ask(PROGRAMS[0]!, [{ tool: "show_plan", input: { lines, make: [] } }]);
+  const first = await answered();
+  const { offer, id: partId } = first.parts[0];
+  expect(offer).toMatchObject({ kind: "plan", items: [], usd: 0, upToUsd: 0 });
+  expect(offer.free).toBe("Script, scenes, captions, and library music: your Claude Code plan");
+  const yes = { accept: true, partId, upToUsd: 0 };
+  const url = `/api/chats/${chat.id}/messages/${first.id}/offer`;
+  expect((await ana("POST", url, yes)).status).toBe(200);
+  await answered();
+  const { messages } = (await ana("GET", `/api/chats/${chat.id}`)).body;
+  expect(messages.at(-2).parts[0].text).toBe("Yes, make it.");
+
+  const reads = ["read_project", "read_transcript"].map((tool) => ({ tool, input: {} }));
+  const sent = vi.spyOn(server.services.events, "publish");
+  await ask(PROGRAMS[0]!, [...Array(30).fill(reads).flat(), { say: "All of it is done." }]);
+  const long = await answered();
+  expect(long).toMatchObject({ status: "done", error: null });
+  expect(long.parts.filter((p: { status?: string }) => p.status === "done")).toHaveLength(60);
+  // Each step is sent by itself, not with all those before it.
+  const sizes = sent.mock.calls
+    .filter(([event]) => event.type === "chat.step")
+    .map(([{ data }]) => JSON.stringify(data).length);
+  expect(sizes).toHaveLength(120);
+  expect(Math.max(...sizes)).toBeLessThan(10_000);
+  sent.mockRestore();
+}, 60_000);
+
+test("a program that asks the same again and again is told to end", async () => {
+  const { ask, answered } = await newChat();
+  await ask(PROGRAMS[0]!, [
+    ...Array(22).fill({ tool: "read_project", input: {} }),
+    { say: "Bye." },
+  ]);
+  const { status, parts } = await answered();
+  expect(status).toBe("done");
+  expect(parts.filter((p: { type: string }) => p.type === "tool")).toHaveLength(20);
+});
+
 test("stopping ends the program, even one that does not listen, and keeps its edits", async () => {
   const { ask, last, answered, seconds, url } = await newChat();
   const { answer } = (await ask(PROGRAMS[0]!, [cut(0, 3), { show: true }, { hangs: true }])).body;

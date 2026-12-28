@@ -9,6 +9,7 @@ import { videoFromLink } from "./links.ts";
 import { lookUp } from "./look-up.ts";
 import { exportVideo, generateMedia, look, progress, transcribe } from "./making.ts";
 import { makeClips } from "./many-clips.ts";
+import { showPlan } from "./plan.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
@@ -39,6 +40,7 @@ export function agentTools(_services: Services): AgentTool[] {
     projectSettings,
     reframe,
     markers,
+    showPlan,
     generateMedia,
     makeClips,
     progress,
