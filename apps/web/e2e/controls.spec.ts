@@ -26,6 +26,8 @@ test("a slider ends its drag when it stops where it began, or is interrupted", a
   await page.mouse.down();
   await page.mouse.move(x + 60, y, { steps: 3 });
   await page.mouse.move(x, y, { steps: 3 });
+  // Not before the last move has arrived.
+  await expect(calls(page)).toHaveText(/volume drag 50$/);
   await page.mouse.up();
   await expect(calls(page)).toHaveText(/volume drag null$/);
   await page.getByRole("button", { name: "Volume to 10" }).click();
