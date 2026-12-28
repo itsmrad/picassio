@@ -121,8 +121,10 @@ export class Runs {
     this.deps = deps;
     const work = (ctx: JobContext) => this.work(ctx);
     const stopped = (job: Job) => this.settle(job);
+    // A step gets its job only once the steps it needs are done, so none holds a place while it waits
+    // for another. Keep it so: a step that waited for a second one could wait for ever.
     deps.jobs.handle(WAITING, work, { waits: true, perPerson: STEPS_PER_PERSON, stopped });
-    deps.jobs.handle(HEAVY, work, { stopped });
+    deps.jobs.handle(HEAVY, work, { perPerson: 1, stopped });
   }
 
   private get db() {

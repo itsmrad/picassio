@@ -6,6 +6,7 @@ import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
 import { themeActions, useTheme } from "../lib/theme.ts";
+import { settingsActions } from "../settings/names.ts";
 import { findAction } from "../ui/command-menu.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
@@ -40,7 +41,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
     blocked: () => !possible.redo && "Nothing to redo",
   };
   const settings = { label: "Settings", group: "Editor", run: () => leave("/settings") };
-  useActions([back, again, projects, settings]);
+  useActions([back, again, projects, settings, ...settingsActions(leave)]);
   useProjectFinder(
     leave,
     useEditor((s) => s.projectId),

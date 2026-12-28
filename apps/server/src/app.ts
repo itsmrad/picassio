@@ -37,6 +37,7 @@ import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
 import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
+import { stockRoutes } from "./routes/stock.ts";
 import { styleRoutes } from "./routes/styles.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
@@ -60,6 +61,12 @@ const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/,
 
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
+
+  if (config.NODE_ENV === "production" && new URL(config.APP_URL).protocol === "http:") {
+    log.warn(
+      "APP_URL starts with http, so sign-in cookies can be read on the way. Before other people use this server, put HTTPS in front of it and set APP_URL to the https address.",
+    );
+  }
 
   // Programs use /api/v1. Today that is the same routes; a breaking change would get its own.
   const getPath = (request: Request) =>
@@ -198,6 +205,7 @@ export function createApp(services: Services) {
     .route("/chats", chatRoutes(services))
     .route("/generate", generateRoutes(services))
     .route("/providers", providerRoutes(services))
+    .route("/stock", stockRoutes(services))
     .route("/usage", usageRoutes(services))
     .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))
