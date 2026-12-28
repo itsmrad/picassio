@@ -1,13 +1,6 @@
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import {
-  AssetRef,
-  Clip,
-  Op,
-  type OpInput,
-  type ProjectDoc,
-  type SpokenWord,
-} from "@picassio/core";
+import { AssetRef, Clip, Op, type OpInput, type ProjectDoc, type SpokenWord } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { isMuchChanged } from "../src/agent/check/changed.ts";
 import {
