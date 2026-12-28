@@ -227,7 +227,7 @@ const Phrase = memo(
               tabIndex={-1}
               aria-selected={i >= first && i <= last}
               data-opens={opens || undefined}
-              className="rounded-sm py-0.5 data-opens:ml-0.5 data-opens:border-line-control data-opens:border-l data-opens:pl-1.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"
+              className="rounded-clip py-0.5 data-opens:ml-0.5 data-opens:border-line-control data-opens:border-l data-opens:pl-1.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"
             >
               {word.text}{" "}
             </span>
@@ -271,7 +271,7 @@ function WordInput({
       // biome-ignore lint/a11y/noAutofocus: it replaces the word that was just chosen
       autoFocus
       aria-label="Correct word"
-      className="field-sizing-content mr-1 min-w-8 rounded-sm bg-bg-3 px-1"
+      className="field-sizing-content mr-1 min-w-8 rounded-clip bg-bg-3 px-1"
       maxLength={80}
       value={typed}
       onFocus={({ currentTarget }) => {

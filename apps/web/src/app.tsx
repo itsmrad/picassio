@@ -7,8 +7,6 @@ import { createQueries } from "./lib/queries.ts";
 import { BinPage } from "./pages/bin.tsx";
 import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
-import { StylePage } from "./styles-ui/style-page.tsx";
-import { StylesPage } from "./styles-ui/styles-page.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
 import { EmptyState } from "./ui/empty-state.tsx";
@@ -20,6 +18,12 @@ const loadEditor = () => import("./pages/editor.tsx");
 const EditorPage = lazy(loadEditor);
 const SettingsPage = lazy(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
+}));
+const StylesPage = lazy(async () => ({
+  default: (await import("./styles-ui/styles-page.tsx")).StylesPage,
+}));
+const StylePage = lazy(async () => ({
+  default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
 
 export function App() {
@@ -59,7 +63,7 @@ function Pages() {
   if (!session.error) return <SignInPage />;
   return (
     <EmptyState
-      className="h-full"
+      className="h-full bg-bg-1"
       title="Can't reach the server"
       hint="Check your connection, then try again."
       action={<Button onClick={() => session.refetch()}>Try again</Button>}
