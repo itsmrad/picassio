@@ -77,27 +77,12 @@ export function captionStyleFor(ref: ThemeRef, canvas: { width: number; height: 
   });
 }
 
-/** Templates that leave a large part of the frame to the artwork of the theme. */
-const LARGE_ART = new Set(["title", "number", "end"]);
-const ART = ["discs", "orbit", "burst", "ticks", "hills", "botanic", "press", "route"] as const;
-const SAME_ART = 2;
-
-/**
- * Changes a large artwork after two scenes, so that a long video does not repeat one decoration.
- * Scenes that only show it in a corner keep the one of the theme, or they would end empty.
- * shortcut: a scene with another artwork carries a copy of its theme, so a theme that is chosen for
- * the whole video later skips it. Replace the copy when a graphic can name its artwork.
- */
-export function varyArt(pieces: Piece[]): Piece[] {
-  let shown = 0;
-  return pieces.map((piece) => {
-    const { graphic, picture } = piece;
-    const theme = resolveTheme(graphic.theme);
-    if (picture || !LARGE_ART.has(graphic.template) || theme.art === "none") return piece;
-    const kinds = [theme.art, ...ART.filter((a) => a !== theme.art)];
-    const art = kinds[Math.floor(shown++ / SAME_ART) % kinds.length]!;
-    if (art === theme.art) return piece;
-    return { ...piece, graphic: { ...graphic, theme: { ...theme, art } } };
+/** Gives each scene another background than the one before, unless it continues that one. */
+export function varyLooks(pieces: Piece[]): Piece[] {
+  let look = 0;
+  return pieces.map((piece, i) => {
+    if (i && !piece.scene.continues) look++;
+    return { ...piece, graphic: { ...piece.graphic, look } };
   });
 }
 
