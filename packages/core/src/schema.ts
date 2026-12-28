@@ -241,6 +241,8 @@ export const CaptionClip = z.object({
   type: z.literal("caption"),
   ...clipBase,
   words: z.array(CaptionWord).min(1).max(60),
+  /** Where only this one stands, such as off a face. Without it, where its track says. */
+  y: unit.optional(),
 });
 /** Motion graphic. `graphic` is validated by the graphics module, which owns its schema. */
 export const GraphicClip = z.object({

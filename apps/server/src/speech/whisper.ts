@@ -1,14 +1,10 @@
 import { type ChildProcess, fork } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createReadStream } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TranscriptWord } from "@picassio/core";
-import { hashOf } from "../assets/service.ts";
-import { saveTo } from "../download.ts";
-import { AppError, PlainError } from "../errors.ts";
+import { PlainError } from "../errors.ts";
+import { fetchFiles } from "./fetch-files.ts";
 import { findParts, lengthMs, readPart } from "./pcm.ts";
 import { leaveOutQuiet } from "./quiet.ts";
 import type { Listener, ListenOptions } from "./types.ts";
@@ -53,9 +49,6 @@ const FILES = [
     sha256: "fc1902ce2e42c69b2346d8e2a98898c60c01da1e6a64ae90f41d22350ac7db13",
   },
 ];
-const SIZE = "210 MB";
-const ALL_BYTES = FILES.reduce((sum, { size }) => sum + size, 0);
-const DOWNLOAD_MS = 900_000;
 /** The model hears 30 seconds at a time. */
 const LONGEST_SECONDS = 28;
 /**
@@ -80,7 +73,9 @@ export function localWhisper(folder: string): Listener {
 
   const start = async (signal: AbortSignal, say: ListenOptions["say"]) => {
     const name = `whisper-base-${REVISION.slice(0, 7)}`;
-    await fetchModel(join(folder, name), signal, say);
+    const from = `https://huggingface.co/${MODEL}/resolve/${REVISION}`;
+    const files = FILES.map((file) => ({ ...file, url: `${from}/${file.path}` }));
+    await fetchFiles(join(folder, name), files, { what: "speech model", signal, say });
     // It gets none of our settings, which hold keys, and Node reads TypeScript by itself.
     const started = fork(CHILD, [folder, name], {
       env: {},
@@ -160,53 +155,5 @@ async function hear(child: ChildProcess, samples: Float32Array, stop: AbortSigna
     throw new PlainError("The speech model stopped. Try again.", { cause });
   } finally {
     done.abort();
-  }
-}
-
-/** Downloads what is not there yet, or not what we expect. */
-async function fetchModel(folder: string, signal: AbortSignal, say: ListenOptions["say"]) {
-  let have = 0;
-  for (const file of FILES) {
-    const path = join(folder, file.path);
-    if ((await hashOf(createReadStream(path)).catch(() => null)) === file.sha256) {
-      have += file.size;
-      continue;
-    }
-    const tell = () =>
-      say?.(`Downloading the free speech model (${SIZE}, only once)`, have / ALL_BYTES);
-    tell();
-    const url = `https://huggingface.co/${MODEL}/resolve/${REVISION}/${file.path}`;
-    const both = AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_MS)]);
-    const answer = await fetch(url, { signal: both }).catch(() => null);
-    signal.throwIfAborted();
-    if (!answer?.ok) {
-      throw new AppError(
-        502,
-        "unavailable",
-        "The speech model could not be downloaded. Try again.",
-      );
-    }
-    const count = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
-      transform(chunk, out) {
-        have += chunk.length;
-        tell();
-        out.enqueue(chunk);
-      },
-    });
-    const response = new Response(answer.body?.pipeThrough(count));
-    await mkdir(dirname(path), { recursive: true });
-    // Moved into place only when it is complete and right.
-    const part = `${path}.${randomUUID()}`;
-    try {
-      await saveTo(part, response, { most: file.size, signal: both });
-      if ((await hashOf(createReadStream(part))) !== file.sha256) {
-        const message =
-          "Something else arrived instead of the speech model. Check this server's internet connection, then try again.";
-        throw new AppError(502, "wrong_file", message);
-      }
-      await rename(part, path);
-    } finally {
-      await rm(part, { force: true });
-    }
   }
 }

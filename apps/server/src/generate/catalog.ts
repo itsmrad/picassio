@@ -1,4 +1,5 @@
 import type { ProviderId } from "../ai/providers.ts";
+import { FREE_VOICES } from "../speech/free-voices.ts";
 import { USD_PER_RUPEE } from "../speech/rupees.ts";
 import { VOICES, type Voice } from "../speech/voices.ts";
 import { type FinalRequest, keptPictures, type MediaKind } from "./request.ts";
@@ -37,6 +38,8 @@ export interface MediaModel {
   /** Can sing given words. */
   lyrics?: boolean;
   voices?: Voice[];
+  /** Can only read the letters of English. */
+  onlyEnglish?: boolean;
   /** For people: "$0.05 a second". */
   price: string;
   /** How long it usually takes. */
@@ -433,6 +436,21 @@ export const MEDIA_MODELS: PricedModel[] = [
     seconds: 10,
     // Two rupees for the voice, and half a rupee a minute to find when each word is said.
     cost: (r) => (2 + 0.49 * 1.5) * USD_PER_RUPEE * thousandCharacters(r),
+  },
+  // Last, so that nobody with a key gets it without choosing it.
+  {
+    id: "server-voice/phonon",
+    kind: "voice",
+    provider: "server-voice",
+    label: "Free voices",
+    note: "Spoken on this server, in English only. Needs no key.",
+    maxPrompt: 10_000,
+    voices: FREE_VOICES,
+    onlyEnglish: true,
+    price: "Free",
+    seconds: 10,
+    atOnce: 1,
+    cost: () => 0,
   },
   // Music and sounds -----------------------------------------------------------------------------
   {

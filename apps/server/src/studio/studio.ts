@@ -280,10 +280,11 @@ export class Studio {
   }
 
   /** Before the script is paid for: without its key the video could never be finished. */
-  private async checkNarrator(ownerId: string, { voice }: StudioRequest) {
+  private async checkNarrator(ownerId: string, { voice, language }: StudioRequest) {
     if (voice === "none") return;
     const { ai, generate } = this.deps;
-    const { model } = await generate.estimate({ kind: "voice", prompt: "a", ...voice }, ownerId);
+    const words = { kind: "voice" as const, prompt: "a", params: { language } };
+    const { model } = await generate.estimate({ ...words, ...voice }, ownerId);
     const provider = model.split("/")[0] as ProviderId;
     if (await ai.hasKey(ownerId, provider)) return;
     const { label } = PROVIDERS[provider];

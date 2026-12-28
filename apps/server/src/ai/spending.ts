@@ -108,7 +108,7 @@ export class Spending {
         const mine = and(eq(usage.ownerId, context.ownerId), eq(usage.provider, call.provider));
         const lately = gte(usage.createdAt, sql`now() - interval '1 day'`);
         if ((await tx.$count(usage, and(mine, lately))) >= call.mostPerDay) {
-          const message = `You can make ${call.mostPerDay} free pictures in 24 hours. Try again later, or choose another model.`;
+          const message = `You can make ${call.mostPerDay} free ${call.provider === "server" ? "pictures" : "voices"} in 24 hours. Try again later, or choose another model.`;
           throw new AppError(429, "daily_limit", message);
         }
       }

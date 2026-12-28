@@ -1,5 +1,6 @@
 import {
   type CaptionStyle,
+  type ClipOf,
   findClip,
   isTall,
   type OpInput,
@@ -101,7 +102,7 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     const free = chosen.filter((c) => !c.track.locked);
     const ids = selection.includes(clip.id) ? free.map((c) => c.clip.id) : [clip.id];
     const drag =
-      clip.type === "caption" ? captionDrag(start, track.id) : placeDrag(start, ids, part);
+      clip.type === "caption" ? captionDrag(start, clip, track.id) : placeDrag(start, ids, part);
     cancelDrag.current = follow(
       e.nativeEvent,
       scale,
@@ -377,8 +378,12 @@ function placeDrag(start: Start, ids: string[], part: Part | undefined): Drag {
   };
 }
 
-/** Captions share one height, so dragging one moves them all, up and down. */
-function captionDrag({ doc, box }: Start, trackId: string): Drag {
+/** Captions share one height, so dragging one moves them all. One with a height of its own moves alone. */
+function captionDrag(
+  { doc, box }: Start,
+  { id, y: own }: ClipOf<"caption">,
+  trackId: string,
+): Drag {
   const { canvas } = doc;
   const track = doc.tracks.find((t) => t.id === trackId)!;
   return {
@@ -389,7 +394,11 @@ function captionDrag({ doc, box }: Start, trackId: string): Drag {
       const place = Math.min(1, Math.max(0, (moved.y + snap.dy) / canvas.height));
       const style = { ...track.captionStyle, y: place } as CaptionStyle;
       return {
-        ops: [{ type: "track.update", trackId, patch: { captionStyle: style } }],
+        ops: [
+          own === undefined
+            ? { type: "track.update", trackId, patch: { captionStyle: style } }
+            : { type: "clip.update", clipId: id, patch: { y: place } },
+        ],
         guides: snap.guides.filter((g) => g.axis === "y"),
       };
     },

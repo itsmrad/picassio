@@ -69,7 +69,8 @@ export async function estimateRun(
   };
   if (request.voice !== "none") {
     const prompt = "a".repeat(Math.round((words / scenes) * CHARACTERS_PER_WORD));
-    const input = { kind: "voice" as const, prompt, ...request.voice };
+    const params = { language: request.language };
+    const input = { kind: "voice" as const, prompt, params, ...request.voice };
     media += scenes * (await generate.price(input, ownerId)).usd;
     // The whole script is read once.
     const script = { kind: "voice" as const, prompt: prompt.repeat(scenes), params: {} };

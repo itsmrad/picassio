@@ -63,12 +63,21 @@ export const PROVIDERS = {
   },
   /** Free pictures, made here. In place of a key it has the folder with the program and its model. */
   server: { label: "This server", envKey: "LOCAL_PICTURES", makes: ["image"], keyUrl: null },
+  /** Free voices, spoken here. */
+  "server-voice": {
+    label: "This server",
+    envKey: "LOCAL_VOICES",
+    makes: ["voice"],
+    keyUrl: null,
+  },
 } as const;
 
 export type ProviderId = keyof typeof PROVIDERS;
 /** Those that people can add a key for. */
-export type KeyProviderId = Exclude<ProviderId, "server">;
-export const PROVIDER_IDS = Object.keys(PROVIDERS).filter((id) => id !== "server") as [
+export type KeyProviderId = Exclude<ProviderId, "server" | "server-voice">;
+/** Made on this server: free, without a key, and one after the other. */
+export const isMadeHere = (id: string) => id === "server" || id === "server-voice";
+export const PROVIDER_IDS = Object.keys(PROVIDERS).filter((id) => !isMadeHere(id)) as [
   KeyProviderId,
   ...KeyProviderId[],
 ];

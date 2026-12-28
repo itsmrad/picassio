@@ -38,6 +38,8 @@ export async function testServer(
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
     MODELS_DIR: process.env.MODELS_DIR,
+    // Otherwise every test that finds no key for a voice would download the free ones.
+    LOCAL_VOICES: "false",
     ...settings,
   });
   const services = await createServices(config, {

@@ -12,6 +12,7 @@ import { lockAsker } from "../access/asker.ts";
 import { currentAsker } from "../access/current.ts";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
+import { isMadeHere } from "../ai/providers.ts";
 import { checkJob, type SpendContext, type Spending } from "../ai/spending.ts";
 import { type Asset, type Assets, hashOf } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
@@ -24,6 +25,7 @@ import { convert, isSeeThrough } from "../media/convert.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
+import { voiceMaker } from "../speech/free-voice.ts";
 import { sarvamVoice } from "../speech/sarvam.ts";
 import type { Voicer } from "../speech/types.ts";
 import type { Storage } from "../storage.ts";
@@ -34,13 +36,13 @@ import type { Made, Maker, Making, Reference } from "./maker.ts";
 import { modalMaker } from "./modal.ts";
 import { serverMaker } from "./on-server.ts";
 import { tryFor } from "./once.ts";
-import { priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
+import { findCheckers, priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
 import { recordRefusal, recordResult, recordSending } from "./records.ts";
 import {
   type FinalRequest,
   fullPrompt,
-  type GenerateRequest,
+  GenerateRequest,
   type GivenPicture,
   isFrame,
   keptPictures,
@@ -102,12 +104,18 @@ export class Generate {
 
   constructor(deps: Generate["deps"]) {
     this.deps = deps;
-    this.makers = { ...MAKERS, server: serverMaker(deps.config) };
-    deps.jobs.handle("generate.server", (job) => this.runJob(job), {
-      inLine: true,
-      perPerson: 4,
-      stopped: (job) => this.jobStopped(job),
-    });
+    this.makers = {
+      ...MAKERS,
+      server: serverMaker(deps.config),
+      "server-voice": voiceMaker(join(deps.config.MODELS_DIR, "voice"), deps.ffmpeg),
+    };
+    for (const type of ["generate.server", "generate.server-voice"]) {
+      deps.jobs.handle(type, (job) => this.runJob(job), {
+        inLine: true,
+        perPerson: 4,
+        stopped: (job) => this.jobStopped(job),
+      });
+    }
     deps.jobs.handle("generate", (job) => this.runJob(job), {
       waits: true,
       // Half of those that wait at once. Videos take minutes, and other people's files wait here too.
@@ -122,9 +130,9 @@ export class Generate {
   }
 
   private offered(kind?: MediaKind) {
-    const here = !!this.deps.config.LOCAL_PICTURES;
+    const { keys } = this.deps.ai;
     return MEDIA_MODELS.filter(
-      (m) => (!kind || m.kind === kind) && (m.provider !== "server" || here),
+      (m) => (!kind || m.kind === kind) && (!isMadeHere(m.provider) || keys.shared(m.provider)),
     );
   }
 
@@ -139,9 +147,33 @@ export class Generate {
     const { model, request } = await this.check(input, ownerId);
     await this.checkVoice(model, request, ownerId);
     const from = ownerId ? await this.startsFrom(request, ownerId) : undefined;
-    const check = await priceOfCheck(this.deps.ai, { ...request, from }, ownerId);
+    const words = { ...request, from };
+    const check = await priceOfCheck(this.deps.ai, words, ownerId).catch(async (error) => {
+      const lacking = ownerId && model.kind === "voice" && (await this.lacking(ownerId, model));
+      throw lacking ? new AppError(422, "no_key", lacking) : error;
+    });
     const { usd } = await this.costs(model, request, ownerId);
     return { model: model.id, usd, seconds: model.seconds, check };
+  }
+
+  /** Everything that this person lacks for a voice that says a text, in words for them. Null: nothing. */
+  async whyNoVoice(ownerId: string, text: string): Promise<string | null> {
+    // The start shows which letters it is written in.
+    const request = GenerateRequest.parse({ kind: "voice", prompt: text.slice(0, 2000) || "a" });
+    const { model } = await this.check(request, ownerId);
+    return this.lacking(ownerId, model);
+  }
+
+  /** Said together, so that nobody adds one key only to hear of the next. */
+  private async lacking(ownerId: string, model: MediaModel): Promise<string | null> {
+    const { ai } = this.deps;
+    const needed = [ai.keyFor(ownerId, model.provider), findCheckers(ai, ownerId)];
+    const reasons = (await Promise.allSettled(needed)).flatMap((found) => {
+      if (found.status === "fulfilled") return [];
+      if (found.reason instanceof AppError) return [found.reason.message];
+      throw found.reason;
+    });
+    return reasons.join(" ") || null;
   }
 
   /** What a request costs, and the most it can cost, with the shapes of the pictures that are there. */
@@ -173,10 +205,18 @@ export class Generate {
     await recordRefusal(database.db, ownerId, script, refuseRealPeople(ai, context, script));
   }
 
-  /** Starts making something. The asset is "processing" until its file has arrived. */
-  async start(context: SpendContext, input: GenerateRequest, order?: Order): Promise<Asset> {
+  /**
+   * Starts making something. The asset is "processing" until its file has arrived. `checked` says
+   * that its words have passed `checkScript`.
+   */
+  async start(
+    context: SpendContext,
+    input: GenerateRequest,
+    order?: Order,
+    checked = false,
+  ): Promise<Asset> {
     // It has a job of its own, and goes on when the one that asked for it has ended.
-    return this.prepare({ ...context, jobId: undefined }, input, true, order);
+    return this.prepare({ ...context, jobId: undefined }, input, true, order, checked);
   }
 
   /**
@@ -199,7 +239,7 @@ export class Generate {
   }
 
   private async finish(asset: Asset, keepPaid: boolean, stop?: AbortSignal): Promise<Asset> {
-    const isHere = findModel(generationOf(asset).request.model).provider === "server";
+    const isHere = isMadeHere(findModel(generationOf(asset).request.model).provider);
     const signal = (isHere && stop) || new AbortController().signal;
     try {
       return await this.make(asset, signal, () => {});
@@ -411,6 +451,8 @@ export class Generate {
     // The size is not known yet. Refused only when nothing fits, because a paid file is always kept.
     await assets.checkRoom(ownerId, 1);
     const model = findModel(request.model);
+    const lacking = model.kind === "voice" && !checked && (await this.lacking(ownerId, model));
+    if (lacking) throw new AppError(422, "no_key", lacking);
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
     // The check costs money too, so whoever holds a request open is asked for here already.
     const asker = currentAsker();
@@ -428,7 +470,12 @@ export class Generate {
       model: nameOf(model),
       paidBy,
       maxUsd: mostUsd,
-      mostPerDay: model.provider === "server" ? config.LOCAL_PICTURES_A_DAY : undefined,
+      mostPerDay:
+        model.provider === "server"
+          ? config.LOCAL_PICTURES_A_DAY
+          : model.provider === "server-voice"
+            ? config.LOCAL_VOICES_A_DAY
+            : undefined,
     });
     const about = { request, ...(checked && { checked }), context: rest };
     return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
@@ -484,7 +531,7 @@ export class Generate {
     const { provider } = findModel(generationOf(asset).request.model);
     return this.deps.jobs.enqueue(
       {
-        type: provider === "server" ? "generate.server" : "generate",
+        type: isMadeHere(provider) ? `generate.${provider}` : "generate",
         ownerId: asset.ownerId,
         projectId: asset.projectId,
         payload: { assetId: asset.id, tryId: generationOf(asset).tryId },
@@ -720,6 +767,9 @@ export class Generate {
     }
     const problem = problemWithRoles(model, input);
     if (problem) refuse(problem);
+    if (!speaks(model, input)) {
+      refuse(`${label} speak English only. Choose another voice service for this language.`);
+    }
     const roles = input.references ?? [];
     const cast = ownerId
       ? await this.references(
@@ -845,7 +895,7 @@ export class Generate {
     const fitting = this.offered(input.kind).filter((m) => {
       const { min, max } = m.references?.image ?? { min: 0, max: 0 };
       const fits = !!m.references?.video === video && images >= min && images <= max;
-      return !m.old && fits && !problemWithRoles(m, input);
+      return !m.old && fits && !problemWithRoles(m, input) && speaks(m, input);
     });
     if (!fitting.length) {
       // One that takes this many pictures says what else is wrong, or the one that takes the most.
@@ -982,9 +1032,14 @@ function problemWithRoles(
   return undefined;
 }
 
+/** Whether a voice model can read the language of a text. Only its letters and `language` tell. */
+const speaks = ({ onlyEnglish }: MediaModel, { prompt, params = {} }: GenerateRequest) =>
+  !onlyEnglish ||
+  (!/[^\P{L}\p{Script=Latin}]/u.test(prompt) && /^en\b|^$/.test(params.language ?? ""));
+
 async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promise<Made> {
   // It is free, so there is nothing to remember: after a stop it is simply made again.
-  if (model.provider === "server") return maker!.make(making);
+  if (isMadeHere(model.provider)) return maker!.make(making);
   // Sent, but with no address to ask about it, so a second try could pay twice.
   if (making.sent && !making.sent.status) {
     const message = "The server stopped while making this. Try again.";
