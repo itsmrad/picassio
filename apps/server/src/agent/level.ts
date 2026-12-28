@@ -1,7 +1,14 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Clip, clipEnd, isSourced, type SourcedClip, type Track } from "@picassio/core";
+import {
+  type Clip,
+  clipEnd,
+  isSourced,
+  type ProjectDoc,
+  type SourcedClip,
+  type Track,
+} from "@picassio/core";
 import { duckingDb } from "@picassio/render";
 import type { Asset } from "../assets/service.ts";
 import { readMeter, seconds } from "../media/ffmpeg.ts";
@@ -17,6 +24,8 @@ interface Level {
 const USUAL_VOICE: Level = { lufs: -16, peakDb: -3 };
 /** Quieter than this is not somebody who should be heard. */
 const SILENT_LUFS = -50;
+/** A voice this far under the loudest one was turned down, so that the other is heard. */
+const TURNED_DOWN = 10;
 
 /** How far under a voice things are, in decibels. Of a short sound, its loudest moment counts. */
 const SHORT_UNDER = 8;
@@ -24,6 +33,8 @@ const SHORT_PEAK_UNDER = 6;
 const LONG_UNDER = 16;
 /** Music and ambience while nobody speaks. */
 const ALONE_UNDER = 10;
+/** How far under a voice music is set, when it gets this much quieter for the voice by itself. */
+const musicUnder = (duckedDb: number) => Math.max(ALONE_UNDER, LONG_UNDER + duckedDb);
 
 /** Raising a quiet recording further would mostly raise its noise. */
 const MOST_LIFT_DB = 12;
@@ -52,26 +63,28 @@ export async function setLevel(
   const isLong = track.role === "music" || to - from > LONG_MS;
 
   const { voices, times } = whoSpeaks(session, from, to);
-  const [sound, ...heard] = await Promise.all([
+  const [sound, ...levels] = await Promise.all([
     listen(session, asset, first.inMs, to - from, signal),
     ...voices.map((voice) => levelOf(session, voice, signal)),
   ]);
-  const measured = heard.filter((level) => level !== null);
-  const voice = measured.length
+  const heard = levels.filter(isHeard);
+  const loudest = Math.max(...heard.map((v) => v.lufs));
+  const counted = heard.filter((v) => v.lufs >= loudest - TURNED_DOWN);
+  const voice = counted.length
     ? {
-        lufs: Math.min(...measured.map((v) => v.lufs)),
-        peakDb: Math.min(...measured.map((v) => v.peakDb)),
+        lufs: Math.min(...counted.map((v) => v.lufs)),
+        peakDb: Math.min(...counted.map((v) => v.peakDb)),
       }
     : USUAL_VOICE;
 
   let gainDb = isLong ? -6 : -12;
-  if (sound && isLong) {
+  if (isHeard(sound) && isLong) {
     // Music that already gets quieter while someone speaks needs less.
     const ducked =
       track.role === "music" ? Math.max(...times.map((t) => duckingDb(draft.doc, t))) : 0;
-    const under = times.length ? Math.max(ALONE_UNDER, LONG_UNDER + ducked) : ALONE_UNDER;
+    const under = times.length ? musicUnder(ducked) : ALONE_UNDER;
     gainDb = voice.lufs - under - sound.lufs;
-  } else if (sound) {
+  } else if (isHeard(sound)) {
     gainDb = Math.min(
       voice.lufs - SHORT_UNDER - sound.loudest,
       voice.peakDb - SHORT_PEAK_UNDER - sound.peakDb,
@@ -94,11 +107,45 @@ export async function setLevel(
       },
     })),
   );
-  if (measured.length) return ` Its volume is ${gainDb}dB, which keeps it under the voice.`;
+  if (!isHeard(sound) || levels.includes(null)) {
+    const unknown = isHeard(sound) ? "a voice" : "it";
+    return ` Its volume, ${gainDb}dB, is a guess, because ${unknown} could not be measured. Tell the user to listen to it.`;
+  }
+  if (counted.length) {
+    const which = counted.length < heard.length ? "louder voice" : "voice";
+    return ` Its volume is ${gainDb}dB, which keeps it under the ${which}.`;
+  }
   if (isLong && !times.length && mayBeSpeech(session, from, to)) {
     return " Whether someone speaks in the video is not known. If someone does, this may be too loud: transcribe the video, then delete this and add it again.";
   }
   return "";
+}
+
+/**
+ * What to tell the model when new captions make music drop under a voice that was not known before.
+ * The volume itself stays, because a person may have chosen it.
+ */
+export function musicAfterCaptions(session: EditSession, after: ProjectDoc): string {
+  const spoken = session.words().map((w) => (w.startMs + w.endMs) / 2);
+  const music = session.doc.tracks
+    .filter((t) => t.role === "music" && !t.muted)
+    .flatMap((t) => t.clips.filter(isSourced));
+  // A song that repeats is many clips with one volume.
+  const songs = [...new Set(music.map((c) => c.assetId))].map((id) =>
+    music.filter((c) => c.assetId === id),
+  );
+  return songs
+    .map((clips) => {
+      const times = spoken.filter((t) => clips.some((c) => c.startMs <= t && clipEnd(c) >= t));
+      if (!times.length) return "";
+      const dropIn = (doc: ProjectDoc) => Math.max(...times.map((t) => duckingDb(doc, t)));
+      const [was, is] = [dropIn(session.doc), dropIn(after)];
+      const raise = Math.round((musicUnder(was) - musicUnder(is)) * 10) / 10;
+      if (raise <= 0) return "";
+      const names = clips.map((c) => session.clips.of(c.id)).join(", ");
+      return ` The music ${names} now gets ${Math.round(was - is)}dB quieter while someone speaks, so it may be too quiet. Unless the user chose its volume, raise it now: change_clips with volume_change_db ${raise}.`;
+    })
+    .join("");
 }
 
 /** The volume at which a file is as loud as the one whose clip it replaces. */
@@ -114,12 +161,16 @@ export async function sameLevel(
     before && listen(session, before, old.inMs, old.durationMs * old.speed, signal),
     listen(session, asset, clip.inMs, clip.durationMs, signal),
   ]);
-  if (!was || !is) return old.gainDb;
-  const change = Math.min(MOST_LIFT_DB, was.lufs - is.lufs);
+  if (!isHeard(was) || !isHeard(is)) return old.gainDb;
+  const louder =
+    clip.durationMs > LONG_MS
+      ? was.lufs - is.lufs
+      : Math.min(was.loudest - is.loudest, was.peakDb - is.peakDb);
+  const change = Math.min(MOST_LIFT_DB, louder);
   return Math.min(24, Math.max(-60, Math.round((old.gainDb + change) * 10) / 10));
 }
 
-/** The longest clips that speak near a sound, and moments in which its listeners hear a voice. */
+/** The loudest clips that speak near a sound, and moments in which its listeners hear a voice. */
 function whoSpeaks(session: EditSession, from: number, to: number) {
   const words = session.words();
   const talking = new Set(words.map((w) => w.clipId));
@@ -132,10 +183,11 @@ function whoSpeaks(session: EditSession, from: number, to: number) {
         .map((clip) => ({ clip, track })),
     );
   const near = all.filter(({ clip }) => clip.startMs < to && clipEnd(clip) > from);
+  const gain = ({ clip, track }: (typeof all)[number]) => clip.gainDb + track.gainDb;
   // One clip for each file, because a talk is often cut into many.
   const files = new Set<string>();
   const voices = (near.length ? near : all)
-    .sort((a, b) => b.clip.durationMs - a.clip.durationMs)
+    .sort((a, b) => gain(b) - gain(a) || b.clip.durationMs - a.clip.durationMs)
     .filter(({ clip }) => !files.has(clip.assetId) && files.add(clip.assetId))
     .slice(0, 3);
   const times = [
@@ -158,7 +210,10 @@ function mayBeSpeech({ doc, library }: EditSession, from: number, to: number) {
   return doc.tracks.some((t) => t.role === "main" && !t.muted && t.clips.some(isUnknown));
 }
 
-/** How loud a clip is in the project. Null when nothing is heard, or it cannot be measured. */
+const isHeard = <T extends Level>(level: T | null | undefined): level is T =>
+  !!level && level.lufs >= SILENT_LUFS;
+
+/** How loud a clip is in the project. Null when it cannot be measured. */
 async function levelOf(
   session: EditSession,
   { clip, track }: { clip: SourcedClip; track: Track },
@@ -172,7 +227,7 @@ async function levelOf(
   return { lufs: level.lufs + gain, peakDb: level.peakDb + gain };
 }
 
-/** Measures a part of a file. `loudest` is its loudest 0.4 seconds, in LUFS. */
+/** Measures a part of a file. Null when that fails. `loudest` is its loudest 0.4 seconds, in LUFS. */
 async function listen(
   { services }: EditSession,
   asset: Asset,
@@ -191,14 +246,14 @@ async function listen(
     const path = join(folder, "sound");
     await storage.getFile(assets.fileKey(asset, file), path, limited);
     const part = ["-ss", seconds(fromMs), "-t", seconds(Math.min(LISTEN_MS, lengthMs))];
-    // The meter hears nothing shorter than 0.4 s, so silence follows.
-    const meter = "apad=pad_dur=0.5,ebur128=peak=true:framelog=info";
+    // The meter hears nothing shorter than 0.4 s, so silence follows. A single channel plays on
+    // both sides, which is louder.
+    const meter = "apad=pad_dur=0.5,ebur128=peak=true:dualmono=true:framelog=info";
     const { log } = await ffmpeg.run(
       [...part, "-i", path, "-map", "0:a:0", "-af", meter, "-f", "null", "-"],
       { signal: limited, timeoutMs: WAIT_MS },
     );
     const { lufs, truePeakDb } = readMeter(log);
-    if (lufs < SILENT_LUFS) return null;
     const moments = [...log.matchAll(/ M:\s*(-?[\d.]+)/g)].map(([, value]) => Number(value));
     return { lufs, peakDb: truePeakDb, loudest: Math.max(lufs, ...moments) };
   } catch (error) {

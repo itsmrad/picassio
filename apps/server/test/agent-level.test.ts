@@ -35,12 +35,13 @@ async function project() {
     const found = agentTools(server.services).find((t) => t.name === name)!;
     return (await found.run(session, found.input.parse(input))).text;
   };
-  const file = async (name: string, source: string, isSpoken = false) => {
+  const file = async (name: string, source: string, { isSpoken = false, channels = 1 } = {}) => {
     const kind = name.endsWith(".mp4") ? "video" : "audio";
     const path = join(config.DATA_DIR, `${projectId}-${name}`);
     const picture = ["-f", "lavfi", "-i", `color=s=320x180:r=10:d=${SECONDS}`];
     const sound = ["-f", "lavfi", "-i", source];
-    await ffmpeg.run([...(kind === "video" ? picture : []), ...sound, path]);
+    const both = channels === 2 ? ["-af", "pan=stereo|c0=c0|c1=c0"] : [];
+    await ffmpeg.run([...(kind === "video" ? picture : []), ...sound, ...both, path]);
     const { id } = await assets.create({
       ...{ ownerId, projectId, kind, name, mime: `${kind}/${name.split(".")[1]}` },
       ...{ status: "uploading", source: "upload" },
@@ -91,7 +92,7 @@ for (const [where, db] of [
     const { use, file, hear, clips } = await project();
     const onCamera = where.startsWith("on camera");
     const name = onCamera ? "talk.mp4" : "voice.wav";
-    await file(name, voice(db), onCamera);
+    await file(name, voice(db), { isSpoken: onCamera });
     await use("add_media", { file: name, how: onCamera ? "end" : "sound", sound: "voice" });
     const role = onCamera ? "main" : "voice";
     const alone = await hear(role);
@@ -138,6 +139,145 @@ test("a track that a person turned down stays down", async () => {
   await use("arrange", { action: "delete", clips: ["track:music"] });
   await use("library_sound", { sound: "easy-stroll", seconds: 10 });
   expect(before.lufs - (await hear("music")).lufs).toBeCloseTo(9, 0);
+}, 60_000);
+
+test("a voice that was turned down does not make new sounds silent", async () => {
+  const { use, file, hear, clips } = await project();
+  await file("talk.mp4", voice(0), { isSpoken: true });
+  await file("over.wav", voice(0));
+  await use("add_media", { file: "talk.mp4", how: "end" });
+  await use("add_media", { file: "over.wav", how: "sound", sound: "voice" });
+  const popGain = async () => {
+    await use("library_sound", { sound: "pop", at: 6 });
+    const { gainDb } = clips("sfx")[0]!;
+    await use("arrange", { action: "delete", clips: ["track:sfx"] });
+    return gainDb;
+  };
+  const before = await popGain();
+  // Somebody a little quieter still counts.
+  await use("sound", { track: "main", volume_db: -6 });
+  expect(before - (await popGain())).toBeCloseTo(6, 0);
+  for (const down of [-20, -40, -60]) {
+    await use("sound", { track: "main", volume_db: down });
+    expect(await popGain()).toBeCloseTo(before, 0);
+  }
+
+  const said = await use("library_sound", { sound: "easy-stroll" });
+  expect(said).toContain("under the voice");
+  const under = (await hear("main", "voice")).lufs - (await hear("music")).lufs;
+  expect(under).toBeGreaterThanOrEqual(15);
+  expect(under).toBeLessThan(28);
+}, 120_000);
+
+test("of a talk in two parts, the one that is heard counts, not the longer one", async () => {
+  const { use, file, hear, clips } = await project();
+  await file("talk.mp4", voice(0), { isSpoken: true });
+  await use("add_media", { file: "talk.mp4", how: "end" });
+  const alone = await hear("main");
+  await use("arrange", { action: "split", at: [5] });
+  await use("change_clips", { clips: [clips("main")[1]!.id], volume_db: -40 });
+  await use("library_sound", { sound: "easy-stroll" });
+  const under = alone.lufs - (await hear("music")).lufs;
+  expect(under).toBeGreaterThanOrEqual(15);
+  expect(under).toBeLessThan(28);
+}, 60_000);
+
+test("an effect in place of another stays under the voice", async () => {
+  const { use, file, hear, clips } = await project();
+  await file("voice.wav", voice(0));
+  await file("steady.wav", "anoisesrc=d=3:c=pink:a=0.3");
+  await file("burst.wav", "anoisesrc=d=3:c=pink:a=0.5,volume='if(lt(t,0.3),1,0.12)':eval=frame");
+  await use("add_media", { file: "voice.wav", how: "sound", sound: "voice" });
+  await use("library_sound", { sound: "click", at: 9 });
+  await use("arrange", { action: "delete", clips: ["track:sfx"] });
+  const alone = await hear("voice");
+
+  const replace = async (file: string) => {
+    await use("add_media", { file, how: "replace", replace: clips("sfx")[0]!.id });
+    const effect = await hear("sfx");
+    expect(alone.lufs - effect.loudest).toBeGreaterThanOrEqual(7);
+    expect(alone.truePeakDb - effect.truePeakDb).toBeGreaterThanOrEqual(5);
+    await use("arrange", { action: "delete", clips: ["track:sfx"] });
+  };
+  await use("library_sound", { sound: "riser", at: 3 });
+  await replace("Click");
+  await use("add_media", { file: "steady.wav", how: "sound", sound: "sfx", at: 3 });
+  await replace("burst.wav");
+}, 120_000);
+
+test("captions made after the music say how to set it right", async () => {
+  const { use, file, hear, clips } = await project();
+  await file("talk.mp4", voice(0), { isSpoken: true });
+  await use("add_media", { file: "talk.mp4", how: "end" });
+  const alone = await hear("main");
+  await use("library_sound", { sound: "easy-stroll" });
+  const { gainDb } = clips("music")[0]!;
+
+  const said = await use("captions", { action: "create" });
+  expect(said).toContain("14dB quieter");
+  expect(clips("music")[0]!.gainDb).toBe(gainDb);
+  const [, names, raise] = said.match(/The music (.+?) now .* volume_change_db ([\d.]+)\./)!;
+  await use("change_clips", { clips: names!.split(", "), volume_change_db: Number(raise) });
+  const corrected = clips("music")[0]!.gainDb;
+  const under = alone.lufs - (await hear("music")).lufs;
+  expect(under).toBeGreaterThanOrEqual(15);
+  expect(under).toBeLessThan(28);
+
+  // As loud as music that is added when there are captions already, which need no correction.
+  expect(await use("captions", { action: "create" })).not.toContain("volume_change_db");
+  await use("arrange", { action: "delete", clips: ["track:music"] });
+  await use("library_sound", { sound: "easy-stroll" });
+  expect(clips("music")[0]!.gainDb).toBeCloseTo(corrected, 0);
+}, 120_000);
+
+test("one channel is as loud as two", async () => {
+  const under = [];
+  for (const [ofVoice, ofSound] of [
+    [1, 1],
+    [1, 2],
+    [2, 1],
+    [2, 2],
+  ]) {
+    const { use, file, hear } = await project();
+    await file("voice.wav", voice(0), { channels: ofVoice });
+    await file("music.wav", `anoisesrc=d=${SECONDS}:c=pink:a=0.3:seed=1`, { channels: ofSound });
+    await file("effect.wav", "anoisesrc=d=0.8:c=pink:a=0.3:seed=1", { channels: ofSound });
+    await use("add_media", { file: "voice.wav", how: "sound", sound: "voice" });
+    await use("add_media", { file: "music.wav", how: "sound", sound: "music" });
+    await use("add_media", { file: "effect.wav", how: "sound", sound: "sfx", at: 3 });
+    const { lufs } = await hear("voice");
+    under.push([lufs - (await hear("music")).lufs, lufs - (await hear("sfx")).loudest]);
+  }
+  for (const [music, effect] of under) {
+    expect(Math.abs(music! - under[0]![0]!)).toBeLessThan(0.5);
+    expect(Math.abs(effect! - under[0]![1]!)).toBeLessThan(0.5);
+    expect(effect).toBeGreaterThanOrEqual(7);
+  }
+}, 120_000);
+
+test("a sound or a voice that cannot be measured is called a guess", async () => {
+  const { use, file, session } = await project();
+  await file("voice.wav", voice(0));
+  await file("silent.wav", "anullsrc=d=3");
+  await use("add_media", { file: "voice.wav", how: "sound", sound: "voice" });
+  const silent = await use("add_media", { file: "silent.wav", how: "sound", sound: "sfx", at: 1 });
+  expect(silent).toContain("is a guess, because it could not");
+  expect(silent).not.toContain("under the voice");
+
+  const { storage } = server.services;
+  const getFile = storage.getFile.bind(storage);
+  const lost = session.library.find((a) => a.name === "voice.wav")!.id;
+  storage.getFile = async (key, ...rest) => {
+    if (key.includes(lost)) throw new Error("gone");
+    return getFile(key, ...rest);
+  };
+  try {
+    const said = await use("library_sound", { sound: "pop", at: 6 });
+    expect(said).toContain("is a guess, because a voice could not");
+    expect(said).not.toContain("under the voice");
+  } finally {
+    storage.getFile = getFile;
+  }
 }, 60_000);
 
 test("the assistant is not offered sounds that are set aside", () => {
