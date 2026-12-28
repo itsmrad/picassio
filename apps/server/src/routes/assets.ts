@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -12,7 +13,7 @@ import type { Services } from "../services.ts";
 import { shownAsset, shownJob } from "../shown.ts";
 import { plainName } from "../text.ts";
 import type { AppEnv } from "./context.ts";
-import { sendFile } from "./send-file.ts";
+import { hasCopy, sendFile } from "./send-file.ts";
 import { before, valid } from "./valid.ts";
 
 const DERIVED_TYPES = {
@@ -147,6 +148,13 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
       // Asked for each piece of a video while it plays.
       const asset = await assets.getKept(c.req.param("id"), c.get("userId"), { words: false });
       const key = assets.fileKey(asset, name);
+      const kept = {
+        // Files never change under a key.
+        etag: `"${createHash("sha256").update(key).digest("base64url")}"`,
+        // The browser keeps a copy, but asks before each use: the next person at it may not see it.
+        "cache-control": "private, no-cache",
+      };
+      if (hasCopy(c, kept.etag)) return c.body(null, 304, kept);
       const size = await storage.size(key);
       if (size === null) throw notFound("File");
 
@@ -156,8 +164,7 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
       const type = derived ?? `${asset.kind}/${container}`;
       const headers: Record<string, string> = {
         "content-type": type,
-        // Files never change under a key, and only the owner may keep a copy.
-        "cache-control": "private, max-age=31536000, immutable",
+        ...kept,
         "content-security-policy": "sandbox; default-src 'none'",
         "x-content-type-options": "nosniff",
       };
