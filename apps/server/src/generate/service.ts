@@ -10,7 +10,7 @@ import { newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
-import type { SpendContext, Spending } from "../ai/spending.ts";
+import { checkJob, type SpendContext, type Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
@@ -18,7 +18,7 @@ import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import type { Job, JobContext, Jobs } from "../jobs/queue.ts";
 import { PermanentError } from "../jobs/queue.ts";
-import { convert } from "../media/convert.ts";
+import { convert, isSeeThrough } from "../media/convert.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
@@ -310,6 +310,9 @@ export class Generate {
     const generation = await this.setAside(context, request, newId("tsk"));
     try {
       return await database.db.transaction(async (tx) => {
+        // Again, in the step that makes the asset. Whoever takes over after a stop looks for it, and
+        // orders another when it is not there yet.
+        if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
         const asset = await assets.create(
           {
             id,
@@ -621,9 +624,8 @@ export class Generate {
         await convert(ffmpeg, [...at, "-i", original, "-vf", size, ...format, path], signal);
         made.push({ role: "video", path, mime: "video/mp4" });
       } else {
-        const seeThrough =
-          ["image/png", "image/webp"].includes(asset.mime) &&
-          (await isSeeThrough(ffmpeg, original, signal));
+        // Without see-through parts, a JPEG is many times smaller.
+        const seeThrough = await isSeeThrough(ffmpeg, original, asset.mime, signal);
         const path = join(folder, `${index}.${seeThrough ? "png" : "jpg"}`);
         const share = "min(1,sqrt(2097152/(iw*ih)))";
         const size = `scale=w='trunc(iw*${share})':h='trunc(ih*${share})'`;
@@ -635,15 +637,6 @@ export class Generate {
     }
     return made;
   }
-}
-
-/** Whether any part of a picture is. Without that, a JPEG is many times smaller. */
-async function isSeeThrough(ffmpeg: Ffmpeg, path: string, signal: AbortSignal) {
-  const lowest = "metadata=print:key=lavfi.signalstats.YMIN:file=-";
-  const filter = `format=rgba,alphaextract,signalstats,${lowest}`;
-  const args = ["-i", path, "-vf", filter, "-frames:v", "1", "-f", "null", "-"];
-  const said = await convert(ffmpeg, args, signal);
-  return !/YMIN=255\b/.test(said.toString());
 }
 
 async function runMaker(making: Making, model: MediaModel): Promise<Made> {

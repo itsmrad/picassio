@@ -2,11 +2,13 @@ import {
   type AssetRef,
   type ClipInput,
   clipEnd,
+  freeOnTop,
   maxDurationMs,
   newId,
   nextFreeStart,
   type OpInput,
   type ProjectDoc,
+  STICKER_SCALE,
   snapToFrame,
   Track,
   type TrackRole,
@@ -16,6 +18,8 @@ import { reach } from "./clip-edits.ts";
 import { picturesEnd } from "./fit.ts";
 
 const PICTURE_MS = 4000;
+/** A picture put on top at the end of the video starts this long before it. */
+const LEAST_MS = 1000;
 /** Sounds up to this long are usually effects; longer ones are music. */
 const EFFECT_MS = 10_000;
 
@@ -32,8 +36,8 @@ type Unplaced<C> = C extends unknown ? Omit<C, "id" | "startMs"> : never;
 
 /**
  * Edits that put a clip on the timeline. In the main track it goes to the cut nearest to `atMs`, and
- * what follows makes room. An overlay starts exactly at `atMs`, on a new track if others are taken.
- * Sound goes to the first free place from `atMs`.
+ * what follows makes room. An overlay starts exactly at `atMs`, on a new track if there is no room or
+ * another picture would cover it. Sound goes to the first free place from `atMs`.
  */
 export function placeClip(
   doc: ProjectDoc,
@@ -47,12 +51,10 @@ export function placeClip(
   const visual = role === "main" || role === "overlay";
 
   // A locked main track is refused with a message. There is never a second one.
-  let track = doc.tracks.find(
-    (t) =>
-      t.role === role &&
-      (role === "main" || !t.locked) &&
-      (role !== "overlay" || nextFreeStart(t, from, durationMs) === from),
-  );
+  let track =
+    role === "overlay"
+      ? freeOnTop(doc, from, durationMs)
+      : doc.tracks.find((t) => t.role === role && (role === "main" || !t.locked));
   if (!track) {
     track = Track.parse({
       id: newId("trk"),
@@ -119,9 +121,23 @@ export function placeAsset(
   role: TrackRole = roleOf(asset),
 ): { ops: OpInput[]; clipId: string } {
   const durationMs = Math.max(1, asset.durationMs ?? PICTURE_MS);
-  const name = withoutEnding(asset.name);
+  // A file can have a longer name than a clip.
+  const name = withoutEnding(asset.name).slice(0, 200);
   const clip = { type: asset.kind, name, assetId: asset.id, durationMs };
   const { ops, clipId } = placeClip(doc, clip, role, atMs);
   if (!doc.assets[asset.id]) ops.unshift({ type: "asset.add", asset });
+  return { ops, clipId };
+}
+
+/** Edits that show a picture or video over the others from `atMs`, and never after the video. */
+export function placeOnTop(doc: ProjectDoc, asset: AssetRef, atMs: number, isSticker: boolean) {
+  const end = picturesEnd(doc) || Number.POSITIVE_INFINITY;
+  const from = Math.min(atMs, snapToFrame(end - LEAST_MS, doc.canvas));
+  const { ops, clipId } = placeAsset(doc, asset, from, "overlay");
+  for (const op of ops) {
+    if (op.type !== "clip.add" || op.clip.type === "audio" || op.clip.type === "caption") continue;
+    op.clip.durationMs = Math.min(op.clip.durationMs, end - op.clip.startMs);
+    if (isSticker) op.clip.transform = { scale: STICKER_SCALE };
+  }
   return { ops, clipId };
 }
