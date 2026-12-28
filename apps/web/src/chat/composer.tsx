@@ -4,6 +4,7 @@ import { useStore } from "zustand";
 import { useEditor } from "../editor/store.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
+import { LimitsLine } from "../ui/limits.tsx";
 import { matches } from "../ui/shortcuts.ts";
 import { AttachMenu, useAttachmentName } from "./attach.tsx";
 import { Picker } from "./picker.tsx";
@@ -36,7 +37,7 @@ const ELSEWHERE: Record<string, string> = {
   custom: "From your own service.",
   openrouter: "Through OpenRouter.",
 };
-const noteOn = ({ id, tier }: Engine) => ELSEWHERE[id.split("/")[0]!] ?? NOTES[tier];
+const noteOn = ({ id, tier, note }: Engine) => note ?? ELSEWHERE[id.split("/")[0]!] ?? NOTES[tier];
 
 function usualCost({ tier, typicalUsd: usd }: Engine) {
   if (tier === "own") return "your plan";
@@ -59,6 +60,8 @@ export function Composer(props: Props) {
   const attachments = [...selected, ...added];
   const problem = tooLong(text) ?? tooMany(attachments);
   const unavailable = engines.find((e) => e.id === model)?.unavailable;
+  // Only Claude Code says how much is left.
+  const own = engines.find((e) => e.id === model && e.note && e.tier === "own" && !e.unavailable);
 
   const send = async () => {
     if (!text.trim() || problem || sending) return;
@@ -166,6 +169,7 @@ export function Composer(props: Props) {
           <ArrowUp aria-hidden />
         </Button>
       </div>
+      {own && <LimitsLine limits={own.limits} />}
     </form>
   );
 }

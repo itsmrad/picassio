@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { seal } from "../src/ai/seal.ts";
@@ -53,10 +54,13 @@ const shown = async (who: Person, model?: string) =>
   JSON.parse((await answerTo(who, [{ show: true }], model)).parts[0].text);
 
 test("a token goes to Claude Code, for its owner's messages only", async () => {
-  expect(await state(ana)).toEqual({ saved: null, problem: null });
+  expect(await state(ana)).toEqual({ saved: null, problem: null, limits: null });
   expect((await shown(ana)).token).toBeUndefined();
   expect(await save(ana, GOOD)).toMatchObject({ status: 200, body: {} });
   expect(await state(ana)).toMatchObject({ saved: { lastFour: "WXYZ" }, problem: null });
+  // Each person sees only what their own token has left.
+  expect((await state(ana)).limits.windows[0]).toMatchObject({ id: "hours", used: 0.25 });
+  expect((await state(bob)).limits).toBeNull();
 
   const { token, args, settings, hasSettings } = await shown(ana);
   expect(token).toBe(GOOD);
@@ -150,6 +154,36 @@ test.each([
   expect(status).toBe(422);
   expect(body.error.message).toContain(why);
 });
+
+test("nobody else on the network can start Claude Code with a token", async () => {
+  const from = (method: string, path: string, body?: object) =>
+    server.app.request(
+      path,
+      {
+        method,
+        headers: {
+          ...{ cookie: ana.cookie, origin: "http://localhost:5173" },
+          ...{ "content-type": "application/json", "x-forwarded-for": "192.0.2.7" },
+        },
+        body: body && JSON.stringify(body),
+      },
+      { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+    );
+  expect((await from("PUT", AT, { token: GOOD })).status).toBe(403);
+  expect((await from("POST", `${AT}/test`)).status).toBe(403);
+  expect(await (await from("GET", AT)).json()).toEqual({ token: null });
+});
+
+test("a refusal of the earlier token does not count against the new one", async () => {
+  await save(ana, GOOD);
+  // This answer began with the earlier token, and is refused after the new one is saved.
+  const late = answerTo(ana, [{ waits: 6000 }, { fails: "Your subscription has ended." }]);
+  await sleep(1500);
+  expect((await save(ana, GOOD)).status).toBe(200);
+  expect(await late).toMatchObject({ status: "failed" });
+  expect(await inMenu(ana)).toBeNull();
+  expect((await state(ana)).problem).toBeNull();
+}, 30_000);
 
 test("a server that runs no programs takes no token", async () => {
   server.services.config.LOCAL_AGENTS = false;

@@ -2,7 +2,7 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { madeHere } from "../access/address.ts";
 import { requireScope } from "../access/scope.ts";
-import { findProgram, programs, whyUnavailable } from "../agent/programs.ts";
+import { findProgram, lastLimits, programs, whyUnavailable } from "../agent/programs.ts";
 import { tokenCost } from "../ai/catalog.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { AppError } from "../errors.ts";
@@ -36,152 +36,155 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
     if (!id || !findProgram(config, id) || madeHere(c)) return;
     throw new AppError(403, "other_computer", `${OTHER_COMPUTER} Pick another model.`);
   };
-  return (
-    new Hono<AppEnv>()
-      .get("/models", requireScope("read", "filtered"), async (c) => {
-        const userId = c.get("userId");
-        const local = await Promise.all(
-          programs(config).map(async (program) => ({
+  return new Hono<AppEnv>()
+    .get("/models", requireScope("read", "filtered"), async (c) => {
+      const userId = c.get("userId");
+      const local = await Promise.all(
+        programs(config).map(async (program) => {
+          const here = madeHere(c);
+          const tokenOf = (await programTokens.has(userId, program)) ? userId : null;
+          const usual = {
             id: program.id,
             label: program.name,
             tier: "own" as const,
             typicalUsd: null,
             paidBy: "subscription",
-            unavailable: madeHere(c)
-              ? await whyUnavailable(
-                  program,
-                  config,
-                  (await programTokens.has(userId, program)) ? userId : null,
-                )
-              : OTHER_COMPUTER,
-          })),
-        );
-        const models = (await ai.models(userId)).map((m) => ({
-          id: m.id,
-          label: m.label,
-          tier: m.tier,
-          typicalUsd: m.priceUnknown ? null : tokenCost(m, TYPICAL),
-          paidBy: "key",
-          unavailable: m.available
-            ? null
-            : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
-        }));
-        return c.json({ default: DEFAULT_MODEL, models: [...models, ...local] });
-      })
-      .get(
-        "/",
-        requireScope("read", { query: "projectId" }),
-        valid("query", z.object({ projectId: z.string() })),
-        async (c) => c.json(await chats.list(c.get("userId"), c.req.valid("query").projectId)),
-      )
-      .post(
-        "/",
-        requireScope("edit", { body: "projectId" }),
-        valid("json", z.object({ projectId: z.string() })),
-        async (c) =>
-          c.json(await chats.create(c.get("userId"), c.req.valid("json").projectId), 201),
-      )
-      .get("/:id", requireScope("read", inChat), async (c) => {
-        const [id, userId] = [c.req.param("id"), c.get("userId")];
-        return c.json({
-          ...(await chats.get(id, userId)),
-          messages: await chats.messages(id, userId),
-        });
-      })
-      .delete("/:id", requireScope("edit", inChat), async (c) => {
-        await chats.remove(c.req.param("id"), c.get("userId"));
+            unavailable: here ? await whyUnavailable(program, config, tokenOf) : OTHER_COMPUTER,
+            note: program.models ? "The usual model of your plan." : null,
+            limits: here ? lastLimits(program, tokenOf) : null,
+          };
+          const { id, name, models = [] } = program;
+          const choices = models.map((m) => ({
+            ...usual,
+            ...{ id: `${id}/${m.id}`, label: `${name}: ${m.name}`, note: m.note },
+          }));
+          return [usual, ...choices];
+        }),
+      );
+      const models = (await ai.models(userId)).map((m) => ({
+        id: m.id,
+        label: m.label,
+        tier: m.tier,
+        typicalUsd: m.priceUnknown ? null : tokenCost(m, TYPICAL),
+        paidBy: "key",
+        unavailable: m.available
+          ? null
+          : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
+        note: null,
+        limits: null,
+      }));
+      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local.flat()] });
+    })
+    .get(
+      "/",
+      requireScope("read", { query: "projectId" }),
+      valid("query", z.object({ projectId: z.string() })),
+      async (c) => c.json(await chats.list(c.get("userId"), c.req.valid("query").projectId)),
+    )
+    .post(
+      "/",
+      requireScope("edit", { body: "projectId" }),
+      valid("json", z.object({ projectId: z.string() })),
+      async (c) => c.json(await chats.create(c.get("userId"), c.req.valid("json").projectId), 201),
+    )
+    .get("/:id", requireScope("read", inChat), async (c) => {
+      const [id, userId] = [c.req.param("id"), c.get("userId")];
+      return c.json({
+        ...(await chats.get(id, userId)),
+        messages: await chats.messages(id, userId),
+      });
+    })
+    .delete("/:id", requireScope("edit", inChat), async (c) => {
+      await chats.remove(c.req.param("id"), c.get("userId"));
+      return c.json({ ok: true });
+    })
+    .post(
+      "/:id/messages",
+      // An answer edits the project and costs money, so a key needs both.
+      requireScope(["edit", "generate"], inChat),
+      valid(
+        "json",
+        z
+          .strictObject({
+            text: z.string().trim().min(1).max(8000),
+            model: model.default(DEFAULT_MODEL),
+            /** "propose" shows the edits for review instead of making them. */
+            mode: z.enum(["apply", "propose"]).default("apply"),
+            context: PointedAt.optional(),
+            id: z
+              .string()
+              .regex(/^[A-Za-z0-9_-]{16,64}$/)
+              .optional()
+              .describe("Made by you. The same id sent again is answered with the first message."),
+          })
+          .transform(storable),
+      ),
+      async (c) => {
+        const [userId, input] = [c.get("userId"), c.req.valid("json")];
+        requireThisComputer(c, input.model);
+        const { isNew, ...sent } = await chats.send(c.req.param("id"), userId, input);
+        return c.json(sent, isNew ? 201 : 200);
+      },
+    )
+    .post("/:id/messages/:messageId/stop", requireScope("edit", inChat), async (c) =>
+      c.json(await chats.stop(c.req.param("id"), c.req.param("messageId"), c.get("userId"))),
+    )
+    .post(
+      "/:id/messages/:messageId/retry",
+      requireScope(["edit", "generate"], inChat),
+      valid("json", z.object({ model: model.optional() })),
+      async (c) => {
+        const [id, messageId, userId] = [
+          c.req.param("id"),
+          c.req.param("messageId"),
+          c.get("userId"),
+        ];
+        const wanted = c.req.valid("json").model;
+        const first = wanted ?? (await chats.message(id, messageId, userId)).model ?? undefined;
+        requireThisComputer(c, first);
+        return c.json(await chats.retry(id, messageId, userId, wanted));
+      },
+    )
+    .post(
+      "/:id/messages/:messageId/offer",
+      // The answer to a price. Without a scope, so a key can never agree to spend more.
+      valid(
+        "json",
+        z.discriminatedUnion("accept", [
+          z.strictObject({
+            accept: z.literal(true),
+            partId: z.string().max(100),
+            upToUsd: z.number().min(0),
+            model: model.optional(),
+          }),
+          z.strictObject({ accept: z.literal(false), partId: z.string().max(100) }),
+        ]),
+      ),
+      async (c) => {
+        const { id, messageId } = c.req.param();
+        const [userId, answer] = [c.get("userId"), c.req.valid("json")];
+        if (!answer.accept) {
+          await chats.decline(id, messageId, userId, answer.partId);
+          return c.json({ ok: true });
+        }
+        const first = answer.model ?? (await chats.message(id, messageId, userId)).model;
+        requireThisComputer(c, first ?? undefined);
+        await chats.agree(id, messageId, userId, answer);
         return c.json({ ok: true });
-      })
-      .post(
-        "/:id/messages",
-        // An answer edits the project and costs money, so a key needs both.
-        requireScope(["edit", "generate"], inChat),
-        valid(
-          "json",
-          z
-            .strictObject({
-              text: z.string().trim().min(1).max(8000),
-              model: model.default(DEFAULT_MODEL),
-              /** "propose" shows the edits for review instead of making them. */
-              mode: z.enum(["apply", "propose"]).default("apply"),
-              context: PointedAt.optional(),
-              id: z
-                .string()
-                .regex(/^[A-Za-z0-9_-]{16,64}$/)
-                .optional()
-                .describe(
-                  "Made by you. The same id sent again is answered with the first message.",
-                ),
-            })
-            .transform(storable),
-        ),
-        async (c) => {
-          const [userId, input] = [c.get("userId"), c.req.valid("json")];
-          requireThisComputer(c, input.model);
-          const { isNew, ...sent } = await chats.send(c.req.param("id"), userId, input);
-          return c.json(sent, isNew ? 201 : 200);
-        },
-      )
-      .post("/:id/messages/:messageId/stop", requireScope("edit", inChat), async (c) =>
-        c.json(await chats.stop(c.req.param("id"), c.req.param("messageId"), c.get("userId"))),
-      )
-      .post(
-        "/:id/messages/:messageId/retry",
-        requireScope(["edit", "generate"], inChat),
-        valid("json", z.object({ model: model.optional() })),
-        async (c) => {
-          const [id, messageId, userId] = [
+      },
+    )
+    .post(
+      "/:id/messages/:messageId/proposal",
+      requireScope("edit", inChat),
+      valid("json", z.object({ accept: z.boolean() })),
+      async (c) =>
+        c.json(
+          await chats.decide(
             c.req.param("id"),
             c.req.param("messageId"),
             c.get("userId"),
-          ];
-          const wanted = c.req.valid("json").model;
-          const first = wanted ?? (await chats.message(id, messageId, userId)).model ?? undefined;
-          requireThisComputer(c, first);
-          return c.json(await chats.retry(id, messageId, userId, wanted));
-        },
-      )
-      /** The answer to a price. Without a scope, so a key can never agree to spend more. */
-      .post(
-        "/:id/messages/:messageId/offer",
-        valid(
-          "json",
-          z.discriminatedUnion("accept", [
-            z.strictObject({
-              accept: z.literal(true),
-              partId: z.string().max(100),
-              upToUsd: z.number().min(0),
-              model: model.optional(),
-            }),
-            z.strictObject({ accept: z.literal(false), partId: z.string().max(100) }),
-          ]),
-        ),
-        async (c) => {
-          const { id, messageId } = c.req.param();
-          const [userId, answer] = [c.get("userId"), c.req.valid("json")];
-          if (!answer.accept) {
-            await chats.decline(id, messageId, userId, answer.partId);
-            return c.json({ ok: true });
-          }
-          const first = answer.model ?? (await chats.message(id, messageId, userId)).model;
-          requireThisComputer(c, first ?? undefined);
-          await chats.agree(id, messageId, userId, answer);
-          return c.json({ ok: true });
-        },
-      )
-      .post(
-        "/:id/messages/:messageId/proposal",
-        requireScope("edit", inChat),
-        valid("json", z.object({ accept: z.boolean() })),
-        async (c) =>
-          c.json(
-            await chats.decide(
-              c.req.param("id"),
-              c.req.param("messageId"),
-              c.get("userId"),
-              c.req.valid("json").accept,
-            ),
+            c.req.valid("json").accept,
           ),
-      )
-  );
+        ),
+    );
 };
