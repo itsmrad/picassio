@@ -1,5 +1,6 @@
+import { alpha } from "./color.ts";
 import { clamp01 } from "./ease.ts";
-import type { Point } from "./shapes.ts";
+import { circle, type Point } from "./shapes.ts";
 import type { Stage } from "./stage.ts";
 
 /** Printed dots that shrink from one side to the other. */
@@ -94,4 +95,15 @@ export function cloud(s: Stage, x: number, y: number, size: number, color: strin
   }
   ctx.rect(x - size * 0.7, y + size * 0.02, size * 1.45, size * 0.28);
   ctx.fill();
+}
+
+/** Points of light that come and go in the upper part of the frame, down to `reach` of its height. */
+export function stars(s: Stage, reach: number, color: string) {
+  const next = s.random("stars");
+  for (let i = 0; i < 44; i++) {
+    const [x, y] = [next() * s.w, next() * s.h * reach];
+    s.ctx.fillStyle = alpha(color, 0.3 + 0.3 * Math.sin(s.realMs / 700 + i * 2));
+    circle(s.ctx, x, y, (1.4 + next() * 2.4) * s.u);
+    s.ctx.fill();
+  }
 }

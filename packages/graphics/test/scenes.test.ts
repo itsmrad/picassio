@@ -364,6 +364,15 @@ test("lines show on every skin in every theme and ground", () => {
     }
 });
 
+test("the sea is blue in every theme and ground", () => {
+  for (const [id, theme] of Object.entries(THEMES))
+    for (const ground of ["base", "alt", "accent"] as const) {
+      const sea = landOf({ theme, colors: paletteFor(theme, ground) } as Stage, "sea").ground;
+      const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(sea.slice(at, at + 2), 16));
+      expect(b! > g! && g! > r!, `${id} ${ground} ${sea}`).toBe(true);
+    }
+});
+
 test("nobody talks before their word is heard", () => {
   const mouthsAt = (localMs: number, speech?: Speech) => {
     const { canvas, ctx } = context(960, 540);
@@ -463,7 +472,7 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
                 if (typeof value !== "function") return value;
                 return (...args: number[]) => {
                   if (key === "arc" && !suns.length)
-                    if (args[2]! > 0.1 * Math.min(width, height))
+                    if (args[2]! > 0.09 * Math.min(width, height))
                       suns.push({ x: args[0]!, y: args[1]!, r: args[2]! });
                   return value.apply(target, args);
                 };

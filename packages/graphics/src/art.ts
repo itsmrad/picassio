@@ -16,8 +16,6 @@ import {
 import type { Box, Picture, Stage } from "./stage.ts";
 import { guessesWidths } from "./text.ts";
 
-export { cloud, halftone, hill } from "./motifs.ts";
-
 /**
  * The ground of a clip. Give `free`, the part of the frame without text, and the theme fills it with
  * its own large artwork. Without it the art stays quiet at the edges. `plain` is for clips that fill the

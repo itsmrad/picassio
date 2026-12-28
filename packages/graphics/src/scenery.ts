@@ -1,6 +1,6 @@
-import { cloud, halftone } from "./art.ts";
-import { alpha, contrast, isDark, mix } from "./color.ts";
+import { alpha, contrast, isDark, mix, watery } from "./color.ts";
 import { lerp, noise } from "./ease.ts";
+import { cloud, halftone, stars } from "./motifs.ts";
 import { circle, type Point, shaky, trace } from "./shapes.ts";
 import type { Stage } from "./stage.ts";
 
@@ -33,7 +33,7 @@ const strength = (hex: string) => {
 export function landOf(s: Stage, place: Place): Land {
   const { bg, surface, ink, accent } = s.colors;
   const usual = s.theme.colors.base;
-  // Leaves and water need a real colour, and one that differs from the accent.
+  // Leaves need a real colour, and one that differs from the accent.
   const accent2 =
     [s.colors.accent2, usual.accent2, usual.accent].find(
       (c) => c && c !== accent && strength(c) > 40,
@@ -54,7 +54,7 @@ export function landOf(s: Stage, place: Place): Land {
     snow: mix(light, sky, 0.06),
     desert: mix(accent, light, night ? 0.25 : 0.45),
     city: mix(dark, sky, 0.45),
-    sea: mix(accent2, dark, night ? 0.35 : 0.2),
+    sea: mix(watery(accent2), dark, night ? 0.35 : 0.2),
   }[place];
   // Ground that would melt into the sky moves away from it.
   const ground = contrast(base, sky) < 1.4 ? mix(base, night ? light : dark, 0.35) : base;
@@ -125,23 +125,28 @@ function sunAt(s: Stage, land: Land, at: Point, r = SUN) {
     halftone(s, x, y, r * 0.98 * s.u, mix(land.sky, s.colors.accent, 0.4), 2.6);
 }
 
-/** Clouds at places given in units from `at`, which drift slowly. */
-function clouds(s: Stage, land: Land, at: Point, places: readonly (readonly [number, number])[]) {
+/** Clouds that drift slowly. Each has a place in units from `at`, how far chance moves it, and a speed. */
+function clouds(
+  s: Stage,
+  land: Land,
+  at: Point,
+  places: readonly (readonly [x: number, y: number, stray: number, speed: number])[],
+) {
   const pale = mix(land.sky, land.light, isDark(land.sky) ? 0.16 : 0.8);
   const veil = contrast(pale, land.sky) < 1.08 ? mix(land.sky, land.dark, 0.1) : pale;
   const next = s.random("clouds");
-  places.forEach(([x, y], i) => {
-    const drift = (s.realMs / 1000) * (6 - i * 6);
+  for (const [x, y, stray, speed] of places) {
     const size = (110 + next() * 80) * s.u;
-    cloud(s, at.x + (x + next() * 60 + drift) * s.u, at.y + (y + next() * 50) * s.u, size, veil);
-  });
+    const along = x + next() * stray + (s.realMs / 1000) * speed;
+    cloud(s, at.x + along * s.u, at.y + (y + next() * 52) * s.u, size, veil);
+  }
 }
 
 const cloudySun: Sky = (s, land, at) => {
   sunAt(s, land, at);
   clouds(s, land, at, [
-    [-150, -60],
-    [95, 60],
+    [-91, -45.5, -65, 6],
+    [91, 71.5, 65, -5],
   ]);
 };
 
@@ -175,9 +180,9 @@ const clearSky: Sky = (s, land, at) => {
 /** A flock on its way, between clouds. */
 const birds: Sky = (s, land, at) => {
   clouds(s, land, at, [
-    [-190, 30],
-    [60, -110],
-    [130, 90],
+    [-190, 30, 60, 6],
+    [60, -110, 60, 3],
+    [130, 90, 60, -6],
   ]);
   const { ctx, u } = s;
   ctx.strokeStyle = mix(land.sky, contrast(land.dark, land.sky) > 2 ? land.dark : land.light, 0.75);
@@ -219,24 +224,13 @@ export function distance(
   const { ctx, w, h, u } = s;
   ctx.fillStyle = land.sky;
   ctx.fillRect(0, 0, w, h);
-  if (isDark(land.sky) && land.place !== "snow") stars(s, land);
+  if (isDark(land.sky) && land.place !== "snow") stars(s, 0.55, land.light);
   SKIES[s.look % SKIES.length]!(s, land, seen.sun);
   land.hills.forEach((color, i) => {
     const depth = 0.12 + i * 0.16;
     const height = (land.place === "sea" ? 70 : 300 - i * 110) * u;
     ridge(s, land, seen.horizon + i * 70 * u, height, seen.along * depth, color, i);
   });
-}
-
-function stars(s: Stage, land: Land) {
-  const { ctx, w, h, u } = s;
-  const next = s.random("stars");
-  for (let i = 0; i < 44; i++) {
-    const [x, y] = [next() * w, next() * h * 0.55];
-    ctx.fillStyle = alpha(land.light, 0.3 + 0.3 * Math.sin(s.realMs / 700 + i * 2));
-    circle(ctx, x, y, (1.4 + next() * 2.4) * u);
-    ctx.fill();
-  }
 }
 
 /** One row of far-off land: peaks, round hills, flat-topped rocks, or roofs. */

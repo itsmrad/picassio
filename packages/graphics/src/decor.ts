@@ -1,6 +1,6 @@
-import { alpha, isDark, mix } from "./color.ts";
+import { alpha, isDark, mix, watery } from "./color.ts";
 import { clamp01, lerp, noise } from "./ease.ts";
-import { cloud, halftone, hill, leaf } from "./motifs.ts";
+import { cloud, halftone, hill, leaf, stars } from "./motifs.ts";
 import { arcPoints, circle, curvePoints, fillBox, line, type Point, trace } from "./shapes.ts";
 import type { Box, Stage } from "./stage.ts";
 import type { Theme } from "./theme.ts";
@@ -291,7 +291,9 @@ const bends: Art = (s, area, quiet) => {
     const size = r * (0.36 + i * 0.27);
     if (quiet) {
       // Around the corner of the frame only, far from any words.
-      const arc = arcPoints(s.w, s.h, size, Math.PI, Math.PI * 1.5);
+      const arc = s.rtl
+        ? arcPoints(0, s.h, size, 0, -Math.PI / 2)
+        : arcPoints(s.w, s.h, size, Math.PI, Math.PI * 1.5);
       line(s, arc, { color, width, progress: s.grow(i * 130, 900), cap: "butt", rough: 0 });
       return;
     }
@@ -754,20 +756,10 @@ const draft: Art = (s, area, quiet) => {
 
 // Night.
 
-/** Points of light that come and go. */
-function stars(s: Stage, area: Box, count: number, color = s.colors.ink) {
-  const next = s.random("stars");
-  for (let i = 0; i < count; i++) {
-    const at = { x: area.x + next() * area.w, y: area.y + next() * area.h };
-    const glow = 0.45 + 0.4 * noise(s.realMs / 1100, i * 3.1);
-    disc(s, at.x, at.y, (1 + next() * 2.4) * s.u, alpha(color, glow * s.grow(i * 14, 900)));
-  }
-}
-
 const moon: Art = (s, area, quiet) => {
   const { ctx, colors, u } = s;
   const { x, y, r } = middle(area);
-  if (!quiet) stars(s, { x: 0, y: 0, w: s.w, h: s.h * 0.8 }, 40);
+  if (!quiet) stars(s, 0.8, colors.ink);
   hush(s, quiet, 0.35);
   const p = s.grow(0, 1900);
   const size = r * 0.56;
@@ -804,7 +796,7 @@ const ridges: Art = (s, area, quiet) => {
   const { ctx, colors, h, u } = s;
   const { x } = middle(area);
   if (!quiet) {
-    stars(s, { x: 0, y: 0, w: s.w, h: h * 0.6 }, 46);
+    stars(s, 0.6, colors.ink);
     disc(s, x, h * s.pick(0.66, 0.62, 0.7), h * 0.1 * s.grow(200, 1700), colors.accent);
   }
   const rows = quiet ? 2 : 4;
@@ -868,90 +860,26 @@ const beam: Art = (s, area, quiet) => {
   ctx.beginPath();
   ctx.ellipse(centre, foot - area.h * 0.03, wide / 2, area.h * 0.055, 0, 0, TURN);
   ctx.fill();
-  if (quiet) return;
-  // An empty chair waits in the light.
-  const size = area.h * 0.22;
-  const seat = foot - size * 0.62;
-  const chair = { color: mix(colors.bg, "#000000", 0.4), width: 13 * u, rough: 0, progress: p };
-  for (const path of [
-    [
-      [-0.3, -0.95],
-      [-0.26, 0],
-      [-0.32, 0.55],
-    ],
-    [
-      [-0.26, 0],
-      [0.3, 0],
-      [0.36, 0.55],
-    ],
-    [
-      [-0.3, -0.92],
-      [-0.12, -0.92],
-      [-0.08, 0],
-    ],
-  ])
-    line(
-      s,
-      path.map(([a, b]) => ({ x: centre + a! * size, y: seat + b! * size })),
-      chair,
-    );
-  const next = s.random("motes");
-  for (let i = 0; i < 34; i++) {
-    const down = (next() + s.realMs / 26_000) % 1;
-    const side = next() - 0.5;
-    disc(
-      s,
-      from.x + (centre - from.x) * down + side * wide * down * 0.9,
-      from.y + (foot - from.y) * down,
-      (1 + next() * 2.2) * u,
-      alpha(colors.ink, 0.55 * p),
-    );
-  }
 };
 
-/** Star signs that nobody named yet, each drawn in one line. */
-const FIGURES = [
-  [
-    [0.05, 0.2],
-    [0.24, 0.14],
-    [0.4, 0.27],
-    [0.52, 0.45],
-    [0.5, 0.76],
-    [0.84, 0.86],
-    [0.93, 0.52],
-    [0.52, 0.45],
-  ],
-  [
-    [0.12, 0.9],
-    [0.3, 0.62],
-    [0.2, 0.36],
-    [0.5, 0.1],
-    [0.74, 0.32],
-    [0.62, 0.58],
-    [0.3, 0.62],
-    [0.62, 0.58],
-    [0.92, 0.8],
-  ],
-  [
-    [0.08, 0.5],
-    [0.32, 0.4],
-    [0.55, 0.5],
-    [0.72, 0.24],
-    [0.94, 0.12],
-    [0.72, 0.24],
-    [0.55, 0.5],
-    [0.66, 0.78],
-    [0.45, 0.94],
-  ],
+/** A star sign that nobody named yet, drawn in one line. */
+const FIGURE = [
+  [0.05, 0.2],
+  [0.24, 0.14],
+  [0.4, 0.27],
+  [0.52, 0.45],
+  [0.5, 0.76],
+  [0.84, 0.86],
+  [0.93, 0.52],
+  [0.52, 0.45],
 ] as const;
 
 const constellation: Art = (s, area, quiet) => {
   const { colors, u } = s;
-  if (!quiet) stars(s, { x: 0, y: 0, w: s.w, h: s.h }, 44);
+  if (!quiet) stars(s, 1, colors.ink);
   hush(s, quiet, 0.5);
   const drift = noise(s.realMs / 4200, s.seed) * 10 * u;
-  const figure = FIGURES[Math.floor(s.random("figure")() * FIGURES.length)]!;
-  const points = figure.map(([px, py]) => ({
+  const points = FIGURE.map(([px, py]) => ({
     x: area.x + area.w * px + drift,
     y: area.y + area.h * py,
   }));
@@ -975,8 +903,7 @@ const constellation: Art = (s, area, quiet) => {
 const paperSea: Art = (s, area, quiet) => {
   const { ctx, colors, h, u } = s;
   const { x, r } = middle(area);
-  const night = isDark(colors.bg);
-  const water = (part: number) => mix(colors.bg, night ? colors.accent2 : colors.accent2, part);
+  const water = (part: number) => mix(colors.bg, watery(colors.accent2), part);
   const wave = (base: number, tall: number, color: string, k: number) => {
     const rise = (1 - s.arrive(k * 90, 700)) * 0.12 * h;
     const long = 250 * u;
