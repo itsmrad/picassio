@@ -27,7 +27,7 @@ const LIST = `
   Winter|NIWoEurJHMJjyUTe|bc8a8fcb95bb4f32d2d4376aa69d81b186b3ba2f8e9b6cb6a403b2b194590e85|Queen, cool, elegant and commanding, British
   Finn|cXoIXJ2llS8S0WOW|a05944e4c69d61d10d66f689175ba0b081930df2d77b22f04d00ac40d3d69ecb|Boy of about ten, curious and wide-eyed, British
   Ellis|LMDIYE0Oa377Qh6Z|45c582673cb20edb04ddcca2b5a8865ddfb0a82599efadb269021e87d20fbdd4|Young man, punchy and close, American
-  Milo|40QrMVgAxFiUnP9f|0de1098d1051686a138d068e83ff09deb5053328bc74ec9541a1fdb90bfc24da|Young man, playful and full of energy, American
+  Milo|40QrMVgAxFiUnP9f|0de1098d1051686a138d068e83ff09deb5053328bc74ec9541a1fdb90bfc24da|Young man, playful and full of energy, American. First choice for reels and ads
   Mason|d9XCyhjo4JhkHF1d|eab20e4f159b48cfbc01b1885804e24f681f80e7a64f909182763a4e3361bee8|Young man, decisive, from very low to loud, American
   Archie|X6NceqF285Gr04gb|4de75497fff3030168e8aa6dca23ffeb332b1bc8c25d0bf3507ceadac953ae9c|Young man, punchy and bright, British
   Ted|Zn7g6NxLqXlJb7Qi|baea0ea9506f3237a5ebfc61afb7c72dbd189c5603b199ef42fbb00dbda379e0|Young man, quick and sparky, British
@@ -35,10 +35,10 @@ const LIST = `
   Russ|_6Aslh2DxfmnRLmP|beae9e4030efce0a935fcb0f807dc0784d598bcaa87ad4aacb047436b1eaa411|Man, pushes and cheers you on, American
   Travis|0zLApsZfVLLNaEGl|dc1341c8937af5534e6bbcc5c0fc5e7c10312229b59061228074f93683fe2261|Middle-aged man, lively and deep, American
   Porter|qIxlZ7Ei8KvWlyQH|6e04b84d3ae8751b22bca0a4f63936f9cb648f4f2182b2d0788071ea1c0b68a1|Middle-aged man, steady and focused, American
-  Stanley|6MFfc37kq0sBjBjy|0447c106505097813fd0101518973934e288341b187adbfb2d0bf9b4c9a0c02e|Middle-aged man, theatrical storyteller, American
+  Stanley|6MFfc37kq0sBjBjy|0447c106505097813fd0101518973934e288341b187adbfb2d0bf9b4c9a0c02e|Middle-aged man, theatrical storyteller, American. First choice for telling a story
   Howard|YyKcxPG7iIgS3jsK|3169d74b47a54d1eb15e4c243f56393abe9fe90c7e1c308ecf96ee67618b152a|Middle-aged man, soft and sincere, British
   Edgar|zUCxzrOrugTSis03|ff1d0735b8b45710462b1d1f846da040f970c6eb62c7c2f36dbfb8e5bde74f1e|Middle-aged man, firm and tidy, British
-  Simon|JOW0vchyswkQUMDS|cc9ac1107b0ffce282374a19beb7bfa95847724e6b7afbac991b4ae4277d5e6d|Middle-aged man, light and patient, British
+  Simon|JOW0vchyswkQUMDS|cc9ac1107b0ffce282374a19beb7bfa95847724e6b7afbac991b4ae4277d5e6d|Middle-aged man, light and patient, British. First choice for explaining
   Rupert|CF0NgaMwHMMrHZn0|dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a|Middle-aged man, confident and upbeat, British
   Aldous|gSgG5Tor0GPEnqzC|a83430cc022b85c83753f859f9e44f406651646dab994fced8ef7a9a88005971|Old wizard, rich, wise and kindly, British
   Barnaby|y2eiKxtQo2B67deU|b3cea6789aeb58822af16ba08c4e5105d7febb840dcb67b47f426c19d1a8f209|Pompous knight, booming, plummy and comic, British
