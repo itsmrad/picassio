@@ -12,7 +12,7 @@ import {
 } from "@picassio/core";
 import { parseGraphic } from "@picassio/graphics";
 import { z } from "zod";
-import { madeUp } from "../../ad/claims.ts";
+import { madeUp, worn } from "../../ad/claims.ts";
 import { type Feel, themeOf } from "../../ad/colors.ts";
 import { type AdPicture, type AdShot, planAd } from "../../ad/plan.ts";
 import { type Asset, Assets } from "../../assets/service.ts";
@@ -75,13 +75,22 @@ export const productAd = defineTool({
     ),
     promise: Text(40).describe("The one thing they get. 2 to 6 words"),
     points: z
-      .array(Text(40))
+      .array(
+        z.object({
+          text: Text(40),
+          file: z.string().optional().describe("The picture that shows just this"),
+        }),
+      )
       .max(3)
       .default([])
-      .describe("Other true things worth knowing, 1 to 4 words each. Fewer is better"),
+      .describe(
+        "Other true things worth knowing, 1 to 4 words each. Fewer is better. Each needs a picture that shows it",
+      ),
     price: Text(14).optional().describe('As a shop writes it: "₹499", "$20", "Free"'),
     price_title: Text(24).optional().describe('Above the price. "Yours for" if not given'),
-    name: Text(40).describe("The shop, brand, or app. Without one, what it is: Handmade candles"),
+    name: Text(30).describe(
+      "The shop, brand, or app. Without one, what it is: Handmade candles. The first picture says it too, with the price",
+    ),
     note: Text(60).optional().describe("Under the name: where to get it, if the user said so"),
     action: Text(24).describe("What to do next, on a button: Message to order"),
     seconds: z.number().min(6).max(45).default(20),
@@ -105,7 +114,13 @@ export const productAd = defineTool({
   does: "edit",
   async run(session, input, signal = new AbortController().signal) {
     const { services, doc } = session;
-    const texts = [input.hook, input.promise, ...input.points, input.price, input.price_title];
+    const texts = [
+      input.hook,
+      input.promise,
+      ...input.points.map((p) => p.text),
+      input.price,
+      input.price_title,
+    ];
     const written = [...texts, input.name, input.note, input.action].filter((t) => t !== undefined);
     if (session.options.asked !== undefined) {
       const wrong = madeUp(written, session.options.asked);
@@ -116,6 +131,11 @@ export const productAd = defineTool({
           `The user never said this: ${wrong.join(", ")}. An ad may claim only what the seller said. Write those words again without it, or leave them out.`,
         );
       }
+    }
+    const tired = worn(written);
+    if (tired.length) {
+      const text = `Every ad says this: ${tired.join(", ")}. Say it as the maker would to a friend.`;
+      throw new AppError(422, "worn", text);
     }
     const clips = doc.tracks.flatMap((t) => t.clips);
     if (!input.replace && clips.some((c) => c.type !== "audio" && !isAd(c))) {
@@ -146,7 +166,11 @@ export const productAd = defineTool({
     ]);
     const theme = themeOf(pixels, input.feel, input.color);
     const words = {
-      ...{ hook: input.hook, promise: input.promise, points: input.points },
+      ...{ hook: input.hook, promise: input.promise },
+      points: input.points.map(({ text, file }) => ({
+        text,
+        ...(file && { image: session.assets.find(file) }),
+      })),
       ...{ price: input.price, priceTitle: input.price_title },
       ...{ name: input.name, note: input.note, action: input.action },
     };

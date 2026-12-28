@@ -171,7 +171,8 @@ function stack(
 ) {
   const { u, colors, ctx } = s;
   const gap = 26 * u;
-  const actionH = c.action ? 124 * u + gap : 0;
+  const press = 150 * u;
+  const actionH = c.action ? press + gap : 0;
   const noteH = c.note ? Math.min(150 * u, room.h * 0.24) : 0;
   const left = Math.max(80 * u, room.h - actionH - noteH);
   const priceH = c.price ? left * (c.title ? 0.56 : 1) : 0;
@@ -208,13 +209,13 @@ function stack(
       )
     : null;
   const note = c.note
-    ? fit(c.note, noteH - gap, { role: "body", max: 56, min: 38, maxLines: 2, color: colors.ink })
+    ? fit(c.note, noteH - gap, { role: "body", max: 60, min: 40, maxLines: 2, color: colors.ink })
     : null;
   const heights = [
     title?.box.h,
     price && price.box.h + 50 * u,
     note?.box.h,
-    c.action && 124 * u,
+    c.action && press,
   ].filter((h): h is number => !!h);
   const total = heights.reduce((sum, h) => sum + h, 0) + gap * (heights.length - 1);
   let y = room.y + Math.max(0, room.h - total) / (valign === "middle" ? 2 : 1);
@@ -249,15 +250,11 @@ function stack(
     y += note.box.h + gap;
   }
   if (c.action) {
-    const width = layout(
-      s,
-      c.action,
-      { ...room, h: 120 * u },
-      { role: "label", max: 50, weight: 700, maxLines: 1 },
-    );
-    const w = Math.min(room.w, width.box.w + 84 * u);
+    const label = { role: "label", max: 64, weight: 700, maxLines: 1 } as const;
+    const width = layout(s, c.action, { ...room, h: press }, label).box.w + 84 * u;
+    const w = Math.min(room.w, width);
     const x = align === "center" ? room.x + (room.w - w) / 2 : room.x;
-    button(s, c.action, undefined, { x, y, w, h: 120 * u }, s.after(500));
+    button(s, c.action, undefined, { x, y, w, h: press }, s.after(500), label.max);
   }
 }
 
@@ -285,11 +282,33 @@ function poster(s: Stage, c: Content) {
 
 function full(s: Stage, c: Content) {
   const { safe, w, h } = s;
-  filmed(s, c, { x: 0, y: 0, w, h }, hasWords(c) ? 0.38 : 0.5);
+  filmed(s, c, { x: 0, y: 0, w, h }, hasWords(c) ? 0.3 : 0.5);
   if (!hasWords(c)) return;
-  const room = { ...safe, y: safe.y + safe.h * 0.58, h: safe.h * 0.42 };
-  melt(s, { x: 0, y: 0, w, h }, "y", h * 0.42, room.y + room.h * 0.35);
-  stack(s, c, room, s.pick("left", "center", "center"), "bottom");
+  // Left of the buttons and above the texts that phone apps lay over the foot of a tall video.
+  const room =
+    s.shape === "tall"
+      ? { x: safe.x, y: h * 0.4, w: w * 0.822 - safe.x, h: h * 0.28 }
+      : { ...safe, y: safe.y + safe.h * 0.55, h: safe.h * 0.45 };
+  shade(s, room);
+  stack(s, c, room, "left", "bottom");
+}
+
+/** The ground colour behind words in the middle of a picture, which shows again under them. */
+function shade(s: Stage, room: Box) {
+  const { ctx, colors, w, h } = s;
+  const band = ctx.createLinearGradient(0, 0, 0, h);
+  const top = room.y / h;
+  const foot = (room.y + room.h) / h;
+  const stops = [
+    [0, 0],
+    [top - 0.06, 0],
+    [top + (foot - top) * 0.3, 0.72],
+    [foot, 0.8],
+    [Math.min(1, foot + 0.14), 0.5],
+  ] as const;
+  for (const [at, solid] of stops) band.addColorStop(at, alpha(colors.bg, solid));
+  ctx.fillStyle = band;
+  ctx.fillRect(0, 0, w, h);
 }
 
 /** A large soft shape that stands behind the product and drifts. */

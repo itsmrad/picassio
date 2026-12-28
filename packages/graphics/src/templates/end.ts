@@ -39,15 +39,22 @@ export const end = template({
   },
 });
 
-export function button(s: Stage, label: string, name: Content["icon"], room: Box, at: number) {
+export function button(
+  s: Stage,
+  label: string,
+  name: Content["icon"],
+  room: Box,
+  at: number,
+  max = 50,
+) {
   const { u, colors, ctx } = s;
-  const h = Math.min(room.h, 120 * u);
+  const h = Math.min(room.h, max * 2.4 * u);
   const pad = 40 * u;
   const lead = name ? h * 0.95 : pad;
   const words = { x: room.x + lead, y: room.y, w: room.w - lead - pad, h };
   const options = {
     role: "label",
-    max: 50,
+    max,
     weight: 700,
     maxLines: 1,
     keepAlign: true,

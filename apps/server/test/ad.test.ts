@@ -1,6 +1,6 @@
 import { contrast, parseGraphic } from "@picassio/graphics";
 import { expect, test } from "vitest";
-import { madeUp } from "../src/ad/claims.ts";
+import { madeUp, worn } from "../src/ad/claims.ts";
 import { coloursIn, themeOf } from "../src/ad/colors.ts";
 import { type AdPicture, type AdWords, planAd } from "../src/ad/plan.ts";
 
@@ -11,7 +11,11 @@ const picture = (id: string, more: Partial<AdPicture> = {}): AdPicture => ({
 });
 const three = [picture("a"), picture("b"), picture("c")];
 const words: AdWords = {
-  ...{ hook: "Slow evenings start here", promise: "Lit by hand", points: ["One by one"] },
+  ...{
+    hook: "Slow evenings start here",
+    promise: "Lit by hand",
+    points: [{ text: "One by one", image: "c" }],
+  },
   ...{ price: "₹499", name: "Handmade candles", action: "Message to order" },
 };
 const every = (ms: number) => Array.from({ length: 200 }, (_, i) => i * ms);
@@ -42,14 +46,23 @@ test("the best picture opens and closes the ad, and none comes twice in a row", 
   expect(seen[0]).toBe("a");
   expect(seen.at(-1)).toBe("a");
   expect(new Set(seen).size).toBe(3);
+  expect(shots.find((s) => s.part === "point")!.content.image).toBe("c");
   seen.slice(1).forEach((id, i) => {
     expect(id).not.toBe(seen[i]);
   });
   expect(planAd(words, [picture("a")], every(500), 20_000).shots.length).toBeGreaterThan(3);
 });
 
+test("what is sold and its price are said within the first shot, and what to do next twice", () => {
+  const { shots } = planAd(words, three, every(500), 20_000);
+  expect(shots[0]!.content.note).toBe("Handmade candles, ₹499");
+  expect(shots.filter((s) => JSON.stringify(s.content).includes("Message to order"))).toHaveLength(
+    2,
+  );
+});
+
 test("points that would be too quick to read are left out and named", () => {
-  const many = { ...words, points: ["One", "Two", "Three"] };
+  const many = { ...words, points: ["One", "Two", "Three"].map((text) => ({ text })) };
   const { shots, left } = planAd(many, three, every(500), 9_000);
   expect(left.length).toBeGreaterThan(0);
   expect(shots.filter((s) => s.part === "point")).toHaveLength(3 - left.length);
@@ -100,4 +113,12 @@ test("figures and claims must come from the seller", () => {
   ]);
   expect(madeUp(["Loved by 500 customers"], asked)).toContain("loved by");
   expect(madeUp(["Free delivery"], `${asked}, free delivery`)).toEqual([]);
+});
+
+test("worn phrases are named", () => {
+  expect(worn(["Introducing our candles", "Elevate your evening"])).toEqual([
+    "introducing",
+    "elevate",
+  ]);
+  expect(worn(["Slow evenings start here"])).toEqual([]);
 });

@@ -14,10 +14,10 @@ const BINS = 36;
 
 /** A theme for graphics in the colours of these pictures, given as RGB bytes. */
 export function themeOf(pixels: Uint8Array, feel: Feel, accent?: string) {
-  const { hue, second, colourful, light } = coloursIn(pixels);
+  const { hue, second, richness, colourful, light } = coloursIn(pixels);
   const own = accent ? hsl(accent) : undefined;
   const h = own?.h ?? (colourful ? hue : USUAL_HUE[feel]);
-  const s = own ? own.s : colourful ? 0.8 : 0.6;
+  const s = own ? own.s : colourful ? richness : 0.6;
   const other = colourful && !own ? second : (h + 30) % 360;
   const loud = accent ?? hex(h, s, 0.53);
   const dark = hex(h, 0.45, 0.075);
@@ -32,7 +32,7 @@ export function themeOf(pixels: Uint8Array, feel: Feel, accent?: string) {
   const day = {
     bg: pale,
     ink: dark,
-    accent: readable(hex(h, s, 0.36), ["#ffffff"]),
+    accent: readable(hex(h, s, 0.36), ["#ffffff"]).slice(0, 7),
     onAccent: "#ffffff",
     accent2: hex(h, 0.75, 0.74),
   };
@@ -49,6 +49,7 @@ export function themeOf(pixels: Uint8Array, feel: Feel, accent?: string) {
 /** The strongest colour, the strongest one that is clearly another, and whether the pictures are light. */
 export function coloursIn(pixels: Uint8Array) {
   const weight = new Float64Array(BINS);
+  const rich = new Float64Array(BINS);
   let sum = 0;
   let strong = 0;
   const count = Math.max(1, Math.floor(pixels.length / 3));
@@ -59,7 +60,9 @@ export function coloursIn(pixels: Uint8Array) {
     const seen = s * (1 - Math.abs(2 * l - 1));
     if (seen < 0.18) continue;
     strong++;
-    weight[Math.floor((h / 360) * BINS) % BINS]! += seen;
+    const bin = Math.floor((h / 360) * BINS) % BINS;
+    weight[bin]! += seen;
+    rich[bin]! += seen * s;
   }
   const at = (i: number) => weight[(i + BINS) % BINS]!;
   const smooth = Array.from(weight, (w, i) => w + (at(i - 1) + at(i + 1)) / 2);
@@ -70,6 +73,8 @@ export function coloursIn(pixels: Uint8Array) {
   const middle = (i: number) => ((i + 0.5) * 360) / BINS;
   return {
     hue: middle(best),
+    /** How strong that colour is, kept away from grey and from neon. */
+    richness: Math.max(0.45, Math.min(0.8, rich[best]! / Math.max(1e-6, weight[best]!))),
     second: others[next]! > smooth[best]! * 0.15 ? middle(next) : (middle(best) + 30) % 360,
     colourful: strong / count > 0.04,
     light: sum / count > 0.55,
