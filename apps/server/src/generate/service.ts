@@ -559,11 +559,9 @@ export class Generate {
   /** Allows the voices we list, and with a person's own key their own voice. */
   private async checkVoice(model: MediaModel, { voice }: FinalRequest, ownerId?: string) {
     if (!model.voices || !voice || model.voices.some((v) => v.id === voice)) return;
-    const found =
-      model.provider === "elevenlabs" &&
-      ownerId &&
-      (await this.deps.ai.keyFor(ownerId, model.provider));
-    if (!found || found.paidBy !== "user") {
+    const mayHaveOwn = model.provider === "elevenlabs" && ownerId;
+    const found = mayHaveOwn ? await this.deps.ai.keyFor(ownerId, model.provider) : null;
+    if (found?.paidBy !== "user") {
       return refuse(`${model.label} has no voice called ${voice}.`);
     }
     if (await isVerifiedOwnVoice(found.key, voice)) return;
