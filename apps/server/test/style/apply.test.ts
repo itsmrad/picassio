@@ -192,7 +192,8 @@ describe("applying a style", () => {
       for (const { id: name, values: next } of PRESETS) {
         const { "zoom.punchesPerMin": _, "cuts.jump": __, ...silent } = next;
         const { "pace.shotMs": ___, ...noLength } = silent;
-        for (const style of [silent, noLength]) {
+        const styles: StyleValues[] = [silent, noLength];
+        for (const style of styles) {
           tried++;
           const { doc } = planStyle(first.doc, style, { ...context, parts, made: first.made });
           if (near(doc)) stayed.push(`${id}, then ${name} (${style["pace.shotMs"]})`);
