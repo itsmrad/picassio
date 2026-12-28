@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { jobs as rows } from "../src/db/schema.ts";
 import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
@@ -55,6 +55,7 @@ beforeAll(async () => {
   );
   await jobs.start(3);
 });
+afterEach(() => void vi.restoreAllMocks());
 afterAll(() => server.close());
 
 const BREAKS = {
@@ -401,6 +402,35 @@ test("runs a job again when its start could not be announced", async () => {
   await queue.start(1);
   await reach(job.id, "succeeded");
   await queue.stop();
+});
+
+test.each([
+  ["is told of its end when the news fails once", 1, 2],
+  ["ends without its news when that keeps failing", Number.POSITIVE_INFINITY, 4],
+])("work that is done never runs again: it %s", async (_, failures, tries) => {
+  const { events } = server.services;
+  const queue = worker();
+  const heard: unknown[] = [];
+  queue.onFinish(async ({ status }) => {
+    heard.push(status);
+  });
+  let runs = 0;
+  queue.handle("told", async () => ({ run: ++runs }));
+  const publish = events.publish.bind(events);
+  let tried = 0;
+  vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
+    const isEnd = event.data.type === "told" && event.data.status === "succeeded";
+    if (isEnd && ++tried <= failures) throw new Error("The database is away.");
+    return publish(event, tx);
+  });
+  const job = await enqueue("told");
+  await queue.start(1);
+  await until(async () => heard.length > 0);
+  const { result } = await reach(job.id, "succeeded");
+  await queue.stop();
+  expect({ runs, tried, heard, result }).toEqual({
+    ...{ runs: 1, tried: tries, heard: ["succeeded"], result: { run: 1 } },
+  });
 });
 
 test("long jobs leave a place for short ones", async () => {
