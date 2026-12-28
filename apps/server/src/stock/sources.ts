@@ -41,8 +41,8 @@ export interface StockItem {
   height?: number;
   durationMs?: number;
 }
-/** With the address and type of the full file. */
-export type StockFile = StockItem & { fileUrl: string; mime: string };
+/** With the address and type of the full file, and what else its source says about it. */
+export type StockFile = StockItem & { fileUrl: string; mime: string; about?: string };
 
 export interface Source {
   kinds: AssetKind[];
@@ -440,14 +440,15 @@ const COMMONS_FREE = `haswbstatement:${[
 ].join("|")}`;
 const COMMONS_LICENSE = /^(CC0|Public domain|CC BY \d\.\d)(?!.*\b(SA|NC|ND)\b)/i;
 /** Categories of files that are free but of no use in a film. */
-const COMMONS_UNFIT = /watermark|AI[- ]generated|with borders|collages|poor quality|low quality/i;
+const COMMONS_UNFIT =
+  /watermark|AI[- ]generated|with borders|collages|(poor|low) quality|\bnud(e|ity)\b|genital/i;
 /** They make small copies only in some widths. These are three of them. */
 const SMALL = 330;
 const LARGE = 3840;
 const ARTICLES = 4;
 const MOST_NAMES = 50;
 /** How long to leave the search alone after it said that it is too busy. */
-const REST_MS = 60_000;
+const REST_MS = 10_000;
 /** The least they ask to wait before the same question is asked again. */
 const BUSY_MS = 5000;
 const noAnswer = () =>
@@ -476,6 +477,10 @@ function commonsItem(page: CommonsPage, kind: AssetKind): StockFile | undefined 
   const item = {
     ...{ source: "commons" as const, id: String(page.pageid), kind, license, sourceUrl },
     title: page.title.replace(/^File:|\.\w+$/g, ""),
+    about: `${about("Categories").replaceAll("|", ", ")} ${about("ImageDescription")}`.slice(
+      0,
+      2000,
+    ),
     author: author.slice(0, 200) || undefined,
     licenseUrl: link(info.extmetadata?.LicenseUrl?.value),
     thumbUrl: link(info.thumburl),
@@ -529,12 +534,13 @@ function commons(config: Config): Source {
     prop: "videoinfo",
     viprop: "url|size|mime|extmetadata|derivatives",
     viurlwidth: SMALL,
-    viextmetadatafilter: "LicenseShortName|LicenseUrl|Artist|Attribution|Categories|Restrictions",
+    viextmetadatafilter:
+      "LicenseShortName|LicenseUrl|Artist|Attribution|Categories|ImageDescription|Restrictions",
   };
   const itemsOf = ({ query }: CommonsAnswer, kind: AssetKind) =>
     known((query?.pages ?? []).map((page) => commonsItem(page, kind)));
 
-  /** Undefined when the search is too busy, which happens for minutes at a time. */
+  /** Undefined when the search is too busy, which is often. */
   const files = async (query: string, kind: AssetKind, page: number): Promise<Page | undefined> => {
     if (Date.now() < restUntil) return undefined;
     const type = kind === "video" ? "video" : "bitmap";
@@ -579,7 +585,10 @@ function commons(config: Config): Source {
     const answer = await call<CommonsAnswer>("commons.wikimedia.org", { titles, ...about });
     const place = (page: CommonsPage) => names.indexOf(page.title);
     answer.query?.pages?.sort((a, b) => place(a) - place(b));
-    return itemsOf(answer, kind);
+    // An article also shows things that are only near its subject.
+    return itemsOf(answer, kind).filter(
+      ({ title, about }) => sharedWords(query, `${title} ${about}`) >= 0.5,
+    );
   };
 
   return {

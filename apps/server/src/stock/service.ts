@@ -94,7 +94,7 @@ export class Stock {
     const { kind, page = 1 } = input;
     const { source, key, shared } = await this.choose(ownerId, kind, input.source);
     const found = await this.ask(ownerId, { source, key, shared }, input.query.trim(), kind, page);
-    const items = found.items.map(({ fileUrl, mime, ...item }) => item);
+    const items = found.items.map(({ fileUrl, mime, about, ...item }) => item);
     return { source, items, more: found.more };
   }
 

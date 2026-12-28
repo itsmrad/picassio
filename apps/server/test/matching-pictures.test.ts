@@ -141,8 +141,9 @@ test("without a key: only what may be changed and sold, with who made it", async
 test("when the search is too busy, the pictures of the articles about it are used", async () => {
   isBusy = true;
   articles["bee dance"] = [
-    { id: 11, name: "A hive" },
+    { id: 11, name: "A hive", more: { Categories: "Bees|Dance language" } },
     { id: 12, name: "Bee dance" },
+    { id: 14, name: "Jet in flight", more: { Categories: "Aircraft" } },
   ];
   const { items } = await search("bee dance");
   expect(items.map((item: { title: string }) => item.title)).toEqual(["Bee dance", "A hive"]);

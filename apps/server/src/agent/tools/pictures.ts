@@ -32,7 +32,7 @@ For each shot say in "see" what a camera could SEE while the sentence is spoken,
 - "The hippocampus stores memories while you sleep": ["hippocampus brain", "sleeping person"]
 - "Rent in Mumbai doubled": ["Mumbai apartment building", "Mumbai skyline"]
 - "A shark can smell one drop of blood": ["great white shark", "shark underwater"]
-Leave out shots that have nothing to see, such as a number, a comparison, a feeling, or an offer: draw those with graphic.
+Leave out shots that have nothing to see, such as a number, a comparison, a feeling, or an offer: draw those with graphic. For the user's own product or shop, use their own files, never a picture of another brand.
 Then choose with your eyes. Take one only if somebody who hears the sentence would say "yes, that is it". Never take one with a watermark or writing on it, a wrong place or animal, or a thing that lies in the dark part, which the frame cuts off. If none is right, draw a graphic: a wrong picture is worse than none. Put all you chose in with one call of place_pictures.`,
   input: z.object({
     shots: z

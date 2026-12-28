@@ -1,6 +1,6 @@
 import { createCanvas, type Canvas as Drawing, type Image } from "@napi-rs/canvas";
 import type { Canvas } from "@picassio/core";
-import type { StockItem } from "./sources.ts";
+import type { StockFile } from "./sources.ts";
 
 /** Which pictures suit a film, decided by code. Whether one shows what is said takes eyes. */
 
@@ -32,14 +32,15 @@ export function keptShare({ width, height }: Shape, frame: Shape): number {
 
 /** Undefined when it is too small for the frame. More is better. */
 export function suits(
-  item: Pick<StockItem, "title" | "width" | "height">,
+  item: Pick<StockFile, "title" | "about" | "width" | "height">,
   { query, place, frame }: { query: string; place: number; frame: Shape },
 ): number | undefined {
-  const { title, width, height } = item;
+  const { title, about = "", width, height } = item;
   if (!width || !height) return undefined;
   if (Math.max(frame.width / width, frame.height / height) > MOST_ENLARGED) return undefined;
   // The source knows more than the title says, so its order counts as much.
-  return sharedWords(query, title) + keptShare({ width, height }, frame) + 1 / (1 + place / 6);
+  const words = sharedWords(query, title) + sharedWords(query, about) / 2;
+  return words + keptShare({ width, height }, frame) + 1 / (1 + place / 6);
 }
 
 const GRID = 32;
