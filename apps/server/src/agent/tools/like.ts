@@ -30,13 +30,21 @@ import { waitFor } from "./waiting.ts";
 
 /** A new video in the manner of one that the user gives, about something else. */
 
+/** The figure in the template's own example, which shows how much a good one takes. */
+const FIGURE = JSON.stringify(
+  (TEMPLATES.drawing!.example as { things: { name?: string; pieces: object[] }[] }).things.find(
+    (thing) => thing.name === "penguin",
+  )!.pieces,
+);
+
 const HOW_TO_DRAW = `How to draw a shot
 - drawing takes ${describeContent("drawing")}
 - Put a thing's own 0,0 where it touches the ground, and draw it upwards from there with negative y. A figure is 600 to 900 high in a medium shot. Close shots use from and to with a zoom on the face.
 - Build a figure from 8 to 14 pieces of smooth curves (C and Q in path data): body, belly, head, ears, face, eyes, mouth, arms, legs, tail. Give large shapes a shade. Name the eyes, mouth, and arms, and add spare ones for other moods ("eyes angry", "mouth shout", "arm up"), so that hide and show change the acting.
 - Every shot has a full background: sky or wall, ground, and two or three things that tell where we are. Never an empty colour, unless the example does that.
 - Something moves in every shot: acts for what happens, moves for life (breathe, blink, sway), from and to for the camera.
-- Leave the place of the words free: no face there.`;
+- Leave the place of the words free: no face there.
+- So much work is a good figure. This one is a penguin, only to learn from: ${FIGURE}`;
 
 const HOW_TO_TELL = `How to make it your own
 - Take from the example: what each shot is for (opening, turn, surprise, end), how close the camera is, the pace, the lettering, the colours' mood. Take nothing else: not its people, animals, objects, names, jokes, or sentences.
