@@ -74,7 +74,9 @@ test("at the contact the hand is at the thing, and then the thing goes with the 
   const at = first.prop("apple", contact!).at;
   expect(at[1]).toBeCloseTo(0, 1);
   const hand = handAt(first.shot.cast.tom!, first.pose("tom", contact!));
-  expect(apart(hand, [at[0], at[1] + gripOf({ prop: "apple", at: [0, 0, 0], turn: 0, size: 1 }), at[2]])).toBeLessThan(0.12);
+  expect(
+    apart(hand, [at[0], at[1] + gripOf({ prop: "apple", at: [0, 0, 0], turn: 0, size: 1 }), at[2]]),
+  ).toBeLessThan(0.12);
   expect(first.prop("apple", 3.5).at[1]).toBeGreaterThan(0.9);
   // In the next shot he still has it.
   expect(next.things.held("tom", 0)?.id).toBe("apple");

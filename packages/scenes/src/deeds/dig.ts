@@ -94,7 +94,7 @@ export function shovelAt(
   acting: Acting,
   who: string,
   t: number,
-): { at: Way; way: Way } | undefined {
+): { at: Way; way: Way; on: number } | undefined {
   const d = acting.of(who).find((e) => e.do === "dig" && t >= e.at && t <= e.at + e.for);
   if (!d || d.thing === "hands") return;
   const contacts = contactsOf(d);
@@ -109,7 +109,10 @@ export function shovelAt(
   const { x, z, up, yaw } = acting.stand(who, t);
   const tip = between(a.tip, b.tip, k);
   const near = digNear(acting, d) / size;
+  const last = contacts.at(-1)!;
   return {
+    // It comes from the hand that carried it, and goes back there.
+    on: ease((t - d.at) / (contacts[0]! - d.at) / 0.6) * (1 - ease((t - last - 0.6) / 0.3)),
     at: beside([x, up, z], yaw, [tip[0] * size, tip[1] * size, (near + tip[2]) * size]),
     way: beside([0, 0, 0], yaw, between(a.way, b.way, k)),
   };

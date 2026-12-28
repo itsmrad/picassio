@@ -130,22 +130,31 @@ function flyingOf(colour: string, name: string, count: number) {
     const own = {
       x: random() - 0.5,
       z: random() - 0.5,
-      high: 0.6 + random() * 0.8,
+      high: 0.45 + random() * 0.6,
       late: random(),
+      side: i % 2 ? 1 : -1,
     };
     return { it, own };
   });
   return {
     root: group(...all.map(({ it }) => it)),
     /** `l` is the time since they left. */
-    show(l: number, from: Way, to: Way, wide: number) {
+    show(l: number, from: Way, to: Way, wide: number, past = 0) {
       for (const { it, own } of all) {
         const k = (l - own.late * 0.12) / (0.42 + own.high * 0.14);
         it.visible = k > 0 && k < 1;
         if (!it.visible) continue;
         const goal = add(to, [own.x * wide, 0.1, own.z * wide]);
         const [x, y, z] = between(add(from, [own.x * 0.4, 0, own.z * 0.4]), goal, k);
-        it.position.set(x, y + 4 * own.high * k * (1 - k), z);
+        // Paws throw it out left and right of the body.
+        const [dx, dz] = [to[0] - from[0], to[2] - from[2]];
+        const long = Math.hypot(dx, dz) || 1;
+        const out = own.side * past * Math.sin(k * Math.PI);
+        it.position.set(
+          x + (dz / long) * out,
+          y + 4 * own.high * k * (1 - k),
+          z - (dx / long) * out,
+        );
         it.rotation.set(l * 9 * own.x, l * 11, l * 8 * own.z);
       }
     },
@@ -156,9 +165,9 @@ function flyingOf(colour: string, name: string, count: number) {
 function crumbsOf(colour: string, name: string) {
   const random = seeded(name);
   const all = Array.from({ length: 7 }, () => {
-    const size = 0.05 + random() * 0.05;
+    const size = 0.025 + random() * 0.03;
     const it = mesh("box", [size, size, size], [0, 0, 0], paint(colour, "plaster"), 0.01);
-    return { it, x: (random() - 0.5) * 1.1, z: random() * 0.9, up: random() * 1.2 };
+    return { it, x: (random() - 0.5) * 0.7, z: random() * 0.5, up: random() * 0.6 };
   });
   return {
     root: group(...all.map(({ it }) => it)),
@@ -260,11 +269,16 @@ export function buildDeeds(acting: Acting, props: Map<string, PropBody>) {
         for (const [k, rest] of eaten) rest.visible = k === key;
       }
       for (const { one, own, contacts, who } of bites) {
-        const { x, z, up } = acting.stand(who, t);
+        // From between the mouth and the food.
+        const { up } = acting.stand(who, t);
         for (const [k, crumbs] of own.entries()) {
           const { at } = things.where(one, contacts[k]! - 0.01);
-          crumbs.show(t - contacts[k]!, add(at, [0, 0.3, 0]), Math.min(up, 0));
-          void [x, z];
+          const face = acting.spot(who, contacts[k]!)!;
+          crumbs.show(
+            t - contacts[k]!,
+            [mix(face[0], at[0], 0.8), at[1] + 0.12, mix(face[2], at[2], 0.9)],
+            up,
+          );
         }
       }
       const grounds = things.grounds(t);
@@ -295,7 +309,7 @@ export function buildDeeds(acting: Acting, props: Map<string, PropBody>) {
           const from = isAnimal
             ? add(hole, [0, 0.05, 0])
             : (shovelAt(acting, d.who, left)?.at ?? hole);
-          clods.show(t - left, from, heap, size * 1.3);
+          clods.show(t - left, from, heap, size * 1.3, isAnimal ? size * 1.3 : 0);
         }
         const { u } = strokeAt(contacts, t);
         const isFull = !!shovel && t > contacts[0]! && u > 0.1 && u < 0.47;

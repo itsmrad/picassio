@@ -204,7 +204,8 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     from += frames;
   }
 
-  problems.push(...carryOn(shots));
+  const own = shots.map(({ id }) => film.shots.find((shot) => shot.id === id)!.people);
+  problems.push(...carryOn(shots, own));
 
   const seconds = from / FPS;
   if (seconds > MAX_SECONDS)

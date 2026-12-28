@@ -1,7 +1,7 @@
 import { Acting } from "../act.ts";
 import type { PlannedShot } from "../plan.ts";
 import { PROPS } from "../ready.ts";
-import type { Prop } from "../schema.ts";
+import type { Prop, Standing } from "../schema.ts";
 import { isHandDeed, thingOf } from "./table.ts";
 import type { Before, Ground } from "./things.ts";
 
@@ -9,19 +9,30 @@ import type { Before, Ground } from "./things.ts";
  * What one shot changes is still so in the next: whoever took the key has it, the chair lies where it
  * fell, and the hole is there. Goes through the shots in order, and answers with what does not fit.
  */
-export function carryOn(shots: PlannedShot[]): string[] {
+export function carryOn(
+  shots: PlannedShot[],
+  /** What each shot itself says about people, and not the place. */
+  own: Record<string, Standing>[] = [],
+): string[] {
   const problems: string[] = [];
   /** Of each place: props that are somewhere else now, or gone. */
   const moved = new Map<string, Map<string, { prop?: Prop; left?: number; tip?: number }>>();
   const grounds = new Map<string, Ground[]>();
   /** Things in hands go with people to other places. */
   const hands = new Map<string, { id: string; prop: Prop; left: number }>();
+  const placeOf = new Map<string, string>();
   /** Things that somebody held by the words of the scene, and has no more. */
   const given = new Set<string>();
 
-  for (const shot of shots) {
+  for (const [i, shot] of shots.entries()) {
     const here = moved.get(shot.placeId) ?? new Map();
     moved.set(shot.placeId, here);
+    for (const [who, { holds }] of Object.entries(own[i] ?? {})) {
+      if (!holds) continue;
+      // They have it again, because the shot says so.
+      given.delete(`${who}/${holds}`);
+      for (const one of moved.values()) one.delete(`${who}/${holds}`);
+    }
     const things: Before["things"] = {};
     const props = shot.place.props.flatMap((prop): Prop[] => {
       const now = prop.id ? here.get(prop.id) : undefined;
@@ -34,10 +45,12 @@ export function carryOn(shots: PlannedShot[]): string[] {
         props.push({ ...now.prop, id });
         things[id] = { prop: { ...now.prop, id }, left: now.left, tip: now.tip };
       }
-    for (const [who, { holds, ...own }] of Object.entries(shot.people))
-      if (holds && given.has(`${who}/${holds}`)) shot.people = { ...shot.people, [who]: own };
+    for (const [who, { holds, ...rest }] of Object.entries(shot.people))
+      if (holds && given.has(`${who}/${holds}`)) shot.people = { ...shot.people, [who]: rest };
     for (const [who, { id, prop, left }] of hands) {
       if (!shot.cast[who]) continue;
+      // A shovel that nobody spoke of does not go along to another place.
+      if (id === `${who}/shovel` && shot.placeId !== placeOf.get(id)) continue;
       // What the shot itself says about their hands is right.
       const { holds } = shot.people[who] ?? {};
       if (holds && holds !== prop.prop) hands.delete(who);
@@ -75,6 +88,7 @@ export function carryOn(shots: PlannedShot[]): string[] {
       if (state.hidden || isEmpty) here.set(one.id, {});
       else if (state.by) {
         here.set(one.id, {});
+        placeOf.set(one.id, shot.placeId);
         hands.set(state.by, { id: one.id, prop: one.prop, left: state.left });
       } else
         here.set(one.id, {

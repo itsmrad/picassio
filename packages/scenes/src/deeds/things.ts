@@ -356,7 +356,6 @@ export class Things {
       const right = handAt(figure, pose, 1, out);
       const [grip, { yaw }] = [gripOf(prop), pose];
       const tool = prop.prop === "shovel" && shovelAt(acting, who, t);
-      if (tool) return { ...all, at: tool.at, yaw, tip: 0, way: tool.way };
       if (isLarge(prop) && figure.kind !== "animal") {
         const middle = between(handAt(figure, pose, -1), right, 0.5);
         return { ...all, at: add(middle, [0, -grip, 0]), yaw, tip: 0 };
@@ -370,6 +369,11 @@ export class Things {
         (way[1] / long) * grip,
         (way[2] / long) * grip,
       ]);
+      if (tool)
+        return {
+          ...{ ...all, yaw, tip: 0 },
+          ...{ at: between(at, tool.at, tool.on), way: between(way, tool.way, tool.on) },
+        };
       return { ...all, at, yaw, tip: 0, way };
     }
     if (state.way) {
