@@ -25,6 +25,15 @@ const whatGoes = (account: Account) =>
     "Your chats, history, name, and email address",
   ].filter((line) => line !== false);
 
+/** What they wrote and did not send is kept in the browser, which somebody else may use next. */
+function forgetWords() {
+  try {
+    for (const kept of [localStorage, sessionStorage])
+      for (const key of Object.keys(kept))
+        if (/^picassio\.(chat|brief)\./.test(key)) kept.removeItem(key);
+  } catch {}
+}
+
 export function DeleteAccount({ email }: { email: string | undefined }) {
   const [open, setOpen] = useState(false);
   return (
@@ -66,6 +75,7 @@ function Form({ onClose }: { onClose(): void }) {
       // Too long ago since they signed in. The answer now says to do that first.
       return void account.refetch();
     }
+    forgetWords();
     toast("Your account is deleted.");
     // Clears the cookie, and shows the way to sign in.
     await auth.signOut().catch(() => {});

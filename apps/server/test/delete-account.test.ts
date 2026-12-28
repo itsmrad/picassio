@@ -120,6 +120,15 @@ async function fill(person: Person) {
   writeFileSync(notes, "anything");
   for (const key of ["look4-0", "look3-0", "proxy.webm", "strip.partial"])
     await services.storage.putFile(`assets/${assetId}/${key}`, notes, "image/png");
+  // A copy with a cleaned voice, whose original has gone before it.
+  const original = `ast_gone_${ownerId}`;
+  await db()
+    .insert(schema.assets)
+    .values({
+      ...{ id: `ast_copy_${ownerId}`, ownerId, kind: "video", name: "Copy", mime: "video/mp4" },
+      ...{ status: "ready", source: "edited", generation: { from: original } },
+    });
+  await services.storage.putFile(`assets/${original}/look4-0`, notes, "application/json");
   const half = (
     await made("/api/assets", { name: "half.mp4", mime: "video/mp4", sizeBytes: 9, projectId })
   ).asset.id;
@@ -212,7 +221,7 @@ test("everything of a person goes, and nothing of anybody else", async () => {
 
   const summary = (await ana("GET", "/api/account")).body;
   expect(summary).toEqual({
-    ...{ projects: 2, files: 3, exports: 1, styles: 1, links: 1 },
+    ...{ projects: 2, files: 4, exports: 1, styles: 1, links: 1 },
     ...{ apiKeys: 1, webhooks: 1, providerKeys: 1, proof: "password" },
   });
   expect((await server.anonymous("GET", hers.link)).status).toBe(200);
@@ -325,8 +334,18 @@ test("a round that fails is done again, and holds up nobody else", async () => {
   expect((await gus("GET", "/api/projects")).status).toBe(401);
   expect(await emailOf(gus)).toBe(`${gus.userId}@deleted.invalid`);
 
-  // A request that was under way adds a file after the others have gone.
   erase.mockRestore();
+  // A request that was under way adds a job after the others were cancelled.
+  const cancel = vi.spyOn(server.services.jobs, "cancelAll").mockResolvedValue();
+  const job = { id: "tsk_late", type: "import", ownerId: gus.userId, payload: {} };
+  await db()
+    .insert(schema.jobs)
+    .values({ ...job, runAt: new Date(2100, 0) });
+  expect(await isGone(gus)).toBe(false);
+  expect(everyFile().filter((file) => file.includes(his))).not.toEqual([]);
+  cancel.mockRestore();
+
+  // Another one adds a file after the others have gone.
   const reallyErase = assets.erase.bind(assets);
   const late = { ownerId: gus.userId, kind: "image", name: "late.png", mime: "image/png" } as const;
   vi.spyOn(assets, "erase").mockImplementationOnce(async (asset) => {
@@ -335,6 +354,44 @@ test("a round that fails is done again, and holds up nobody else", async () => {
   });
   expect(await isGone(gus)).toBe(false);
   expect(await isGone(gus)).toBe(true);
+});
+
+test("work stops at once, also while the files of another account are being deleted", async () => {
+  const { jobs, spending, storage } = server.services;
+  const [tom, lea] = [await server.signUp("tom"), await server.signUp("lea")];
+  const his = await upload(tom, null);
+  await quiet();
+  jobs.handle("waits", async ({ signal }) => {
+    await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    signal.throwIfAborted();
+    return undefined;
+  });
+  const { id } = await jobs.enqueue({ type: "waits", ownerId: lea.userId, payload: {} });
+  const isNow = (status: "running" | "cancelled") =>
+    db().$count(schema.jobs, and(eq(schema.jobs.id, id), eq(schema.jobs.status, status)));
+  await until(() => isNow("running"));
+
+  const held = Promise.withResolvers<void>();
+  const real = storage.remove.bind(storage);
+  const erase = vi.spyOn(storage, "remove").mockImplementation(async (keys) => {
+    if (keys.some((key) => key.includes(his))) await held.promise;
+    return real(keys);
+  });
+  try {
+    await remove(tom);
+    await until(async () => erase.mock.calls.some(([keys]) => keys.join().includes(his)));
+    expect((await remove(lea)).status).toBe(200);
+    await until(() => isNow("cancelled"));
+    // Their own keys are gone, so this server would pay.
+    const call = { provider: "fal", model: "m", paidBy: "platform", maxUsd: 0.01 } as const;
+    const more = spending.reserve({ ownerId: lea.userId, purpose: "chat" }, call);
+    await expect(more).rejects.toMatchObject({ code: "stopped" });
+    expect(await db().$count(schema.user, eq(schema.user.id, tom.userId))).toBe(1);
+  } finally {
+    held.resolve();
+  }
+  await until(async () => (await isGone(tom)) && (await isGone(lea)));
+  erase.mockRestore();
 });
 
 test("only the person can do it, with the password or a fresh sign-in", async () => {

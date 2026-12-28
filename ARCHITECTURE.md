@@ -327,7 +327,9 @@ saved provider keys, webhooks, and public links, and takes the name and address 
 row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web server goes on with
 such rows, so a crash or a storage that is away only delays it:
 
-1. Runs and jobs are cancelled. Nothing is deleted while one still runs, because it may store a file.
+1. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
+   `spending` refuses every call for them. Nothing is deleted while a job runs or is about to,
+   because it may store a file.
 2. Files go before the rows that name them.
 3. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
    Postgres then deletes every row that belongs to it.

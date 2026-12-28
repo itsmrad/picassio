@@ -108,7 +108,17 @@ export class Accounts {
       for (const table of [apiKeys, shares, webhooks, providerKeys])
         await tx.delete(table).where(eq(table.ownerId, userId));
     });
+    // Here too, because the round below may be busy with somebody else's files for a long time.
+    await this.stopWork(userId).catch((err) =>
+      this.services.log.warn({ err, user: userId }, "could not stop the work of a deleted account"),
+    );
     void this.finishAll();
+  }
+
+  private async stopWork(userId: string) {
+    // Runs first, or they would start the next step when one is cancelled.
+    await this.services.runs.cancelAll(userId);
+    await this.services.jobs.cancelAll(userId);
   }
 
   /** Goes on with every account that is being deleted. */
@@ -137,13 +147,12 @@ export class Accounts {
   }
 
   private async finish(userId: string) {
-    const { runs, jobs: queue, assets: media } = this.services;
-    // Runs first, or they would start the next step when one is cancelled.
-    await runs.cancelAll(userId);
-    await queue.cancelAll(userId);
-    const working = and(
-      ...[eq(jobs.ownerId, userId), eq(jobs.status, "running"), gt(jobs.leaseUntil, sql`now()`)],
-    );
+    const media = this.services.assets;
+    await this.stopWork(userId);
+    const running = and(eq(jobs.status, "running"), gt(jobs.leaseUntil, sql`now()`));
+    // Queued by a request that was under way. It would start while its files are being deleted.
+    const starting = and(eq(jobs.status, "queued"), eq(jobs.cancelRequested, false));
+    const working = and(eq(jobs.ownerId, userId), or(running, starting));
     // It may still store files. The next round comes when it has stopped, or lost its worker.
     if (await this.db.$count(jobs, working)) return;
     const files = eq(assets.ownerId, userId);

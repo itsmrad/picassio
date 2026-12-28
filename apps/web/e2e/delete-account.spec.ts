@@ -6,6 +6,8 @@ test("a person deletes their account, after reading what goes and giving the pas
 }, info) => {
   const email = await signUp(page);
   await newProject(page);
+  const waiting = "picassio.chat.queue.cht_1";
+  await page.evaluate((key) => localStorage.setItem(key, "[]"), waiting);
   await page.goto("/settings/account");
   await page.getByRole("button", { name: "Delete account" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete your account?" });
@@ -23,6 +25,8 @@ test("a person deletes their account, after reading what goes and giving the pas
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
   await expect(page.getByText("Your account is deleted.", { exact: true })).toBeVisible();
+
+  expect(await page.evaluate((key) => localStorage.getItem(key), waiting)).toBeNull();
 
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);

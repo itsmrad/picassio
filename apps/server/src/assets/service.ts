@@ -407,9 +407,13 @@ export class Assets {
     const { id } = asset;
     // An import that stopped halfway may have stored files that the row does not name yet.
     const files = FILES.map((name) => `assets/${id}/${name}`);
+    // What was seen in a copy is stored with its original, which may have gone before the copy.
+    const from = asset.source === "edited" && (asset.generation?.from as string | undefined);
+    const last = from && !(await this.db.$count(assets, eq(assets.id, from)));
+    const seen = lookKeys(last ? { id: from, durationMs: asset.durationMs } : asset);
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
-    await this.storage.remove([...Object.values(asset.files), ...files, ...lookKeys(asset)]);
+    await this.storage.remove([...Object.values(asset.files), ...files, ...seen]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
   }

@@ -1,9 +1,9 @@
 import { newId } from "@picassio/core";
-import { and, eq, gte, inArray, lt, notExists, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lt, notExists, or, type SQL, sql } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
-import { apiKeys, jobs, runs, usage } from "../db/schema.ts";
+import { apiKeys, jobs, runs, usage, user } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 
 /** Who a call is for, and what it may cost. Passed to everything that spends money. */
@@ -65,6 +65,7 @@ export class Spending {
             .for("share")
         : [];
       if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
+      await checkOwner(tx, context.ownerId);
       // One at a time, or two calls could each see room for only one of them.
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
       if (call.paidBy === "platform") {
@@ -200,6 +201,12 @@ async function checkJob(tx: Tx, jobId: string, workerId?: string | null) {
   const lost = workerId && job?.workerId !== workerId;
   if (job?.status !== "running" || job.cancelRequested || lost)
     throw new AppError(409, "stopped", "This step was stopped.");
+}
+
+/** Their own keys went with their account, so what is still going on would be paid by this server. */
+async function checkOwner(tx: Tx, ownerId: string) {
+  if (!(await tx.$count(user, and(eq(user.id, ownerId), isNull(user.deletedAt)))))
+    throw new AppError(409, "stopped", "This account was deleted.");
 }
 
 /** Checked here too, so that no route or job can spend for a key that may not. */
