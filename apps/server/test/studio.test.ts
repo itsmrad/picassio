@@ -124,6 +124,11 @@ test("a double click makes one run", async () => {
   const [one, two] = await Promise.all([click(), click()]);
   expect([one.status, two.status]).toEqual([201, 201]);
   expect(two.body.id).toBe(one.body.id);
+  const other = await ana(
+    ...(["POST", "/api/runs", { ...request, brief: "Why hills roll" }] as const),
+    { "idempotency-key": "click-1" },
+  );
+  expect([other.status, other.body.error.code]).toEqual([409, "key_used"]);
   await reach(one.body.id, "review");
   expect(count("lead")).toBe(1);
 });

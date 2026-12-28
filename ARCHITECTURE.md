@@ -31,7 +31,8 @@ API key, undo without a choice takes back only what programs or the chat did, ne
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
-after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+after a lost answer is saved once. What an edit from outside says about files and revisions is checked
+first (`projects/check-edit.ts`), and `valid` refuses JSON with fields it does not know. The server is the judge: if it refuses, the browser goes back to
 the server's document.
 
 Each server process remembers the projects it used last (`projects/recent.ts`), because reading and

@@ -1,4 +1,5 @@
 import {
+  type AssetRef,
   applyOps,
   Canvas,
   diffDocs,
@@ -173,6 +174,17 @@ export class Projects {
     const known = this.recent.get(projectId);
     const [row] = await this.query(this.db, projectId, ownerId, known);
     return this.complete(row, known);
+  }
+
+  /** Whether one of this person's projects has the file described like this. */
+  async uses(ownerId: string, file: AssetRef): Promise<boolean> {
+    const described = sql`${projects.doc}->'assets'->${file.id}::text = ${JSON.stringify(file)}::jsonb`;
+    const [found] = await this.db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.ownerId, ownerId), described))
+      .limit(1);
+    return !!found;
   }
 
   /** Leaves the content out when it is still what we know, because it can be large. */

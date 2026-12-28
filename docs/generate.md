@@ -32,6 +32,9 @@ that provider.
 | `POST /generate/:assetId/retry` | Tries a failed one again |
 | `POST /generate/:assetId/transcript` | Writes down the speech. `{"language":"en"}` is optional with a key. A transcript that is there already is not paid for again, unless you send `"again":true` |
 
+Send the first three with an [`Idempotency-Key`](limits-and-errors.md#send-again-safely), so that a
+request sent twice is paid for once.
+
 Without a key for speech, the server writes down English for free, unless `LOCAL_SPEECH` is off. Send
 `{"language":"en"}` for it. Everything else is refused without a key, and nothing is charged:
 

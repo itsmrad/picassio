@@ -239,13 +239,10 @@ test("Openverse: an account is used when there is one, and a full day is explain
 test("the author and the licence come from the source, not from the browser", async () => {
   answers[`${OPENVERSE}/audio/${rain.id}/`] = () => json(rain);
   answers[rain.url] = () => new Response(MP3, { headers: { "content-type": "audio/mpeg" } });
-  const { status, body } = await ana("POST", "/api/stock", {
-    source: "openverse",
-    kind: "audio",
-    id: rain.id,
-    author: "Me",
-    license: "CC0",
-  });
+  const sound = { source: "openverse", kind: "audio", id: rain.id };
+  const claims = { ...sound, author: "Me", license: "CC0" };
+  expect((await ana("POST", "/api/stock", claims)).status).toBe(400);
+  const { status, body } = await ana("POST", "/api/stock", sound);
   expect(status).toBe(201);
   expect((await settled(body.id)).attribution).toEqual({
     source: "openverse",
