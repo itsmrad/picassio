@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join as joinPath } from "node:path";
 import { AssetRef, newId, Op, SOUNDS } from "@picassio/core";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { requireRight } from "../src/access/project.ts";
 import { Assets } from "../src/assets/service.ts";
@@ -21,6 +21,7 @@ import {
 import { ingest } from "../src/media/ingest.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
 import { openMailbox } from "./mailbox.ts";
+import { findsNobody } from "./provider.ts";
 
 type Person = Awaited<ReturnType<typeof server.signUp>>;
 type Role = "editor" | "viewer";
@@ -81,24 +82,31 @@ const makeAsset = (
     ...more,
   } as Parameters<Assets["create"]>[0]);
 let nextStart = 0;
-const place = (person: Person, projectId: string, asset: Awaited<ReturnType<typeof makeAsset>>) =>
-  person("POST", `/api/projects/${projectId}/commits`, {
-    label: "Add",
-    ops: [
-      { type: "asset.add", asset: AssetRef.parse(Assets.ref(asset)) },
-      {
-        type: "clip.add",
-        trackId: "trk_main",
-        index: 0,
-        clip: {
-          id: newId("clip"),
-          type: "video",
-          assetId: asset.id,
-          startMs: 1000 * nextStart++,
-          durationMs: 1000,
-        },
+const addOps = (asset: Awaited<ReturnType<typeof makeAsset>>) =>
+  [
+    { type: "asset.add", asset: AssetRef.parse(Assets.ref(asset)) },
+    {
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: {
+        id: newId("clip"),
+        type: "video",
+        assetId: asset.id,
+        startMs: 1000 * nextStart++,
+        durationMs: 1000,
       },
-    ].map((op) => Op.parse(op)),
+    },
+  ].map((op) => Op.parse(op));
+const place = (person: Person, projectId: string, asset: Awaited<ReturnType<typeof makeAsset>>) =>
+  person("POST", `/api/projects/${projectId}/commits`, { label: "Add", ops: addOps(asset) });
+/** As the chat does it, without the look at the files that an edit from outside gets first. */
+const placeInside = (
+  { userId: ownerId }: Person,
+  projectId: string,
+  asset: Awaited<ReturnType<typeof makeAsset>>,
+) =>
+  server.services.projects.commit({
+    ...{ projectId, ownerId, author: "user", label: "Add", ops: addOps(asset) },
   });
 const newProject = async (name = "Trip") =>
   (await ana("POST", "/api/projects", { name })).body.id as string;
@@ -179,7 +187,7 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "PATCH /projects/:id": { needs: "edit", body: { name: "New" } },
   "POST /projects/:id/commits": {
     needs: "edit",
-    body: { label: "x", ops: [{ type: "project.update", patch: {} }] },
+    body: { label: "x", ops: [{ type: "project.update", masterGainDb: -1 }] },
   },
   "POST /projects/:id/undo": { needs: "edit", body: {} },
   "POST /projects/:id/redo": { needs: "edit", body: {} },
@@ -209,7 +217,8 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "POST /sounds/:id": { needs: "edit", body: { projectId: "PROJECT" } },
   "POST /stock": {
     needs: "edit",
-    body: { source: "openverse", kind: "image", id: "x", projectId: "PROJECT" },
+    // Needs a key, so nothing is asked on the internet.
+    body: { source: "pexels", kind: "image", id: "x", projectId: "PROJECT" },
   },
   "POST /generate": {
     needs: "edit",
@@ -248,7 +257,7 @@ const OWN_WORK: Record<string, unknown> = {
 };
 /** They change nothing in a project that others work on. */
 const PERSONAL = [
-  /^\w+ \/(api-keys|providers|connections|webhooks|imports|setup|auth|invites|usage)\b/,
+  /^\w+ \/(account|api-keys|providers|connections|webhooks|imports|setup|auth|invites|usage)\b/,
   /^POST \/projects(\/import)?$/,
   // Prices, and stopping or deleting one's own work.
   "POST /generate/estimate",
@@ -523,7 +532,8 @@ test("members read the files of a project, but knowing an id opens nothing", asy
 
   for (const wrong of [secret, { ...secret, id: "ast_nobody" }]) {
     const { status, body } = await place(ed, id, wrong);
-    expect([status, body.error.code]).toEqual([403, "not_shared"]);
+    expect([status, body.error.code]).toEqual([422, "wrong_file"]);
+    await expect(placeInside(ed, id, wrong)).rejects.toMatchObject({ code: "not_shared" });
   }
   expect((await ed("GET", `/api/assets/${secret.id}`)).status).toBe(404);
   const zip = await ed("GET", `/api/projects/${id}/package/project.json`);
@@ -600,7 +610,7 @@ test("a file that a member named without having it is never shared by its owner 
 
   // Ed tries, saves a version, and takes it out. Then somebody joins, and Ana restores that version.
   const id = await sharedProject();
-  expect((await place(ed, id, secret)).status).toBe(403);
+  await expect(placeInside(ed, id, secret)).rejects.toMatchObject({ code: "not_shared" });
   const { id: version } = await projects.saveVersion(id, ed.userId, "Trap");
   await join(id, await server.signUp("cy"), "viewer");
   await ana("POST", `/api/projects/${id}/versions/${version}/restore`, {});
@@ -608,7 +618,7 @@ test("a file that a member named without having it is never shared by its owner 
 
   // The same in a project of his own, to which he invites her.
   const own = (await ed("POST", "/api/projects", { name: "Mine" })).body.id;
-  expect((await place(ed, own, secret)).status).toBe(200);
+  await placeInside(ed, own, secret);
   const trap = await projects.saveVersion(own, ed.userId, "Trap");
   await ed("POST", `/api/projects/${own}/undo`, {});
   await db.insert(projectMembers).values({ projectId: own, userId: ana.userId, role: "editor" });
@@ -879,8 +889,15 @@ test("whoever starts paid work pays, with their own key", async () => {
   const { services } = server;
   const { db } = services.database;
   await saveKey(services, ana.userId, "fal", "key-of-ana");
+  // For the look at the words, which comes before each try.
+  services.config.ANTHROPIC_API_KEY = "test-key";
+  onTestFinished(() => {
+    services.config.ANTHROPIC_API_KEY = undefined;
+  });
   const used: string[] = [];
-  vi.stubGlobal("fetch", async (_: string, init: RequestInit = {}) => {
+  vi.stubGlobal("fetch", async (url: string | URL, init: RequestInit = {}) => {
+    const checked = findsNobody(String(url), init);
+    if (checked) return checked;
     used.push(new Headers(init.headers).get("authorization") ?? "");
     return Response.json({ detail: "No." }, { status: 422 });
   });
@@ -1136,8 +1153,23 @@ test("an invitation needs a confirmed address when the server can send email", a
   const mailbox = await openMailbox();
   const other = await testServer({ SMTP_URL: mailbox.url, MAIL_FROM: "P <hello@example.com>" });
   try {
-    const [owner, guest] = [await other.signUp("owner"), await other.signUp("guest")];
-    const { email } = (await guest("GET", "/api/auth/get-session")).body.user;
+    const { db } = other.services.database;
+    const isConfirmed = (userId: string, emailVerified: boolean) =>
+      db.update(user).set({ emailVerified }).where(eq(user.id, userId));
+    const enter = async (name: string) => {
+      const { userId } = await other.signUp(name);
+      await isConfirmed(userId, true);
+      const [row] = await db.select().from(user).where(eq(user.id, userId));
+      const { email } = row!;
+      const typed = { email, password: "correct horse battery" };
+      const { headers } = await other.anonymous("POST", "/api/auth/sign-in/email", typed);
+      const cookie = headers.getSetCookie()[0]!.split(";")[0]!;
+      return Object.assign(other.request(cookie), { userId, email });
+    };
+    const [owner, guest] = [await enter("owner"), await enter("guest")];
+    const { email } = guest;
+    // Like an account from before the server could send email.
+    await isConfirmed(guest.userId, false);
     const { id } = (await owner("POST", "/api/projects", { name: "Trip" })).body;
     const made = await owner("POST", `/api/projects/${id}/invites`, { email, role: "editor" });
     expect(made.body.link).toBeNull();
@@ -1145,8 +1177,7 @@ test("an invitation needs a confirmed address when the server can send email", a
     const token = link.split("#")[1];
     const early = await guest("POST", "/api/invites/accept", { token });
     expect([early.status, early.body.error.code]).toEqual([403, "confirm_email"]);
-    const { db } = other.services.database;
-    await db.update(user).set({ emailVerified: true }).where(eq(user.id, guest.userId));
+    await isConfirmed(guest.userId, true);
     expect((await guest("POST", "/api/invites/accept", { token })).status).toBe(200);
   } finally {
     await other.close();

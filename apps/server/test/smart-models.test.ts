@@ -9,7 +9,7 @@ import { loadConfig } from "../src/env.ts";
 import { Ffmpeg } from "../src/media/ffmpeg.ts";
 import { examine } from "../src/smart/look.ts";
 import { Models } from "../src/smart/models.ts";
-import { lookKeys } from "../src/smart/stored.ts";
+import { lookKeys, samePictureAs } from "../src/smart/stored.ts";
 
 const folder = () => mkdtempSync(join(tmpdir(), "picassio-models-"));
 const config = loadConfig({ DATA_DIR: folder() });
@@ -73,4 +73,14 @@ it("knows what is stored about a picture, which has no length", () => {
   const all = [4, 3, 2, 1].map((version) => `assets/a/look${version}-0`);
   expect(lookKeys({ id: "a", durationMs: null })).toEqual(all);
   expect(lookKeys({ id: "a", durationMs: 60_001 })).toHaveLength(8);
+});
+
+it("keeps what was seen in a cut-out with the cut-out, and in a cleaned copy with the original", () => {
+  const copy = { id: "b", durationMs: 1000, source: "edited" as const };
+  const cutOut = { ...copy, generation: { from: "a", how: "cut-out-1" } };
+  const clean = { ...copy, generation: { from: "a", how: "clean-voice-3" } };
+  expect(samePictureAs(cutOut)).toBeNull();
+  expect(lookKeys(cutOut)[0]).toBe("assets/b/look4-0");
+  expect(samePictureAs(clean)).toBe("a");
+  expect(lookKeys(clean)).toEqual([]);
 });

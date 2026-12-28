@@ -2,6 +2,7 @@ import type { Role } from "./access/project.ts";
 import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
+import { copyOf } from "./smart/stored.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
 import { partsOf } from "./style/parts.ts";
 import { type Example, effective, type Style, usable } from "./style/service.ts";
@@ -40,6 +41,7 @@ export function shownAsset(asset: typeof assets.$inferSelect, userId: string | n
           costUsd: asset.ownerId === userId ? (generation.costUsd as number) : null,
         }
       : null,
+    copyOf: copyOf(asset),
     /** Who made it, for stock media. */
     attribution: asset.attribution,
   };

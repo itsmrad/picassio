@@ -141,7 +141,8 @@ async function fill(person: Person) {
     .insert(schema.assets)
     .values({
       ...{ id: `ast_copy_${ownerId}`, ownerId, kind: "video", name: "Copy", mime: "video/mp4" },
-      ...{ status: "ready", source: "edited", generation: { from: original } },
+      ...{ status: "ready", source: "edited" },
+      generation: { from: original, how: "clean-voice-3" },
     });
   await services.storage.putFile(`assets/${original}/look4-0`, notes, "application/json");
   const half = (

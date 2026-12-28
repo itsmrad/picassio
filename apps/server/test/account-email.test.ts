@@ -42,6 +42,18 @@ const post = (path: string, body: object) => server.anonymous("POST", `/api/auth
 const ask = (email: string) => post("request-password-reset", { email });
 const signIn = async (email: string, password: string) =>
   (await post("sign-in/email", { email, password })).status;
+/** Signs up, confirms the address, and signs in. */
+const join = async (name: string, at = server) => {
+  const { userId } = await at.signUp(name);
+  const { db } = at.services.database;
+  const { email } = (await db.select().from(users).where(eq(users.id, userId)))[0]!;
+  const token = new URL(await linkFor(email, 1)).searchParams.get("token");
+  await at.anonymous("POST", "/api/auth/confirm-email", { token });
+  const typed = { email, password: PASSWORD };
+  const { headers } = await at.anonymous("POST", "/api/auth/sign-in/email", typed);
+  const cookie = headers.getSetCookie()[0]!.split(";")[0]!;
+  return Object.assign(at.request(cookie), { userId, cookie, email });
+};
 /** Presses the button on the page that a confirm link opens. */
 const confirm = (link: string) =>
   post("confirm-email", { token: new URL(link).searchParams.get("token") });
@@ -74,9 +86,9 @@ test("a new account gets one plain email, and its link confirms the address", as
   }
   expect((await emailOf(ana.userId)).emailVerified).toBe(false);
 
+  expect(await signIn(email, PASSWORD)).toBe(401);
   expect((await confirm(link)).status).toBe(200);
-  // At once, not when a copy in the cookie runs out.
-  expect((await ana("GET", "/api/auth/get-session")).body.user.emailVerified).toBe(true);
+  expect(await signIn(email, PASSWORD)).toBe(200);
   // Again, it changes nothing.
   const { updatedAt } = await emailOf(ana.userId);
   expect((await confirm(link)).status).toBe(200);
@@ -112,6 +124,113 @@ async function withGoogle(email: string) {
   }
 }
 
+test("signing up and signing in never tell whether an address had an account", async () => {
+  const { email } = await emailOf((await join("known")).userId);
+  const fresh = `fresh-${crypto.randomUUID()}@example.com`;
+  const seen = [];
+  for (const address of [email.toUpperCase(), fresh]) {
+    // As someone who does not own the address.
+    const up = await post("sign-up/email", { name: "x", email: address, password: NEXT });
+    const again = await post("sign-up/email", { name: "x", email: address, password: NEXT });
+    const enter = await post("sign-in/email", { email: address, password: NEXT });
+    expect(up.body.user.email).toBe(address.toLowerCase());
+    seen.push(
+      [up, again, enter].map(({ status, headers, body }) => ({
+        ...{ status, cookies: headers.getSetCookie(), names: [...headers.keys()] },
+        body: body.user
+          ? { ...body, user: { ...body.user, id: "", email: "", createdAt: "", updatedAt: "" } }
+          : body,
+        keys: Object.keys(body.user ?? body),
+        idLength: body.user?.id.length,
+      })),
+    );
+  }
+  expect(seen[0]!.map(({ status }) => status)).toEqual([200, 200, 401]);
+  expect(seen[0]).toEqual(seen[1]);
+
+  // The owner hears of it, and nothing changed.
+  await linkFor(email, 3);
+  const told = mailbox.emails.findLast(({ to }) => to === email)!.raw;
+  expect(told).toContain("Subject: You already have an account");
+  expect(mailbox.links(email)[2]).toBe("http://localhost:5173/forgot-password");
+  expect([await signIn(email, PASSWORD), await signIn(email, NEXT)]).toEqual([200, 401]);
+  // Nobody can write the mark themselves.
+  const sly = { name: "x", email: `sly-${fresh}`, password: NEXT, scope: "" };
+  await post("sign-up/email", sly);
+  expect(await signIn(sly.email, NEXT)).toBe(401);
+});
+
+test("text the database cannot keep is refused before the address is looked up", async () => {
+  const { email } = await emailOf((await server.signUp("moe")).userId);
+  const fresh = `fresh-${crypto.randomUUID()}@example.com`;
+  const bad = [
+    ...["a\0b", "a\ud800b", "a".repeat(2001)].flatMap((text) => [{ name: text }, { image: text }]),
+    { callbackURL: "/\ud800" },
+  ];
+  for (const field of bad) {
+    const seen = [];
+    for (const address of [email, fresh]) {
+      const typed = { name: "x", email: address, password: NEXT, ...field };
+      const { status, body } = await post("sign-up/email", typed);
+      seen.push({ status, body });
+    }
+    expect(seen[0]!.status).toBe(400);
+    expect(seen[0]).toEqual(seen[1]);
+  }
+  // Letters of any language, and pictures made of several characters, are plain text.
+  const typed = { name: "Zoë 李 👩‍👩‍👧", email: fresh, password: NEXT };
+  expect((await post("sign-up/email", typed)).status).toBe(200);
+});
+
+test("two sign-ups at the same moment get the same answer for a new and a known address", async () => {
+  const { email } = await emailOf((await server.signUp("ned")).userId);
+  for (const address of [email, `fresh-${crypto.randomUUID()}@example.com`]) {
+    const typed = { name: "x", email: address, password: NEXT };
+    const both = await Promise.all([post("sign-up/email", typed), post("sign-up/email", typed)]);
+    expect(both.map(({ status }) => status)).toEqual([200, 200]);
+    const [one, two] = both.map(({ body }) => ({ ...body, user: Object.keys(body.user) }));
+    expect(one).toEqual(two);
+    const { db } = server.services.database;
+    expect(await db.$count(users, eq(users.email, address))).toBe(1);
+  }
+});
+
+test("signing up again and again sends the owner a few emails, and the answer stays", async () => {
+  const { email } = await emailOf((await server.signUp("oli")).userId);
+  await linkFor(email, 1);
+  for (let i = 0; i < 6; i++) {
+    const typed = { name: "x", email, password: NEXT };
+    expect((await post("sign-up/email", typed)).status).toBe(200);
+  }
+  await linkFor(email, 4);
+  // Sent after all the others would have been.
+  await ask(email);
+  await until(async () => mailbox.links(email).some((link) => link.includes("reset-password")));
+  expect(mailbox.links(email)).toHaveLength(5);
+});
+
+test("a reset confirms the address too", async () => {
+  const { email } = await emailOf((await server.signUp("joe")).userId);
+  await linkFor(email, 1);
+  await ask(email);
+  const token = await tokenIn(await linkFor(email, 2));
+  expect((await post("reset-password", { token, newPassword: NEXT })).status).toBe(200);
+  expect(await signIn(email, NEXT)).toBe(200);
+});
+
+test("the address of a deleted account is new again, and must be confirmed again", async () => {
+  const old = await join("lou");
+  expect((await old("POST", "/api/account/delete", { password: PASSWORD })).status).toBe(200);
+  const again = { name: "Lou", email: old.email, password: NEXT };
+  expect((await post("sign-up/email", again)).body.token).toBeNull();
+  const link = await linkFor(old.email, 2);
+  expect(link).toContain("/confirm-email?token=");
+  expect(await signIn(old.email, NEXT)).toBe(401);
+  expect((await confirm(link)).status).toBe(200);
+  expect(await signIn(old.email, NEXT)).toBe(200);
+  expect(await signIn(old.email, PASSWORD)).toBe(401);
+});
+
 test("Google never opens an account that someone else made with the address", async () => {
   // Someone signs up with an address that is not theirs, and its owner confirms it.
   const stranger = await server.signUp("owner");
@@ -132,8 +251,8 @@ test("Google never opens an account that someone else made with the address", as
 });
 
 test("a reset ends API keys and pauses webhooks, and changing the password does not", async () => {
-  const lea = await server.signUp("lea");
-  const max = await server.signUp("max");
+  const lea = await join("lea");
+  const max = await join("max");
   const { email } = await emailOf(lea.userId);
   await linkFor(email, 1);
   const keyOf = async (person: typeof lea) => {
@@ -226,7 +345,7 @@ async function hold(
 
 test("a request held open during a reset leaves nothing behind", async () => {
   const { db } = server.services.database;
-  const kit = await server.signUp("kit");
+  const kit = await join("kit");
   const { email } = await emailOf(kit.userId);
   await linkFor(email, 1);
   const url = "https://example.com/hook";
@@ -282,8 +401,7 @@ test("a request held open during a reset leaves nothing behind", async () => {
 test("signing in with the old password during a reset does not outlive it", async () => {
   const { password, internalAdapter } = await server.services.auth.$context;
   const reset = async (name: string) => {
-    const { email } = await emailOf((await server.signUp(name)).userId);
-    await linkFor(email, 1);
+    const { email } = await join(name);
     await ask(email);
     const token = await tokenIn(await linkFor(email, 2));
     return { email, run: () => post("reset-password", { token, newPassword: NEXT }) };
@@ -324,9 +442,8 @@ test("changing the old password during a reset does not undo it", async () => {
   const { password, internalAdapter } = await server.services.auth.$context;
   const thief = "the one of a thief";
   const start = async (name: string) => {
-    const person = await server.signUp(name);
-    const { email } = await emailOf(person.userId);
-    await linkFor(email, 1);
+    const person = await join(name);
+    const { email } = person;
     await ask(email);
     const token = await tokenIn(await linkFor(email, 2));
     const change = { currentPassword: PASSWORD, newPassword: thief, revokeOtherSessions: true };
@@ -372,10 +489,9 @@ test("changing the old password during a reset does not undo it", async () => {
 });
 
 test("clearing expired links signs nobody out", async () => {
-  const [ann, bob] = [await server.signUp("ann"), await server.signUp("bob")];
-  const emails = [(await emailOf(ann.userId)).email, (await emailOf(bob.userId)).email] as const;
+  const [ann, bob] = [await join("ann"), await join("bob")];
+  const emails = [ann.email, bob.email] as const;
   for (const email of emails) {
-    await linkFor(email, 1);
     await ask(email);
     await linkFor(email, 2);
   }
@@ -410,9 +526,8 @@ test("clearing expired links signs nobody out", async () => {
 });
 
 test("a reset that cannot end everything leaves the password and the link as they were", async () => {
-  const pia = await server.signUp("pia");
-  const { email } = await emailOf(pia.userId);
-  await linkFor(email, 1);
+  const pia = await join("pia");
+  const { email } = pia;
   await pia("POST", "/api/api-keys", { name: "k", scopes: ["read"] });
   await ask(email);
   const token = await tokenIn(await linkFor(email, 2));
@@ -447,10 +562,9 @@ test("a reset stops work that costs money, and none starts after it", async () =
       return undefined;
     });
     await queue.start(4);
-    const zoe = await busy.signUp("zoe");
-    const other = await busy.signUp("other");
-    const { email } = (await zoe("GET", "/api/auth/get-session")).body.user;
-    await linkFor(email, 1);
+    const zoe = await join("zoe", busy);
+    const other = await join("other", busy);
+    const { email } = zoe;
     const projectId = (await zoe("POST", "/api/projects", { name: "p" })).body.id;
     const theirs = (await other("POST", "/api/projects", { name: "p" })).body.id;
     const chatOf = async () => (await zoe("POST", "/api/chats", { projectId })).body.id;
@@ -522,7 +636,7 @@ test("a reset stops work that costs money, and none starts after it", async () =
 });
 
 test("keys and webhooks made at the moment of a reset do not survive it", async () => {
-  const lou = await server.signUp("lou");
+  const lou = await join("lou");
   const { email } = await emailOf(lou.userId);
   await linkFor(email, 1);
   await ask(email);
@@ -551,24 +665,27 @@ test("a confirm link ends after an hour, and a new one can be asked for", async 
   } finally {
     vi.useRealTimers();
   }
-  expect((await ben("POST", "/api/auth/send-verification-email", { email })).status).toBe(200);
+  expect((await post("send-verification-email", { email })).status).toBe(200);
   await confirm(await linkFor(email, 2));
   expect((await emailOf(ben.userId)).emailVerified).toBe(true);
 });
 
 test("a reset changes the password once, and ends every session and other link", async () => {
-  const cat = await server.signUp("cat");
-  const { email } = await emailOf(cat.userId);
+  const { userId } = await server.signUp("cat");
+  const { email } = await emailOf(userId);
   await linkFor(email, 1);
-  // An account that never confirmed its address can sign in.
-  expect(await signIn(email, PASSWORD)).toBe(200);
+  // An account from before there was a mail server can sign in without confirming.
+  const { db } = server.services.database;
+  await db.update(account).set({ scope: null }).where(eq(account.userId, userId));
+  const entered = await post("sign-in/email", { email, password: PASSWORD });
+  const cat = server.request(entered.headers.getSetCookie()[0]!.split(";")[0]!);
   await ask(email);
   const first = await linkFor(email, 2);
   // Capital letters do not make it another address.
   await ask(email.toUpperCase());
   const second = await linkFor(email, 3);
   const [token, other] = [await tokenIn(first), await tokenIn(second)];
-  const stored = await server.services.database.db.select().from(verification);
+  const stored = await db.select().from(verification);
   expect(JSON.stringify(stored)).not.toContain(token);
 
   expect((await post("reset-password", { token, newPassword: "short" })).status).toBe(400);
@@ -599,7 +716,7 @@ test("of two resets at the same moment, one works", async () => {
 });
 
 test("a reset link ends after an hour", async () => {
-  const eve = await server.signUp("eve");
+  const eve = await join("eve");
   const { email } = await emailOf(eve.userId);
   await linkFor(email, 1);
   await ask(email);
@@ -618,8 +735,9 @@ test("a reset link ends after an hour", async () => {
 
 test("the answer is the same with and without an account, also when mail does not work", async () => {
   const quiet = await testServer({ SMTP_URL: "smtp://127.0.0.1:1", MAIL_FROM: "a@example.com" });
-  const fay = await quiet.signUp("fay");
-  const { email } = (await fay("GET", "/api/auth/get-session")).body.user;
+  const { userId } = await quiet.signUp("fay");
+  const { db } = quiet.services.database;
+  const { email } = (await db.select().from(users).where(eq(users.id, userId)))[0]!;
   for (const [at, known] of [
     [server, (await emailOf((await server.signUp("gus")).userId)).email],
     [quiet, email],
@@ -644,7 +762,11 @@ test("a server without email says so, and writes links to the console during dev
   const written = vi.spyOn(console, "info").mockImplementation(() => {});
   const bare = await testServer();
   expect((await bare.anonymous("GET", "/api/auth/mail")).body).toEqual({ links: "nowhere" });
-  await bare.signUp("hal");
+  const hal = await bare.signUp("hal");
+  // Nobody could confirm, so they are signed in at once.
+  const { user } = (await hal("GET", "/api/auth/get-session")).body;
+  const taken = { name: "x", email: user.email, password: PASSWORD };
+  expect((await bare.anonymous("POST", "/api/auth/sign-up/email", taken)).status).toBe(422);
   const refused = await bare.anonymous("POST", "/api/auth/request-password-reset", {
     email: "nobody@example.com",
   });

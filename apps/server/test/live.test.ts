@@ -9,7 +9,7 @@ import { REAL_PEOPLE } from "./fixtures/real-people.ts";
 import { testServer, until } from "./helpers.ts";
 
 /*
- * Real calls that cost real money, about $0.40 in all. Run them with `npm run test:live`, or
+ * Real calls that cost real money, about $1.20 in all. Run them with `npm run test:live`, or
  * only those for fal with `npm run test:live -- -t fal`. The results land in `data/live`: look
  * at them and listen to them, because a test cannot tell whether a picture is any good.
  */
@@ -138,6 +138,54 @@ describe.runIf(LIVE_AI && FAL_KEY)("fal", { timeout: 900_000, concurrent: true }
     const { id } = await picture();
     const request = { ...clip, prompt: "slow push in", referenceAssetIds: [id] };
     expect(types(await make("picture.mp4", request))).toContain("video");
+  });
+  test("a character kept from a picture, H3 Max, $0.10", async () => {
+    const { id } = await picture();
+    const references = [{ assetId: id, role: "character", name: "the bicycle" }];
+    const prompt = "the bicycle stands in the rain in front of a bakery";
+    const request = { ...clip, durationMs: 2000, model: "fal/h3-max", prompt, references };
+    expect(types(await make("h3-kept.mp4", request))).toContain("video");
+  });
+  test.runIf(ELEVENLABS_API_KEY)("a clip with our own voice, H3 Max, $0.15", async () => {
+    const { id: voice } = await make("line.mp3", {
+      kind: "voice",
+      prompt: "Not again. Not today.",
+    });
+    const { id } = await picture();
+    const request = {
+      ...{ ...clip, durationMs: 3000, model: "fal/h3-max" },
+      prompt: "A tired fox next to the bicycle says something, close-up",
+      ...{ references: [{ assetId: id, role: "place" }], params: { soundAssetId: voice } },
+    };
+    expect(types(await make("h3-voice.mp4", request))).toEqual(["audio", "video"]);
+  });
+  test("a talking scene, Muse Video 2, $0.32", async () => {
+    const { id } = await picture();
+    const made = await make("muse.mp4", {
+      ...{ kind: "video", model: "fal/muse-video-2", durationMs: 4000, aspect: "9:16" },
+      prompt: 'A clay fox leans on the bicycle and says, "Not again."',
+      references: [{ assetId: id, role: "character", name: "the bicycle" }],
+    });
+    expect(types(made)).toEqual(["audio", "video"]);
+  });
+  test("a draft, Kling 4.5 preview, $0.20", async () => {
+    const { id } = await picture();
+    const made = await make("kling.mp4", {
+      ...{ kind: "video", model: "fal/kling-4.5-preview", durationMs: 3000, resolution: "480p" },
+      prompt: "the bicycle rolls down a hill",
+      references: [{ assetId: id, role: "character", name: "the bicycle" }],
+    });
+    expect(types(made)).toContain("video");
+  });
+  test.each([
+    ["fal/nano-banana-3", "$0.05"],
+    ["fal/muse-image-2", "$0.01"],
+  ])("a new picture with the same character, %s, %s", async (model) => {
+    const { id } = await picture();
+    await make(`${model.slice(4)}.png`, {
+      ...{ kind: "image", model, prompt: "the bicycle on a beach", aspect: "1:1" },
+      references: [{ assetId: id, role: "character", name: "the bicycle" }],
+    });
   });
   test("music", async () => {
     const model = "fal/minimax-music-2.6";

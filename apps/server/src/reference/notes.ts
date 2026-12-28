@@ -134,6 +134,10 @@ const Asset = z.strictObject({
     })
     .nullable()
     .describe("How it was made here, or null."),
+  copyOf: z
+    .strictObject({ assetId: z.string(), edit: z.enum(["cleanVoice", "cutOut"]) })
+    .nullable()
+    .describe("The file that a one-click edit made this copy of, or null."),
   attribution: z
     .strictObject({
       source: z.string().optional(),
@@ -164,6 +168,7 @@ const Model = z.looseObject({
   price: z.string(),
   seconds: z.number().describe("How long it usually takes."),
   available: z.boolean().describe("False until a key for its provider is added."),
+  old: z.boolean().optional().describe("Replaced by a newer one. It still works."),
 });
 const usd = z.number();
 const calls = z.int();

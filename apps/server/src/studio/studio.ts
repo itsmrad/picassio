@@ -129,6 +129,8 @@ export class Studio {
   // What a person can do --------------------------------------------------------------------------
 
   async create(ownerId: string, request: StudioRequest, idempotencyKey?: string) {
+    // First, so that a viewer is not told to add a key.
+    await this.deps.projects.get(request.projectId, ownerId, "edit");
     const setup = await this.setup(ownerId, request);
     const least = leastBudget(request, await this.deps.ai.describe(ownerId, setup.lead));
     if (request.budgetUsd < least)

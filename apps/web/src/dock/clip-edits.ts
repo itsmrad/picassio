@@ -135,7 +135,8 @@ const DAY_MS = 86_400_000;
 /**
  * Plays the same part of the source faster or slower, so the clip gets shorter or longer and its
  * keyframes stay on the same pictures. On the main track what follows moves along, if gaps close
- * there. Elsewhere clips only move when they would be in the way. Captions stay on their words.
+ * there. Elsewhere clips only move when they would be in the way. Captions stay on their words, and
+ * titles and pictures over the main track move along, whole when there is room.
  */
 export function speedOps(
   doc: ProjectDoc,
@@ -143,72 +144,158 @@ export function speedOps(
   speed: number,
   closeGaps = true,
 ): OpInput[] {
+  const chosen = new Set(clipIds);
+  const changing = doc.tracks
+    .flatMap((track) =>
+      track.clips.filter(isSourced).flatMap((clip) => (chosen.has(clip.id) ? { clip, track } : [])),
+    )
+    .filter(({ clip }) => clip.speed !== speed)
+    .sort((a, b) => a.clip.startMs - b.clip.startMs);
+  const mainTrack = doc.tracks.find((t) => t.role === "main");
+  const mainLeads = !!mainTrack && reach(doc, mainTrack) === "all";
+  // Captions belong to what is spoken.
+  const spoken = mainLeads ? "main" : "voice";
+  const changingOn = (role: Track["role"]) =>
+    changing.filter(({ track }) => track.role === role).map(({ clip }) => clip);
+  const endsAfterFirst = (track: Track, changed: Clip[]) =>
+    !track.locked && !!changed[0] && track.clips.some((c) => clipEnd(c) > changed[0]!.startMs);
+
+  const captions = doc.tracks.filter(
+    (t) => t.role === "captions" && endsAfterFirst(t, changingOn(spoken)),
+  );
+  const cues = new Map(captions.map((t) => [t.id, t.clips.filter((c) => c.type === "caption")]));
+  const over = doc.tracks.filter(
+    (t) =>
+      closeGaps && mainLeads && isOverMain(t) && !t.locked && endsAfterFirst(t, changingOn("main")),
+  );
+  const moments: ((ms: number) => number)[] = [];
+
   const ops: OpInput[] = [];
   let now = doc;
-  const inOrder = doc.tracks.flatMap((t) => t.clips).sort((a, b) => a.startMs - b.startMs);
-  for (const { id } of inOrder.filter((c) => clipIds.includes(c.id))) {
+  const apply = (step: OpInput[]) => {
+    if (!step.length) return;
+    ops.push(...step);
+    now = applyOps(
+      now,
+      step.map((op) => Op.parse(op)),
+    );
+  };
+  const change = ({ clip: { id } }: { clip: Clip }) => {
     const found = findClip(now, id);
     // An earlier clip on the main track may have cut this one away.
-    if (!found || !isSourced(found.clip) || found.clip.speed === speed) continue;
+    if (!found || !isSourced(found.clip)) return;
     const { clip, track } = found;
-    const frame = Math.ceil(frameMs(now.canvas));
     const stretch = clip.speed / speed;
-    const durationMs = Math.max(frame, snapToFrame(clip.durationMs * stretch, now.canvas));
+    const durationMs = Math.max(
+      wholeFrame(now),
+      snapToFrame(clip.durationMs * stretch, now.canvas),
+    );
     const room =
       durationMs <= clip.durationMs || isFree(track, clip.startMs, durationMs, new Set([id]));
     const packed = closeGaps && track.role === "main";
     const ripple = packed ? reach(now, track) : room ? "none" : "track";
-    const toMs = clip.startMs + durationMs;
-    const change: OpInput = {
+    const update: OpInput = {
       type: "clip.update",
       clipId: id,
       patch: { speed, ...(isAnimated(clip) && stretched(clip, stretch)) },
     };
+    const toMs = clip.startMs + durationMs;
     const resize: OpInput = { type: "clip.trim", clipId: id, edge: "end", toMs, ripple };
     // Slower first shows less of the source, faster first needs less time: either way it fits.
-    const resized = durationMs > clip.durationMs ? [change, resize] : [resize, change];
-    const captions = captionsOver(now, found);
-    const lock = (locked: boolean) =>
-      captions.map(({ id }): OpInput => ({ type: "track.update", trackId: id, patch: { locked } }));
-    const step: OpInput[] = [
-      // Locked, because the resize would cut the captions over the end of the clip.
-      ...lock(true),
-      ...resized,
-      ...lock(false),
-      ...captions.map(
-        ({ id, clips }): OpInput => ({
-          type: "captions.set",
-          trackId: id,
-          clips: captionsAfter(clips, clip, durationMs, ripple !== "none"),
-        }),
-      ),
-    ];
-    ops.push(...step);
-    try {
-      now = applyOps(
-        now,
-        step.map((op) => Op.parse(op)),
-      );
-    } catch (error) {
-      // Not possible: saving it says why.
-      if (error instanceof OpError) return ops;
-      throw error;
-    }
+    apply(durationMs > clip.durationMs ? [update, resize] : [resize, update]);
+    if (track.role === "main") moments.push(momentAfter(clip, durationMs));
+    if (track.role !== spoken) return;
+    for (const [trackId, clips] of cues)
+      cues.set(trackId, captionsAfter(clips, clip, durationMs, ripple !== "none"));
+  };
+  const lock = (locked: boolean) =>
+    [...captions, ...over].map(
+      ({ id }): OpInput => ({ type: "track.update", trackId: id, patch: { locked } }),
+    );
+
+  /** One that gets longer does so after the titles moved, and needs its room then. */
+  const lengthAfter = (c: Clip) =>
+    chosen.has(c.id) && isSourced(c) && c.speed > speed
+      ? Math.max(wholeFrame(doc), snapToFrame((c.durationMs * c.speed) / speed, doc.canvas))
+      : c.durationMs;
+
+  // Clips over the main track have the most room before it gets shorter, or after it got longer.
+  const isAbove = (c: (typeof changing)[number]) => over.includes(c.track);
+  const endsBefore = new Map(over.flatMap((t) => t.clips.map((c) => [c.id, clipEnd(c)])));
+  try {
+    for (const c of changing) if (isAbove(c) && c.clip.speed < speed) change(c);
+    // Locked, because a resize would cut what is over the end of the clip.
+    apply(lock(true));
+    for (const c of changing) if (!isAbove(c)) change(c);
+    apply(lock(false));
+    apply([...cues].map(([trackId, clips]) => ({ type: "captions.set", trackId, clips })));
+    for (const { id } of over)
+      apply(movedAlong(now, id, moments, changingOn("main"), endsBefore, lengthAfter));
+    for (const c of changing) if (isAbove(c) && c.clip.speed > speed) change(c);
+  } catch (error) {
+    // Not possible: saving it says why.
+    if (!(error instanceof OpError)) throw error;
   }
   return ops;
 }
 
-/** The captions tracks that a new speed of this clip changes. Captions belong to what is spoken. */
-function captionsOver(doc: ProjectDoc, { clip, track }: { clip: Clip; track: Track }) {
-  const main = doc.tracks.find((t) => t.role === "main");
-  const spoken = main && reach(doc, main) === "all" ? "main" : "voice";
-  if (track.role !== spoken) return [];
-  return doc.tracks.flatMap(({ id, role, locked, clips }) => {
-    const cues = clips.filter((c) => c.type === "caption");
-    const changes = role === "captions" && !locked && cues.some((c) => clipEnd(c) > clip.startMs);
-    return changes ? [{ id, clips: cues }] : [];
+const wholeFrame = (doc: ProjectDoc) => Math.ceil(frameMs(doc.canvas));
+
+/** Titles and pictures that belong to the main clips below them. */
+const isOverMain = ({ kind, role }: Track) =>
+  kind === "visual" && role !== "main" && role !== "captions";
+
+/**
+ * Titles and pictures after main clips got a new speed. Each starts at the same picture as before,
+ * and those that touched over a changed clip still touch. One is only shortened when it would run
+ * into the next one, or further past the end of the video than before.
+ */
+function movedAlong(
+  doc: ProjectDoc,
+  trackId: string,
+  moments: ((ms: number) => number)[],
+  changed: Clip[],
+  endsBefore: Map<string, number>,
+  lengthAfter: (clip: Clip) => number,
+): OpInput[] {
+  const { clips } = doc.tracks.find((t) => t.id === trackId)!;
+  const videoEnd = Math.max(...doc.tracks.find((t) => t.role === "main")!.clips.map(clipEnd));
+  const moved = (ms: number) => moments.reduce((at, moment) => moment(at), ms);
+  const shortest = (clip: Clip) => Math.min(wholeFrame(doc), clip.durationMs);
+  const starts: number[] = [];
+  for (const [i, clip] of clips.entries()) {
+    let startMs = moved(clip.startMs);
+    const before = clips[i - 1];
+    if (before) {
+      const from = starts[i - 1]!;
+      const touched = clip.startMs - clipEnd(before) <= 1;
+      const within = changed.some((c) => c.startMs < clip.startMs && clip.startMs < clipEnd(c));
+      const longer = lengthAfter(before);
+      if (touched && within)
+        startMs = longer > before.durationMs ? from + longer : Math.min(startMs, from + longer);
+      startMs = Math.max(startMs, from + shortest(before));
+    }
+    starts.push(startMs);
+  }
+  const shorter = clips.flatMap((clip, i): OpInput[] => {
+    const nextMs = starts[i + 1] ?? Number.POSITIVE_INFINITY;
+    const room = Math.min(nextMs, Math.max(videoEnd, moved(endsBefore.get(clip.id)!))) - starts[i]!;
+    if (room >= clip.durationMs) return [];
+    const toMs = clip.startMs + Math.max(shortest(clip), room);
+    return [{ type: "clip.trim", clipId: clip.id, edge: "end", toMs }];
   });
+  const moves = clips.flatMap(({ id, startMs }, i) =>
+    starts[i] === startMs ? [] : { clipId: id, trackId, startMs: starts[i]! },
+  );
+  return moves.length ? [...shorter, { type: "clip.move", moves }] : shorter;
 }
+
+/** Where a moment on the timeline ends up once a clip lasts `durationMs`. */
+const momentAfter = (clip: Clip, durationMs: number) => (ms: number) => {
+  if (ms <= clip.startMs) return ms;
+  if (ms >= clipEnd(clip)) return ms + durationMs - clip.durationMs;
+  return Math.round(clip.startMs + ((ms - clip.startMs) * durationMs) / clip.durationMs);
+};
 
 /** Captions once a clip lasts `durationMs`: those over it keep to its words, later ones may follow. */
 function captionsAfter(
@@ -218,14 +305,10 @@ function captionsAfter(
   follow: boolean,
 ): ClipOf<"caption">[] {
   const end = clipEnd(clip);
-  const longer = durationMs - clip.durationMs;
-  const moved = (ms: number) => {
-    if (ms <= clip.startMs) return ms;
-    if (ms >= end) return ms + longer;
-    return Math.round(clip.startMs + ((ms - clip.startMs) * durationMs) / clip.durationMs);
-  };
+  const moved = momentAfter(clip, durationMs);
   let free = 0;
   return cues.map((cue) => {
+    if (clipEnd(cue) <= clip.startMs) return cue;
     const later = cue.startMs >= end;
     const startMs = Math.max(free, later && !follow ? cue.startMs : moved(cue.startMs));
     const lastsMs = later ? cue.durationMs : Math.max(1, moved(clipEnd(cue)) - startMs);

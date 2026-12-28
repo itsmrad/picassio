@@ -11,6 +11,9 @@ import { providerKeys } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { createServices, type Services } from "../src/services.ts";
 
+/** A person who minds nothing: a small copy of the Mona Lisa, 240 by 358 pixels. Public domain. */
+export const PAINTING = join(import.meta.dirname, "fixtures/painting.jpg");
+
 const ORIGIN = "http://localhost:5173";
 
 /** A run that is killed leaves its folder, and on some machines /tmp is in memory. */
@@ -94,6 +97,8 @@ export async function testServer(
     services,
     signUp,
     anonymous: request(""),
+    /** Sends requests with this cookie. */
+    request,
     close: async () => {
       await Promise.all([services.jobs.stop(), services.webhooks.stop()]);
       await services.database.close();
