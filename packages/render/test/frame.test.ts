@@ -162,6 +162,34 @@ describe("text", () => {
     expect(partly).toBeGreaterThan(135);
   });
 
+  it("shows all of a word that is still fading in", () => {
+    const doc = project({
+      trk_overlay: [
+        text("Ẫjgỹ", {
+          style: {
+            size: 0.2,
+            italic: true,
+            shadow: true,
+            stroke: { color: "#ff0000", width: 0.16 },
+          },
+          transform: { rotation: 30, scale: 1.5 },
+          animateIn: "words",
+        }),
+      ],
+    });
+    // Nearly there, on its own layer, and there. Small, because it still moves by part of a pixel.
+    const [fading, solid] = [415, 1000].map((timeMs) => {
+      const small = createCanvas(120, 68);
+      const ctx = small.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(render(doc, timeMs), 0, 0, 120, 68);
+      return small.data();
+    });
+    const off = solid!.map((value, i) => Math.abs(value - fading![i]!));
+    expect(Math.max(...off)).toBeGreaterThan(0);
+    expect(Math.max(...off)).toBeLessThan(40);
+  });
+
   it("picks a text colour that can be read on a box", () => {
     expect(textOn("#ffd84d")).toBe("#000000");
     expect(textOn("#1b2a6b")).toBe("#ffffff");
