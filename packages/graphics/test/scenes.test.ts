@@ -101,6 +101,29 @@ test("a crowd shows as many people as it says", () => {
   expect(people("leave", content, 700, {})).toBe(6);
 });
 
+test("the sun over a crowd stands on the side where the words end", () => {
+  const arabic = { headline: "*3 من 10* لا يملكون مدخرات", note: "ثلاجة واحدة معطلة أزمة" };
+  const english = { headline: "*3 in 10* adults have no savings", note: "One fridge is a crisis" };
+  for (const [width, height] of SHAPES)
+    for (const words of [arabic, english]) {
+      const { ctx } = context(width, height);
+      const suns: number[] = [];
+      const arc = ctx.arc.bind(ctx);
+      ctx.arc = (...args) => {
+        if (args[2] > 0.06 * Math.min(width, height)) suns.push(args[0]);
+        arc(...args);
+      };
+      const content = { ...words, count: 3, of: 10 };
+      const spec = { template: "crowd", variant: "step", theme: "signal", seed: 3, content };
+      const frame = { localMs: 5600, durationMs: 7000, width, height, captions: true };
+      const [headline] = textsIn(ctx, spec, frame);
+      const middle = headline!.ink.x + headline!.ink.w / 2;
+      const where = `${words.headline} ${width}x${height}`;
+      if (words === arabic) expect(suns[0], where).toBeLessThan(Math.min(middle, width / 2));
+      else expect(suns[0], where).toBeGreaterThan(Math.max(middle, width / 2));
+    }
+});
+
 test("those who leave keep their clothes on", () => {
   const land = { light: "#ffffff", dark: "#101010", sky: "#88bbee" };
   const reds = (name: (typeof NAMES)[number], pose: Pose) => {

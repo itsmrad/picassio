@@ -88,10 +88,12 @@ function scene(s: Stage, c: Content) {
   const { ctx, w, h, u, safe, colors } = s;
   const land = landOf(s, c.place ?? "meadow");
   const horizon = h * s.pick(0.66, 0.58, 0.6);
+  // The sun stands on the side where the words end.
+  const side = s.pick(0.84, 0.76, 0.8);
   distance(s, land, {
     along: s.realMs * 0.008 * u,
     horizon,
-    sun: { x: w * s.pick(0.84, 0.76, 0.8), y: horizon - s.pick(330, 200, 190) * u },
+    sun: { x: w * (s.rtl ? 1 - side : side), y: horizon - s.pick(330, 200, 190) * u },
   });
   ctx.fillStyle = land.ground;
   ctx.fillRect(0, horizon + 40 * u, w, h);
