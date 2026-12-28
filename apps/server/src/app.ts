@@ -96,7 +96,8 @@ export function createApp(services: Services) {
   });
   app.onError((error, c) => {
     if (error instanceof AppError) {
-      return c.json({ error: { code: error.code, message: error.message } }, error.status);
+      const { code, message, files } = error;
+      return c.json({ error: { code, message, files } }, error.status);
     }
     if (error instanceof HTTPException) {
       const message = error.message || "This request was refused.";
