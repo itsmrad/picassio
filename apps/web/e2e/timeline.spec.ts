@@ -817,6 +817,20 @@ test("a comment is written at the playhead, shown by a pin, marked as done, and 
   await expect(pins).toBeVisible();
   await popover.getByRole("button", { name: "Delete for good" }).click();
   await expect(pins).toBeHidden();
+
+  // Two at one moment share a pin. Deleting the first leaves the other open.
+  for (const text of ["Louder", "Slower"]) {
+    await page.keyboard.press("c");
+    await field.fill(text);
+    await page.keyboard.press(`${mod}+Enter`);
+    await expect(field).toBeHidden();
+  }
+  await timeline.getByRole("button", { name: "2 comments at 0:04.00" }).click();
+  const first = popover.getByRole("listitem").filter({ hasText: "Louder" });
+  await first.getByRole("button", { name: "Delete" }).click();
+  await first.getByRole("button", { name: "Delete for good" }).click();
+  await expect(first).toBeHidden();
+  await expect(popover).toContainText("Slower");
   // Not one edit of the project.
   expect(await saved()).toEqual(before);
 });
