@@ -84,6 +84,11 @@ Add both to your settings. Make each with `openssl rand -base64 32`. Keep them: 
 
 The built-in database works for one process only. Set `DATABASE_URL` to a Postgres server.
 
+## `Another server is using the database`
+
+Picassio already runs with this built-in database. Stop that one first, or set `DATABASE_URL` to a
+Postgres server.
+
 ## API errors
 
 See [limits and errors](limits-and-errors.md).

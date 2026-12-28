@@ -30,8 +30,8 @@
 
 "Open" is a pull request that is written but not on `main`.
 
-1. A check that stops people from copying a real person's face or voice. Open: #249, #237, #268. Cloning stays
-   off until they are in.
+1. Stop people from copying a real person's face or voice. Voices are checked. Open: #249 for names, #268 for
+   a record and reports.
 2. Deleting an account and everything in it. Open: #217.
 3. Working with others: roles, invitations, and comments. Open: #264, #274, #256.
 4. Cut-outs: take the background away behind a person. Open: #267.
