@@ -61,34 +61,38 @@ test("a title has its own font while the large font of another clip is on its wa
   project,
 }) => {
   const { page, open } = project;
-  let arrive = () => {};
-  const held = new Promise<void>((done) => {
-    arrive = done;
-  });
-  await page.route("**/noto-color-emoji-*.woff2", async (route) => {
-    await held;
-    await route.continue();
-  });
   const title = (id: string, text: string, startMs: number): OpInput => ({
     type: "clip.add",
     trackId: "trk_overlay",
     clip: { type: "text", id, text, startMs, durationMs: 1000 },
   });
   await open([title("plain", "My day", 0), title("emoji", "\u{1F600}", 1000)]);
-  const loaded = (family: string) =>
-    page.waitForFunction(
-      (name) => [...document.fonts].some((f) => f.family.includes(name) && f.status === "loaded"),
-      family,
-    );
-  const picture = async () => {
-    await page.waitForTimeout(500);
-    return page.getByTestId("picture").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
-  };
-  await loaded("Inter");
-  const before = await picture();
+  const picture = page.getByTestId("picture");
+  const shown = () => picture.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.waitForFunction(() => {
+    const loaded = [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family);
+    return ["Inter", "Noto Color Emoji"].every((name) => loaded.some((f) => f.includes(name)));
+  });
+  // Away and back, so that this picture was surely drawn with the fonts.
+  await page.keyboard.press("ArrowRight");
+  await expect(picture).toHaveAttribute("data-frame", "1");
+  await page.keyboard.press("ArrowLeft");
+  await expect(picture).toHaveAttribute("data-frame", "0");
+  const wanted = await shown();
+
+  let arrive = () => {};
+  const held = new Promise<void>((done) => {
+    arrive = done;
+  });
+  const asked = page.waitForRequest("**/noto-color-emoji-*.woff2");
+  await page.route("**/noto-color-emoji-*.woff2", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  await asked;
+  await expect.poll(async () => (await shown()) === wanted).toBe(true);
   arrive();
-  await loaded("Noto Color Emoji");
-  expect(before === (await picture())).toBe(true);
 });
 
 test("picture and sound stay together, across cuts", { tag: "@realtime" }, async ({ project }) => {
