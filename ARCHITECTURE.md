@@ -15,7 +15,8 @@ packages/graphics  animated graphic templates, drawn by packages/render
 ## The project document
 
 A project is one JSON document (`ProjectDoc` in `packages/core/src/schema.ts`): canvas, tracks,
-clips, markers. Time is whole milliseconds.
+clips, markers. Time on the timeline is whole milliseconds. Where a clip starts in its file (`inMs`)
+can lie between two, so that cutting a fast or slow clip does not move its picture.
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
