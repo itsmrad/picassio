@@ -18,6 +18,7 @@ import { ExportSettings } from "../media/export-settings.ts";
 import { STOCK_SOURCES } from "../stock/sources.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { PARTS as STYLE_PARTS } from "../style/parts.ts";
+import { Recipe } from "../style/recipe.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -392,6 +393,7 @@ const StyleExample = z.strictObject({
   costUsd: z.number().describe("What looking at it has cost so far."),
   notes: z.array(z.string()).describe("What could not be measured."),
   canRetry: z.boolean().describe("Whether it failed, or its pictures are not described yet."),
+  hasRecipe: z.boolean().describe("Whether analysis.recipe says what kind of video it is."),
   createdAt: date,
 });
 const Chat = z.strictObject({
@@ -950,7 +952,7 @@ export const NOTES: Record<string, Note> = {
   "POST /styles/:id/examples": {
     title: "Learn from a video",
     about:
-      "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. This can cost money.",
+      "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. With recipe set to true it also reads what kind of video it is, for videos of up to three minutes. This can cost money.",
     answer: StyleExample,
   },
   "POST /styles/:id/examples/:exampleId/retry": {
@@ -962,6 +964,21 @@ export const NOTES: Record<string, Note> = {
   "GET /styles/:id/examples/:exampleId": {
     title: "Read what a video shows",
     answer: StyleExample.extend({ analysis: data.nullable() }),
+  },
+  "GET /styles/recipe": {
+    title: "List what a recipe is made of",
+    about:
+      "A recipe says what kind of video a reference is: its characters, look, story, and shots. accepts is the JSON Schema of a correction. mostUsd is the most that reading one video can cost.",
+    answer: z.strictObject({
+      mediums: z.record(z.string(), z.string()),
+      accepts: data,
+      mostUsd: z.number(),
+    }),
+  },
+  "PATCH /styles/:id/examples/:exampleId/recipe": {
+    title: "Correct a recipe",
+    about: "Each part you send replaces that whole part, and counts as certain.",
+    answer: Recipe,
   },
   "DELETE /styles/:id/examples/:exampleId": { title: "Forget a video", answer: Ok },
   "POST /imports/check": {

@@ -8,6 +8,8 @@ const problems = (change: (recipe: Recipe) => void) => {
   return Recipe.safeParse(recipe).error?.issues.map((i) => i.message) ?? [];
 };
 
+const STRANGER = 'Shot s01 still has "stranger", who is not one of the characters.';
+
 describe("a recipe", () => {
   test("survives being saved", () => {
     for (const recipe of [BLOCKY_JOKE, ANIME_SCENE]) {
@@ -16,11 +18,9 @@ describe("a recipe", () => {
   });
 
   test("only points to characters, places, and shots that it has", () => {
-    expect(problems((r) => r.shots[0]!.cast.push("stranger"))).toEqual([
-      'No character "stranger".',
-    ]);
+    expect(problems((r) => r.shots[0]!.cast.push("stranger"))).toEqual([STRANGER]);
     expect(problems((r) => r.shots[0]!.says.push({ who: "stranger", words: "Hi" }))).toEqual([
-      'No character "stranger".',
+      STRANGER,
     ]);
     expect(problems((r) => r.shots[0]!.says.push({ who: "narrator", words: "Hi" }))).toEqual([]);
     expect(problems((r) => Object.assign(r.shots[0]!, { place: "moon" }))).toEqual([

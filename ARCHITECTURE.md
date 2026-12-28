@@ -228,6 +228,12 @@ separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to 
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
 
+An example can also be read into a **recipe** (`recipe.ts`): what kind of video it is, who and what is in
+it, the story's formula, and what each shot does, so that a new one of the same kind can be made. Times,
+cuts, words, and music in it are measured. `read-recipe.ts` shows a model several pictures of every shot
+for the rest, and fits its answer around them, so a poor answer never changes what was measured. It lives
+in the example's `analysis`, together with what the person corrected.
+
 A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
 and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,
 and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
