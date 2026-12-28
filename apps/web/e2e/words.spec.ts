@@ -74,4 +74,9 @@ test("a word is found, all its repeats are cut after a look, and cut words come 
   // One undo takes back all that came with the words.
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(text).toBe("today we make coffee. Water um goes in slowly.");
+  // Space plays from the transcript too, and the mark goes along with the sound.
+  await page.getByRole("option", { name: "today" }).click();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("option", { name: "coffee." })).toHaveAttribute("data-spoken");
+  await page.keyboard.press("Space");
 });

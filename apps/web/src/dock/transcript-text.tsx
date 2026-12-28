@@ -132,7 +132,6 @@ export function TranscriptText(props: Props) {
     } else if (event.key.toLowerCase() === "a" && (event.metaKey || event.ctrlKey)) {
       setChosen({ from: 0, to: last });
     } else if (event.key === "Delete" || event.key === "Backspace") {
-      if (!chosen) return;
       cut();
     } else if (event.key === "Enter" && chosen) correct(chosen.to);
     else if (event.key === "Escape" && chosen) setChosen(null);
@@ -148,7 +147,7 @@ export function TranscriptText(props: Props) {
   let index = 0;
   return (
     <>
-      <div className="sticky top-0 z-1 flex items-center gap-1 bg-bg-1 px-4 pb-2">
+      <div className="sticky top-0 z-1 -mt-1 flex items-center gap-1 bg-bg-1 px-4 pt-1 pb-2">
         <Input
           type="search"
           size="sm"

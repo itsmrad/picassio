@@ -11,7 +11,7 @@ import {
 import { captionStyleOf } from "@picassio/render";
 import { useQueries } from "@tanstack/react-query";
 import { AudioLines, Ellipsis } from "lucide-react";
-import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
@@ -61,7 +61,6 @@ export function CaptionsPanel() {
   const said = useTranscripts(projectId, doc);
   const [view, setView] = useState<"words" | "style" | "clean" | "found">("words");
   const [find, setFind] = useState("");
-  const wanted = useDeferredValue(find);
   const file = useRef<HTMLInputElement>(null);
 
   const track = captionsOf(doc);
@@ -73,7 +72,7 @@ export function CaptionsPanel() {
   );
   const names = useMemo(() => wordNames(doc, words), [doc, words]);
   const cuts = useMemo(() => cutWords(doc, said.transcripts), [doc, said.transcripts]);
-  const matches = useMemo(() => search(words, wanted), [words, wanted]);
+  const matches = useMemo(() => search(words, find), [words, find]);
   const { commit, say } = editor.getState();
   const inCaption = (word: SpokenWord) => !track?.locked && cues.some((c) => c.id === word.clipId);
   /** A change to the captions around a word, or null when there is nothing to change. */
