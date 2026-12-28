@@ -358,17 +358,13 @@ export const arrange = defineTool({
         let also = "";
         for (const close of [true, false]) {
           const chosen = picked
-            .map((p) => ((input.close_gap ?? leads(p.track.role)) === close ? p.clip : null))
-            .filter((c) => c !== null);
+            .filter(({ track }) => (input.close_gap ?? leads(track.role)) === close)
+            .map((p) => p.clip);
           if (!chosen.length) continue;
+          const spans = chosen.map((c): Range => [c.startMs, clipEnd(c)]);
+          if (close) also = sideEffects(session, spans);
           const clipIds = chosen.map((c) => c.id);
           draft.do({ type: "clip.remove", clipIds, ripple: close ? "all" : "none" });
-          if (close) {
-            also = sideEffects(
-              session,
-              chosen.map((c) => [c.startMs, clipEnd(c)]),
-            );
-          }
         }
         return finish(`Delete ${names}`, `Deleted ${names}.${also}`);
       }
