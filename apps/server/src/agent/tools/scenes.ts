@@ -12,6 +12,7 @@ import { GenerateRequest } from "../../generate/request.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
 import { FILM_JOB, isFilmed, sceneOf, startFilming } from "../../scenes/film.ts";
+import { hear, repeatMusic } from "../../scenes/hear.ts";
 import { arrange } from "../../scenes/place.ts";
 import {
   Answer,
@@ -357,15 +358,42 @@ export const filmScene = defineTool({
     const change = await session.edit(`Film "${film.title}"`, draft.ops);
     await scenes.filmed(projectId, name, asset.id, placed);
     await session.reloadFiles();
+    const wrong = await heardWrong(session, plan, placed, signal);
+    await scenes.filmed(projectId, name, asset.id, placed);
     const file = session.assets.of(asset.id);
     const silent = mute ? " Some lines have no voice, only captions." : "";
     const text = isSame
       ? `Its pictures are the same as before, so only sound and words were changed.`
       : `Filming ${plan.shots.length} shots, ${sec(plan.seconds * 1000)}s, as file ${file}. It is on the timeline already, and shows its pictures as soon as they are there: a small draft first, all in about ${minutes(session, plan.seconds)}. progress with this file waits for the draft. Then check it with look.`;
     const honest = weakText(seen, toSee, state);
-    return { text: `${text}${silent}${honest} ${change}`, said: `Filming ${quoted(film.title)}` };
+    const sound = wrong.length
+      ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
+      : " The server listened to it: there is sound from start to end, and each line is whole.";
+    return {
+      text: `${text}${silent}${sound}${honest} ${change}`,
+      said: `Filming ${quoted(film.title)}`,
+    };
   },
 });
+
+/** Listens to a film on the timeline. Music that was too short goes on, and is heard once more. */
+async function heardWrong(
+  session: EditSession,
+  plan: FilmPlan,
+  placed: string[],
+  signal: AbortSignal,
+) {
+  const film = () => ({ doc: session.doc, plan, placed, library: session.library });
+  const { services, options } = session;
+  const first = await hear(services, options, film(), signal);
+  if (!first.silent.length) return first.wrong;
+  const draft = new Draft(session.doc);
+  const added = repeatMusic(draft, film(), first);
+  if (!added.length) return first.wrong;
+  await session.edit("Play the music until the end", draft.ops);
+  placed.push(...added);
+  return (await hear(services, options, film(), signal)).wrong;
+}
 
 function minutes({ services }: EditSession, seconds: number) {
   const cores = Math.min(cpus().length, services.config.SCENES_BROWSERS * 3);
@@ -375,14 +403,23 @@ function minutes({ services }: EditSession, seconds: number) {
 
 /** How a film that is being made stands, for `progress`. */
 export async function filmingState({ services, options }: EditSession, asset: Asset) {
-  if (!sceneOf(asset)) return;
+  const scene = sceneOf(asset);
+  if (!scene) return;
   const payload = { assetId: asset.id };
   const job = await services.jobs.unfinished({ type: FILM_JOB, ownerId: options.ownerId, payload });
-  if (!job) return;
+  const seen = !scene.broken
+    ? ""
+    : scene.broken.length
+      ? `. A viewer would see this:\n${lines(scene.broken)}\nRepair these shots with scene and film again, once`
+      : ". The server watched every frame: nothing is black, frozen, or cut in the wrong place";
+  if (!job) {
+    if (asset.status !== "ready" || asset.error) return;
+    return `ready in full size, ${sec(asset.durationMs ?? 0)}s long${seen}`;
+  }
   const done = `${Math.round(job.progress * 100)}% done`;
   if (job.status === "queued") return "waiting to be filmed";
   return asset.status === "ready"
-    ? `the small draft is ready to watch, and the full size goes on by itself, ${done}`
+    ? `the small draft is ready to watch, and the full size goes on by itself, ${done}${seen}`
     : `being filmed, ${done}`;
 }
 

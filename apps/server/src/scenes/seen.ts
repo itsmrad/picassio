@@ -77,7 +77,7 @@ interface Word {
 const endsSentence = (word: string) => /[.!?…।]["'”’)]*$/.test(word);
 
 /** The words of a line at their times in the film, shared out by their length where nobody timed them. */
-function timed(line: FilmPlan["sound"]["lines"][number] & { words?: Word[] }): Word[] {
+export function timed(line: FilmPlan["sound"]["lines"][number] & { words?: Word[] }): Word[] {
   if (line.words) return line.words;
   const words = line.text.trim().split(/\s+/);
   const sizes = words.map((word) => word.length + 2 + (/[.,!?…:;]$/.test(word) ? 3 : 0));
