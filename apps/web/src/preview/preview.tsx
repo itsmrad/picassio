@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAssets } from "../dock/assets.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { inkOn } from "../lib/ink.ts";
 import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
 import { Button } from "../ui/button.tsx";
@@ -97,7 +98,10 @@ export function Preview() {
               />
               {!full && <Handles scale={scale} guides={guides} />}
               {empty && (
-                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm text-white/70">
+                <p
+                  style={{ color: inkOn(project.background) }}
+                  className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm"
+                >
                   Add media to the timeline to see it here.
                 </p>
               )}
@@ -175,7 +179,7 @@ function Notes() {
       )}
       <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 grid">
         {problem && (
-          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 px-3 py-2 text-center text-sm text-text-1">
+          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 text-balance px-3 py-2 text-center text-sm text-text-1">
             {problem}
           </p>
         )}

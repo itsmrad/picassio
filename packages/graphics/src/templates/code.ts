@@ -115,6 +115,7 @@ function draw(s: Stage, c: Content) {
   const widest = Math.max(
     ...["0".repeat(24), ...lines].map((line) => {
       ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, 100);
+      ctx.textRendering = "geometricPrecision";
       return ctx.measureText(line).width / 100;
     }),
   );
@@ -234,6 +235,7 @@ function draw(s: Stage, c: Content) {
     const dim = note && (i < from || i > to) ? 1 - 0.5 * spotlight : 1;
     ctx.save();
     ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, size);
+    ctx.textRendering = "geometricPrecision";
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     let x = left;

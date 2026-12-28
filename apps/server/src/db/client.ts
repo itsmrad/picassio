@@ -71,6 +71,21 @@ async function openServer(url: string, directUrl: string): Promise<Database> {
   // So would one dropped in the middle of a transaction. The transaction's own query still fails.
   pool.on("connect", (client) => client.on("error", () => {}));
   const db = drizzlePg(pool, { schema });
+  // Drizzle takes a connection and sends "begin" before it makes sure to give it back. One lost
+  // right then would stay taken, and after ten of them nothing would work until a restart.
+  db.transaction = async (work, config) => {
+    const client = await pool.connect();
+    let begun = false;
+    try {
+      return await drizzlePg(client).transaction((tx) => {
+        begun = true;
+        return work(tx as unknown as Parameters<typeof work>[0]);
+      }, config);
+    } finally {
+      // One that may still be inside a transaction is closed, not given to the next request.
+      client.release(!begun || client.getTransactionStatus() !== "I");
+    }
+  };
   // Two processes starting together must not both migrate.
   const direct = new pg.Client({ connectionString: directUrl });
   await direct.connect();
