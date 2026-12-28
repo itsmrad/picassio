@@ -151,6 +151,7 @@ const Model = z.looseObject({
   price: z.string(),
   seconds: z.number().describe("How long it usually takes."),
   available: z.boolean().describe("False until a key for its provider is added."),
+  old: z.boolean().optional().describe("Replaced by a newer one. It still works."),
 });
 const usd = z.number();
 const calls = z.int();
