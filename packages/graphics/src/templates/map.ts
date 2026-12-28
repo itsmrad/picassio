@@ -42,7 +42,8 @@ const Content = z
   })
   .refine((c) => c.places.every(({ country }) => !country || countryCalled(country, c.borders)), {
     path: ["places"],
-    error: "one of these countries is not drawn on its own with these borders. Give it a pin instead",
+    error:
+      "one of these countries is not drawn on its own with these borders. Give it a pin instead",
   });
 type Content = z.infer<typeof Content>;
 

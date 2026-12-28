@@ -130,7 +130,9 @@ async function stream(call: Parameters<typeof streamText>[0]) {
   // The first one says what went wrong. Later ones only say that there is no answer.
   const [first] = errors;
   if (first instanceof Error) throw first;
-  throw new PlainError("The model stopped in the middle of its answer. Try again.", { cause: first });
+  throw new PlainError("The model stopped in the middle of its answer. Try again.", {
+    cause: first,
+  });
 }
 
 const MAX_PROBLEMS = 12;

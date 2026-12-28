@@ -17,6 +17,7 @@ import {
   type Example,
   removeExample,
   retryExample,
+  type Saved,
   type Style,
   uploadReference,
   useJob,
@@ -26,10 +27,17 @@ const MOST = 10;
 /** The server's limit for looking at one video, `MAX_LOOK_USD`. */
 const MOST_USD = 0.1;
 
+interface Props {
+  style: Style;
+  analyses: Map<string, Analysis>;
+  onSaved: Saved;
+}
+
 /** The videos a style is learned from: adding them, watching the work, and what was found. */
-export function Videos({ style, analyses }: { style: Style; analyses: Map<string, Analysis> }) {
+export function Videos({ style, analyses, onSaved }: Props) {
   const queries = useQueryClient();
-  const refresh = () => queries.invalidateQueries({ queryKey: ["style", style.id] });
+  // Its id can have changed since the work began, when the style was saved.
+  const refresh = () => queries.invalidateQueries({ queryKey: ["style"] });
   const [uploads, setUploads] = useState<Array<{ name: string; sent: number; stop(): void }>>([]);
   const [removing, setRemoving] = useState<Example | null>(null);
   const [link, setLink] = useState("");
@@ -64,14 +72,14 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
           setUploads((all) => [...all]);
         };
         const assetId = await uploadReference(file, showSent, stopping.signal);
-        if (assetId) await addExample(style.id, { assetId });
+        if (assetId) await onSaved((id) => addExample(id, { assetId }));
       });
       setUploads((all) => all.filter((u) => u !== row));
     }
   };
   const addLink = async () => {
     setAdding(true);
-    if (await attempt(() => addExample(style.id, { url: link }))) setLink("");
+    if (await attempt(() => onSaved((id) => addExample(id, { url: link })))) setLink("");
     setAdding(false);
   };
 
@@ -130,7 +138,10 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
       </ul>
       {room > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button onClick={() => chooser.current?.click()}>
+          <Button
+            look={Object.keys(style.values).length ? "secondary" : "primary"}
+            onClick={() => chooser.current?.click()}
+          >
             <Upload aria-hidden /> Upload videos
           </Button>
           <input

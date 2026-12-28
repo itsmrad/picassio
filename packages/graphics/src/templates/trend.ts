@@ -36,7 +36,8 @@ const Content = z
   })
   .refine((c) => c.points.filter((point) => point.y2 !== undefined).length !== 1, {
     path: ["points"],
-    error: "only one point has a second value, and a line needs two. Give more points a second value, or leave it out",
+    error:
+      "only one point has a second value, and a line needs two. Give more points a second value, or leave it out",
   });
 type Content = z.infer<typeof Content>;
 

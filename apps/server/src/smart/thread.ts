@@ -63,7 +63,9 @@ export class SmartThread {
       for (const answer of this.waiting.values()) answer({ error, plain });
     };
     worker.on("error", ended);
-    worker.on("exit", () => ended(new PlainError("The thread for smart edits stopped. Try again.")));
+    worker.on("exit", () =>
+      ended(new PlainError("The thread for smart edits stopped. Try again.")),
+    );
     return worker;
   }
 }

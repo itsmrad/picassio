@@ -471,7 +471,11 @@ test("a message that is too long says by how much", () => {
 
 test("times and costs read like people write them", () => {
   expect([0, 65_200, 60_000].map(clock)).toEqual(["0:00", "1:05.2", "1:00"]);
-  expect(["1:05.2", "12.5", "soon"].map((text) => readClock(text, { fps: 30 }))).toEqual([65_200, 12_500, null]);
+  expect(["1:05.2", "12.5", "soon"].map((text) => readClock(text, { fps: 30 }))).toEqual([
+    65_200,
+    12_500,
+    null,
+  ]);
   expect([0, 0.0004, 0.012, 1.5].map(dollars)).toEqual(["$0", "under $0.001", "$0.012", "$1.50"]);
 });
 
