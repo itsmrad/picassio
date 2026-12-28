@@ -49,7 +49,11 @@ export async function answerForStudio(system: string, request: string): Promise<
     return streamed(JSON.stringify(script(show)));
   }
   if (system.startsWith("You make the pictures")) {
-    if (request.includes("Refuse this")) return refuse("Not like this.");
+    if (request.includes("Refuse this")) {
+      // Long enough to go back to the chat first: what was seen here is not said again there.
+      await new Promise((done) => setTimeout(done, 3000));
+      return refuse("Not like this.");
+    }
     if (trouble?.startsWith("broken") && isFirst(trouble)) return refuse("Not like this.");
     if (request.includes("drawn slowly")) await new Promise((done) => setTimeout(done, 4000));
     const title = request.includes("Show a map") ? "A map of" : "Bend in";
