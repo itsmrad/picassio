@@ -285,8 +285,7 @@ export const sceneLook = defineTool({
     const open = [...unseen, ...unanswered];
     const wanted = input.shots ?? (open.length ? open : toSee.map(({ id }) => id));
     const all = plan.shots.flatMap(({ id }, i) => (wanted.includes(id) ? [i] : []));
-    const chosen = all.slice(0, MOST_SHOTS);
-    if (!chosen.length) {
+    if (!all.length) {
       const ids = plan.shots.map((shot) => shot.id).join(", ");
       throw new AppError(422, "unknown_ref", `There is no such shot. There are: ${ids}.`);
     }
@@ -297,6 +296,8 @@ export const sceneLook = defineTool({
       throw new AppError(429, "busy", "The server is drawing for others. Try again in 20 seconds.");
     }
     looking.add(ownerId);
+    // A program that waits too long gets nothing at all.
+    const until = Date.now() + patienceMs(session.options) / 2;
     try {
       const camera = await openCamera(config, signal);
       const drawn = await storySheets(
@@ -304,8 +305,10 @@ export const sceneLook = defineTool({
         plan,
         film,
         toSee.map((shot) => shot.heard),
-        chosen,
+        all.slice(0, MOST_SHOTS),
+        until,
       ).finally(camera.close);
+      const chosen = all.slice(0, drawn.shown);
       const now = chosen.map((i) => toSee[i]!);
       const seen: SeenShots = Object.fromEntries(
         now.map(({ id, look }) => [id, looked(kept.seen[id], look, drawn.dark.get(id))]),
