@@ -41,20 +41,43 @@ const FASTEST = 1.25;
 /** Words a minute of a narration before there is a voice, unless the film has a pace. */
 const USUAL_PACE = 165;
 
+/** How much faster the voice of each speaker is played. */
+export type Speeds = Map<string, number>;
+
+/** One speed for each speaker, from all that they say, so that a short line is not hurried. */
+export function speedsOf(
+  lines: { who: string; text: string; voice?: string | undefined }[],
+  voices: Voices,
+  pace?: number,
+): Speeds {
+  const speeds: Speeds = new Map();
+  if (!pace) return speeds;
+  const all = new Map<string, { words: number; seconds: number }>();
+  for (const { who, text, voice } of lines) {
+    const heard = voice && voices[voice];
+    if (!heard) continue;
+    const { words, seconds } = all.get(who) ?? { words: 0, seconds: 0 };
+    all.set(who, { words: words + wordsIn(text).length, seconds: seconds + heard.seconds });
+  }
+  for (const [who, { words, seconds }] of all) {
+    const faster = (pace * seconds) / (words * 60);
+    speeds.set(who, Math.round(Math.min(FASTEST, Math.max(1, faster)) * 100) / 100);
+  }
+  return speeds;
+}
+
 /** Puts one line on the time of the film, with every word of it. */
 export function sayAt(
   line: { who: string; text: string; unseen: boolean; voice?: string | undefined },
   from: number,
   voices: Voices,
   guess: (words: number) => number,
-  pace?: number,
+  speeds?: Speeds,
 ): Said {
   const written = wordsIn(line.text);
   const voice = line.voice ? voices[line.voice] : undefined;
   const seconds = voice?.seconds ?? guess(written.length);
-  const own = (written.length * 60) / seconds;
-  const speed =
-    voice && pace ? Math.round(Math.min(FASTEST, Math.max(1, pace / own)) * 100) / 100 : 1;
+  const speed = (voice && speeds?.get(line.who)) || 1;
   const told = voice?.words?.length === written.length ? voice.words : undefined;
   const times = told ?? guessTimes(written, seconds, voice?.loud);
   const loud = voice?.loud && faster(voice.loud, speed);
@@ -85,11 +108,11 @@ const faster = (loud: string, speed: number) =>
       ).join("");
 
 /** The whole narration, one part after the other. */
-export function tell(parts: Told[], voices: Voices, pace?: number): Said[] {
+export function tell(parts: Told[], voices: Voices, speeds: Speeds, pace?: number): Said[] {
   let at = 0;
   return parts.map((part) => {
     const guess = (words: number) => Math.max(0.4, (words * 60) / (pace ?? USUAL_PACE));
-    const said = sayAt(part, exact(at + part.pause), voices, guess, pace);
+    const said = sayAt(part, exact(at + part.pause), voices, guess, speeds);
     at = said.from + said.seconds;
     return said;
   });
@@ -105,6 +128,7 @@ const SHARE = 0.5;
 /**
  * The first frame of each shot, and the end of the last one. A shot begins on its words. Those without
  * words share the time until the next that has some: a length that is given is kept if there is room.
+ * None of them begins inside a word.
  */
 export function cutOnWords(
   shots: Pick<Shot, "id" | "on" | "seconds">[],
@@ -139,8 +163,11 @@ export function cutOnWords(
     const lengths = group.map(({ seconds }) => seconds ?? (isRoom ? left / open : SHARE));
     const scale = (until - at) / lengths.reduce((a, b) => a + b, 0);
     let from = at;
-    for (const length of lengths) {
-      starts.push(Math.round(from * FPS));
+    for (const [i, length] of lengths.entries()) {
+      const least = i ? starts.at(-1)! + SHORTEST : 0;
+      const most = until * FPS - (lengths.length - i) * SHORTEST;
+      const cut = i && least <= most ? outsideWords(from, words, least / FPS, most / FPS) : from;
+      starts.push(Math.round(cut * FPS));
       from += length * scale;
     }
     if (!after) starts.push(Math.round(until * FPS));
@@ -153,6 +180,18 @@ export function cutOnWords(
       );
   }
   return starts;
+}
+
+/** This time, or the nearest start of a word if one is being said. Both limits are kept. */
+function outsideWords(wanted: number, words: SaidWord[], least: number, most: number) {
+  const time = Math.min(most, Math.max(least, wanted));
+  const half = 0.5 / FPS;
+  if (!words.some(({ from, to }) => time > from + half && time < to - half)) return time;
+  const free = words.map(({ from }) => from).filter((from) => from >= least && from <= most);
+  return free.reduce(
+    (best, from) => (Math.abs(from - time) < Math.abs(best - time) ? from : best),
+    free[0] ?? time,
+  );
 }
 
 const MOST_SHOWN = 14;

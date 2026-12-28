@@ -3,7 +3,8 @@ import type { Place } from "../schema.ts";
 import { Desk, type Sound } from "../score.ts";
 import { seeded } from "../sums.ts";
 import { type Contact, contactsOf } from "./contacts.ts";
-import { levelOf, MADE, make, type SoundName, soundOfWord } from "./sounds.ts";
+import type { Recorded } from "./recorded.ts";
+import { levelOf, MADE, make, soundOfWord } from "./sounds.ts";
 
 /** All small sounds of a film on one track: steps, knocks, doors, falls, and words that are drawn. */
 
@@ -74,20 +75,23 @@ export function heardIn({ shots, sound }: Pick<FilmPlan, "shots" | "sound">): He
     .sort((a, b) => a.at - b.at);
 }
 
-/** Stops now and then with `yield`, as `playScore` does. */
+/** Stops now and then with `yield`, as `playScore` does. What was not recorded is drawn. */
 export function* playFoley(
   plan: Pick<FilmPlan, "shots" | "sound" | "seconds">,
+  recorded?: Recorded,
 ): Generator<undefined, Sound | undefined> {
   const heard = heardIn(plan);
   if (!heard.length) return;
   const desk = new Desk(plan.seconds);
   for (const [i, { at, sound, louder, room, stuff, size, seconds }] of heard.entries()) {
     // Its number is part of the chance, so that the same thing never sounds exactly the same twice.
-    const wave = make(sound as SoundName, seeded(`${i}/${sound}`), { stuff, size, seconds });
+    const random = seeded(`${i}/${sound}`);
+    const told = { stuff, size, seconds };
+    const wave = recorded?.play(sound, random, told) ?? make(sound, random, told);
     const loud = Math.min(MOST, levelOf(sound) * 10 ** (louder / 20));
     desk.play(at, wave.length / 48_000, ((i % 3) - 1) * 0.12, room, (k) => (wave[k] ?? 0) * loud);
     if (i % 8 === 7) yield;
   }
   yield;
-  return desk.finish((at) => Math.min(1, (plan.seconds - at) / 0.05));
+  return yield* desk.finish((at) => Math.min(1, (plan.seconds - at) / 0.05));
 }

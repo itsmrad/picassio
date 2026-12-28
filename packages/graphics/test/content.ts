@@ -50,8 +50,11 @@ export function anyContent(id: string, seed: number): Record<string, unknown> {
     const bounded = Math.max(low, Math.min(high, value));
     return schema.type === "integer" ? Math.round(bounded) : bounded;
   };
-  return make(z.toJSONSchema(TEMPLATES[id]!.content, { io: "input" }) as Schema) as Record<
+  const content = make(z.toJSONSchema(TEMPLATES[id]!.content, { io: "input" }) as Schema) as Record<
     string,
     unknown
   >;
+  // Random letters are no picture.
+  if (id === "drawing") content.scene = (TEMPLATES.drawing!.example as { scene: string }).scene;
+  return content;
 }

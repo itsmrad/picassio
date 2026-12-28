@@ -1,15 +1,18 @@
 import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil, RotateCcw } from "lucide-react";
-import { memo, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { fileUrl } from "../dock/assets.ts";
+import { KeyMessage, saysSettings } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import { useAttachmentName } from "./attach.tsx";
+import { useAttachmentName, useFiles } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
+import { OfferCard } from "./offer.tsx";
 import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
-import { countChanges, dollars, lasted, siteOf, tooLong } from "./words.ts";
+import { beingMade, countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
 
 export interface TurnActions {
   stop(turn: Turn): void;
@@ -19,6 +22,7 @@ export interface TurnActions {
   /** False when it could not be undone. */
   undo(turn: Turn): Promise<boolean>;
   decide(turn: Turn, accept: boolean): void;
+  answerOffer(turn: Turn, step: Step, accept: boolean): Promise<boolean>;
   /** Where the key is that the message is about. */
   openSettings(message: string): void;
 }
@@ -28,6 +32,10 @@ interface Props {
   edits: Edit[];
   /** The last one can be tried again. */
   last: boolean;
+  /** It shows the newest price, and no answer is being written. */
+  canAgree: boolean;
+  /** A newer price took the place of the one it shows. */
+  outdated: boolean;
   actions: TurnActions;
 }
 
@@ -35,17 +43,37 @@ const standing = (edits: Edit[]) => edits.filter((e) => !e.undone);
 
 /** One request, what was done about it, and what it changed. Drawn again only when it changed. */
 export const TurnView = memo(function TurnView(props: Props) {
-  const { turn, edits } = props;
+  const { turn, edits, actions, canAgree, outdated } = props;
+  const priced = offerIn(turn);
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
-      <Prompt {...props} />
+      {turn.goesOn ? <GoesOn why={turn.goesOn} /> : <Prompt {...props} />}
       <Progress turn={turn} />
       {!isActive(turn) && edits.length > 0 && <Summary {...props} />}
       {turn.proposal && <Proposal {...props} />}
+      {priced?.offer && (
+        <OfferCard
+          offer={priced.offer}
+          open={canAgree}
+          outdated={outdated}
+          onAnswer={(accept) => actions.answerOffer(turn, priced, accept)}
+        />
+      )}
       <Ending {...props} />
     </article>
   );
 });
+
+/** The last price in an answer. */
+export const offerIn = ({ parts }: Turn): Step | undefined =>
+  parts.findLast((part) => part.type === "step" && part.offer) as Step | undefined;
+
+const GoesOn = ({ why }: { why: string }) => (
+  <p className="flex items-center gap-2 text-sm text-text-2">
+    <Check size={14} className="text-ok" aria-hidden />
+    {why}
+  </p>
+);
 
 function Prompt({ turn, edits, actions }: Props) {
   const nameOf = useAttachmentName();
@@ -148,7 +176,10 @@ function Progress({ turn }: { turn: Turn }) {
     <>
       {groups.map((group) =>
         "steps" in group ? (
-          <Steps key={group.key} steps={group.steps} open={running} />
+          <Fragment key={group.key}>
+            <Steps steps={group.steps} open={running} />
+            <Made ids={group.steps.flatMap((step) => step.file ?? [])} />
+          </Fragment>
         ) : (
           <Prose key={group.key} text={group.text} />
         ),
@@ -173,7 +204,7 @@ const Prose = memo(({ text }: { text: string }) => (
       components={{
         a: ({ href, children }) => (
           <a href={href} target="_blank" rel="noreferrer">
-            {children} <bdi>({siteOf(href)})</bdi>
+            {children} {!isSettings(href) && <bdi>({siteOf(href)})</bdi>}
           </a>
         ),
         // The text comes from a model: a picture in it could call out to any address.
@@ -198,12 +229,14 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
             {step.status === "failed" && " did not work"}
             {step.status === "corrected" && ", tried again"}
             {step.status === "running" && <span className="sr-only"> (in progress)</span>}
+            {step.why && <Why>{step.why}</Why>}
           </span>
         </li>
       ))}
     </ul>
   );
   if (open || steps.length <= 4) return list;
+  const reasons = [...new Set(steps.flatMap((s) => s.why ?? []))];
   return (
     <div className="flex flex-col gap-1">
       <button
@@ -215,8 +248,36 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
         <ChevronRight size={14} className={shown ? "rotate-90" : ""} aria-hidden />
         {steps.length} steps{failed ? `, ${failed} did not work` : ""}
       </button>
-      {shown && list}
+      {shown ? list : reasons.map((why) => <Why key={why}>{why}</Why>)}
     </div>
+  );
+}
+
+/** What went wrong and what to do, with the way to Settings in it. */
+const Why = ({ children }: { children: string }) => (
+  <span className="block break-words text-sm text-text-1">
+    <KeyMessage>{children}</KeyMessage>
+  </span>
+);
+
+/** What was made for the plan, as soon as it was looked at. */
+function Made({ ids }: { ids: string[] }) {
+  const { data = [] } = useFiles();
+  const files = data.filter((file) => ids.includes(file.id) && file.files.includes("thumb"));
+  if (!files.length) return null;
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {files.map(({ id, name }) => (
+        <li key={id}>
+          <img
+            src={fileUrl(id, "thumb")}
+            alt={name}
+            title={name}
+            className="h-28 rounded-control bg-bg-3"
+          />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -339,11 +400,26 @@ function Ending({ turn, edits, last, actions }: Props) {
       </Line>
     );
   }
-  if (turn.status === "done") return <Line text={spent} />;
+  if (turn.status === "done") {
+    return (
+      <>
+        {last && turn.waitsFor.length > 0 && <Waiting turn={turn} actions={actions} />}
+        <Line text={spent} />
+      </>
+    );
+  }
   const failed = turn.status === "failed";
-  const settings = ["no_key", "bad_key", "unreadable_key", "platform_limit"].includes(
-    turn.errorCode ?? "",
-  );
+  const settings = [
+    "no_key",
+    "bad_key",
+    "bad_token",
+    "signed_out",
+    "unreadable_key",
+    "platform_limit",
+  ].includes(turn.errorCode ?? "");
+  // Codex takes no token, so nothing in Settings signs it in.
+  const fixedThere =
+    settings && (turn.errorCode !== "signed_out" || saysSettings(turn.error ?? ""));
   return (
     <>
       <p role="status" className="grid grid-cols-[16px_1fr] gap-2 text-sm">
@@ -359,7 +435,7 @@ function Ending({ turn, edits, last, actions }: Props) {
         </span>
       </p>
       <Line text={spent}>
-        {settings && (
+        {fixedThere && (
           <Button size="sm" look="primary" onClick={() => actions.openSettings(turn.error ?? "")}>
             Open Settings
           </Button>
@@ -371,6 +447,23 @@ function Ending({ turn, edits, last, actions }: Props) {
         )}
       </Line>
     </>
+  );
+}
+
+/** Under an answer that is done, while files for the plan are being made. */
+function Waiting({ turn, actions }: Pick<Props, "turn" | "actions">) {
+  const { data = [] } = useFiles();
+  const files = data.filter((file) => turn.waitsFor.includes(file.id));
+  return (
+    <div className="flex items-center gap-2 text-sm text-text-2">
+      <LoaderCircle size={14} className="flex-none animate-spin" aria-hidden />
+      <p role="status" className="flex-1">
+        {beingMade(turn.waitsFor.length, files)}
+      </p>
+      <Button size="sm" onClick={() => actions.stop(turn)}>
+        Stop
+      </Button>
+    </div>
   );
 }
 

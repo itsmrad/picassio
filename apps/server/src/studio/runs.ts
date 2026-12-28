@@ -9,14 +9,14 @@ import {
   exists,
   getTableColumns,
   inArray,
-  isNull,
   like,
   ne,
+  notInArray,
   sql,
 } from "drizzle-orm";
 import type { Logger } from "pino";
 import { currentKeyId } from "../access/current.ts";
-import { may, type Right, requireRight } from "../access/project.ts";
+import { inFamily, isThere, may, type Right, requireRight } from "../access/project.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import { type Database, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
@@ -78,7 +78,8 @@ export interface TaskContext {
   progress: JobContext["progress"];
   /**
    * Saves something before the step is done, such as what it is about to order. Whoever does this
-   * step after a crash, a stop, or a failure finds it in `task.output`.
+   * step after a crash, a stop, or a failure finds it in `task.output`. A step that is done again
+   * finds what it made last in `task.output.before`: keep that too.
    */
   keep(output: Data): Promise<void>;
   /** Pass to every paid call, so that it counts towards this run's budget. */
@@ -190,11 +191,11 @@ export class Runs {
     // All or nothing: a run without started tasks would wait forever.
     const [run] = await this.db.transaction(async (tx) => {
       await requireRight(tx, row.ownerId, row.projectId, "edit");
-      const { id, deletedAt } = projects;
+      const { id } = projects;
       const [project] = await tx
         .select({ id })
         .from(projects)
-        .where(and(eq(id, row.projectId), isNull(deletedAt)));
+        .where(and(eq(id, row.projectId), isThere(id)));
       if (!project) throw notFound("Project");
       const made = await tx
         .insert(runs)
@@ -209,13 +210,19 @@ export class Runs {
       return made;
     });
     if (run) return run;
-    const [existing] = await this.db
-      .select()
-      .from(runs)
-      .where(and(eq(runs.ownerId, row.ownerId), eq(runs.idempotencyKey, row.idempotencyKey!)));
+    const existing = await this.startedWith(row.ownerId, row.idempotencyKey!);
     if (existing!.projectId !== row.projectId)
       throw new AppError(409, "key_used", "This idempotency key belongs to another project's run.");
     return existing!;
+  }
+
+  /** The run that an earlier request with this key made. */
+  async startedWith(ownerId: string, idempotencyKey: string): Promise<Run | undefined> {
+    const [run] = await this.db
+      .select()
+      .from(runs)
+      .where(and(eq(runs.ownerId, ownerId), eq(runs.idempotencyKey, idempotencyKey)));
+    return run;
   }
 
   /** A run is for the person who started it, because it spends their money. */
@@ -341,7 +348,7 @@ export class Runs {
     await Promise.allSettled(stopped.map((id) => this.deps.jobs.cancelById(id)));
   }
 
-  /** Stops every run that has steps in progress, in one project or in all of them. */
+  /** Stops every run that has steps in progress, in one project with its episodes or in all of them. */
   async cancelAll(ownerId: string, projectId?: string) {
     const rows = await this.db
       .selectDistinct({ id: runs.id })
@@ -350,7 +357,7 @@ export class Runs {
       .where(
         and(
           eq(runs.ownerId, ownerId),
-          projectId ? eq(runs.projectId, projectId) : undefined,
+          projectId ? inFamily(runs.projectId, projectId) : undefined,
           eq(runTasks.status, "started"),
         ),
       );
@@ -435,8 +442,19 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null, error: null, finishedAt: null })
         .where(among(reset));
-      // Otherwise they would find what they made before, and use it again.
-      await tx.update(runTasks).set({ output: null }).where(among(again));
+      // A file from before moves aside, so that a step does not take it for the new one, and still has
+      // it when the new one fails. What was said about it was for that one time.
+      const { output, key } = runTasks;
+      const before = sql`case when ${output}->'asset' is null then ${output}->'before' else ${output} end`;
+      const follows = notInArray(key, options.tasks);
+      await tx
+        .update(runTasks)
+        .set({
+          output: sql`case when ${before} is null then null
+            else jsonb_build_object('before', ${before}, 'follows', ${follows}) end`,
+          input: sql`${runTasks.input} - 'note'`,
+        })
+        .where(among(again));
       if (input)
         await tx
           .update(runTasks)
@@ -831,7 +849,7 @@ export class Runs {
         .set({
           status: "refused",
           jobId: null,
-          output: { limit: error.code },
+          output: { limit: error.code, before: task.output?.before },
           finishedAt: NOW,
         })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));

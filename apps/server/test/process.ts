@@ -9,7 +9,7 @@ import { until } from "./helpers.ts";
 export async function startProcess(settings: Record<string, string> = {}) {
   const folder = mkdtempSync(join(tmpdir(), "picassio-test-process-"));
   const origin = "http://localhost:5173";
-  const server = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
+  const server = spawn(process.execPath, ["--no-wasm-code-gc", "--import", "tsx", "src/main.ts"], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     env: {
       ...{ PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: folder, APP_URL: origin },

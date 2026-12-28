@@ -1,8 +1,18 @@
-import { AssetRef, clipEnd, findSound, isVisual, newId, SOUNDS, soundClips } from "@picassio/core";
+import {
+  AssetRef,
+  CHOSEN_SOUNDS,
+  clipEnd,
+  findSound,
+  isVisual,
+  newId,
+  SOUNDS,
+  soundClips,
+} from "@picassio/core";
 import { z } from "zod";
 import { Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import { Draft } from "../draft.ts";
+import { setLevel } from "../level.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
@@ -11,22 +21,23 @@ import { defineTool } from "./tool.ts";
 const SHORTEST_MS = 50;
 
 const list = (kind: "music" | "effect") =>
-  SOUNDS.filter((s) => s.kind === kind)
+  CHOSEN_SOUNDS.filter((s) => s.kind === kind)
     .map((s) => `${s.id} (${s.group})`)
     .join(", ");
 
 export const librarySound = defineTool({
   name: "library_sound",
   title: "Adding a sound",
-  description: `Add music or a sound effect that comes with Picassio, free for any video. Use it when the user asks for music or a sound and has no file for it. You know only its name and mood, so do not say how it sounds. Music and ambience repeat until the video ends; other effects play once. Music: ${list("music")}. Effects: ${list("effect")}.`,
+  description: `Add music or a sound effect that comes with Picassio, free for any video. Use it when the user asks for music or a sound and has no file for it. You know only its name and mood, so do not say how it sounds. Music and ambience repeat until the video ends; other effects play once. Music: ${list("music")}. Effects: ${list("effect")}. When the user names another sound of the app, pass that name.`,
   input: z.object({
     sound: z.string().max(64).describe("Its name from the list, such as easy-stroll"),
     at: Time.optional().describe("When it starts. 0 if not given"),
     seconds: z.number().min(0.05).max(86_400).optional().describe("How long it plays, at most"),
   }),
   does: "edit",
-  async run(session, input) {
-    const sound = findSound(input.sound);
+  async run(session, input, signal = new AbortController().signal) {
+    const called = input.sound.trim().toLowerCase();
+    const sound = findSound(called) ?? SOUNDS.find((s) => s.name.toLowerCase() === called);
     if (!sound) {
       throw new AppError(404, "not_found", `No sound "${input.sound}". Use one from the list.`);
     }
@@ -65,36 +76,24 @@ export const librarySound = defineTool({
       .filter((t) => t.role === "music" && !t.muted)
       .flatMap((t) => t.clips.filter((c) => c.startMs < end && clipEnd(c) > at));
     const track = draft.trackFor(role, at, lengthMs);
-    draft.do(
-      ...pieces.map((piece) => ({
-        type: "clip.add" as const,
-        trackId: track.id,
-        clip: {
-          type: "audio" as const,
-          id: newId("clip"),
-          assetId: asset.id,
-          name: asset.name,
-          ...piece,
-          startMs: at + piece.startMs,
-          ...(isMusic && { gainDb: -6 }),
-          ...(sound.loop &&
-            piece === last && { fadeOutMs: Math.min(1500, Math.floor(piece.durationMs / 2)) }),
-        },
-      })),
-    );
+    const clips = pieces.map((piece) => ({
+      type: "audio" as const,
+      id: newId("clip"),
+      assetId: asset.id,
+      name: asset.name,
+      ...piece,
+      startMs: at + piece.startMs,
+    }));
+    draft.do(...clips.map((clip) => ({ type: "clip.add" as const, trackId: track.id, clip })));
+    const ids = clips.map((clip) => clip.id);
+    const level = await setLevel(session, draft, asset, ids, signal);
     const change = await session.edit(`Add ${sound.name}`, draft.ops);
     const both =
       isMusic && others.length
         ? ` Other music plays at the same time: ${others.map((c) => session.clips.of(c.id)).join(", ")}. If the new one replaces it, delete that with arrange.`
         : "";
-    const loud =
-      isMusic &&
-      !session.doc.audio.ducking.enabled &&
-      session.words().some((w) => w.startMs < end && w.endMs > at)
-        ? " Someone speaks meanwhile, and the music does not get quieter for it. If it should play under the voice, set lower_music_under_speech with the sound tool."
-        : "";
     return {
-      text: `Added ${quoted(sound.name)}, ${sound.group} ${isMusic ? "music" : "sound"}, at ${span(at, end)}${pieces.length > 1 ? `, repeated to fill ${sec(lengthMs)}s` : ""}. ${change}${both}${loud}`,
+      text: `Added ${quoted(sound.name)}, ${sound.group} ${isMusic ? "music" : "sound"}, at ${span(at, end)}${pieces.length > 1 ? `, repeated to fill ${sec(lengthMs)}s` : ""}. ${change}${level}${both}`,
     };
   },
 });

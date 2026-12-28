@@ -8,7 +8,14 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createCanvas } from "@napi-rs/canvas";
 import { registerFonts } from "@picassio/render/node";
-import { drawGraphic, type GraphicSpec, parseGraphic, TEMPLATES, THEMES } from "../src/index.ts";
+import {
+  drawGraphic,
+  EDITION,
+  type GraphicSpec,
+  parseGraphic,
+  TEMPLATES,
+  THEMES,
+} from "../src/index.ts";
 import { picture, SAMPLES } from "./samples.ts";
 
 registerFonts();
@@ -47,6 +54,7 @@ for (const id of ids) {
           theme: themes[(ids.indexOf(id) + v + i) % themes.length]!,
           ground: values.ground as GraphicSpec["ground"],
           seed: v + i,
+          edition: EDITION,
           ...sample,
         }),
       ),

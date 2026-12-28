@@ -185,6 +185,7 @@ export class Acting {
     return this.deeds.get(id) ?? [];
   }
 
+  private readonly sought = new Set<string>();
   /** Where a name, or a point, is. `y` is about the height of its face. */
   spot(what: PlannedDeed["to"] | undefined, t: number): Way | undefined {
     if (Array.isArray(what)) return what.length === 2 ? [what[0], 1.8, what[1]] : [...what];
@@ -209,8 +210,12 @@ export class Acting {
     }
     const holder = Object.keys(this.shot.cast).find((id) => this.things.held(id, t)?.id === what);
     if (holder) {
+      // Whoever looks at or goes to what they hold themselves has it already.
+      if (this.sought.has(what)) return;
+      this.sought.add(what);
       // About there: exactly would depend on where they look.
       const { x, z, up, yaw } = this.stand(holder, t);
+      this.sought.delete(what);
       const { size } = this.shot.cast[holder]!;
       return [x + Math.sin(yaw) * 0.8 * size, up + 1.4 * size, z + Math.cos(yaw) * 0.8 * size];
     }
@@ -967,4 +972,12 @@ function glance(t: number, name: string): [number, number] {
     [x, y] = [(random() - 0.5) * 0.3, (random() - 0.5) * 0.16];
   }
   return [x, y];
+}
+
+/** Kept for each shot, because who asks about one moment of it asks about many. Only for shots that `planFilm` has finished. */
+const actings = new WeakMap<PlannedShot, Acting>();
+export function actingOf(shot: PlannedShot) {
+  const acting = actings.get(shot) ?? new Acting(shot);
+  actings.set(shot, acting);
+  return acting;
 }

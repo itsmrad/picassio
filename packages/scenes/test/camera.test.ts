@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { Acting } from "../src/act.ts";
 import { isInTheWay, kickAt, posed, viewAt } from "../src/camera.ts";
 import { checkFilm } from "../src/check.ts";
@@ -115,6 +115,94 @@ test("over a shoulder, the listener is near and the speaker is free", () => {
   const { eye } = viewAt(acting, 1, "9:16");
   const far = (id: string) => Math.hypot(...acting.face(id, 1).map((v, i) => v - eye[i]!));
   expect(far("pia")).toBeLessThan(far("otto") * 0.75);
+});
+
+describe("a talk is seen from one side", () => {
+  const SPOTS = [
+    [-0.9, 1, 0.9, 1],
+    [-1.4, 1.8, 1.2, -0.4],
+    [0.2, 2.4, 0, -0.6],
+    [1.2, 0.4, -1.2, 1.4],
+  ] as const;
+  type View = NonNullable<ShotInput["camera"]>;
+  const talk = (shape: Film["shape"], from: string, spots: readonly number[], shots: View[]) =>
+    planFilm(
+      Film.parse({
+        ...{ title: "Test", shape, cast: { ann: { kind: "person" }, bob: { kind: "person" } } },
+        places: {
+          here: {
+            from,
+            people: {
+              ann: { at: spots.slice(0, 2), facing: "bob" },
+              bob: { at: spots.slice(2), facing: "ann" },
+            },
+          },
+        },
+        shots: shots.map((camera, i) => ({
+          ...{ id: `s${i}`, place: "here", seconds: 2, camera },
+          // Whoever talks to one who is left out, and looks at us, may be seen from any side.
+          ...(typeof camera.on === "string" &&
+            !camera.over &&
+            Math.abs(spots[0]! - spots[2]!) > 1 && { only: [camera.on] }),
+          ...(typeof camera.on === "string" && {
+            says: [{ who: camera.on, text: "Give it back." }],
+          }),
+        })),
+      }),
+    ).plan.shots;
+  /** On which side of the picture ann is, or would be: -1 is the left. */
+  const sideOfAnn = (
+    shot: PlannedShot,
+    shape: Film["shape"],
+    [ax, az, bx, bz]: readonly number[],
+  ) => {
+    const acting = new Acting(shot);
+    return times(shot, 5).map((t) => {
+      const { eye, look } = viewAt(acting, t, shape);
+      const right = [eye[2] - look[2], look[0] - eye[0]] as const;
+      return Math.sign((ax! - bx!) * right[0] + (az! - bz!) * right[1]);
+    });
+  };
+  test.each(["9:16", "16:9", "1:1"] as const)("%s", (shape) => {
+    for (const from of ["square", "street", "kitchen", "village", "bakery"])
+      for (const spots of SPOTS) {
+        const shots = talk(shape, from, spots, [
+          { on: ["ann", "bob"], size: "full" },
+          { on: "ann", over: "bob", size: "medium" },
+          { on: "bob", over: "ann", size: "medium" },
+          { on: "ann", size: "close" },
+          { on: "bob", size: "medium", angle: -30 },
+          { on: "ann", size: "full", angle: 40 },
+          { on: "bob", size: "close", angle: 40 },
+        ]);
+        const sides = shots.flatMap((shot) => sideOfAnn(shot, shape, spots));
+        expect(new Set(sides).size, `${from} ${spots}: ${sides}`).toBe(1);
+      }
+  });
+
+  test("and the lens does not jump to the other side when the listener walks", () => {
+    const { plan } = planFilm(
+      Film.parse({
+        ...{ title: "Test", cast: { ann: { kind: "person" }, bob: { kind: "person" } } },
+        places: {
+          here: {
+            from: "bedroom",
+            people: { ann: { at: [-1, 1], facing: "bob" }, bob: { at: [1, 1], facing: "ann" } },
+          },
+        },
+        shots: [
+          {
+            ...{ id: "a", place: "here", seconds: 3, camera: { on: "ann", over: "bob" } },
+            does: [{ who: "bob", do: "walk", to: [2.5, 2.5], at: 0 }],
+          },
+        ],
+      }),
+    );
+    const acting = new Acting(plan.shots[0]!);
+    const eyes = Array.from({ length: 72 }, (_, i) => viewAt(acting, i / 24, "9:16").eye);
+    const steps = eyes.slice(1).map((eye, i) => Math.hypot(...eye.map((v, n) => v - eyes[i]![n]!)));
+    expect(Math.max(...steps)).toBeLessThan(0.4);
+  });
 });
 
 test("a glimpse cuts to a thing and back", () => {

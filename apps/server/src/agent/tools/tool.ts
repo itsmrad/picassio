@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { ChatOffer } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
 import type { EditSession } from "../session.ts";
 import { mainClipsSince, mainTrack } from "../view.ts";
@@ -9,6 +10,10 @@ export interface ToolResult {
   /** One line for people. Without it, they see the names of the edits that were made. */
   said?: string;
   images?: { mime: string; data: Buffer; caption: string }[];
+  /** A price for the person to agree to. */
+  offer?: ChatOffer;
+  /** A picture or a clip that the person sees too. */
+  file?: string;
 }
 
 /** One thing a helper can do. The chat, and programs connected from outside, use the same list. */
@@ -22,6 +27,8 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   input: Input;
   /** What a key for a program must be allowed to do. "generate" costs the user money. */
   does: "read" | "edit" | "generate" | "export";
+  /** Only waits, so calls at the same moment wait together instead of one after the other. */
+  waits?: boolean;
   /** Also makes projects: a key must be allowed to edit, and not be limited to one project. */
   makesProjects?: boolean;
   run(session: EditSession, input: z.output<Input>, signal?: AbortSignal): Promise<ToolResult>;

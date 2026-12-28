@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Picker } from "../chat/picker.tsx";
-import { useEngines } from "../chat/server.ts";
+import { useWriters } from "../chat/server.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
 import { api, read } from "../lib/api.ts";
@@ -42,11 +42,9 @@ export function TranslateCaptions({ version, onBack }: { version: unknown; onBac
   const [chosen, setLanguage] = useKept<CaptionLanguage | "">("picassio.captions.language", "");
   const language = CAPTION_LANGUAGES.find((code) => code === chosen);
   const [show, setShow] = useState<Show>("replace");
-  const engines = useEngines();
-  // Programs on this computer only answer in the chat.
-  const models = engines.models.filter((e) => e.tier !== "own");
+  const { models, default: usual } = useWriters();
   const [wanted, setModel] = useKept("picassio.captions.model", "");
-  const model = models.some((e) => e.id === wanted) ? wanted : engines.default;
+  const model = models.some((e) => e.id === wanted) ? wanted : usual;
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState("");
 
@@ -168,7 +166,7 @@ export function TranslateCaptions({ version, onBack }: { version: unknown; onBac
               onClick={start}
             >
               Translate
-              {price.data && !price.data.priceUnknown && (
+              {!!price.data?.usd && !price.data.priceUnknown && (
                 <span className="tabular-nums">{dollars(price.data.usd)}</span>
               )}
             </Button>

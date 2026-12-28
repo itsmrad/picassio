@@ -18,6 +18,7 @@ import { code } from "./templates/code.ts";
 import { compare } from "./templates/compare.ts";
 import { crowd } from "./templates/crowd.ts";
 import { dialogue } from "./templates/dialogue.ts";
+import { drawing, type Hit, hitsOf, stepsOf } from "./templates/drawing.ts";
 import { end } from "./templates/end.ts";
 import { fill } from "./templates/fill.ts";
 import { hook } from "./templates/hook.ts";
@@ -30,6 +31,7 @@ import { post } from "./templates/post.ts";
 import { process } from "./templates/process.ts";
 import { quote } from "./templates/quote.ts";
 import { rank } from "./templates/rank.ts";
+import { sentence } from "./templates/sentence.ts";
 import { share } from "./templates/share.ts";
 import { timeline } from "./templates/timeline.ts";
 import { title } from "./templates/title.ts";
@@ -45,7 +47,9 @@ export { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } f
 
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
   [
+    drawing,
     hook,
+    sentence,
     title,
     chapter,
     number,
@@ -92,9 +96,14 @@ export interface GraphicSpec {
   ground?: Ground;
   /** Keeps the caption area free, for drawing and lint on their own. In a video its captions decide. */
   captions?: boolean;
-  /** Moves the mouths of talking characters. */
+  /** Moves the mouths of talking characters, and brings in words as they are said. */
   speech?: Speech;
+  /** Which way of moving it was made with. The first one if not given, so that saved graphics stay as they are. */
+  edition?: typeof EDITION;
 }
+
+/** Give this to every graphic that is new or that somebody changes. */
+export const EDITION = 2 as const;
 
 const Spec = z.strictObject({
   template: z.string(),
@@ -106,6 +115,7 @@ const Spec = z.strictObject({
   look: z.number().int().min(0).optional(),
   ground: z.enum(["base", "alt", "accent", "none"]).optional(),
   captions: z.boolean().optional(),
+  edition: z.literal(EDITION).optional(),
   speech: z
     .strictObject({
       words: z
@@ -304,6 +314,8 @@ function drawInto(
     region: options.region ?? regionOf(JSON.stringify(spec.content)),
     beats: spec.beats,
     speech: spec.speech,
+    // Templates that came later never moved in the old way.
+    soft: (spec.edition ?? template.since) === EDITION,
     image: options.image,
     records,
   });
@@ -407,6 +419,17 @@ export function cuesOf(spec: GraphicSpec): (string | undefined)[] {
   return (TEMPLATES[spec.template]?.items?.(spec.content) ?? []).map((item) => item.cue);
 }
 
+/** Just before each step of a drawing gives way to the next. */
+export const endsOfSteps = (spec: GraphicSpec, durationMs: number): number[] =>
+  stepsOf(spec.content as never, durationMs, spec.beats)
+    .slice(1)
+    .map((end) => Math.max(0, end - 260));
+
+export type { Hit };
+/** What can be heard in a drawing, for the sounds to it. */
+export const hitsIn = (spec: GraphicSpec, durationMs: number): Hit[] =>
+  hitsOf(spec.content as never, durationMs, spec.beats);
+
 /** Sets `beats` so that each item appears as the narrator says its cue. */
 export function timeToNarration(
   spec: GraphicSpec,
@@ -416,7 +439,14 @@ export function timeToNarration(
   const cues = cuesOf(spec);
   if (!cues.length) return { spec, missedCues: [] };
   const { beats, missed } = beatsFromCues(cues, spoken, durationMs);
-  return { spec: { ...spec, beats }, missedCues: missed.map((i) => cues[i]!) };
+  const speech = {
+    ...spec.speech,
+    words: spoken.map(({ text, startMs, endMs }) => ({ text, startMs, endMs })),
+  };
+  return {
+    spec: { ...spec, beats, ...(TEMPLATES[spec.template]?.voiced && { speech }) },
+    missedCues: missed.map((i) => cues[i]!),
+  };
 }
 
 interface JsonSchema {
