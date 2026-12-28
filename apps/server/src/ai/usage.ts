@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, type SQL, sql } from "drizzle-orm";
+import { may } from "../access/project.ts";
 import type { Database } from "../db/client.ts";
 import { projects, usage } from "../db/schema.ts";
 import { shownUsage } from "../shown.ts";
@@ -53,7 +54,8 @@ export async function usageReport(
     db
       .select({ projectId: usage.projectId, name: projects.name, usd, calls, unpricedCalls })
       .from(usage)
-      .leftJoin(projects, eq(projects.id, usage.projectId))
+      // Without the name of a project that they cannot see any more.
+      .leftJoin(projects, and(eq(projects.id, usage.projectId), may(ownerId, "read", projects.id)))
       .where(where)
       .groupBy(usage.projectId, projects.name)
       .orderBy(desc(usd))

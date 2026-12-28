@@ -223,8 +223,9 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  // An API key must not read, change, or use up the keys a person has saved, or end the account.
-  const people = /\/(api-keys|providers|webhooks)/;
+  // An API key must not read, change, or use up the keys a person has saved, let people in, or end
+  // the account.
+  const people = /\/(api-keys|providers|webhooks|people|invites)/;
   expect(closed.filter((name) => !people.test(name))).toEqual([
     "POST /api/live/jobs",
     "GET /api/account",

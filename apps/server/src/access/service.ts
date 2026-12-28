@@ -8,6 +8,7 @@ import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import type { Projects } from "../projects/service.ts";
 import { type Asker, lockAsker } from "./asker.ts";
+import { mayReadAsset } from "./project.ts";
 
 /** `generate` may spend money. `export` renders and shares finished videos. */
 export const Scope = z.enum(["read", "edit", "generate", "export"]);
@@ -205,11 +206,11 @@ export class Access {
   }
 
   /**
-   * Refuses ids outside the one project a key is limited to. Library assets the owner placed in
-   * the project count as part of it when `alsoUsed` is set, which is meant for reading them.
+   * Refuses ids outside the one project a key is limited to. Library assets placed in the
+   * project count as part of it when `alsoUsed` is set, which is meant for reading them.
    */
   async requireInProject(
-    grant: Pick<Grant, "projectId">,
+    grant: Pick<Grant, "projectId" | "userId">,
     ids: Iterable<string>,
     options: { alsoUsed?: boolean } = {},
   ) {
@@ -221,7 +222,7 @@ export class Access {
       const found = new Set(await this.kinds.get(kind)?.(wanted, projectId));
       if (kind === "ast" && options.alsoUsed) {
         const used = sql`exists (select 1 from projects p where p.id = ${projectId}
-          and p.owner_id = ${assets.ownerId} and jsonb_exists(p.doc->'assets', ${assets.id}))`;
+          and jsonb_exists(p.doc->'assets', ${assets.id})) and ${mayReadAsset(grant.userId)}`;
         for (const id of await this.ids(assets, wanted, used)) found.add(id);
       }
       if (wanted.some((id) => !found.has(id))) throw notFound("This");

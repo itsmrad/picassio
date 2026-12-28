@@ -283,6 +283,12 @@ export class Generate {
     const tryId = key === undefined ? newId("tsk") : tryFor(assetId, ownerId, key);
     const isThisTry = (asset: Asset) => asset.generation?.tryId === tryId;
     const asset = await assets.get(assetId, ownerId);
+    // It is paid for by whoever's file it is.
+    if (asset.ownerId !== ownerId) {
+      const text =
+        "Only the person who started this can try it again. Make another version instead.";
+      throw new AppError(403, "not_yours", text);
+    }
     if (isThisTry(asset)) return asset;
     const again = await this.claim(asset, tryId, true);
     if (again) return again;
@@ -314,17 +320,19 @@ export class Generate {
     if (!reuse && !mayPay) return null;
     let generation: Generation = { ...old, tryId };
     if (!reuse) {
+      // Where it is now. The project it was made in may be gone, or belong to somebody else.
+      const projectId = asset.projectId ?? undefined;
       // Checked again, because a voice or a picture may not be theirs to use any more.
-      const { request } = await this.check(old.request, ownerId);
+      const { request } = await this.check({ ...old.request, projectId }, ownerId);
       // The person asks for it now, so it is not held to the budget of the message or run before.
-      const { projectId, purpose } = old.context;
+      const { purpose } = old.context;
       const paid = await this.setAside(
         { ownerId, projectId, purpose },
         request,
         tryId,
         old.checked,
       );
-      generation = { ...paid, context: old.context, asked: old.asked };
+      generation = { ...paid, context: { ...old.context, projectId }, asked: old.asked };
     }
     let claimed: Asset | null = null;
     try {
@@ -352,15 +360,22 @@ export class Generate {
     changes: Partial<GenerateRequest>,
     order?: Order,
   ): Promise<Asset> {
-    const { request, context } = generationOf(await this.deps.assets.get(assetId, ownerId));
+    const asset = await this.deps.assets.get(assetId, ownerId);
+    const { request } = generationOf(asset);
+    // Not where it was made: that project may be gone, or belong to somebody else.
+    const place =
+      asset.ownerId === ownerId
+        ? asset.projectId
+        : await this.deps.assets.placeToEdit(asset, ownerId);
+    const projectId = place ?? undefined;
     const { seed, ...params } = request.params;
-    const next = { ...request, ...changes, params: { ...params, ...changes.params } };
+    const next = { ...request, projectId, ...changes, params: { ...params, ...changes.params } };
     // The stored shape can come from the picture that was there before.
     const from = shapeFrom(next);
     if (from && from !== shapeFrom(request)) next.aspect = changes.aspect;
     return this.start(
       // A new wish of the person, so it is not held to the budget of the run that came first.
-      { ownerId, projectId: context.projectId, purpose: request.kind },
+      { ownerId, projectId, purpose: request.kind },
       next,
       order,
     );
@@ -375,7 +390,8 @@ export class Generate {
   ): Promise<Asset> {
     const { ownerId } = context;
     const projectId = input.projectId ?? context.projectId ?? undefined;
-    const canvas = projectId && (await this.deps.projects.get(projectId, ownerId)).doc.canvas;
+    const canvas =
+      projectId && (await this.deps.projects.get(projectId, ownerId, "edit")).doc.canvas;
     const { request, model } = await this.check({ ...input, projectId }, ownerId);
     if (canvas && model.aspects && !input.aspect && !shapeFrom(request)) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
@@ -481,6 +497,8 @@ export class Generate {
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, tryId } = job.payload as { assetId: string; tryId: string };
     let asset: Asset | null = await this.deps.assets.get(assetId, job.ownerId);
+    // They left the project and came back. The file is its owner's now, and so would be the bill.
+    if (asset.ownerId !== job.ownerId) throw new PermanentError("This file has a new owner.");
     // The server stopped right after this try had failed.
     if (asset.status === "failed" && job.attempts > 1) {
       throw new PermanentError(asset.error ?? "This failed. Try again.");
@@ -648,15 +666,15 @@ export class Generate {
 
   private async jobStopped(job: Job) {
     const { assetId, tryId } = job.payload as { assetId: string; tryId: string };
-    const [asset] = await this.deps.assets.getMany([assetId], job.ownerId);
+    const asset = await this.deps.assets.forCleanUp(assetId);
     const error = job.status === "cancelled" ? "Cancelled." : job.error;
     if (asset) await this.fail(asset, tryId, error);
   }
 
   /** Marks the asset as failed, and gives the money back unless the provider may have charged. */
-  private async fail({ id, ownerId }: Asset, tryId: string, error: string | null) {
+  private async fail({ id }: Asset, tryId: string, error: string | null) {
     const { assets, spending } = this.deps;
-    const [asset] = await assets.getMany([id], ownerId);
+    const asset = await assets.forCleanUp(id);
     if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return false;
     await spending.resume(generationOf(asset).usageId).close();
     await assets.update(id, { status: "failed", error });

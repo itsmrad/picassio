@@ -61,7 +61,7 @@ export async function fetchLink(services: Services, { job, signal, progress }: J
   if (asset.sizeBytes) return { assetId };
   await assets.update(assetId, { status: "processing", error: null });
   progress(0.05, "Fetching the video");
-  const dir = await newWork(config.DATA_DIR, "link", ownerId);
+  const dir = await newWork(services, "link", asset);
   try {
     const { path, title } = await importLink(readLink(url), {
       ...{ program: config.YTDLP_PATH, ffmpeg: config.FFMPEG_PATH, dir, signal },

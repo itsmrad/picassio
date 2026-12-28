@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm";
 import type { Logger } from "pino";
 import { currentKeyId } from "../access/current.ts";
+import { may, type Right, requireRight } from "../access/project.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import { type Database, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
@@ -188,11 +189,12 @@ export class Runs {
       throw new AppError(422, "invalid", "At least one step must be allowed to run at a time.");
     // All or nothing: a run without started tasks would wait forever.
     const [run] = await this.db.transaction(async (tx) => {
-      const { id, ownerId, deletedAt } = projects;
+      await requireRight(tx, row.ownerId, row.projectId, "edit");
+      const { id, deletedAt } = projects;
       const [project] = await tx
         .select({ id })
         .from(projects)
-        .where(and(eq(id, row.projectId), eq(ownerId, row.ownerId), isNull(deletedAt)));
+        .where(and(eq(id, row.projectId), isNull(deletedAt)));
       if (!project) throw notFound("Project");
       const made = await tx
         .insert(runs)
@@ -216,18 +218,20 @@ export class Runs {
     return existing!;
   }
 
-  private async owned(runId: string, ownerId: string): Promise<Run> {
+  /** A run is for the person who started it, because it spends their money. */
+  private async owned(runId: string, ownerId: string, right: Right = "read"): Promise<Run> {
     const [run] = await this.db
       .select()
       .from(runs)
       .where(and(eq(runs.id, runId), eq(runs.ownerId, ownerId)));
     if (!run) throw notFound("Run");
+    await requireRight(this.db, ownerId, run.projectId, right);
     return run;
   }
 
   /** Everything a page needs to show a run. Results are left out: see `task`. */
-  async get(runId: string, ownerId: string) {
-    const run = await this.owned(runId, ownerId);
+  async get(runId: string, ownerId: string, right: Right = "read") {
+    const run = await this.owned(runId, ownerId, right);
     const [tasks, spentUsd, pausedBy] = await Promise.all([
       this.db
         .select({
@@ -293,7 +297,8 @@ export class Runs {
         and(
           eq(runs.ownerId, ownerId),
           eq(runs.projectId, projectId),
-          await olderThan(this.db, runs, ownerId, before),
+          may(ownerId, "read", projectId),
+          await olderThan(this.db, runs, eq(runs.ownerId, ownerId), before),
         ),
       )
       .orderBy(desc(runs.createdAt), desc(runs.id))
@@ -303,6 +308,11 @@ export class Runs {
   /** Stops the work and keeps finished results, so `resume` can continue later. */
   async cancel(runId: string, ownerId: string) {
     await this.owned(runId, ownerId);
+    await this.end(runId);
+    return this.get(runId, ownerId);
+  }
+
+  private async end(runId: string) {
     const stopped: string[] = [];
     await this.change(runId, async (tx, run, tasks) => {
       if (["succeeded", "failed", "cancelled"].includes(run.status))
@@ -328,18 +338,23 @@ export class Runs {
       };
     });
     // A job that ended a moment ago cannot be cancelled, and need not be.
-    await Promise.allSettled(stopped.map((id) => this.deps.jobs.cancel(id, ownerId)));
-    return this.get(runId, ownerId);
+    await Promise.allSettled(stopped.map((id) => this.deps.jobs.cancelById(id)));
   }
 
-  /** Stops every run that has steps in progress. */
-  async cancelAll(ownerId: string) {
+  /** Stops every run that has steps in progress, in one project or in all of them. */
+  async cancelAll(ownerId: string, projectId?: string) {
     const rows = await this.db
       .selectDistinct({ id: runs.id })
       .from(runs)
       .innerJoin(runTasks, eq(runTasks.runId, runs.id))
-      .where(and(eq(runs.ownerId, ownerId), eq(runTasks.status, "started")));
-    await allUnlessFinished(rows.map(({ id }) => this.cancel(id, ownerId)));
+      .where(
+        and(
+          eq(runs.ownerId, ownerId),
+          projectId ? eq(runs.projectId, projectId) : undefined,
+          eq(runTasks.status, "started"),
+        ),
+      );
+    await allUnlessFinished(rows.map(({ id }) => this.end(id)));
   }
 
   /**
@@ -352,7 +367,7 @@ export class Runs {
     ownerId: string,
     { version, budgetUsd, input }: { version?: number; budgetUsd?: number; input?: Data } = {},
   ) {
-    await this.owned(runId, ownerId);
+    await this.owned(runId, ownerId, "edit");
     await this.change(runId, async (tx, run, tasks) => {
       if (run.status === "active") throw new AppError(409, "active", "This run is already going.");
       if (run.status === "succeeded")
@@ -395,7 +410,7 @@ export class Runs {
     ownerId: string,
     options: { tasks: string[]; budgetUsd?: number; input?: Data },
   ) {
-    await this.owned(runId, ownerId);
+    await this.owned(runId, ownerId, "edit");
     const { budgetUsd, input } = options;
     await this.change(runId, async (tx, run, tasks) => {
       // A run that waits for its person can still have steps in progress.
@@ -457,7 +472,7 @@ export class Runs {
     ownerId: string,
     options: { tasks: NewTask[]; budgetUsd?: number; plan?: Data },
   ) {
-    await this.owned(runId, ownerId);
+    await this.owned(runId, ownerId, "edit");
     await this.change(runId, async (tx, run, tasks) => {
       if (!["succeeded", "failed", "cancelled"].includes(run.status))
         throw new AppError(409, "not_finished", "Wait until this run has finished, or stop it.");
@@ -490,7 +505,7 @@ export class Runs {
 
   /** Saves the person's edits to the script and scenes. `edit` gets the newest version. */
   async savePlan(runId: string, ownerId: string, edit: (now: Data | null) => Data) {
-    await this.owned(runId, ownerId);
+    await this.owned(runId, ownerId, "edit");
     await this.change(runId, async (_tx, run) => {
       // Results that wait to be looked at can still change what the rest is made from.
       if (run.status !== "review" && !(run.status === "paused" && run.reviewSteps.length))

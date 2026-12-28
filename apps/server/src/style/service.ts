@@ -537,7 +537,7 @@ export class Styles {
     }
     if (!example || example.status === "ready") return {};
     await this.setExample(exampleId, { status: "analysing", error: null });
-    const work = await newWork(config.DATA_DIR, "style", job.ownerId);
+    const work = await newWork(this.needs, "style", job);
     try {
       // An earlier try learned all of this upload and stopped before it was ready. Its video may be
       // gone. Without the look something is missing, so then the video is needed again.

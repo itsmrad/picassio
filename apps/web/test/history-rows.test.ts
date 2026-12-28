@@ -10,6 +10,7 @@ const edit = (revision: number, more: Partial<Revision>): Revision => ({
   label: "Trim clip",
   groupId: null,
   undone: false,
+  mine: true,
   createdAt: at(revision),
   ...more,
 });

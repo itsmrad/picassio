@@ -41,6 +41,9 @@ const ProjectSummary = z.strictObject({
   durationMs: z.int(),
   coverAssetId: nullableText,
   canvas: Canvas,
+  role: z
+    .enum(["owner", "editor", "viewer"])
+    .describe("What you are in it. Viewers cannot change anything."),
   createdAt: date,
   updatedAt: date,
 });
@@ -56,6 +59,9 @@ const Revision = z.strictObject({
   label: z.string(),
   groupId: nullableText.describe("Edits with the same one are undone together."),
   undone: z.boolean(),
+  mine: z
+    .boolean()
+    .describe("Whether it is an edit of yours. Undo and redo go only through these."),
   createdAt: date,
 });
 const effects = z
@@ -74,7 +80,7 @@ const Commit = z.strictObject({
   ),
   kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
-const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
+const Change = Revision.omit({ createdAt: true, groupId: true, undone: true, mine: true }).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
   effects,
 });
@@ -94,6 +100,7 @@ const Comment = z.strictObject({
   text: z.string(),
   done: z.boolean(),
   createdAt: date,
+  mayDelete: z.boolean().describe("Whether you may: an editor only their own, the owner any."),
 });
 const Asset = z.strictObject({
   id: z.string(),
@@ -122,7 +129,10 @@ const Asset = z.strictObject({
     ),
   hasTranscript: z.boolean(),
   generation: z
-    .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
+    .strictObject({
+      request: z.record(z.string(), z.unknown()),
+      costUsd: z.number().nullable().describe("Null for a file that another person made."),
+    })
     .nullable()
     .describe("How it was made here, or null."),
   copyOf: z

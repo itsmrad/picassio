@@ -32,6 +32,7 @@ import { exportRoutes } from "./routes/exports.ts";
 import { generateRoutes } from "./routes/generate.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
+import { inviteRoutes, peopleRoutes } from "./routes/people.ts";
 import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
@@ -67,13 +68,13 @@ const jsonBody = bodyUpTo(10 * 1024 ** 2);
 const loggedPath = (path: string) =>
   path.replace(/^(\/s|\/shared-style|\/api\/shares|\/api\/shared-styles)\/[^/]+/, "$1/[link]");
 
-/** Postgres refused a row for a person who deleted their account while the request was under way. */
-function isOwnerGone(error: unknown) {
+/** Postgres refused a row that names a person who deleted their account just now. Who it was, if so. */
+function goneOwner(error: unknown) {
   for (let e = error; e instanceof Error; e = e.cause) {
-    const { code, constraint } = e as { code?: unknown; constraint?: unknown };
-    if (code === "23503" && String(constraint).endsWith("_user_id_fk")) return true;
+    const { code, constraint, detail } = e as { [name: string]: unknown } & Error;
+    if (code === "23503" && String(constraint).endsWith("_user_id_fk"))
+      return /=\((.*?)\)/.exec(String(detail))?.[1] ?? "";
   }
-  return false;
 }
 
 export function createApp(services: Services) {
@@ -151,8 +152,13 @@ export function createApp(services: Services) {
       const message = error.message || "This request was refused.";
       return c.json({ error: { code: "invalid", message } }, error.status);
     }
-    if (isOwnerGone(error))
-      return c.json({ error: { code: "signed_out", message: "Please sign in." } }, 401);
+    const gone = goneOwner(error);
+    if (gone !== undefined) {
+      if (gone === c.get("userId"))
+        return c.json({ error: { code: "signed_out", message: "Please sign in." } }, 401);
+      const message = "This person has just deleted their account. Open the project again.";
+      return c.json({ error: { code: "person_gone", message } }, 404);
+    }
     c.get("log").error({ err: error }, "unhandled error");
     return c.json(
       {
@@ -250,6 +256,8 @@ export function createApp(services: Services) {
     .route("/projects", exportRoutes(services))
     .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
+    .route("/projects", peopleRoutes(services))
+    .route("/invites", inviteRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))
     .route("/generate", generateRoutes(services))

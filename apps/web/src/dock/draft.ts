@@ -9,7 +9,7 @@ export type Kind = GenerateRequest["kind"];
 
 /** What an asset made here remembers about how it was made. */
 export const generationOf = (asset: Asset) =>
-  asset.generation as { request: GenerateRequest; costUsd: number } | null;
+  asset.generation as { request: GenerateRequest; costUsd: number | null } | null;
 
 export type Reference = Pick<Asset, "id" | "kind" | "name">;
 

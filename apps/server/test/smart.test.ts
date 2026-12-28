@@ -1,16 +1,17 @@
 import { copyFileSync } from "node:fs";
-import { stat, writeFile } from "node:fs/promises";
+import { copyFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Op } from "@picassio/core";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Assets } from "../src/assets/service.ts";
-import { assets as assetTable, jobs } from "../src/db/schema.ts";
+import { assets as assetTable, jobs, projectMembers } from "../src/db/schema.ts";
 import { type Job, PermanentError } from "../src/jobs/queue.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { copyFileJob } from "../src/smart/copies.ts";
+import { CUT_OUT } from "../src/smart/cutout.ts";
 import { planSmartEdit, registerSmartJobs, SMART_EDITS } from "../src/smart/index.ts";
 import { lookKey } from "../src/smart/stored.ts";
 import { CLEAN_VOICE } from "../src/smart/voice.ts";
@@ -183,6 +184,65 @@ it("cleans a voice once for every clip that plays it, and turns it off again", a
   expect(edits).toContainEqual(
     expect.objectContaining({ note: expect.stringContaining("Removes music too.") }),
   );
+}, 90_000);
+
+it("changes the files of others in a shared project, and everyone there can use the copies", async () => {
+  const [ed, vic] = [await server.signUp("ed"), await server.signUp("vic")];
+  const { assets, database } = server.services;
+  const { id } = (await ana("POST", "/api/projects", { name: "Together" })).body;
+  await database.db.insert(projectMembers).values([
+    { projectId: id, userId: ed.userId, role: "editor" },
+    { projectId: id, userId: vic.userId, role: "viewer" },
+  ]);
+  // In Ana's library, and not in the project itself.
+  const original = await imported(
+    ...(["video", "video/mp4", "together.mp4"] as const),
+    ...["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3"],
+    ...["-f", "lavfi", "-i", `aevalsrc='${VOICE}':s=48000:d=3`],
+  );
+  const clip = { type: "video", id: "c", assetId: original.id, startMs: 0, durationMs: 2000 };
+  await ana("POST", `/api/projects/${id}/commits`, {
+    label: "Add clip",
+    ops: [
+      { type: "asset.add", asset: Assets.ref(original) },
+      { type: "clip.add", trackId: "trk_main", clip },
+    ],
+  });
+  const playing = async () =>
+    (await ana("GET", `/api/projects/${id}`)).body.doc.tracks[0].clips[0].assetId;
+  const edit = async (person: typeof ana, name: string, input: object) => {
+    const { status, body } = await person("POST", `/api/smart/${name}`, { projectId: id, input });
+    if (status !== 202) return body.error.code;
+    const job = await until(async () => {
+      const now = (await person("GET", `/api/jobs/${body.id}`)).body;
+      return now.finishedAt && now;
+    }, 50_000);
+    return job.error ?? job.result.summary;
+  };
+  const make = vi.spyOn(CUT_OUT, "make").mockImplementation(async (_, { source, work }) => {
+    const path = join(work, "copy");
+    await copyFile(source, path);
+    return { path, mime: "video/mp4" };
+  });
+
+  const clipIds = ["c"];
+  expect(await edit(vic, "cutOut", { clipIds })).toBe("view_only");
+  expect(await edit(ed, "cutOut", { clipIds })).toBe("Removed the background in 1 clip.");
+  const cutOut = await assets.get(await playing(), vic.userId);
+  expect(cutOut).toMatchObject({ ownerId: ed.userId, projectId: id });
+  expect(cutOut.generation).toMatchObject({ from: original.id });
+  const words = [{ text: "Hm", startMs: 0, endMs: 200 }];
+  await assets.giveWordsToCopies(original, { language: "en", words });
+  expect((await assets.get(cutOut.id, ana.userId)).transcript?.words).toEqual(words);
+
+  // Each works on the copy of the other.
+  expect(await edit(ana, "cleanVoice", {})).toBe("Cleaned the voice in 1 clip.");
+  const cleaned = await assets.get(await playing(), vic.userId);
+  expect(cleaned).toMatchObject({ ownerId: ana.userId, generation: { from: cutOut.id } });
+  expect(await edit(ed, "cutOut", { clipIds, on: false })).toBe("Brought back the background.");
+  expect(await playing()).toBe(original.id);
+  expect(make).toHaveBeenCalledTimes(1);
+  make.mockRestore();
 }, 90_000);
 
 describe("the cleaned copy of a file", () => {

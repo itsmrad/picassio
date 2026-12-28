@@ -86,11 +86,12 @@ export async function startClips(
   run?: PaidBy,
 ): Promise<Job> {
   const { asset } = await check(services, ownerId, request);
+  const projectId = await services.assets.placeToEdit(asset, ownerId);
   await services.ai.keyFor(ownerId, "anthropic");
   return startOnce(
     services,
     {
-      ...{ type: CLIPS_JOB, ownerId, projectId: asset.projectId, payload: { ...request } },
+      ...{ type: CLIPS_JOB, ownerId, projectId, payload: { ...request } },
       maxAttempts: 3,
     },
     { ...run },

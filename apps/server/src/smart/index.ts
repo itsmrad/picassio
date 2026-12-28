@@ -46,7 +46,7 @@ export { CLIPS_JOB, ClipsRequest, estimateClips, newestClips, startClips } from 
 /** What an edit is given to work with. */
 export interface SmartContext {
   ownerId: string;
-  project: Pick<Project, "doc">;
+  project: Pick<Project, "doc"> & { id?: string };
   signal: AbortSignal;
   progress: (fraction: number, message?: string) => void;
 }
@@ -102,6 +102,7 @@ const reframe = edit({
       for (const range of ranges.get(asset.id)!) {
         seen.push(
           await lookAt(services, asset, range, {
+            place: { ownerId, projectId: project.id },
             signal,
             progress: (part) => progress((done + part) / total, "Finding people"),
           }),
@@ -149,7 +150,8 @@ const cleanVoiceEdit = edit({
     on: z.boolean().default(true).describe("false brings the original sound back"),
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
   }),
-  async plan(services, { ownerId, project: { doc }, signal, progress }, { on, clipIds }) {
+  async plan(services, { ownerId, project, signal, progress }, { on, clipIds }) {
+    const { doc, id: projectId = null } = project;
     if (!on) {
       return takeBack(services, ownerId, doc, clipIds, {
         edit: "cleanVoice",
@@ -174,6 +176,7 @@ const cleanVoiceEdit = edit({
       clips,
     }));
     const { swaps } = await copyAll(services, CLEAN_VOICE, files, {
+      place: { ownerId, projectId },
       signal,
       progress: (part) => progress(part, "Cleaning the voice"),
     });
@@ -195,7 +198,8 @@ const cutOut = edit({
     on: z.boolean().default(true).describe("false brings the background back"),
     clipIds: z.array(z.string()).min(1).max(100).describe("Videos or pictures with people in them"),
   }),
-  async plan(services, { ownerId, project: { doc }, signal, progress }, { on, clipIds }) {
+  async plan(services, { ownerId, project, signal, progress }, { on, clipIds }) {
+    const { doc, id: projectId = null } = project;
     if (!on) {
       return takeBack(services, ownerId, doc, clipIds, {
         edit: "cutOut",
@@ -220,6 +224,7 @@ const cutOut = edit({
     });
     progress(0, "Getting ready");
     const { swaps, problem } = await copyAll(services, CUT_OUT, files, {
+      place: { ownerId, projectId },
       signal,
       progress: (part) => progress(part, "Cutting out the people"),
     });
@@ -250,14 +255,25 @@ async function copyAll(
   services: Services,
   recipe: Recipe,
   files: { asset: Asset; stretch: Stretch | null; clips: FileClip[] }[],
-  { signal, progress }: Required<Options>,
+  {
+    place,
+    signal,
+    progress,
+  }: Required<Options> & { place: { ownerId: string; projectId: string | null } },
 ) {
   const swaps: Swap[] = [];
   let problem: PermanentError | undefined;
   for (const [i, { asset, stretch, clips }] of files.entries()) {
     const report = (part: number) => progress((i + part) / files.length);
     try {
-      const made = await copyFile(services, recipe, asset, stretch, { signal, progress: report });
+      const made = await copyFile(
+        services,
+        recipe,
+        // The copy of somebody else's file belongs to whoever asks for it, and stays in the project.
+        asset.ownerId === place.ownerId ? asset : { ...asset, ...place },
+        stretch,
+        { signal, progress: report },
+      );
       const copy = Assets.ref(made);
       const has = stretchOf(made);
       for (const clip of clips) {
@@ -375,11 +391,12 @@ export async function startHighlights(
 ): Promise<Job> {
   const { ai, assets } = services;
   const asset = await assets.get(payload.assetId, ownerId);
+  const projectId = await assets.placeToEdit(asset, ownerId);
   await checkTalk(services, asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
   return startOnce(services, {
-    ...{ type: FIND, ownerId, projectId: asset.projectId },
+    ...{ type: FIND, ownerId, projectId },
     payload,
     // The second try is only for a server that stopped in the middle.
     maxAttempts: 2,
@@ -392,7 +409,8 @@ export async function estimatePublishText(
   ownerId: string,
   { projectId, model }: { projectId: string; model: string },
 ) {
-  return publishEstimate(services, await services.projects.get(projectId, ownerId), model);
+  const project = await services.projects.get(projectId, ownerId);
+  return publishEstimate(services, project, { ownerId, model });
 }
 
 /** Writes the text to publish a video with. The job's result is a `PublishText`. */
@@ -401,6 +419,7 @@ export async function startPublishText(
   ownerId: string,
   payload: { projectId: string; model: string },
 ): Promise<Job> {
+  await services.projects.get(payload.projectId, ownerId, "edit");
   await estimatePublishText(services, ownerId, payload);
   await services.ai.keyFor(ownerId, payload.model.split("/")[0] as ProviderId);
   return startOnce(services, {

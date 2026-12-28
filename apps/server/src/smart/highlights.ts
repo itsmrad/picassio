@@ -228,11 +228,11 @@ export async function findHighlights(
   },
 ): Promise<Highlight[]> {
   const durationMs = asset.durationMs!;
-  const { ownerId, id: jobId, workerId } = job;
+  // Not the project of the file, which may be one that this person cannot see.
+  const { ownerId, projectId, id: jobId, workerId } = job;
   const peaks = await loudness(services, asset, signal);
   const lines = sentences(asset.transcript!.words);
   if (!lines.length) throw new PermanentError(NOTHING_FOUND);
-  const { projectId } = asset;
   const { about } = wishes;
   const spend = { ownerId, projectId, purpose: "highlights", jobId, workerId, ...run };
   const pick = async (effort: Effort, rules: string, context: string, request: string) => {
