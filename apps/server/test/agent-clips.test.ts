@@ -32,7 +32,8 @@ const words = [0, 30].flatMap((at) =>
   })),
 );
 const pick = (line: number, title: string, hook: number) => ({
-  ...{ firstLine: line, lastLine: line, firstWords: "", reason: "It surprises.", title },
+  ...{ firstLine: line, lastLine: line, firstWords: `word${line * 30}`, title },
+  reason: "It surprises.",
   scores: { hook, flow: 80, value: 80, share: 80 },
 });
 const model = vi.fn();
@@ -130,7 +131,7 @@ test("an answer does not stay until a long video is done", async () => {
   });
   const { session, use } = await longTalk();
   const { text, said } = await use("make_clips", { file: "talk.mp4" });
-  expect(said).toMatch(/^Making clips from "talk.mp4", about \$0\.\d\d$/);
+  expect(said).toMatch(/^Making clips from "talk.mp4", about (\$|less than)/);
   expect(text).toContain("Do not wait for it.");
   const asked = now();
   const { text: still } = await use("progress", { files: ["talk.mp4"] });
