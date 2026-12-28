@@ -1,6 +1,16 @@
 import type { Acting } from "./act.ts";
 import { faceOf } from "./animals.ts";
-import { axes, contactOf, dot, fit, isInProp, propBetween, propBounds } from "./fit.ts";
+import {
+  axes,
+  contactOf,
+  dot,
+  FAR_DEEDS,
+  fit,
+  isInProp,
+  project,
+  propBetween,
+  propBounds,
+} from "./fit.ts";
 import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Pose, Way } from "./pose.ts";
 import type { Camera, Film } from "./schema.ts";
@@ -49,7 +59,7 @@ const SHOWS: Record<Exclude<Camera["size"], "place">, Way> = {
 const SMALL_FACE = { eyes: 0.6, close: 0.74, medium: 0.84, full: 1, wide: 1, place: 1 };
 const HEIGHTS = { low: -16, eye: 3, high: 24, top: 68 };
 /** When nobody says otherwise: above the heads where the place matters, and at the eyes nearer by. */
-const USUAL_HEIGHT = { eyes: 3, close: 3, medium: 5, full: 8, wide: 15, place: 17 };
+const USUAL_HEIGHT = { eyes: 3, close: 3, medium: 5, full: 8, wide: 15, place: 22 };
 const USUAL_LENS = { eyes: 50, close: 50, medium: 42, full: 36, wide: 32, place: 28 };
 /** From below somebody looks larger with a wide lens. */
 const HERO_LENS = 30;
@@ -122,8 +132,6 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
   });
 }
 
-/** Hands reach their thing in the picture. Looks and ways go far, and need not. */
-const FAR_DEEDS = ["look", "turn", "walk", "run", "point", "feel", "wave", "stare"];
 const WITHIN_REACH = 3.4;
 /** Where the hands of those in the picture meet a thing, with a little room around it. */
 function touched(acting: Acting, who: string[]): Way[] {
@@ -171,6 +179,7 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
   if (known) return known;
   const { shot } = acting;
   const { on } = camera;
+  const aspect = SHAPES[shape].width / SHAPES[shape].height;
   const main =
     typeof on === "string"
       ? [on]
@@ -189,10 +198,25 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
       const gone = new Set<string>();
       let cost = Math.abs(turn) / 100 + rise / 40;
       for (const t of times) {
-        const { eye } = frame(acting, t, shape, camera, { turn, rise, gone: [], others });
+        const view = frame(acting, t, shape, camera, { turn, rise, gone: [], others });
+        const { eye } = view;
+        const looms = (id: string, far: number) => {
+          if (id === camera.over) return false;
+          const { x, z, up } = acting.stand(id, t, false);
+          const { half, y } = faceOf(shot.cast[id]!);
+          const { size } = shot.cast[id]!;
+          const seen = project(view, aspect, [x, up + y * size * 0.7, z]);
+          const wide = (half * size * seen.size) / aspect;
+          return seen.away > 0 && seen.away < far * 0.62 && Math.abs(seen.x - 0.5) < 0.45 + wide;
+        };
         if (isBehindWall(shot.place, eye)) cost += 1;
         if (shot.place.props.some((p) => isInProp(p, eye, 0.25))) cost += 1.5;
         for (const { face, id, half, isPerson, isFlat } of subjects(acting, on, t)) {
+          // Somebody large in front is ugly, although it does not hide who it is.
+          const away = Math.hypot(...eye.map((v, i) => v - face[i]!));
+          if (isPerson)
+            cost +=
+              0.34 * Object.keys(shot.people).filter((n) => n !== id && looms(n, away)).length;
           for (const other of Object.keys(shot.people)) {
             if (other === id || other === camera.over) continue;
             if (!personBetween(acting, other, t, eye, face, half * 0.8)) continue;
@@ -205,8 +229,8 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
             continue;
           // Whoever speaks or does something shows us their face.
           const { x, z, yaw } = acting.stand(id, t);
-          const away = Math.acos(Math.cos(Math.atan2(eye[0] - x, eye[2] - z) - yaw));
-          cost += clamp((away - 1.25) / 0.9) * 0.8;
+          const turned = Math.acos(Math.cos(Math.atan2(eye[0] - x, eye[2] - z) - yaw));
+          cost += clamp((turned - 1.25) / 0.9) * 0.8;
         }
       }
       if (cost < best.cost - 0.001) best = { turn, rise, gone: [...gone], others, cost };

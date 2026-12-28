@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Acting } from "./act.ts";
 import { posed, viewAt } from "./camera.ts";
+import { buildEffects } from "./effects/draw.ts";
 import { type Body, buildFigure } from "./figure.ts";
 import { buildLens } from "./lens.ts";
 import type { FaceBox } from "./light.ts";
@@ -45,6 +46,8 @@ export function openStage(
   for (const it of [fromKey, fromSun]) it.layers.set(SHADOWS);
   const lens = buildLens(renderer, width, height);
   const camera = new THREE.PerspectiveCamera(40, width / height, 0.12, 150);
+  /** Looks at what is drawn on the finished picture. */
+  const flat = new THREE.OrthographicCamera(0, width / height, 1, 0, -1, 1);
 
   function build(shot: PlannedShot) {
     const mood = MOOD[shot.mood];
@@ -89,7 +92,9 @@ export function openStage(
     });
     const acting = new Acting(shot);
     clearWay(acting, set);
-    return { scene, set, bodies, lamps, drops, mood, acting };
+    const effects = buildEffects(acting, shape, width / height);
+    scene.add(effects.root);
+    return { scene, set, bodies, lamps, drops, mood, acting, effects };
   }
 
   /** Trees and the like that are ever in the way of the lens are not there, so that none comes or goes. */
@@ -118,7 +123,7 @@ export function openStage(
       });
       now = { shot, built: build(shot) };
     }
-    const { scene, set, bodies, lamps, drops, mood, acting } = now.built;
+    const { scene, set, bodies, lamps, drops, mood, acting, effects } = now.built;
     const view = viewAt(acting, t, shape);
     const [eye, look] = [vector(view.eye), vector(view.look)];
     camera.position.copy(eye);
@@ -131,6 +136,7 @@ export function openStage(
       if (view.gone.includes(id)) body.root.visible = false;
     }
     for (const [id, prop] of set.props) prop.show(acting.prop(id, t));
+    effects.show(t, view);
     drops?.show(t + shot.from / 24, eye, look);
 
     // Walls between the lens and the people step aside.
@@ -154,6 +160,11 @@ export function openStage(
       softness: shot.camera.blur ?? (["wide", "full", "place"].includes(view.size) ? 0.35 : 0.9),
       ...{ glow: mood.glow, corners: mood.corners, light: mood.brightness * shot.brightness },
     });
+    if (shot.effects) {
+      renderer.autoClear = false;
+      renderer.render(effects.over, flat);
+      renderer.autoClear = true;
+    }
     return facesIn(acting, t, camera, view.gone, view.eye);
 
     /** Sets all lights for this picture. Answers with where the shadows are seen from. */

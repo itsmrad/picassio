@@ -403,12 +403,13 @@ export const EFFECTS = [
 export const Effect = z.strictObject({
   show: z.enum(EFFECTS),
   /** Whom or what it belongs to: a name, or a point. */
-  on: z.union([Name, Point]).optional(),
+  to: z.union([Name, Point]).optional(),
+  /** Seconds from the start of the shot, or from the word. */
   at: time.default(0),
-  /** Or when this word is spoken in the shot. */
-  onWord: z.string().max(30).optional(),
+  /** A word that is spoken in the shot. It begins with it. */
+  on: z.string().min(1).max(80).optional(),
   for: z.number().min(0.1).max(20).optional(),
-  /** For a word such as +1, and a sign such as 1 HOUR LATER or DAY: 12. */
+  /** Of a word, such as +1, and of a sign, such as 1 HOUR LATER or DAY: 12. */
   text: z.string().min(1).max(30).optional(),
   colour: Colour.optional(),
 });

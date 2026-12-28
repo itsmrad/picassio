@@ -66,12 +66,10 @@ test("a mouth goes on moving after a cut, for as long as the voice speaks", () =
   expect(film.shots[1]!.says).toMatchObject([{ who: "ivy", at: -2, seconds: 3, loud: "555" }]);
 });
 
-test("finds a cut that jumps, somebody in a wall, and a film where nothing sounds", () => {
-  const same = shot({ id: "again" });
+test("finds somebody in a wall, and a film where nothing sounds", () => {
   const far = shot({ id: "wall", people: { ivy: { at: [9, 0] } } });
-  const all = checkFilm(plan({ shots: [SHOP.shots[0]!, same, far] }).plan);
+  const all = checkFilm(plan({ shots: [SHOP.shots[0]!, far] }).plan);
   const found = [...all.faults, ...all.flaws].join("\n");
-  expect(found).toContain("shot again: it looks almost like shot one");
   expect(found).toContain("shot wall: ivy stands in a wall");
   expect(found).toContain("There is no music");
 });

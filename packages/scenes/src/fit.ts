@@ -143,6 +143,20 @@ export function propBetween(prop: Prop, eye: Way, point: Way) {
   return partsOf(prop).some((box) => goesThrough(box, a, b, 0.92));
 }
 
+/** The point of a placed thing that is nearest to somebody, where their hands meet it. */
+export function nearestOf(prop: Prop, point: Way): Way {
+  const own = ownPoint(prop, point);
+  const { size, middle } = propBounds(prop);
+  const [x, y, z] = own.map((v, i) => {
+    // A little inside, or the thing itself would not be seen there.
+    const half = (size[i]! / 2) * 0.8;
+    return clamp(v, middle[i]! - half, middle[i]! + half) * prop.size;
+  }) as Way;
+  const turn = radians(prop.turn);
+  const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+  return [prop.at[0] + x * cos + z * sin, prop.at[1] + y, prop.at[2] + z * cos - x * sin];
+}
+
 /** Whether a point is inside a thing, or nearer to it than `room`. */
 export function isInProp(prop: Prop, point: Way, room: number) {
   const own = ownPoint(prop, point);
@@ -152,6 +166,36 @@ export function isInProp(prop: Prop, point: Way, room: number) {
   );
 }
 
+/** Hands reach their thing in the picture. Looks and ways go far, and need not. */
+export const FAR_DEEDS = ["look", "turn", "walk", "run", "point", "feel", "wave", "stare"];
+
 /** Seconds into the shot at which a deed touches its thing. */
 export const contactOf = (deed: PlannedDeed) =>
   (deed as PlannedDeed & { contact?: number }).contact ?? deed.at;
+
+export interface Seeing {
+  eye: Way;
+  look: Way;
+  fov: number;
+  lean: number;
+}
+/** Where a point is in the picture: 0 to 1 from its left and its top, and how far away it is. */
+export function project({ eye, look, fov, lean }: Seeing, aspect: number, point: Way) {
+  const back = eye.map((v, i) => v - look[i]!) as Way;
+  const angle = Math.atan2(back[0], back[2]);
+  const pitch = Math.atan2(back[1], Math.hypot(back[0], back[2]));
+  const { right, up, back: out } = axes(angle, pitch);
+  const from = point.map((v, i) => v - eye[i]!) as Way;
+  const away = -dot(from, out);
+  // 1 is half of the height of the picture.
+  const wide = Math.max(away, 0.01) * Math.tan(radians(fov) / 2);
+  const [a, b] = [dot(from, right) / wide, dot(from, up) / wide];
+  const [sin, cos] = [Math.sin(lean), Math.cos(lean)];
+  return {
+    x: 0.5 + (a * cos - b * sin) / aspect / 2,
+    y: 0.5 - (a * sin + b * cos) / 2,
+    away,
+    /** A length of 1 at that distance, as a part of the height of the picture. */
+    size: 0.5 / wide,
+  };
+}
