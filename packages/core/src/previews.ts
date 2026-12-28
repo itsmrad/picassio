@@ -32,3 +32,20 @@ export function stripLayout(media: { durationMs: number; width: number; height: 
  */
 export const sourceFrameAt = (sourceMs: number, fps: number) =>
   Math.max(0, Math.floor(((sourceMs + 1) * fps) / 1000));
+
+/**
+ * The tile of a filmstrip to show for `sourceMs`, in a clip that plays `fromMs` to `toMs`. A tile can
+ * be nearest to that moment and still show what was cut away, so one from inside the clip goes first.
+ * shortcut: when a clip lies between two tiles, the one before it is shown. Read frames from the
+ * preview copy when clips far shorter than a tile need their own picture.
+ */
+export function stripTileAt(
+  sourceMs: number,
+  { fromMs, toMs }: { fromMs: number; toMs: number },
+  { tiles, tileMs }: { tiles: number; tileMs: number },
+): number {
+  const first = Math.ceil(fromMs / tileMs - 0.5);
+  const last = Math.ceil(toMs / tileMs - 0.5) - 1;
+  const tile = Math.min(last, Math.max(first, Math.floor(sourceMs / tileMs)));
+  return Math.min(tiles - 1, Math.max(0, tile));
+}

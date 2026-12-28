@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { History as HistoryIcon } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
@@ -57,13 +57,23 @@ function Changes() {
   const id = useEditor((s) => s.projectId);
   const revision = useEditor((s) => s.revision);
   const undo = useEditor((s) => s.undo);
-  const history = useQuery({
-    queryKey: ["history", id, revision],
-    queryFn: () => read(api.projects[":id"].history.$get({ param: { id }, query: {} })),
-    placeholderData: (before) => before,
+  const history = useInfiniteQuery({
+    queryKey: ["changes", id],
+    queryFn: ({ pageParam: before }) =>
+      read(api.projects[":id"].history.$get({ param: { id }, query: { before } })),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => {
+      const oldest = page.at(-1)?.revision ?? 1;
+      return oldest > 1 ? String(oldest) : undefined;
+    },
   });
-  const rows = historyRows(history.data ?? []);
-  if (history.error)
+  const { refetch } = history;
+  // An edit can also change older rows, such as an undo.
+  useEffect(() => {
+    if (revision) void refetch();
+  }, [refetch, revision]);
+  const rows = historyRows(history.data?.pages.flat() ?? []);
+  if (history.error && !history.isFetchNextPageError)
     return (
       <EmptyState
         isError
@@ -72,39 +82,56 @@ function Changes() {
         action={<Button onClick={() => history.refetch()}>Try again</Button>}
       />
     );
-  if (history.data && !rows.length) {
+  if (history.data && !rows.length && !history.hasNextPage) {
     return (
       <EmptyState title="No changes yet" hint="Everything you or the agent edits is listed here." />
     );
   }
   return (
-    <ul className="px-2 pb-2">
-      {rows.map((row) => (
-        <li key={row.key} className="flex min-h-9 items-center gap-2 rounded-control px-2 py-1">
-          <div className={cx("min-w-0 flex-1", row.undone && "text-text-2")}>
-            <p className={cx("truncate", row.undone && "line-through")}>
-              {row.label}
-              {row.count > 1 &&
-                (row.byAgent ? ` and ${row.count - 1} more` : ` (${row.count} times)`)}
-            </p>
-            <p className="truncate text-sm text-text-2">
-              {row.byAgent && "Agent, "}
-              {ago(row.createdAt)}
-              {row.undone && ", undone"}
-            </p>
-          </div>
-          {row.groupId && !row.undone && (
-            <Button
-              size="sm"
-              aria-label={`Undo ${row.count === 1 ? "this" : "these"}: ${row.label}`}
-              onClick={() => void undo(row.groupId!)}
-            >
-              Undo {row.count === 1 ? "this" : "these"}
-            </Button>
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="px-2 pb-2">
+        {rows.map((row) => (
+          <li key={row.key} className="flex min-h-9 items-center gap-2 rounded-control px-2 py-1">
+            <div className={cx("min-w-0 flex-1", row.undone && "text-text-2")}>
+              <p className={cx("truncate", row.undone && "line-through")}>
+                {row.label}
+                {row.count > 1 &&
+                  (row.byAgent ? ` and ${row.count - 1} more` : ` (${row.count} times)`)}
+              </p>
+              <p className="truncate text-sm text-text-2">
+                {row.byAgent && "Agent, "}
+                {ago(row.createdAt)}
+                {row.undone && ", undone"}
+              </p>
+            </div>
+            {row.groupId && !row.undone && (
+              <Button
+                size="sm"
+                aria-label={`Undo ${row.count === 1 ? "this" : "these"}: ${row.label}`}
+                onClick={() => void undo(row.groupId!)}
+              >
+                Undo {row.count === 1 ? "this" : "these"}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {history.isFetchNextPageError && (
+        <p role="alert" className="px-4 pb-2 text-danger text-sm">
+          {history.error?.message}
+        </p>
+      )}
+      {history.hasNextPage && (
+        <Button
+          size="sm"
+          className="mx-4 mb-3"
+          busy={history.isFetchingNextPage}
+          onClick={() => history.fetchNextPage()}
+        >
+          Show older changes
+        </Button>
+      )}
+    </>
   );
 }
 

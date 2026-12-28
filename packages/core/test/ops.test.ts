@@ -10,6 +10,7 @@ import {
   emptyProject,
   findClip,
   graphicLengthMs,
+  MAX_OPS,
   Op,
   OpError,
   type OpInput,
@@ -1220,6 +1221,14 @@ describe("a project that can always be read again", () => {
     const long: OpInput = { type: "captions.set", trackId: "t", clips: [{ ...cue!, words }] };
     expect(() => readOps([long])).toThrow("One of the values is not possible");
     expect(() => readOps([title("a", -1, 1000)])).toThrow("One of the values is not possible");
+  });
+
+  it("says when one edit has too many operations", () => {
+    const cuts = (count: number): OpInput[] =>
+      Array(count).fill({ type: "range.delete", startMs: 0, endMs: 100 });
+    expect(readOps(cuts(MAX_OPS))).toHaveLength(MAX_OPS);
+    expect(() => readOps(cuts(MAX_OPS + 1))).toThrow("Do it in smaller parts.");
+    expect(code(() => readOps(cuts(MAX_OPS + 1)))).toBe("invalid");
   });
 });
 

@@ -14,6 +14,7 @@ const load = {
   captions: () => import("./captions-panel.tsx"),
   graphics: () => import("./graphics.tsx"),
   generate: () => import("./generate.tsx"),
+  onTimeline: () => import("../timeline/clip-graphic.tsx"),
 };
 const Inspector = lazy(async () => ({ default: (await load.inspect()).Inspector }));
 const CaptionsPanel = lazy(async () => ({ default: (await load.captions()).CaptionsPanel }));
@@ -42,9 +43,9 @@ export function Dock(props: { chat?: ReactNode; timeline?: ReactNode; onShow(): 
   const tab = useDock(({ tab }) =>
     (tab === "chat" && !chat) || (tab === "timeline" && !timeline) ? "library" : tab,
   );
-  // Once the project is open, so that every tab also works when the connection drops later.
+  // Once the project is open, so that all of these also work when the connection drops later.
   useEffect(() => {
-    for (const panel of Object.values(load)) panel().catch(() => {});
+    for (const part of Object.values(load)) part().catch(() => {});
   }, []);
   return (
     <>

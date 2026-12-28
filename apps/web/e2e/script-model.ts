@@ -1,4 +1,4 @@
-import { streamed } from "../../server/test/provider.ts";
+import { findsNobody, streamed } from "../../server/test/provider.ts";
 import { answerForStudio } from "./script-studio.ts";
 
 type Block = string | { tool: string; input: unknown };
@@ -61,6 +61,8 @@ export function scriptModel() {
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     if (!String(url).startsWith("https://api.anthropic.com/")) return real(url, init);
+    const checked = findsNobody(String(url), init);
+    if (checked) return checked;
     const { messages, system } = JSON.parse(String(init?.body)) as {
       messages: Message[];
       system?: Message["content"];

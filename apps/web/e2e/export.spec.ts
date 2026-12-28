@@ -83,10 +83,45 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await stranger.goto(url);
   await expect(stranger.getByLabel("Test", { exact: true })).toHaveAttribute("controls", "");
   expect((await played).ok()).toBe(true);
+
+  // Whoever watches can comment on a moment, once they may. The export began at one second.
+  const send = stranger.getByRole("button", { name: "Send" });
+  await expect(send).toHaveCount(0);
+  const allow = item.getByRole("switch", { name: "Viewers can comment" });
+  // With a SHARE_URL, the page that takes comments has another address.
+  await page.route("**/api/shares", async (route) => {
+    const response = await route.fetch();
+    const link = await response.json();
+    await route.fulfill({ response, json: { ...link, url: `${link.url}?new` } });
+  });
+  await allow.click();
+  await expect(allow).toBeChecked();
+  await expect(page.getByText("the old link only plays the video.").first()).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${url}?new`);
+  await page.unroute("**/api/shares");
+  await stranger.reload();
+  await stranger.locator("video").evaluate((video: HTMLVideoElement) => {
+    video.currentTime = 1;
+  });
+  await expect(stranger.getByRole("heading", { name: "Comment at 0:01" })).toBeVisible();
+  await stranger.getByLabel("Your name").fill("Cleo");
+  await stranger.getByLabel("Comment", { exact: true }).fill("Louder here");
+  await send.click();
+  await expect(stranger.getByRole("status")).toContainText("Sent.");
+  await expect(send).toBeFocused();
   await stranger.close();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Comment at 0:02.00: Louder here" }).click();
+  await expect(page.getByRole("dialog", { name: "Comments at 0:02.00" })).toContainText(
+    "Cleo through the public link",
+  );
+  await page.keyboard.press("Escape");
+  await open();
   await item.getByRole("button", { name: "Stop sharing" }).press("Enter");
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeFocused();
   await expect(item.getByRole("status")).toContainText("Sharing stopped.");
+  // What came through the link is gone with it.
+  await expect(page.locator('[aria-label^="Comment at"]')).toHaveCount(0);
   expect((await fetch(url)).status).toBe(404);
 
   // Deleted in the library, also while the list is open.
