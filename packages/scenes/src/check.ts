@@ -95,8 +95,13 @@ function checkPace(shots: PlannedShot[], { lines, noises }: FilmPlan["sound"]): 
   return found;
 }
 
-/** Where the captions lie, from the top: on a phone they stay above its buttons. */
-const CAPTIONS = { tall: [0.55, 0.66], wide: [0.74, 0.87] } as const;
+/**
+ * The heights at which captions can stand, from the top, the usual one first. Each shot has the one that
+ * hides the least of its faces. On a phone they stay clear of its buttons.
+ */
+export const CAPTIONS = { tall: [0.605, 0.5, 0.2, 0.32], wide: [0.805, 0.14] };
+/** From the middle of two lines to their edge. */
+const CAPTION_HALF = { tall: 0.055, wide: 0.065 };
 const SAMPLES = [0.03, 0.3, 0.6, 0.97];
 
 function lensOf(acting: Acting, t: number, shape: FilmPlan["shape"]) {
@@ -130,8 +135,8 @@ export interface Seen {
   fault?: { kind: "out" | "cut" | "small" | "hidden" | "flat" | "back"; text: string };
   /** Of the height of the picture. */
   high: number;
-  /** How much of the face the captions lie over, while they are there. */
-  covered: number;
+  /** How much of the face captions would lie over at each of their heights, while they are there. */
+  covered: number[];
   /** The middle and the size, as parts of the picture, from its top left. */
   box: Box;
   /** Cut in half by the edge, near and large. */
@@ -162,7 +167,7 @@ export function facesAt(
     const edge = new THREE.Vector3(...face)
       .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), half)
       .project(camera);
-    const [top, foot] = CAPTIONS[shape === "9:16" ? "tall" : "wide"];
+    const format = shape === "9:16" ? "tall" : "wide";
     const isSaid = shot.says.some((l) => t >= l.at && t < l.at + l.seconds);
     const wide = Math.abs(edge.x - middle.x);
     const high = wide * camera.aspect;
@@ -211,10 +216,13 @@ export function facesAt(
         id,
         fault: fault(),
         high,
-        covered:
-          isSaid && turned < 1.4 && Math.abs(middle.x) - wide < 0.6
+        covered: CAPTIONS[format].map((y) => {
+          const [top, foot] = [y - CAPTION_HALF[format], y + CAPTION_HALF[format]];
+          const isUnder = isSaid && turned < 1.4 && Math.abs(middle.x) - wide < 0.6;
+          return isUnder
             ? Math.max(0, Math.min(foot, chin) - Math.max(top, chin - high)) / high
-            : 0,
+            : 0;
+        }),
         box: { x: 0.5 + middle.x / 2, y: chin - high / 2, wide, high },
         isHalf: !isOut && isCut && wide > 0.12,
       },
@@ -308,8 +316,13 @@ function checkFaces(
     else if (bad[0]) say(bad[0].text);
   }
   const said = new Set<string>();
+  const inPicture = moments.flat().filter(({ fault }) => fault?.kind !== "out");
+  const most = (height: number) => Math.max(0, ...inPicture.map((one) => one.covered[height]!));
+  const heights = CAPTIONS[shape === "9:16" ? "tall" : "wide"].map((_, i) => i);
+  const free = heights.reduce((best, one) => (most(one) < most(best) ? one : best));
   for (const seen of moments)
-    for (const { id, fault, covered, isHalf } of seen) {
+    for (const { id, fault, covered: all, isHalf } of seen) {
+      const covered = all[free]!;
       const once = (kind: string, text: string, isFault = false) => {
         const key = `${id} ${kind} ${isFault}`;
         if (!said.has(key)) (isFault ? refuse : say)(text);
@@ -319,7 +332,7 @@ function checkFaces(
       if (fault?.kind !== "out" && covered > COVERED.flaw)
         once(
           "read",
-          `the captions lie over the face of ${id}. Put the camera "on" them alone, use another size, or let nobody speak in this shot.`,
+          `the captions have no place where they do not lie over the face of ${id}. Put the camera "on" them alone, use another size, or let nobody speak in this shot.`,
           covered > COVERED.fault,
         );
       if (isHalf && !wanted.includes(id) && id !== main)

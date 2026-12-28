@@ -253,6 +253,13 @@ answers with everything that is wrong at once.
   find mistakes without drawing. A `fault`, such as a hidden face, stops `film_scene`; a `flaw` is only told.
 - `film_scene` also wants every shot seen with `scene_look` since it last changed, and none nearly black.
   `light.ts` measures that on the drawn frames.
+- `scene_look` puts three frames of each shot (before, at, and after what happens) under the words that are
+  spoken in it. The model answers in `saw` what it sees and whether it tells the sentence. `scenes/seen.ts`
+  decides which answers count and what is still open; they are kept in `scenes.seen`. A shot that does not
+  tell its sentence goes back, twice at most. Then it is filmed, and the user is told.
+- The finished film is checked by code: `scenes/watch.ts` looks at every frame for black, frozen, and wrongly
+  cut shots, which the job draws once more, and `scenes/hear.ts` listens to the timeline for silence, voices
+  that are cut off, and captions that differ from what is spoken.
 - `stage.ts` draws a moment with three.js. It runs only in the browser that films, never in the web app.
 - `scenes/browser.ts` starts that Chromium: its own sandbox on, no network, no secrets, a limit for memory. It
   is ended by its process group. Every file it asks for is answered from this repository.

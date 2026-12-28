@@ -9,7 +9,7 @@ import {
   SAFE,
 } from "@picassio/core";
 import { type FilmPlan, FPS, type SaidWord } from "@picassio/scenes";
-import { clearOfFaces } from "@picassio/scenes/check";
+import { CAPTIONS, clearOfFaces } from "@picassio/scenes/check";
 
 const MOST_WORDS = 3;
 /** So that a group is one line, or two short ones. */
@@ -144,7 +144,7 @@ function heightsOf(
   const cuts = plan.shots.map(({ from }) => from / FPS);
   const { size, maxWidth } = style.text;
   const tall = isTall(canvas);
-  const others = tall ? [0.5, top + size, 0.32] : [0.14];
+  const [, ...others] = CAPTIONS[tall ? "tall" : "wide"].map((y) => Math.max(y, top + size));
   return plan.shots.map((_, i) => {
     const here = groups.filter((group) => shotAt(cuts, group[0]!.from) === i);
     if (!here.length) return style.y;
