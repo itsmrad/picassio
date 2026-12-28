@@ -10,7 +10,7 @@ import {
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
 import { AudioLines, Ellipsis } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
 import { useKept } from "../lib/kept.ts";
@@ -198,7 +198,11 @@ export function CaptionsPanel() {
       ) : (
         <>
           <ToWriteDown said={said} />
-          {said.error && <p className="px-4 pb-2 text-danger text-sm">{said.error.message}</p>}
+          {said.error && (
+            <p role="alert" className="px-4 pb-2 text-danger text-sm">
+              {said.error.message}
+            </p>
+          )}
           {spoken.length > 0 && !cues.length && (
             <Button size="sm" look="primary" className="mx-4 mb-2" onClick={addCaptions}>
               Add captions
@@ -244,11 +248,28 @@ export function CaptionsPanel() {
 
 /** Files on the timeline whose words are not known yet. */
 function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
+  const editor = useEditorStore();
   const assets = useEditor((s) => s.doc.assets);
   const [language, setLanguage] = useSpokenLanguage();
   const { files, priced, usd, seconds, refused, asking, start } = useWriteDown(said, language);
+  const waited = useRef(new Set<string>());
+  // This box goes away when the words are there, so that has to be read out.
+  useEffect(() => {
+    for (const { assetId, active } of said.missing) if (active) waited.current.add(assetId);
+    const done = [...waited.current].filter((id) => said.transcripts.has(id));
+    if (!done.length) return;
+    for (const id of done) waited.current.delete(id);
+    const names = done.map((id) => assets[id]?.name ?? "A file");
+    editor.getState().tell(`Written down: ${names.join(", ")}.`);
+  }, [said.missing, said.transcripts, assets, editor]);
   if (!said.missing.length) return null;
   const listeners = [...new Set(priced.flatMap((p) => p.provider ?? []))].map(providerName);
+  const price =
+    !refused &&
+    priced.length > 0 &&
+    `${usd === 0 ? "Free. " : ""}Takes ${aboutHowLong(seconds)}${
+      listeners.length ? `, with ${listeners.join(" and ")}` : ""
+    }.`;
   return (
     <section aria-label="Files to write down" className="mx-4 mb-3 rounded-control bg-bg-2 p-3">
       <ul className="flex flex-col gap-2">
@@ -270,12 +291,12 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
                 </>
               )}
               {job?.status === "failed" && job.error && (
-                <p className="mt-0.5 text-danger text-sm">
+                <p role="alert" className="mt-0.5 text-danger text-sm">
                   <KeyMessage>{job.error}</KeyMessage>
                 </p>
               )}
               {problem && (
-                <p className="mt-0.5 text-danger text-sm">
+                <p role="alert" className="mt-0.5 text-danger text-sm">
                   <KeyMessage>{problem}</KeyMessage>
                 </p>
               )}
@@ -293,18 +314,14 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
           </Button>
         </div>
       )}
-      {refused ? (
+      {refused && (
         <p role="alert" className="mt-2 text-danger text-sm">
           <KeyMessage>{refused}</KeyMessage>
         </p>
-      ) : (
-        priced.length > 0 && (
-          <p className="mt-2 text-sm text-text-2">
-            {usd === 0 && "Free. "}Takes {aboutHowLong(seconds)}
-            {listeners.length > 0 && `, with ${listeners.join(" and ")}`}.
-          </p>
-        )
       )}
+      <p role="status" className={price ? "mt-2 text-sm text-text-2" : "sr-only"}>
+        {price}
+      </p>
     </section>
   );
 }
