@@ -164,8 +164,7 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
   const leave = options.leaveMs ?? 300;
   const reasons = new Map<SpokenWord, "filler" | "repeat">();
   if (options.repeats) for (const w of repeatedWords(words)) reasons.set(w, "repeat");
-  if (options.fillers)
-    for (const w of words) if (isFiller(w)) reasons.set(w, "filler");
+  if (options.fillers) for (const w of words) if (isFiller(w)) reasons.set(w, "filler");
   // A cut goes through every track, so it would take a piece of what someone else says meanwhile.
   const talkedOver = [...reasons.keys()].filter((w) =>
     words.some(
