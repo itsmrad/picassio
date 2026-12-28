@@ -17,7 +17,7 @@ async function shakyServer(name: string) {
     program,
     `#!/bin/sh
 [ -e "${folder}/crash" ] && kill -9 $$
-while [ -e "${folder}/wait" ]; do sleep 0.1; done
+[ "$1" = -version ] || while [ -e "${folder}/wait" ]; do sleep 0.1; done
 exec "${real}" "$@"
 `,
     { mode: 0o755 },
@@ -25,9 +25,9 @@ exec "${real}" "$@"
   const data = `node_modules/.e2e-stuck-${name}/data`;
   return {
     ...(await ownServer(data, { FFMPEG_PATH: program })),
-    data,
     begin: (what: "crash" | "wait") => writeFileSync(`${folder}/${what}`, ""),
     end: (what: "crash" | "wait") => rmSync(`${folder}/${what}`),
+    lose: () => rmSync(program),
   };
 }
 const clip = () => media("clip.mp4", "testsrc2=s=320x180:r=30:d=1", "sine=440:d=1");
@@ -94,9 +94,11 @@ test("a server that stops answering is named, and the file comes once it is back
   }
 });
 
-test("nobody waits for ever for a server that lost its database", async ({ browser }) => {
-  test.setTimeout(120_000);
-  const server = await shakyServer("lost");
+test("nobody waits for ever for a file that does not move, or for a server with a problem", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const server = await shakyServer("still");
   try {
     const page = await browser.newPage({ baseURL: server.url });
     await signUp(page);
@@ -104,13 +106,17 @@ test("nobody waits for ever for a server that lost its database", async ({ brows
     server.begin("wait");
     await upload(page, clip());
     await expect(page.getByText("Preparing", { exact: true })).toBeVisible();
-    rmSync(`${server.data}/postgres`, { recursive: true, force: true });
-    server.end("wait");
-    const said = page.getByText(/The server has a problem|The server does not answer|longer than/);
-    await expect(said.first()).toBeVisible({ timeout: 45_000 });
-    console.log(`it says: ${await said.first().textContent()}`);
+    // The server says that all is well, as one does that can no longer write to its database.
+    await expect(page.getByText(/This takes longer than usual/).first()).toBeVisible({
+      timeout: 40_000,
+    });
     await expect(page.getByText("Preparing", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+
+    server.lose();
+    await expect(page.getByText(/The server has a problem/).first()).toBeVisible({
+      timeout: 25_000,
+    });
     await page.close();
   } finally {
     await server.stop("SIGKILL");
