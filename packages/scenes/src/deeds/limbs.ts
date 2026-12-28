@@ -175,7 +175,7 @@ export function reachFor(
     ...(right ? [{ at: right, side: 1 }] : []),
   ];
   const isLow = !isSeated && goal[1] < b.shoulder * 0.6;
-  let best = none;
+  let [best, least] = [none, Number.POSITIVE_INFINITY];
   for (let i = 0; i <= 50; i++) {
     const s = i / 50;
     const [bend, kneel] = [1.05 * s, isLow ? 1.18 * ease(s * 1.2) : 0];
@@ -191,6 +191,9 @@ export function reachFor(
       missing = Math.max(missing, far(to) - b.arm);
       return turnX(unit(to), -bend);
     });
+    // What is too far away is pointed at, and nobody folds up for it.
+    if (missing >= least - 0.001 && missing > 0) continue;
+    least = missing;
     best = {
       ...{ bend, kneel, drop, nod: 0 },
       left: left ? ways[0]! : none.left,

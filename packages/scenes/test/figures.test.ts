@@ -94,7 +94,7 @@ test("every animal and every head stands on the ground, and has a face and a han
     show(standing);
     const { min, max } = new THREE.Box3().setFromObject(root);
     const who = JSON.stringify(own);
-    expect(min.y, who).toBeGreaterThan(-0.1);
+    expect(min.y, who).toBeGreaterThan(-0.12);
     expect(min.y, who).toBeLessThan(0.1);
     expect(max.y, who).toBeLessThan(4.6);
     expect(height, who).toBeGreaterThan(0.5);

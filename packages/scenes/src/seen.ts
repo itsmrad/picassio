@@ -187,10 +187,7 @@ function faceSeen(acting: Acting, who: string, t: number, view: View, aspect: nu
   const turned = isFlat
     ? Math.atan2(Math.hypot(dx, dz), dy)
     : Math.abs(Math.atan2(Math.sin(way), Math.cos(way)));
-  const before = [
-    ...inTheWay(acting, [who], t, view, face),
-    ...armsBefore(acting, t, view, face),
-  ];
+  const before = [...inTheWay(acting, [who], t, view, face), ...armsBefore(acting, t, view, face)];
   const why =
     hidden || view.gone.includes(who)
       ? "is not there"

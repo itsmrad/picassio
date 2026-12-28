@@ -222,20 +222,22 @@ test("somebody can look at a person whom the shot leaves out", () => {
 });
 
 test("an arm before a face is a fault, unless they cover it on purpose", () => {
-  const faultsOf = (deed: "raise-arms" | "point" | "cover-face", angle: number) =>
+  const faultsOf = (deed: "raise-arms" | "cover-face") =>
     checkFilm(
       plan({
         cast: { ivy: { kind: "person" }, tom: { kind: "person" } },
-        places: { here: { ground: "grass", people: { ivy: { at: [0, 0] }, tom: { at: [0.9, 1.1] } } } },
+        places: {
+          here: { ground: "grass", people: { ivy: { at: [0, 0] }, tom: { at: [0.9, 1.1] } } },
+        },
         shots: [
           {
             ...{ id: "a", place: "here", seconds: 2 },
-            does: [{ who: deed === "cover-face" ? "ivy" : "tom", do: deed, to: [-3, 2.2, 1.1], for: 2 }],
-            camera: { on: "ivy", size: "medium", angle, height: "eye" },
+            does: [{ who: deed === "cover-face" ? "ivy" : "tom", do: deed, for: 2 }],
+            camera: { on: "ivy", size: "medium", angle: 0, height: "eye" },
           },
         ],
       }).plan,
     ).faults.join();
-  expect(faultsOf("point", 0)).toContain("the arm of tom hides the face of ivy");
-  expect(faultsOf("cover-face", 0)).not.toContain("arm");
+  expect(faultsOf("raise-arms")).toContain("the arm of tom hides the face of ivy");
+  expect(faultsOf("cover-face")).not.toContain("arm");
 });

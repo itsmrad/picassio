@@ -87,7 +87,9 @@ export function sheetAt(acting: Acting, d: PlannedDeed): { at: Way; right: Way; 
   const { size } = acting.shot.cast[d.who]!;
   const [right, ahead] = [beside([0, 0, 0], yaw, [-1, 0, 0]), beside([0, 0, 0], yaw, [0, 0, 1])];
   const isSeated = acting.isSeated(d.who, t);
-  const near = beside([x, up, z], yaw, [0, 0, (isSeated ? 1.05 : 0.95) * size]);
+  // A little to the side of the hand that writes.
+  const aside = d.do === "write" ? 0.25 * size : 0;
+  const near = beside([x, up, z], yaw, [aside, 0, (isSeated ? 1.05 : 0.95) * size]);
   const board = acting.shot.place.props.find((p) => p.id === d.to);
   if (board) {
     const { size: whole, middle } = propBounds(board);
@@ -215,7 +217,11 @@ export function spotFor(acting: Acting, d: PlannedDeed, x: number, z: number): S
       break;
     case "hug":
       return whom
-        ? person(whom, 0.39 * (mine + theirs) + front * size, isAnimal ? 0 : 0.36 * size)
+        ? person(
+            whom,
+            (cast[whom]!.kind === "animal" ? 0.65 : 0.39) * (mine + theirs) + front * size,
+            isAnimal ? 0 : 0.36 * size,
+          )
         : undefined;
     case "hit":
     case "kick": {
