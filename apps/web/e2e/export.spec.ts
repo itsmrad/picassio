@@ -196,7 +196,9 @@ test("what a person needs to publish: text with its price first, chapters, and a
   await title.fill("Our kitchen");
   await expect.poll(drawn).not.toBe(empty);
   await kit.getByRole("button", { name: "Copy cover picture" }).click();
-  await expect(kit.getByText("Copied", { exact: true })).toBeVisible();
+  await expect(kit.getByRole("region", { name: "Cover picture" }).getByRole("status")).toHaveText(
+    "Copied",
+  );
   expect(await page.evaluate(async () => (await navigator.clipboard.read())[0]!.types)).toContain(
     "image/png",
   );

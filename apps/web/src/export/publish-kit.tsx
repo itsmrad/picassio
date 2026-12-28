@@ -332,6 +332,13 @@ function useDrawn(
   const [problem, setProblem] = useState<string | null>(null);
   const next = useRef<{ cover: typeof cover; atMs: number } | null>(null);
   const drawing = useRef(false);
+  const [tries, setTries] = useState(0);
+  // A file may still be on its way from an upload.
+  useEffect(() => {
+    if (!problem) return;
+    const timer = setTimeout(() => setTries((n) => n + 1), 3000);
+    return () => clearTimeout(timer);
+  }, [problem, tries]);
   useEffect(() => {
     next.current = { cover, atMs };
     if (drawing.current) return;
@@ -345,11 +352,11 @@ function useDrawn(
           if (still) canvas.current?.getContext("2d")?.drawImage(still, 0, 0);
           setProblem(null);
         } catch {
-          setProblem("This picture is not ready yet. Pick another moment, or try again soon.");
+          setProblem("This picture is not ready yet. Wait a moment, or pick another one.");
         }
       }
       drawing.current = false;
     })();
-  }, [canvas, cover, atMs]);
+  }, [canvas, cover, atMs, tries]);
   return problem;
 }
