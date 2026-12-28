@@ -124,7 +124,8 @@ export function CaptionsPanel() {
 
   const backToFind = () => {
     flushSync(() => setView("words"));
-    findField.current?.focus();
+    // On a phone the keyboard would open over the text.
+    if (!matchMedia("(pointer: coarse)").matches) findField.current?.focus();
   };
 
   if (view === "clean")
