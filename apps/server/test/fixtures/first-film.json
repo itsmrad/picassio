@@ -181,9 +181,7 @@
       "id": "boast",
       "does": [{ "at": 0.1, "do": "raise-arms", "who": "beep" }],
       "only": ["beep"],
-      "says": [
-        { "at": 0.15, "who": "beep", "text": "I am a master chef!", "voice": "ast_yagjpw5aada7" }
-      ],
+      "says": [{ "at": 0.15, "who": "beep", "text": "I am a master chef!" }],
       "place": "kit",
       "camera": { "on": "beep", "move": "push", "size": "medium", "angle": 15 }
     },
@@ -194,14 +192,7 @@
         { "at": 0.6, "do": "shake-head", "who": "mia" }
       ],
       "only": ["beep", "mia"],
-      "says": [
-        {
-          "at": 0.15,
-          "who": "mia",
-          "text": "You're a toaster with legs.",
-          "voice": "ast_miia5hocbaky"
-        }
-      ],
+      "says": [{ "at": 0.15, "who": "mia", "text": "You're a toaster with legs." }],
       "place": "kit",
       "camera": { "on": "mia", "size": "close", "angle": 20, "height": "high" }
     },
@@ -209,9 +200,7 @@
       "id": "stock",
       "does": [{ "at": 0.1, "do": "look", "to": "soup", "who": "beep" }],
       "only": ["beep"],
-      "says": [
-        { "at": 0.2, "who": "beep", "text": "Step one. Add sock.", "voice": "ast_hpgf21iskxon" }
-      ],
+      "says": [{ "at": 0.2, "who": "beep", "text": "Step one. Add sock." }],
       "place": "kit",
       "camera": { "on": "beep", "size": "close", "angle": -15 }
     },
@@ -241,9 +230,7 @@
     {
       "id": "chewy",
       "only": ["mia"],
-      "says": [
-        { "at": 0.1, "who": "mia", "text": "Why is my soup chewy?", "voice": "ast_lt5ltm7ulzf1" }
-      ],
+      "says": [{ "at": 0.1, "who": "mia", "text": "Why is my soup chewy?" }],
       "place": "kit",
       "camera": { "on": "mia", "size": "close", "angle": -30, "height": "low" },
       "people": { "mia": { "holds": "bowl", "facing": "camera", "feeling": "surprised" } }
@@ -252,14 +239,7 @@
       "id": "secret",
       "does": [{ "at": 0.3, "do": "nod", "who": "beep" }],
       "only": ["beep"],
-      "says": [
-        {
-          "at": 0.15,
-          "who": "beep",
-          "text": "Secret ingredient. Left foot!",
-          "voice": "ast_p5z4wbxwdbvm"
-        }
-      ],
+      "says": [{ "at": 0.15, "who": "beep", "text": "Secret ingredient. Left foot!" }],
       "place": "kit",
       "camera": { "on": "beep", "size": "medium", "angle": -30 }
     },
@@ -267,9 +247,7 @@
       "id": "no",
       "does": [{ "at": 0.2, "do": "cover-face", "who": "mia" }],
       "only": ["mia"],
-      "says": [
-        { "at": 0.2, "who": "mia", "text": "No more. Please.", "voice": "ast_wpwiptlw6b24" }
-      ],
+      "says": [{ "at": 0.2, "who": "mia", "text": "No more. Please." }],
       "place": "kit",
       "camera": { "on": "mia", "size": "medium", "angle": 10 },
       "people": { "mia": { "facing": "camera", "feeling": "sad" } }
@@ -278,14 +256,7 @@
       "id": "dessert",
       "does": [{ "at": 0.2, "do": "raise-arms", "who": "beep" }],
       "only": ["beep"],
-      "says": [
-        {
-          "at": 0.15,
-          "who": "beep",
-          "text": "But dessert is chocolate mouse!",
-          "voice": "ast_7f7c1wvp6bvd"
-        }
-      ],
+      "says": [{ "at": 0.15, "who": "beep", "text": "But dessert is chocolate mouse!" }],
       "place": "kit",
       "camera": { "on": "beep", "move": "push", "size": "close", "angle": 0 }
     },
@@ -307,7 +278,7 @@
         { "at": 0.8, "do": "dance", "who": "beep" }
       ],
       "only": ["beep", "mia", "mouse"],
-      "says": [{ "at": 0.2, "who": "mia", "text": "BEEP!", "voice": "ast_vy09b40ti3mg" }],
+      "says": [{ "at": 0.2, "who": "mia", "text": "BEEP!" }],
       "place": "kit",
       "camera": { "on": ["mouse", "beep", "mia"], "size": "full", "angle": 0, "height": "high" },
       "people": {

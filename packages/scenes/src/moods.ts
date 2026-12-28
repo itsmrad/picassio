@@ -61,7 +61,7 @@ export const MOOD: Record<(typeof MOODS)[number], Mood> = {
   },
   golden: {
     about: "low sun, long shadows",
-    ...{ sky: ["#5a6fae", "#ffb36b"], far: [16, 60] },
+    ...{ sky: ["#3f86d6", "#ffc77d"], far: [26, 85] },
     sun: { colour: "#ff9d4d", power: 3, from: [-9, 5, -5] },
     around: ["#ffc79a", "#5a4256", 0.85],
     key: { colour: "#ffd2a0", power: 26 },

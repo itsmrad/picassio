@@ -23,8 +23,19 @@ export function carryOn(
   const placeOf = new Map<string, string>();
   /** Things that somebody held by the words of the scene, and has no more. */
   const given = new Set<string>();
+  /** Whoever grew or shrank stays so, everywhere. */
+  const sizes = new Map<string, number>();
 
   for (const [i, shot] of shots.entries()) {
+    for (const who of Object.keys(shot.cast)) {
+      const times = own[i]?.[who]?.size ?? sizes.get(who) ?? shot.people[who]?.size;
+      if (times === undefined) continue;
+      sizes.set(who, times);
+      const figure = shot.cast[who]!;
+      shot.cast = { ...shot.cast, [who]: { ...figure, size: figure.size * times } };
+    }
+    for (const { do: deed, who, times = 1.6 } of shot.does)
+      if (deed === "grow" && shot.cast[who]) sizes.set(who, (sizes.get(who) ?? 1) * times);
     const here = moved.get(shot.placeId) ?? new Map();
     moved.set(shot.placeId, here);
     for (const [who, { holds }] of Object.entries(own[i] ?? {})) {
