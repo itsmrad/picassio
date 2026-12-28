@@ -1,8 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
 import { FAST, makeReference } from "../../server/test/style/references.ts";
+import { expect, test } from "./base.ts";
 
 test.beforeEach(async ({ page, baseURL }) => {
   await page.request.post("/api/auth/sign-up/email", {

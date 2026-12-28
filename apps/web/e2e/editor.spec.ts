@@ -1,5 +1,5 @@
 import type { ProjectDoc } from "@picassio/core";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "./base.ts";
 import { addTitle, newProject, renameTo, savedTitles, signUp, titles } from "./helpers.ts";
 import { makeImage } from "./media.ts";
 

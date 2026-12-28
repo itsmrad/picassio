@@ -4,6 +4,7 @@ import { isLoadError } from "../src/ui/boundary.tsx";
 
 test("a refused sign-in says whose fault it was", () => {
   expect(explain({ status: 0 }).text).toContain("connection");
+  expect(explain({ status: 429, code: "TOO_MANY_GUESSES" }).text).toContain("15 minutes");
   expect(explain({ status: 500 }).text).toContain("on our side");
   expect(explain({ status: 401, code: "INVALID_EMAIL_OR_PASSWORD" }).text).toContain("wrong");
 });

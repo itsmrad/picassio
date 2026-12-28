@@ -45,7 +45,7 @@ export function Tabs<T extends string>({ value, onChange, tabs, label, className
           key={tab.value}
           value={tab.value}
           {...(tab.keep && { forceMount: true })}
-          className="min-h-0 flex-1 overflow-y-auto outline-none data-[state=inactive]:hidden"
+          className="min-h-0 flex-1 overflow-y-auto -outline-offset-2 data-[state=inactive]:hidden"
         >
           <Boundary>{tab.content}</Boundary>
         </Radix.Content>

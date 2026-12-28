@@ -12,7 +12,7 @@ import { clipMenu } from "./clip-menu.ts";
 import { cancelDrag, rowTops, startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
-import { endKeyMode, gridKey, keepFocus, shortcuts } from "./keys.ts";
+import { endKeyMode, gridKey, keepFocus, menuOpens, shortcuts } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
 import { Ruler } from "./ruler.tsx";
@@ -88,6 +88,7 @@ export function Timeline() {
     flushSync(() => view.setState({ focused: id }));
     const clip = scroller.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
     clip?.focus();
+    clip?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, []);
   useEffect(() => keepFocus(editor, grid.current!, focusClip), [editor, focusClip]);
 
@@ -105,6 +106,7 @@ export function Timeline() {
     if (!onScrollbar && !(e.target as HTMLElement).closest("button, input")) e.preventDefault();
   };
   const onContextMenu = (e: React.MouseEvent) => {
+    menuOpens();
     const id = (e.target as HTMLElement).closest<HTMLElement>("[data-clip]")?.dataset.clip;
     if (!id) editor.getState().select([]);
     else if (!selected.has(id)) editor.getState().select([id]);
@@ -121,6 +123,8 @@ export function Timeline() {
         <div
           ref={scroller}
           className="relative min-h-0 flex-1 overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
+          // A clip that takes the focus must not end up under the names or the ruler.
+          style={{ scrollPadding: `${TOP_PX}px 0 0 ${HEADER_PX}px` }}
           onPointerDown={onPointerDown}
           onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
@@ -157,7 +161,7 @@ export function Timeline() {
               style={{ top: RULER_PX, height: MARKERS_PX + ROW_GAP_PX }}
             >
               <div
-                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-5"
+                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-6"
                 style={{ width: HEADER_PX }}
               >
                 Markers
@@ -172,9 +176,10 @@ export function Timeline() {
               ref={grid}
               role="grid"
               aria-label="Tracks"
+              aria-description="Arrow keys go from clip to clip. Space selects, G moves, T trims, Shift+F10 opens the menu."
               aria-multiselectable
               tabIndex={0}
-              className={`focus-visible:outline-none ${carrying ? "making-room" : ""}`}
+              className={`-outline-offset-2 ${carrying ? "making-room" : ""}`}
               onFocus={(e) => {
                 if (e.target !== e.currentTarget)
                   return view.setState({ focused: clipAt(e.target) });
