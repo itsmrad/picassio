@@ -1,9 +1,8 @@
-import { projectDurationMs, snapToFrame } from "@picassio/core";
+import { isTall, projectDurationMs, snapToFrame } from "@picassio/core";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import type { Action } from "../ui/shortcuts.ts";
 import { options } from "./options.ts";
-import { isVertical } from "./stage.ts";
 
 const FASTEST = 8;
 
@@ -77,8 +76,7 @@ export function previewChoices(editor: Editor) {
       group,
       run: () => options.setState((s) => ({ guides: !s.guides })),
       checked: () => options.getState().guides,
-      blocked: () =>
-        !isVertical(editor.getState().doc.canvas) && "This is only for vertical videos.",
+      blocked: () => !isTall(editor.getState().doc.canvas) && "This is only for vertical videos.",
     } as Action,
   };
 }

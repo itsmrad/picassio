@@ -1,4 +1,4 @@
-import { projectDurationMs } from "@picassio/core";
+import { isTall, projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAssets } from "../dock/assets.ts";
@@ -16,7 +16,7 @@ import { Handles } from "./handles.tsx";
 import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
-import { isVertical } from "./stage.ts";
+import { useStopped } from "./stopped.ts";
 
 const MARGIN = 16;
 const LEAST_ZOOM = 0.1;
@@ -42,8 +42,13 @@ export function Preview() {
     return () => player.current!.close();
   }, [editor]);
 
-  const { data, isPending } = useAssets(useEditor((s) => s.projectId));
-  useEffect(() => player.current!.know({ data, isPending }), [editor, data, isPending]);
+  const projectId = useEditor((s) => s.projectId);
+  const { data, isPending } = useAssets(projectId);
+  const stopped = useStopped(projectId, data);
+  useEffect(
+    () => player.current!.know({ data, isPending, stopped }),
+    [editor, data, isPending, stopped],
+  );
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {
@@ -86,6 +91,8 @@ export function Preview() {
             <div className="relative" style={{ width, height }}>
               <canvas
                 ref={canvas}
+                // Letters take their shape from the page's language, which a browser that translates changes.
+                lang="en"
                 data-testid="picture"
                 role="img"
                 aria-label="Picture at the playhead"
@@ -105,7 +112,7 @@ export function Preview() {
         </div>
         <Notes />
       </div>
-      <Transport vertical={isVertical(project)} full={full} />
+      <Transport vertical={isTall(project)} full={full} />
     </div>
   );
 }
