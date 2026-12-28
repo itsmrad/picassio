@@ -275,6 +275,19 @@ test.describe("with a finger", () => {
         if (area !== "library") expect(cut, `${area} is cut off`).toEqual([0, 0]);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+      // A row is lower than a fingertip, so its buttons are full size in the track's settings.
+      const row = page.getByRole("rowheader").filter({ hasText: "Main" });
+      const { height: rowHeight } = (await row.boundingBox())!;
+      const inRow = row.getByRole("button", { name: "Lock Main" });
+      expect((await inRow.boundingBox())!.height).toBe(rowHeight);
+      await row.getByRole("button", { name: "Main", exact: true }).tap();
+      const settings = page.getByRole("dialog", { name: "Main settings" });
+      expect(await tooSmall(settings), "track settings").toEqual([]);
+      for (const name of ["Mute Main", "Hide Main", "Lock Main"])
+        await settings.getByRole("button", { name }).tap();
+      for (const name of ["Unmute Main", "Show Main", "Unlock Main"])
+        await expect(row.getByRole("button", { name })).toBeVisible();
     });
   }
 });

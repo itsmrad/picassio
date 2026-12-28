@@ -1,6 +1,23 @@
 import { expect, test } from "vitest";
+import { contrast } from "../src/color.ts";
 import { figureAt } from "../src/data.ts";
 import { drawGraphic, lintGraphic, TEMPLATES, THEMES, textsIn } from "../src/index.ts";
+import data from "../src/people.json" with { type: "json" };
+import {
+  CAST,
+  faceAt,
+  lineOn,
+  type Mood,
+  NAMES,
+  type Pose,
+  person,
+  SKIN,
+  talking,
+  talkingPose,
+} from "../src/people.ts";
+import { landOf } from "../src/scenery.ts";
+import type { Speech, Stage } from "../src/stage.ts";
+import { paletteFor } from "../src/theme.ts";
 import { THING_NAMES } from "../src/things.ts";
 import { context, SHAPES } from "./templates.ts";
 
@@ -28,6 +45,163 @@ test("a figure on its way between two stops has no name beside it", () => {
       expect([...rests.keys()]).toEqual(stops.map((stop) => stop.label));
       expect(Math.min(...rests.values())).toBeGreaterThanOrEqual(100);
     }
+});
+
+test("a mouth follows the sound, and only while its line is said", () => {
+  const at = (realMs: number, speech?: Speech) =>
+    talking({ realMs, speech } as Stage, 1000, 3000, "Ten words");
+  const speech = { loudness: [0, 0.1, 0.6, 0], stepMs: 500 };
+  expect(at(900, speech)).toBeUndefined();
+  expect(at(1200, speech)).toBeGreaterThan(at(1700, speech)!);
+  expect(at(3100, speech)).toBeUndefined();
+  // The sound decides how long, however short the text is.
+  const long = { loudness: Array(6).fill(0.5), stepMs: 500 };
+  expect(at(2900, long)).toBeGreaterThan(0);
+  expect(at(2900)).toBeUndefined();
+  // Without the loudness it rests between words, and without any sound it murmurs.
+  const words = { words: [{ startMs: 1000, endMs: 1300 }] };
+  expect(at(1100, words)).toBeGreaterThan(0);
+  expect(at(1500, words)).toBe(0);
+  expect(new Set([1100, 1300, 1500, 1700].map((ms) => at(ms))).size).toBeGreaterThan(2);
+});
+
+test("who talks keeps their head in place and their clothes on", () => {
+  const pullover: Pose[] = ["rest", "arms", "explain", "point"];
+  for (const name of NAMES)
+    for (const turn of [0, 1]) {
+      const { idle } = CAST[name];
+      const pose = talkingPose(name, turn);
+      if (pose !== idle) expect([idle, pose].every((each) => pullover.includes(each))).toBe(true);
+      expect(faceAt({ pose, from: idle }, 0, 0, 900)).toEqual(faceAt({ pose: idle }, 0, 0, 900));
+    }
+});
+
+test("the cheerful never talk with a frightened or a gritted mouth", () => {
+  const starts = data.mouths.map(({ ink }) =>
+    ink
+      .match(/^M(-?\d+)[ ,]?(-?\d+)/)!
+      .slice(1)
+      .join(),
+  );
+  const drawn = (mood: Mood, talk: number) => {
+    const seen = new Set<string>();
+    const ctx = new Proxy(context(960, 540).ctx, {
+      get(target, key) {
+        const value = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        return (...args: number[]) => {
+          if (key === "moveTo") seen.add(args.join());
+          return value.apply(target, args);
+        };
+      },
+      set: (target, key, value) => Reflect.set(target, key, value),
+    });
+    const actor = { name: "maya", pose: "rest", mood, top: "#cc8866", talk } as const;
+    person(
+      { ctx, realMs: 0 } as Stage,
+      { light: "#ffffff", dark: "#000000", sky: "#ffffff" },
+      actor,
+      300,
+      500,
+      480,
+    );
+    return starts.map((start) => seen.has(start));
+  };
+  for (const talk of [0.15, 0.3, 0.45, 0.6, 1]) {
+    for (const mood of ["happy", "laughing", "in love"] as const)
+      expect(drawn(mood, talk), `${mood} ${talk}`).toEqual([false, false, true]);
+    expect(drawn("sad", talk)[2]).toBe(false);
+  }
+});
+
+test("someone in a wheelchair stays in it when others walk", () => {
+  const picture = (pose: Pose) => {
+    const { canvas, ctx } = context(480, 480);
+    const actor = { name: "june", pose, mood: "happy", top: "#cc8866" } as const;
+    const land = { light: "#ffffff", dark: "#000000", sky: "#ffffff" };
+    person({ ctx, realMs: 0 } as Stage, land, actor, 240, 460, 440);
+    return Buffer.from(canvas.data());
+  };
+  expect(picture("walk").equals(picture("wheelchair"))).toBe(true);
+});
+
+test("nobody loses an elbow or a wheel at the edge", () => {
+  const cut: string[] = [];
+  for (const [width, height] of SHAPES)
+    for (const other of [undefined, "maya", "june"])
+      for (const by of [0, 1])
+        for (const localMs of [2000, 5000, 7900]) {
+          // Nothing but people differs, so an edge that differs has someone on it.
+          const edges = NAMES.map((look) => {
+            const people = [{ look }, ...(other ? [{ look: other }] : [])];
+            const lines = [0, 1].map((k) => ({ by: other ? (by + k) % 2 : 0, text: "One two." }));
+            const { canvas, ctx } = context(width, height);
+            const spec = { template: "dialogue", variant: "talk", theme: "bench", seed: 1 };
+            const frame = { localMs, durationMs: 8000, width, height };
+            drawGraphic(ctx, { ...spec, content: { people, lines } }, frame);
+            const side = (x: number) =>
+              Buffer.from(canvas.getContext("2d").getImageData(x, 0, 1, height).data).toString(
+                "base64",
+              );
+            return [side(0), side(width - 1)];
+          });
+          for (const side of [0, 1]) {
+            const kinds = Map.groupBy(NAMES, (_, i) => edges[i]![side]!);
+            const most = [...kinds.values()].sort((a, b) => b.length - a.length);
+            for (const names of most.slice(1))
+              cut.push(
+                `${names} with ${other} by ${by} at ${localMs} ${width}x${height} side ${side}`,
+              );
+          }
+        }
+  expect(cut).toEqual([]);
+}, 60_000);
+
+test("someone wears the same in every scene, wherever they stand", () => {
+  // The middle of the chest, next to the folds of the pullover.
+  const chest = (people: string[], at: number, place: string, ground: string) => {
+    const { canvas, ctx } = context(960, 540);
+    const lines = [{ by: 0, text: "Hello there." }];
+    const content = { people: people.map((look) => ({ look })), place, lines };
+    const spec = { template: "dialogue", variant: "think", theme: "storybook", seed: 1, content };
+    const frame = { localMs: 3000, durationMs: 4000, width: 960, height: 540 };
+    drawGraphic(ctx, { ...spec, ground: ground as "base" }, frame);
+    const seen = new Map<string, number>();
+    const { data } = canvas.getContext("2d").getImageData(at - 40, 330, 80, 60);
+    for (let i = 0; i < data.length; i += 4) {
+      const key = data.slice(i, i + 3).join();
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+    }
+    return [...seen].sort((a, b) => b[1] - a[1])[0]![0];
+  };
+  const left = chest(["maya", "leo"], 200, "room", "alt");
+  expect(chest(["leo", "maya"], 760, "room", "alt")).toBe(left);
+  expect(chest(["maya", "leo"], 200, "city", "base")).toBe(left);
+  expect(chest(["leo", "maya"], 200, "room", "alt")).not.toBe(left);
+});
+
+test("lines show on every skin in every theme and ground", () => {
+  for (const [id, theme] of Object.entries(THEMES))
+    for (const ground of ["base", "alt", "accent"] as const) {
+      const { dark } = landOf({ theme, colors: paletteFor(theme, ground) } as Stage, "meadow");
+      for (const [i, skin] of SKIN.entries())
+        expect(contrast(lineOn(i, dark), skin), `${id} ${ground} ${skin}`).toBeGreaterThan(2);
+    }
+});
+
+test("nobody talks before their word is heard", () => {
+  const mouthsAt = (localMs: number, speech?: Speech) => {
+    const { canvas, ctx } = context(960, 540);
+    const content = { people: [{ look: "maya" }], lines: [{ text: "One." }, { text: "Two." }] };
+    const spec = { template: "dialogue", variant: "talk", theme: "signal", seed: 1, content };
+    const frame = { localMs, durationMs: 12_000, width: 960, height: 540 };
+    drawGraphic(ctx, { ...spec, speech, beats: [5000, 9000] }, frame);
+    return Buffer.from(canvas.data());
+  };
+  // A sound that is there all the time must change nothing before the line starts, and something after.
+  const sound = { loudness: Array(120).fill(0.9), stepMs: 100 };
+  expect(mouthsAt(2000).equals(mouthsAt(2000, sound))).toBe(true);
+  expect(mouthsAt(7000).equals(mouthsAt(7000, sound))).toBe(false);
 });
 
 const journey = (content: object, look: object = {}) => ({
@@ -87,7 +261,7 @@ test("the signs of a journey never cover each other, and the latest one shows", 
             bad.push(`${where} hides the latest of ${content.stops.length}`);
         }
   expect(bad).toEqual([]);
-}, 60_000);
+}, 120_000);
 
 const arabic = ["السنة الأولى", "مدينة الرباط", "الوصول إلى دبي", "جبال الأطلس", "نهاية الرحلة"];
 

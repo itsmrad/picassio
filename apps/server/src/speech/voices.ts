@@ -4,6 +4,8 @@ export interface Voice {
   /** Language codes such as "hi". Missing: many languages. */
   languages?: string[];
   description: string;
+  /** Can be heard for free: `GET /api/generate/voices/:id/sample`. */
+  sample: boolean;
 }
 
 const eleven = (list: string): Voice[] =>
@@ -12,7 +14,7 @@ const eleven = (list: string): Voice[] =>
     .split("\n")
     .map((line) => {
       const [id, name, description] = line.trim().split("|") as [string, string, string];
-      return { id, name, description };
+      return { id, name, description, sample: true };
     });
 
 /** Sarvam names a voice after its speaker, language, and style: `shubh_en_narration`. */
@@ -27,6 +29,8 @@ const sarvam = (list: string): Voice[] =>
         name: speaker[0]!.toUpperCase() + speaker.slice(1),
         languages: language === "enhi" ? ["hi", "en"] : [language],
         description: style.join(" "),
+        // Their API has none, and a new recording would cost money.
+        sample: false,
       };
     });
 
