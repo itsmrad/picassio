@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { MockAgent } from "undici";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { jobs as jobTable } from "../src/db/schema.ts";
@@ -317,7 +317,8 @@ test("a file that is gone, or is a page, fails with a reason", async () => {
 
   // "Try again" on the job works.
   const { jobs, database } = server.services;
-  const [failed] = await database.db.select().from(jobTable).where(eq(jobTable.status, "failed"));
+  const hers = and(eq(jobTable.ownerId, ana.userId), eq(jobTable.status, "failed"));
+  const [failed] = await database.db.select().from(jobTable).where(hers);
   answers[photo.src.original] = () =>
     new Response(PNG, { headers: { "content-type": "image/png" } });
   await jobs.retry(failed!.id, ana.userId);
