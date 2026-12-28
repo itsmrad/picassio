@@ -184,6 +184,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
             edits={edits.get(turn.groupId) ?? NO_EDITS}
             last={i === turns.length - 1}
             canAgree={i === priced && !busy}
+            outdated={i < priced}
             actions={actions}
           />
         ))}

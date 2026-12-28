@@ -584,7 +584,8 @@ export type ChatPart =
 
 /** One line of what has to be made, and its usual price. */
 export interface OfferItem {
-  kind: "image" | "video" | "voice" | "music" | "sfx";
+  /** `other`: work on a file that is there, such as writing down what is said. */
+  kind: "image" | "video" | "voice" | "music" | "sfx" | "other";
   count: number;
   what: string;
   usd: number;

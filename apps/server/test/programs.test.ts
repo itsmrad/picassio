@@ -132,11 +132,19 @@ test("a plan with nothing to pay says who does the work, and a long one is not c
   const { messages } = (await ana("GET", `/api/chats/${chat.id}`)).body;
   expect(messages.at(-2).parts[0].text).toBe("Yes, make it.");
 
-  const read = { tool: "read_project", input: {} };
-  await ask(PROGRAMS[0]!, [...Array(60).fill(read), { say: "All of it is done." }]);
+  const reads = ["read_project", "read_transcript"].map((tool) => ({ tool, input: {} }));
+  const sent = vi.spyOn(server.services.events, "publish");
+  await ask(PROGRAMS[0]!, [...Array(30).fill(reads).flat(), { say: "All of it is done." }]);
   const long = await answered();
   expect(long).toMatchObject({ status: "done", error: null });
   expect(long.parts.filter((p: { status?: string }) => p.status === "done")).toHaveLength(60);
+  // Each step is sent by itself, not with all those before it.
+  const sizes = sent.mock.calls
+    .filter(([event]) => event.type === "chat.step")
+    .map(([{ data }]) => JSON.stringify(data).length);
+  expect(sizes).toHaveLength(120);
+  expect(Math.max(...sizes)).toBeLessThan(10_000);
+  sent.mockRestore();
 }, 60_000);
 
 test("without a key for it, the program checks requests for real people, apart from the chat", async () => {
@@ -164,6 +172,17 @@ test("without a key for it, the program checks requests for real people, apart f
     asks.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+test("a program that asks the same again and again is told to end", async () => {
+  const { ask, answered } = await newChat();
+  await ask(PROGRAMS[0]!, [
+    ...Array(22).fill({ tool: "read_project", input: {} }),
+    { say: "Bye." },
+  ]);
+  const { status, parts } = await answered();
+  expect(status).toBe("done");
+  expect(parts.filter((p: { type: string }) => p.type === "tool")).toHaveLength(20);
 });
 
 test("stopping ends the program, even one that does not listen, and keeps its edits", async () => {

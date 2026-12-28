@@ -132,8 +132,14 @@ export class Generate {
 
   /** The most a request would cost with its check, and how long it usually takes. */
   async estimate(input: GenerateRequest, ownerId?: string) {
-    const { model, usd, seconds, check } = await this.price(input, ownerId);
-    return { model, usd: usd + check.mostUsd, seconds };
+    const { mostUsd, ...estimate } = await this.estimateMost(input, ownerId);
+    return estimate;
+  }
+
+  /** The same, with what is set aside until the real price is known. */
+  async estimateMost(input: GenerateRequest, ownerId?: string) {
+    const { model, usd, mostUsd, seconds, check } = await this.price(input, ownerId);
+    return { model, usd: usd + check.mostUsd, mostUsd: mostUsd + check.mostUsd, seconds };
   }
 
   /** The same, with the price of the check by itself. */
@@ -142,8 +148,8 @@ export class Generate {
     await this.checkVoice(model, request, ownerId);
     const from = ownerId ? await this.startsFrom(request, ownerId) : undefined;
     const check = await this.priceOfCheck({ ...request, from }, ownerId);
-    const { usd } = await this.costs(model, request, ownerId);
-    return { model: model.id, usd, seconds: model.seconds, check };
+    const { usd, mostUsd } = await this.costs(model, request, ownerId);
+    return { model: model.id, usd, mostUsd, seconds: model.seconds, check };
   }
 
   /** What reading a request for real people costs. */

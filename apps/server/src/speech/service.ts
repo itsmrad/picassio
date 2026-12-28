@@ -6,7 +6,7 @@ import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { callProvider, cutShort, wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
-import type { SpendContext, Spending } from "../ai/spending.ts";
+import type { SpendContext, Spending, SpendLimit } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
@@ -34,11 +34,8 @@ interface Wish {
   again?: boolean;
 }
 /** What a transcript job carries. */
-interface TranscribeWork extends Wish {
+interface TranscribeWork extends Wish, SpendLimit {
   assetId: string;
-  runId?: string;
-  /** The most that everything in `runId` may cost. */
-  runLimitUsd?: number;
   /** Chosen when it was asked for, so that it cannot move to another key while it waits. */
   provider: ProviderId | null;
   paidBy: "user" | "platform" | null;
@@ -126,7 +123,7 @@ export class Speech {
   async transcribe(
     assetId: string,
     ownerId: string,
-    options: Wish & Pick<TranscribeWork, "runId" | "runLimitUsd"> = {},
+    options: Wish & SpendLimit = {},
   ): Promise<Job> {
     const { assets, database, jobs } = this.deps;
     // The right comes first, so that nobody is asked for a language they may not choose.
@@ -340,7 +337,7 @@ export class Speech {
     { signal, progress }: Pick<JobContext, "signal" | "progress">,
   ) {
     const work = job.payload as unknown as TranscribeWork;
-    const { language, runId, runLimitUsd, provider } = work;
+    const { language, runId, runLimitUsd, budgetId, provider } = work;
     const { ai, assets, spending } = this.deps;
     const { ownerId, id: jobId, workerId } = job;
     const done = async (transcript: Transcript) => {
@@ -369,7 +366,7 @@ export class Speech {
     const reservation = await spending.reserve(
       {
         ...{ ownerId, projectId: job.projectId, purpose: "transcript" },
-        ...{ runId, runLimitUsd, jobId, workerId },
+        ...{ runId, runLimitUsd, budgetId, jobId, workerId },
       },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
     );

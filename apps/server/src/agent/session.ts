@@ -52,7 +52,7 @@ export interface SessionOptions {
   waitsForYes?: boolean;
 }
 
-/** Most that media may cost for one message, besides the answer itself. */
+/** Most that the tools may cost for one message without an agreed plan, besides the answer itself. */
 export const MEDIA_LIMIT_USD = 1;
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
 export const mediaRun = (groupId: string) => `${groupId}-media`;
@@ -180,7 +180,7 @@ export class EditSession {
     await this.queue;
   }
 
-  /** What new media for this message may cost: what the user agreed to, or the usual limit. */
+  /** What this message may cost, besides the answer itself: what the user agreed to, or the usual limit. */
   get limitUsd() {
     return this.options.budget?.limitUsd ?? MEDIA_LIMIT_USD;
   }

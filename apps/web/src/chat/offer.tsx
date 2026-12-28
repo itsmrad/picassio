@@ -9,6 +9,7 @@ interface Props {
   offer: Offer;
   /** Only the newest price can be answered, and not while an answer is being written. */
   open: boolean;
+  outdated: boolean;
   /** False when it did not arrive. */
   onAnswer(accept: boolean): Promise<boolean>;
 }
@@ -33,7 +34,7 @@ function wordsFor({ kind, items, usd, upToUsd }: Offer) {
 }
 
 /** A plan with its price, or work that stopped at its limit. */
-export function OfferCard({ offer, open, onAnswer }: Props) {
+export function OfferCard({ offer, open, outdated, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
   const { lines, items, free, notes, status } = offer;
   const words = wordsFor(offer);
@@ -47,7 +48,9 @@ export function OfferCard({ offer, open, onAnswer }: Props) {
       aria-label={words.name}
       className="flex flex-col gap-3 rounded-dialog border border-line bg-bg-2 p-3"
     >
-      {offer.kind === "more" && <h3 className="font-semibold">Stopped at the limit</h3>}
+      <h3 className={offer.kind === "more" ? "font-semibold" : "sr-only"}>
+        {offer.kind === "more" ? "Stopped at the limit" : words.name}
+      </h3>
       {lines.length > 0 && (
         <dl className="flex flex-col gap-2">
           {lines.map(({ label, text }) => (
@@ -75,7 +78,15 @@ export function OfferCard({ offer, open, onAnswer }: Props) {
           <KeyMessage>{note}</KeyMessage>
         </p>
       ))}
-      <p className="font-medium">{words.price}</p>
+      <div>
+        <p className="font-medium">{words.price}</p>
+        {items.length > 0 && (
+          <p className="text-sm text-text-2">
+            What is left of it can be used in this chat for a day.
+            {offer.kind === "plan" && !free && " My answers cost a little extra."}
+          </p>
+        )}
+      </div>
       {status === "open" && open && (
         <div className="flex flex-wrap gap-2">
           <Button look="primary" disabled={sending} onClick={() => void answer(true)}>
@@ -85,6 +96,9 @@ export function OfferCard({ offer, open, onAnswer }: Props) {
             Not now
           </Button>
         </div>
+      )}
+      {status === "open" && outdated && (
+        <p className="text-sm text-text-2">A newer one is below.</p>
       )}
       {status === "agreed" && (
         <p className="flex items-center gap-2 text-sm text-text-2">

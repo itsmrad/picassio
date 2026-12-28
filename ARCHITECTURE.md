@@ -327,7 +327,8 @@ counted in full as `unknown`, so spending is never shown too low.
 ## The chat agent
 
 `apps/server/src/agent`. A message starts a `chat.turn` job, so the answer goes on when the browser
-closes. Text arrives as `chat.typing` events; every step is saved and sent as `chat.message`.
+closes. Text arrives as `chat.typing` events. Every step is saved, and sent as `chat.step`: only that step,
+because a whole answer can have a thousand. `chat.message` has the whole message, when it begins and ends.
 
 - Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
@@ -357,8 +358,9 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - For more than that $1, `show_plan` works out the price from what can be made now, and the chat shows it
   with a button. Pressing it (`chats.agree`, closed to API keys) saves a row in `budgets` together with the
   message that goes on. From then on that sum is the limit of the work, over all answers of the chat, for a
-  day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing is
-  ordered. At a limit the answer orders nothing more, and shows one button for the rest.
+  day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing that
+  costs money is started (`checkLimit` in `tools/plan.ts`, for every tool that does). A no ends the
+  sums that were agreed before in this chat. At a limit the answer orders nothing more, and shows one button for the rest.
 - Inside such an agreement no answer waits long for files. It ends, and keeps in `waitsFor` what is still being
   made. When all of it is finished, `chats.goOn` (called after each job) starts the next answer, whose
   question has `context.finished` in place of words of a person. It goes on only while money of the
@@ -366,8 +368,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   for. A stop, a retry, or a password reset ends the wait. What is written meanwhile does not.
 - Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
-  costs counts towards the same $1.
-- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same $1. Clips
+  costs counts towards the same limit.
+- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same limit. Clips
   become projects of their own, so a key needs `generate` and `edit`, and may not be limited to one
   project. A long video takes many minutes, so an answer waits only briefly, and
   gives the links when it is asked again. A connected program can wait with `progress`.

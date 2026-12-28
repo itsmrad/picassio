@@ -1,6 +1,6 @@
 import { emptyProject } from "@picassio/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts";
+import { addStep, addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts";
 import { type ChatRemote, type Message, toTurns } from "../src/chat/server.ts";
 import { createChat, type Request } from "../src/chat/store.ts";
 import { suggestions } from "../src/chat/suggestions.ts";
@@ -54,6 +54,21 @@ test("typed text is added once, and a lost piece asks for the messages again", (
   expect(addTyping(hello, typing(0, "skipped a part", 2))).toBeNull();
   const done = [message({ id: "a", status: "done", parts: [text("Hi")] })];
   expect(addTyping(done, typing(2, " late"))).toBe(done);
+});
+
+test("a step takes its place, and a lost one asks for the messages again", () => {
+  const tool = (status: string) => ({ type: "tool" as const, id: "t", status });
+  const step = (at: number, part: ReturnType<typeof tool>, textBefore: number | null = null) => ({
+    ...{ messageId: "a", at, part, textBefore },
+  });
+  const start = [message({ id: "a", parts: [text("Hello")] })];
+  const begun = addStep(start, step(1, tool("running"), 5))!;
+  expect(begun[0]!.parts).toEqual([text("Hello"), tool("running")]);
+  expect(addStep(begun, step(1, tool("done"), 5))![0]!.parts[1]).toEqual(tool("done"));
+  expect(addStep(start, step(1, tool("running"), 9))).toBeNull();
+  expect(addStep(start, step(2, tool("running")))).toBeNull();
+  const done = [message({ id: "a", status: "done", parts: [text("Hi")] })];
+  expect(addStep(done, step(0, tool("done")))).toBe(done);
 });
 
 test("loading while text is typed does not take back what is on screen", () => {
