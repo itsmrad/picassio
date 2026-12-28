@@ -25,6 +25,12 @@ export function moveScene(plan: Plan, id: string, by: 1 | -1): Plan {
   return { ...plan, scenes };
 }
 
+/** Puts a removed scene back where it was, or at the end when the script is shorter now. */
+export function restoreScene(plan: Plan, scene: Scene, index: number): Plan {
+  if (plan.scenes.some((s) => s.id === scene.id)) return plan;
+  return { ...plan, scenes: plan.scenes.toSpliced(index, 0, scene) };
+}
+
 export const removeScene = (plan: Plan, id: string): Plan => ({
   ...plan,
   scenes: plan.scenes.filter((s) => s.id !== id),

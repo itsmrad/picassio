@@ -27,12 +27,13 @@ export function applyRun(run: Run, event: RunEvent): { run: Run; complete: boole
     const again = change.jobId !== task.jobId && { progress: 0, message: null };
     return { ...task, ...change, ...again };
   });
-  // Steps were added or removed, an event was missed, or the plan may be new.
+  // Steps were added or removed, an event was missed, the plan may be new, or a limit has a reason.
   const complete =
     tasks.length === total &&
     tasks.filter((t) => t.status === "succeeded").length === done &&
-    (now.status !== "review" || run.status === "review");
-  return { run: { ...run, ...now, tasks }, complete };
+    (now.status === run.status || !["review", "paused"].includes(now.status));
+  const pausedBy = now.status === "paused" ? run.pausedBy : null;
+  return { run: { ...run, ...now, pausedBy, tasks }, complete };
 }
 
 export function applyJob(run: Run, { id, progress, message }: JobEvent): Run {
@@ -43,15 +44,22 @@ export function applyJob(run: Run, { id, progress, message }: JobEvent): Run {
   };
 }
 
-export type SceneState = "waiting" | "working" | "done" | "failed";
+/** `ready`: made, but not on the timeline yet. */
+export type SceneState = "waiting" | "working" | "ready" | "done" | "failed";
 
-/** How far one scene is. Several steps can make it, and one step can make several scenes. */
+/**
+ * How far one scene is. Several steps can make it, and one step can make several scenes. All scenes
+ * reach the timeline together, and scenes that were made again are exchanged together.
+ */
 export function sceneState(run: Run, sceneId: string): { state: SceneState; task?: Task } {
-  const mine = run.tasks.filter((t) => t.scenes?.includes(sceneId));
+  const mine = run.tasks.filter((t) => t.scenes.includes(sceneId));
   const failed = mine.find((t) => t.status === "failed");
   if (failed) return { state: "failed", task: failed };
   const started = mine.find((t) => t.status === "started");
   if (started) return { state: "working", task: started };
-  const done = mine.length ? mine.every((t) => t.status === "succeeded") : false;
-  return { state: done || run.status === "succeeded" ? "done" : "waiting" };
+  const isDone = (t: Task) => t.status === "succeeded";
+  const making = mine.filter((t) => t.kind !== "update");
+  if (!making.length || !making.every(isDone)) return { state: "waiting" };
+  const placing = run.tasks.filter((t) => t.kind === "assemble" || (t.kind === "update" && mine.includes(t)));
+  return { state: placing.length && placing.every(isDone) ? "done" : "ready" };
 }
