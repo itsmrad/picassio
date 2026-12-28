@@ -289,3 +289,66 @@ inProject("the pages of styles start at their heading", async ({ page, project: 
   await page.getByRole("button", { name: "Copy a style" }).press("Enter");
   await expect(page.getByRole("heading", { name: "My style" })).toBeFocused();
 });
+
+inProject("a held Enter presses once", async ({ page, project }) => {
+  const { keyboard } = page;
+  /** Long enough for an answer to come back while the key is still down. */
+  const hold = async (key: string) => {
+    for (let i = 0; i < 20; i++) {
+      await keyboard.down(key);
+      await page.waitForTimeout(75);
+    }
+    await keyboard.up(key);
+  };
+  const clips = async () => (await project.doc()).tracks.flatMap((t) => t.clips).length;
+
+  // A paid button.
+  let asked = 0;
+  page.on("request", (r) => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/generate") asked++;
+  });
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await page.getByLabel("Prompt").fill("A blue cup");
+  const generate = page.getByRole("button", { name: /^Generate/ });
+  await expect(generate).toBeEnabled();
+  await generate.focus();
+  await hold("Enter");
+  await expect(page.getByRole("button", { name: "More for A blue cup" })).toBeVisible();
+  expect(asked).toBe(1);
+
+  // One that adds a clip.
+  await page.getByRole("tab", { name: "Library" }).click();
+  await page.getByRole("radio", { name: "Effects" }).click();
+  await page.getByRole("button", { name: "Add Pop to the timeline" }).focus();
+  await hold("Enter");
+  await expect.poll(clips).toBe(1);
+
+  // A menu opens and stays, instead of taking its first item.
+  for (const key of ["Enter", " "]) {
+    await page.getByRole("tab", { name: "Generate" }).click();
+    await page.getByRole("button", { name: "More for A blue cup" }).focus();
+    await hold(key);
+    await expect(page.getByRole("menu")).toBeVisible();
+    await keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toBeHidden();
+  }
+  expect(await clips()).toBe(1);
+  expect(asked).toBe(1);
+});
+
+inProject("closing a clip's menu does not move the focus to the top", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Library" }).click();
+  await page.getByRole("radio", { name: "Effects" }).click();
+  await page.getByRole("button", { name: "Add Pop to the timeline" }).click();
+  await expect
+    .poll(async () => (await project.doc()).tracks.flatMap((t) => t.clips).length)
+    .toBe(1);
+  const clip = (await project.doc()).tracks.flatMap((t) => t.clips)[0]!;
+  await page.locator(`[data-clip="${clip.id}"]`).click({ button: "right" });
+  await page.getByRole("menuitem").first().hover();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  // Longer than the wait before a lost focus is moved.
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("H1");
+});

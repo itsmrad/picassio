@@ -6,8 +6,10 @@ import "./lib/theme.ts";
 import { ConfirmEmailPage, ForgotPasswordPage, NewPasswordPage } from "./pages/account-email.tsx";
 import "./styles.css";
 import { keepFocus } from "./ui/keep-focus.ts";
+import { pressOnce } from "./ui/press-once.ts";
 
 keepFocus();
+pressOnce();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -33,8 +33,8 @@ export function keepFocus() {
   // A click beside every control means to have no focus.
   document.addEventListener(
     "pointerdown",
-    () => {
-      held = null;
+    ({ target }) => {
+      if (!held?.contains(target as Node)) held = null;
     },
     true,
   );
@@ -43,6 +43,8 @@ export function keepFocus() {
     moving = false;
     const { activeElement } = document;
     if (!isLost() || (activeElement !== document.body && activeElement !== held)) return;
+    // A menu that closes gives the focus back itself, or had none to give back.
+    if (held?.closest("[role=menu]")) return;
     held = null;
     const place = places.find((p) => p.isConnected);
     if (!place) return focusHeading();
