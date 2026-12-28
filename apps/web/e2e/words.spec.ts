@@ -79,4 +79,14 @@ test("a word is found, all its repeats are cut after a look, and cut words come 
   await page.keyboard.press("Space");
   await expect(page.getByRole("option", { name: "coffee." })).toHaveAttribute("data-spoken");
   await page.keyboard.press("Space");
+
+  // Ctrl+X takes the chosen words, not the clip that is selected in the timeline.
+  const voice = (await project.doc()).tracks.find((t) => t.role === "voice")!;
+  const clip = page.locator(`[data-clip="${voice.clips.at(-1)!.id}"]`);
+  await clip.click();
+  await expect(clip).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("option", { name: "goes", exact: true }).click();
+  await page.getByRole("option", { name: "in", exact: true }).click({ modifiers: ["Shift"] });
+  await page.keyboard.press("ControlOrMeta+x");
+  await expect.poll(text).toBe("today we make coffee. Water um slowly.");
 });

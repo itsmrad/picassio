@@ -21,7 +21,7 @@ import {
   type TranscriptWord,
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
-import { captionsOf, type Found, speaks } from "./transcript.ts";
+import { captionsOf, type Found, speaks, staysBehind } from "./transcript.ts";
 
 /** Words of a file that no clip plays. They go back in after `clip`, or before it with `head`. */
 export interface CutWords {
@@ -107,6 +107,11 @@ export function cutWords(doc: ProjectDoc, transcripts: Transcripts): CutWords[] 
   }
   return cuts.sort((a, b) => a.atMs - b.atMs || +a.head - +b.head);
 }
+
+/** The locked track that keeps cut words from coming back: their own, or one that would not move along. */
+export const lockedAgainst = (doc: ProjectDoc, cut: CutWords): Track | undefined =>
+  doc.tracks.find((t) => t.locked && t.clips.some((c) => c.id === cut.clipId)) ??
+  staysBehind(doc, cut.atMs);
 
 /** How far into its content a clip starts, at the speed it plays. */
 const contentStart = (clip: Clip) =>
@@ -250,6 +255,8 @@ function refill(
       ),
     ];
   }
+  // A cut up to the end of the video took the end of the music too.
+  if (track.role === "music") return before && isEnd ? lengthen(before) : [];
   // Something else was cut there. A picture must not turn black, so its neighbour shows longer.
   if (!isPicture) return [];
   if (before && (after || isEnd)) return lengthen(before);

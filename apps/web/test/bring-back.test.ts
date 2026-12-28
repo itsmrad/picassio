@@ -14,7 +14,7 @@ import {
   VideoClip,
 } from "@picassio/core";
 import { expect, test } from "vitest";
-import { bringBackOps, cutWords } from "../src/dock/bring-back.ts";
+import { bringBackOps, cutWords, lockedAgainst } from "../src/dock/bring-back.ts";
 import { captionTrack, cutOps, search, shownWords } from "../src/dock/transcript.ts";
 
 const run = (doc: ProjectDoc, ops: OpInput[]) =>
@@ -96,6 +96,23 @@ test.each([
   for (const id of ["trk_main", "trk_overlay", "trk_music"])
     expect(plays(whole, id)).toEqual(plays(doc, id));
   expect(whole.markers).toEqual(doc.markers);
+});
+
+test("words cut up to the end of the video come back with the music under them", () => {
+  const doc = talk();
+  const short = run(doc, cutOps([[4450, 6000]]));
+  const [gone] = cutWords(short, transcripts);
+  const whole = run(short, bringBackOps(short, gone!, transcripts));
+  expect(textOf(captions(whole))).toBe(TEXT);
+  for (const id of ["trk_main", "trk_music"]) expect(plays(whole, id)).toEqual(plays(doc, id));
+});
+
+test("words after the last clip of a locked recording do not come back", () => {
+  const doc = run(talk(), cutOps([[4450, 6000]]));
+  const [gone] = cutWords(doc, transcripts);
+  expect(lockedAgainst(doc, gone!)).toBeUndefined();
+  const locked = run(doc, [{ type: "track.update", trackId: "trk_main", patch: { locked: true } }]);
+  expect(lockedAgainst(locked, gone!)?.id).toBe("trk_main");
 });
 
 test("one of several cuts comes back, and the others stay", () => {
@@ -222,7 +239,5 @@ test("an hour of speech with 300 cuts is read quickly", () => {
   const start = performance.now();
   expect(cutWords(short, hour)).toHaveLength(300);
   expect(spokenWords(short, hour)).toHaveLength(8700);
-  const took = performance.now() - start;
-  console.log("read", took);
-  expect(took).toBeLessThan(1000);
+  expect(performance.now() - start).toBeLessThan(1000);
 });

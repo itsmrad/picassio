@@ -18,7 +18,7 @@ import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { cx } from "../ui/cx.ts";
 import { NumberField } from "../ui/number-field.tsx";
-import { bringBackOps, type CutWords } from "./bring-back.ts";
+import { bringBackOps, type CutWords, lockedAgainst } from "./bring-back.ts";
 import { clock } from "./clock.ts";
 import { SMART } from "./smart.ts";
 import { cutName, cutOps, cutsIn, search, staysBehind, wordNames } from "./transcript.ts";
@@ -47,7 +47,7 @@ export function cutVideo(editor: Editor, label: string, ops: OpInput[]) {
 /** Plays cut words again, unless a locked part would get out of step. */
 export function bringBack(editor: Editor, cut: CutWords, transcripts: Transcripts) {
   const { doc, commit, say } = editor.getState();
-  const locked = staysBehind(doc, cut.atMs);
+  const locked = lockedAgainst(doc, cut);
   if (locked) return say(unlock(locked.name, "bring the words back"), "error");
   commit(`Bring back "${cut.text.slice(0, 40)}"`, bringBackOps(doc, cut, transcripts));
 }

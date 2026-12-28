@@ -117,6 +117,7 @@ export function TranscriptText(props: Props) {
     if (fix || !words.length) return;
     const at = chosen?.to ?? -1;
     const last = words.length - 1;
+    const withMod = event.metaKey || event.ctrlKey ? event.key.toLowerCase() : "";
     const next = {
       ArrowLeft: at - 1,
       ArrowRight: at + 1,
@@ -129,9 +130,9 @@ export function TranscriptText(props: Props) {
       const inside = Math.min(last, Math.max(0, next));
       if (event.shiftKey && chosen) choose(chosen.from, inside);
       else go(inside);
-    } else if (event.key.toLowerCase() === "a" && (event.metaKey || event.ctrlKey)) {
+    } else if (withMod === "a") {
       setChosen({ from: 0, to: last });
-    } else if (event.key === "Delete" || event.key === "Backspace") {
+    } else if (event.key === "Delete" || event.key === "Backspace" || withMod === "x") {
       cut();
     } else if (event.key === "Enter" && chosen) correct(chosen.to);
     else if (event.key === "Escape" && chosen) setChosen(null);
