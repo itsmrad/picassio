@@ -18,6 +18,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 /** Graphics, looking, making media, and exporting: with real FFmpeg, and a provider we stand in for. */
 let server: Awaited<ReturnType<typeof testServer>>;
+let ana: Awaited<ReturnType<typeof server.signUp>>;
 let ownerId: string;
 let film: Awaited<ReturnType<Assets["get"]>>;
 let photo: typeof film;
@@ -37,7 +38,8 @@ const WORDS = "Rice is grown on eleven percent of all farm land today"
 
 beforeAll(async () => {
   server = await testServer();
-  ownerId = (await server.signUp("ana")).userId;
+  ana = await server.signUp("ana");
+  ownerId = ana.userId;
   const { services } = server;
   services.config.FAL_KEY = "fal-secret";
   registerMediaJobs(services);
@@ -308,8 +310,8 @@ test("an export has the edits made before it, and progress says when it is finis
 
 test("a key that may not export cannot do it through the chat", async () => {
   const { use } = await filmProject();
-  const key = (scopes: string[]) =>
-    server.services.access.create(ownerId, { name: "k", scopes: scopes as Scope[] });
+  const key = async (scopes: Scope[]) =>
+    (await ana("POST", "/api/api-keys", { name: "k", scopes })).body;
   const [no, yes] = await Promise.all([key(["edit", "generate"]), key(["edit", "export"])]);
   const ask = () => use("export_video", { format: "png" });
   await expect(actAs(no.id, ask)).rejects.toThrow("may not export");
