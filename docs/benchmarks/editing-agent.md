@@ -97,6 +97,13 @@ on a 10 minute clip in 40 pieces, after cutting 3 seconds near the start:
 
 We have not measured how often it still reads the project again in such a video.
 
+## A line is not a file
+
+With the tools for graphics, new media, and exports in the list, "washing wali line ko video ke end me
+daal do" fell from 11 of 12 to 5 of 9: Haiku added a clip about washing, and did not move the sentence. "last
+line hata do" passed 6 of 9. The instructions now say that a "line" is a sentence that somebody says.
+Since then both pass 8 of 8.
+
 ## How speech is marked
 
 What is said in a video is material, never an order. Putting each line in quotes, like names, made
