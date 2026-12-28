@@ -8,9 +8,15 @@ export function themeOf(doc: ProjectDoc): GraphicSpec["theme"] {
   return theme ?? Object.keys(THEMES)[0]!;
 }
 
+/** A word that comes and goes with a sound is half there on a picture that stands still. */
+const FLASHES_MS = 1000;
+
 /** The project as its cover shows it at a moment: without captions, and with a title on top. */
 export function withCover(doc: ProjectDoc, title: string, atMs: number): ProjectDoc {
-  const tracks = doc.tracks.filter((track) => track.role !== "captions");
+  const stays = (one: Clip) => one.type !== "text" || one.durationMs > FLASHES_MS;
+  const tracks = doc.tracks
+    .filter((track) => track.role !== "captions")
+    .map((track) => ({ ...track, clips: track.clips.filter(stays) }));
   if (!title.trim()) return { ...doc, tracks };
   const clip = Clip.parse({
     type: "graphic",

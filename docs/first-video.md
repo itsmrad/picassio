@@ -61,6 +61,7 @@ See [sharing](sharing.md).
 Open **To publish** in the same window for what you fill in where you post the video: title ideas, a
 description, tags, chapters, and a cover picture, each with a **Copy** button. Chapters from your markers
 and the picture are free. A model writes the rest from what is said, and its price is shown first.
+When the chat finishes a video, it has already written a title, a text, and hashtags, and chosen the cover.
 Picassio posts nothing by itself.
 
 Next: [let your own program edit for you](connect.md).

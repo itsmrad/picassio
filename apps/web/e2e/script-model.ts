@@ -25,6 +25,14 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     ],
   },
   {
+    when: /ready to post/,
+    steps: [
+      [
+        "It is ready.\n\n**Title**\n```text\nWho burnt the rice?\n```\n\nThe cover is under Export.",
+      ],
+    ],
+  },
+  {
     when: /polish/,
     pauseMs: 20,
     steps: [

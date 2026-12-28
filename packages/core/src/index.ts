@@ -1,6 +1,7 @@
 export * from "./caption-style.ts";
 export * from "./captions.ts";
 export * from "./chapters.ts";
+export * from "./covered.ts";
 export * from "./effects.ts";
 export * from "./ids.ts";
 export * from "./ops.ts";

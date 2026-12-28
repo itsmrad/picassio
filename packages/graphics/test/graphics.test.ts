@@ -369,7 +369,9 @@ describe("names beside and above their bars", () => {
         const spec: GraphicSpec = { template: id, variant, theme: "signal", content };
         const at = { localMs: 5900, durationMs: 6000, width, height };
         const texts = textsIn(context(width, height).ctx, spec, at);
-        const margin = width * (width > height ? 0.055 : width < height ? 0.085 : 0.07);
+        // The buttons of phone apps stand at the right of a tall video.
+        const tall = side === "left" ? 0.085 : 0.15;
+        const margin = width * (width > height ? 0.055 : width < height ? tall : 0.07);
         for (const name of names) {
           const { ink } = texts.find((r) => r.text === name)!;
           const gap = side === "left" ? ink.x - margin : width - margin - ink.x - ink.w;

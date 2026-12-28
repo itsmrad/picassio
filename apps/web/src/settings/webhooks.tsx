@@ -7,6 +7,7 @@ import { ago } from "../lib/format.ts";
 import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
+import { CopyText } from "../ui/copy-text.tsx";
 import { cx } from "../ui/cx.ts";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -14,7 +15,7 @@ import { Field } from "../ui/field.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { toast } from "../ui/toast.tsx";
-import { Confirm, CopyText, Facts, Loaded, Problem, Rows, Section, TextLink } from "./parts.tsx";
+import { Confirm, Facts, Loaded, Problem, Rows, Section, TextLink } from "./parts.tsx";
 
 const EVENTS = [
   { value: "export.finished", label: "An export has finished", short: "Exports" },

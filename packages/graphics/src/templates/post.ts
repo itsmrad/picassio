@@ -54,7 +54,7 @@ function draw(s: Stage, c: Content) {
   const head = 130 * u;
   const counts = c.likes !== undefined || c.comments !== undefined || c.date !== undefined;
   const foot = counts ? 96 * u : 0;
-  const pictureHeight = c.image && !wide ? inner * s.pick(0.6, 0.66, 0.4) : 0;
+  const pictureHeight = c.image && !wide ? inner * s.pick(0.6, s.tight ? 0.25 : 0.66, 0.4) : 0;
   const pictureWidth = beside ? inner * 0.42 : 0;
   const wordsWidth = inner - (beside ? pictureWidth + 40 * u : 0);
   const spare =

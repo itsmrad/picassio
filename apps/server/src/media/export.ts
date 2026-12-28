@@ -440,6 +440,17 @@ async function fetchFiles(
   return files;
 }
 
+/**
+ * What Instagram and YouTube ask of a file: its index at the front, and no edit list. An edit list is
+ * how FFmpeg would say that the first picture and sound come a little after zero.
+ */
+const FOR_APPS = ["-movflags", "+faststart+negative_cts_offsets", "-use_editlist", "0"];
+/**
+ * AAC puts 1024 samples of silence before the sound, and only an edit list would skip them. They take the
+ * place of the first 21 ms, so that all the rest stays with the picture.
+ */
+const EARLY = "atrim=start_sample=1024,asetpts=PTS-STARTPTS";
+
 interface RenderInput {
   services: Services;
   doc: ProjectDoc;
@@ -488,10 +499,10 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
       onProgress: kind === "audio" ? (done) => progress(done * 0.9, "Mixing sound") : undefined,
     });
   };
-  const sound = (loudness: Loudness) => [
-    ...["-af", finishSound(loudness, doc.audio.masterGainDb, settings.evenLoudness)],
-    ...soundEncoder(settings),
-  ];
+  const sound = (loudness: Loudness, early = false) => {
+    const filters = finishSound(loudness, doc.audio.masterGainDb, settings.evenLoudness);
+    return ["-af", early ? `${filters},${EARLY}` : filters, ...soundEncoder(settings)];
+  };
 
   if (kind === "audio") {
     const loudness = await makeSound();
@@ -562,9 +573,11 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     await ffmpeg.run([...joined, "-i", palette, ...use, output], options);
     return;
   }
-  const withSound = loudness ? ["-i", mix, "-map", "0:v", "-map", "1:a", ...sound(loudness)] : [];
-  const fastStart = settings.format === "mp4" ? ["-movflags", "+faststart"] : [];
-  await ffmpeg.run([...joined, ...withSound, "-c:v", "copy", ...fastStart, output], {
+  const isMp4 = settings.format === "mp4";
+  const withSound = loudness
+    ? ["-i", mix, "-map", "0:v", "-map", "1:a", ...sound(loudness, isMp4)]
+    : [];
+  await ffmpeg.run([...joined, ...withSound, "-c:v", "copy", ...(isMp4 ? FOR_APPS : []), output], {
     signal,
     timeoutMs: 2 * HOUR,
   });

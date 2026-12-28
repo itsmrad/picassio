@@ -58,7 +58,7 @@ function rows(s: Stage, c: Content) {
 
   // The heading fills the frame until the first point needs the room.
   const opened = arrived[0]!;
-  const headBottom = safe.y + s.pick(150, 230, 160) * u;
+  const headBottom = safe.y + s.pick(150, s.tight ? 160 : 230, 160) * u;
   const headRoom = { ...safe, h: headBottom - safe.y - 24 * u };
   const head = layout(s, c.heading, headRoom, {
     role: "title",

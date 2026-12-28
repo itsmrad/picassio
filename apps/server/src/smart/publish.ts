@@ -28,6 +28,8 @@ export interface PublishText {
   chapters: Chapter[];
   /** The project it was written from. Later edits can move the chapters. */
   revision: number;
+  /** The moment of the cover, when it was chosen in the chat. */
+  coverMs?: number;
 }
 
 const text = (most: number) => z.string().trim().min(1).max(most);

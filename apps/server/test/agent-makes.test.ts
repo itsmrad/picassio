@@ -12,6 +12,7 @@ import { Assets } from "../src/assets/service.ts";
 import { apiKeys, usage } from "../src/db/schema.ts";
 import type { Job } from "../src/jobs/queue.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
+import { registerSmartJobs } from "../src/smart/index.ts";
 import { stream } from "./fake-claude.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
 import { findsNobody } from "./provider.ts";
@@ -570,4 +571,35 @@ test("one message starts two exports at most, and knows them after an interrupti
   } finally {
     falIsSlow = false;
   }
+});
+
+test("a finished video gets a title, a text, hashtags, and a cover, kept where the user exports", async () => {
+  const { run, use, project } = await filmProject();
+  const post = {
+    title: "Rice needs how much land?",
+    text: "One plant feeds half of us. What did you eat today?",
+    hashtags: ["#rice", "farm land", "Rice", "चावल"],
+    cover: 4,
+  };
+  const { text, images } = await run("to_post", post);
+  expect(images!.length).toBe(1);
+  expect(await colourOf(images![0]!.data)).toBe("blue");
+  // The same red stands there for two seconds, and somebody speaks at once.
+  expect(text).toContain("Nothing moves in the first half second.");
+  expect(text).not.toContain("The first word comes");
+  expect(text).toContain(`\`\`\`text\n${post.text}\n\n#Rice #farmland #चावल\n\`\`\``);
+  const { jobs } = server.services;
+  registerSmartJobs(server.services);
+  const kept = await until(async () => {
+    const [job] = await jobs.list(ownerId, project.id, "publish.write");
+    return job?.status === "succeeded" && job.result;
+  });
+  expect(kept).toMatchObject({
+    titles: [post.title],
+    description: `${post.text}\n\n#Rice #farmland #चावल`,
+    coverMs: 4000,
+  });
+  await expect(use("to_post", { ...post, hashtags: ["a?b", "one", "two"] })).rejects.toThrow(
+    "cannot be a hashtag",
+  );
 });

@@ -141,7 +141,7 @@ export class Stage {
   private safeBox(captions: boolean): Box {
     const { w, h } = this;
     if (this.shape === "tall")
-      return { x: w * 0.085, y: h * 0.125, w: w * 0.81, h: h * (captions ? 0.585 : 0.655) };
+      return { x: w * 0.085, y: h * 0.14, w: w * 0.765, h: h * (captions ? 0.37 : 0.51) };
     const side = this.shape === "wide" ? 0.055 : 0.07;
     return {
       x: w * side,
@@ -149,6 +149,11 @@ export class Stage {
       w: w * (1 - side * 2),
       h: h * ((captions ? 0.765 : 0.925) - 0.075),
     };
+  }
+
+  /** Over captions a tall frame leaves words as little height as a square one. */
+  get tight(): boolean {
+    return this.shape === "tall" && this.captions;
   }
 
   pick<T>(wide: T, tall: T, square: T = tall): T {

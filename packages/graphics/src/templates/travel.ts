@@ -87,21 +87,25 @@ function pen(s: Stage, count: number, ms = s.realMs): number {
   return at + BEYOND * (1 - Math.exp(-rest / 900));
 }
 
+const pick = (s: Stage, wide: number, tall: number, square = tall) =>
+  s.pick(wide, s.tight ? square : tall, square);
+
 function draw(s: Stage, c: Content) {
   backdrop(s, "plain");
   const thing = THINGS[c.thing];
   const place = thing.floats ? "sea" : (c.place ?? HOME[c.thing] ?? "meadow");
   const land = landOf(s, place);
   const { ctx, u, w, h, safe } = s;
+  const deep = s.tight ? w : h;
   const count = c.stops.length;
   const at = pen(s, count);
   const last = count - 1;
   // Water is flat, whatever moves over it.
   const way = place === "sea" || s.variant === "along" ? 0 : s.variant === "up" ? -1 : 1;
-  const steep = way * s.pick(0.23, 0.36, 0.28);
+  const steep = way * (s.tight ? 0.15 : s.pick(0.23, way < 0 ? 0.23 : 0.36, 0.28));
 
-  const spacing = s.w * s.pick(0.46, 0.62, 0.56);
-  const ends = { first: w * s.pick(0.13, 0.12, 0.12), last: w * s.pick(0.74, 0.76, 0.77) };
+  const spacing = s.w * pick(s, 0.46, 0.62, 0.56);
+  const ends = { first: w * pick(s, 0.13, 0.12, 0.12), last: w * pick(s, 0.74, 0.76, 0.77) };
   const floor = safe.y + safe.h;
   const roll = (x: number) =>
     place === "sea"
@@ -113,10 +117,14 @@ function draw(s: Stage, c: Content) {
     const bx = lerp(w * (way ? 0.3 : 0.34), ends.last, done);
     const by =
       way > 0
-        ? lerp(floor - h * s.pick(0.1, 0.09), floor - h * 0.012, done)
+        ? lerp(floor - deep * pick(s, 0.1, 0.09), floor - deep * 0.012, done)
         : way < 0
-          ? lerp(floor - h * 0.03, floor - h * s.pick(s.captions ? 0.1 : 0.2, 0.16, 0.1), done)
-          : floor - h * s.pick(s.captions ? 0.08 : 0.13, 0.06, 0.07);
+          ? lerp(
+              floor - deep * 0.03,
+              floor - deep * pick(s, s.captions ? 0.1 : 0.2, 0.08, 0.1),
+              done,
+            )
+          : floor - deep * pick(s, s.captions ? 0.08 : 0.13, 0.06, 0.07);
     // It draws back so far that the first stop stays in view. This only ever falls, so the
     // land never jumps or comes closer again.
     const zoom = at > 0 ? (1 + ((at * spacing) / (bx - ends.first)) ** 4) ** -0.25 : 1;
@@ -132,11 +140,11 @@ function draw(s: Stage, c: Content) {
   const values = c.stops.flatMap((stop) => (stop.value === undefined ? [] : [stop.value]));
   const counted = values.length === count;
   const most = Math.max(...values.map(Math.abs), 1e-9);
-  const large = Math.min(w, h) * s.pick(0.15, 0.135, 0.125);
+  const large = Math.min(w, h) * pick(s, 0.15, 0.135, 0.125);
   const sizeAt = (i: number) => {
     // Captions leave less sky, and a sign has to fit above it.
     if (!thing.rolls)
-      return large * s.pick(0.86, 0.83, 0.66) * (thing.size ?? 1) * (s.captions ? 0.7 : 1);
+      return large * pick(s, 0.86, 0.83, 0.66) * (thing.size ?? 1) * (s.captions ? 0.7 : 1);
     const share = counted
       ? Math.sqrt(Math.abs(c.stops[i]!.value!) / most)
       : 0.45 + (0.55 * i) / last;
@@ -148,7 +156,7 @@ function draw(s: Stage, c: Content) {
   };
   const r = along(sizeAt);
 
-  const horizon = by - way * h * 0.05 - h * s.pick(0.06, 0.04);
+  const horizon = by - way * deep * 0.05 - deep * pick(s, 0.06, 0.04);
   const told = wording(s, c, land, { way, counted });
   const low = told.block.y + told.block.h + 150 * u;
   // In narrow frames the words need the whole sky, so the sun stands low behind the hills.
@@ -522,14 +530,14 @@ function wording(s: Stage, c: Content, land: Land, now: { way: number; counted: 
     on: land.sky,
   };
   const title = c.title
-    ? layout(s, c.title, { ...room, h: s.pick(84, 160, 130) * u }, heading).box
+    ? layout(s, c.title, { ...room, h: pick(s, 84, 160, 130) * u }, heading).box
     : undefined;
   const y = title ? title.y + title.h + 22 * u : safe.y;
-  const tall = s.pick(196, 230, 190) * u;
+  const tall = pick(s, 196, 230, 190) * u;
   // An accent that is hard to read on this sky gives way to ink, and is not muddied.
   const hero: TextOptions = {
     role: "hero",
-    max: now.counted ? s.pick(230, 240, 210) : s.pick(170, 160, 150),
+    max: now.counted ? pick(s, 230, 240, 210) : pick(s, 170, 160, 150),
     min: 60,
     maxLines: 1,
     align,
@@ -584,7 +592,8 @@ function wording(s: Stage, c: Content, land: Land, now: { way: number; counted: 
 function story(s: Stage, c: Content, told: ReturnType<typeof wording>) {
   const { u } = s;
   const { room, y } = told;
-  if (c.title) text(s, c.title, { ...room, h: s.pick(84, 160, 130) * u }, told.heading, { at: 80 });
+  if (c.title)
+    text(s, c.title, { ...room, h: pick(s, 84, 160, 130) * u }, told.heading, { at: 80 });
   const big = { ...room, y, h: told.tall };
   if (!told.counted) {
     const i = Math.max(0, s.current(c.stops.length, 700));

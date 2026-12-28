@@ -7,9 +7,8 @@ import { Draft } from "../agent/draft.ts";
 import type { Asset } from "../assets/service.ts";
 import { arrange } from "./place.ts";
 
-/** Draws what a viewer sees of a film that is not made yet: its picture with captions and all that is written on it. */
-export function finisher(plan: FilmPlan, { title, label }: { title: string; label?: string }) {
-  registerFonts();
+/** The project of a film that is not made yet, with captions and all that is written on it. */
+export function projectOf(plan: FilmPlan, { title, label }: { title: string; label?: string }) {
   const { width, height } = SHAPES[plan.shape];
   const draft = new Draft(emptyProject({ width, height, fps: FPS }));
   const asset = {
@@ -20,7 +19,13 @@ export function finisher(plan: FilmPlan, { title, label }: { title: string; labe
     ...{ asset, plan, title, loudness: {}, files: new Map(), replaces: [] },
     ...(label && { label }),
   });
-  const { doc } = draft;
+  return draft.doc;
+}
+
+/** Draws what a viewer sees of a film that is not made yet. */
+export function finisher(plan: FilmPlan, film: { title: string; label?: string }) {
+  registerFonts();
+  const doc = projectOf(plan, film);
   /** `frame` counts from the start of the film. */
   return async (picture: Buffer, frame: number, size: { width: number; height: number }) => {
     const image = await loadImage(picture);

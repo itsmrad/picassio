@@ -14,8 +14,8 @@ import { useKept } from "../lib/kept.ts";
 import { readAgain } from "../lib/queries.ts";
 import { lastFrameMs, NotHereYet, stillAt } from "../preview/player.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
-import { CopyText } from "../settings/parts.tsx";
 import { Button } from "../ui/button.tsx";
+import { CopyText } from "../ui/copy-text.tsx";
 import { Input } from "../ui/input.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { Select } from "../ui/select.tsx";
@@ -29,6 +29,7 @@ interface Written {
   tags: string[];
   chapters: Chapter[];
   revision: number;
+  coverMs?: number;
 }
 
 /** What a person needs where they publish. Nothing is posted from here. */
@@ -57,7 +58,7 @@ export function Kit() {
       <Writer busy={jobs.some(isActive)} again={!!written} failed={failed} />
       {written && <Words written={written} />}
       <Chapters written={written} />
-      <Cover title={written?.titles[0]} />
+      <Cover title={written?.titles[0]} chosenMs={written?.coverMs} />
     </div>
   );
 }
@@ -233,7 +234,7 @@ function Chapters({ written }: { written?: Written }) {
 }
 
 /** A picture of the video with a title on it. The export draws the same one in full quality. */
-function Cover({ title: idea }: { title?: string }) {
+function Cover({ title: idea, chosenMs }: { title?: string; chosenMs?: number }) {
   const queries = useQueryClient();
   const projectId = useEditor((s) => s.projectId);
   const name = useEditor((s) => s.name);
@@ -241,12 +242,13 @@ function Cover({ title: idea }: { title?: string }) {
   const saved = useEditor((s) => s.status === "saved");
   const last = Math.floor(lastFrameMs(doc));
   const playheadMs = usePlayback((s) => s.timeMs);
-  const [chosenMs, setAtMs] = useState(Math.round(playheadMs));
+  const [picked, setAtMs] = useState<number | null>(null);
+  const [openedMs] = useState(Math.round(playheadMs));
   const [typed, setTyped] = useState<string | null>(null);
   const [doing, setDoing] = useState<"copy" | "save" | null>(null);
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
-  const atMs = Math.min(chosenMs, last);
-  const title = typed ?? (idea ?? name).slice(0, 60);
+  const atMs = Math.min(picked ?? chosenMs ?? openedMs, last);
+  const title = typed ?? (chosenMs === undefined ? (idea ?? name).slice(0, 60) : "");
   const cover = useMemo(() => withCover(doc, title, atMs), [doc, title, atMs]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const missing = useDrawn(canvas, cover, atMs);
