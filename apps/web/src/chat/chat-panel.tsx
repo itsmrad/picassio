@@ -6,7 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useAssets } from "../dock/assets.ts";
 import { startsWithBrief } from "../dock/open.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
-import { RunLine } from "../runs/run-line.tsx";
+import { RunLine, useRunNews } from "../runs/run-line.tsx";
 import { useRun } from "../runs/server.ts";
 import { openKeys } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
@@ -37,6 +37,7 @@ export function ChatPanel() {
   const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
   const { run } = newest;
+  useRunNews(newest, video);
   const state = run && `${run.id} ${run.status} ${run.message ?? ""}`;
   const [seen, setSeen] = useKept<string>(`picassio.video.seen.${projectId}`, "");
   if (video && state && state !== seen) setSeen(state);

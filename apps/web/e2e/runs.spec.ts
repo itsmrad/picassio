@@ -111,7 +111,8 @@ test("a brief becomes a script, the script is changed, and its scenes land on th
   await button(page, "Back to chat").click();
   await page.getByRole("button", { name: /^Redo .* did not work/ }).click({ timeout: 20_000 });
   await expect(page.getByRole("alert").filter({ hasText: "did not work" })).toBeVisible();
-  await expect(page.getByText("Your video is ready")).toBeVisible();
+  const now = page.getByRole("region", { name: "Video in progress" });
+  await expect(now.getByRole("status")).toHaveText("Your video is ready");
 });
 
 test("a new person starts from words, and hears about a missing voice key before paying", async ({
@@ -319,6 +320,22 @@ test("a change that was not saved stays, and a video that did not load is not a 
   expect((await stored()).title).toBe("Written in another window");
   await expect(button(page, "Make the video")).toBeEnabled();
 
+  // Nor with the second press of a double click, which began before the newer script came.
+  await elsewhere({ title: "Written there again" });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/plan", (route) => held.then(() => route.continue()), { times: 1 });
+  await scene(page, 1).getByLabel("Headline").fill("Written here again");
+  await button(page, "Make the video").click();
+  await page.mouse.down();
+  answer();
+  await expect(page.getByLabel("Title")).toHaveValue("Written there again");
+  await expect(button(page, "Make the video")).toBeEnabled();
+  await page.mouse.up();
+  await expect(page.getByText(/This is the newest one: read it/)).toBeVisible();
+
   // The scene is gone there, so the change to it has no place.
   await elsewhere({ scenes: (await stored()).scenes.slice(0, 3) });
   await scene(page, 4).getByLabel("Headline").fill("Too late");
@@ -333,7 +350,7 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await expect(page.getByText("Your video could not be loaded")).toBeVisible();
   await page.unroute(/\/api\/runs\?/);
   await button(page, "Try again").click();
-  await expect(page.getByLabel("Title")).toHaveValue("Written in another window");
+  await expect(page.getByLabel("Title")).toHaveValue("Written there again");
 });
 
 test("a new brief ends the warning about the script it replaces", async ({ page }) => {
