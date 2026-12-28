@@ -324,8 +324,11 @@ test("a program finds the user's other files and adds one, and a narrower key do
   const theirs = await talk(eve, "secret");
   const { assets } = server.services;
   const about = {
-    ...{ ownerId: ana.userId, kind: "image", mime: "image/png" },
-    ...{ status: "ready", source: "upload" },
+    ownerId: ana.userId,
+    kind: "image",
+    mime: "image/png",
+    status: "ready",
+    source: "upload",
   } as const;
   await assets.create({ ...about, name: "half.png", status: "processing" });
   await assets.create({ ...about, name: "lesson.png", source: "reference" });
