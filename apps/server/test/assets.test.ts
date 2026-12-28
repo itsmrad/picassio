@@ -53,7 +53,9 @@ test("an upload that breaks off before it is read does not stop the server", asy
     },
   });
   // Refused without a look at the body. An error nobody handles fails the whole test run.
-  const headers = { cookie: ana.cookie, origin: "http://localhost:5173" };
+  // Without a length, the size check would wait for the end of the body first.
+  const origin = "http://localhost:5173";
+  const headers = { cookie: ana.cookie, origin, "content-length": "2" };
   const answer = await server.app.request(`/api/assets/${id}/upload?offset=8`, {
     ...({ method: "PUT", headers, body, duplex: "half" } as RequestInit),
   });
