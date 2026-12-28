@@ -46,6 +46,8 @@ const NEVER = new AbortController().signal;
 const MAX_SCENE = 200_000;
 const MAX_SHOWN = 24_000;
 const MAX_KNOWN = 4000;
+/** Shots in one look. Programs give up on a tool after a minute, and each shot takes most of a second. */
+const MOST_SHOTS = 40;
 /** Browsers for looking, on this server at the same time. Each takes several cores for seconds. */
 const MOST_LOOKING = 2;
 /** What one frame in full size costs, in seconds of one core. */
@@ -260,7 +262,8 @@ export const sceneLook = defineTool({
     const { unseen, unanswered } = standing(kept.seen, toSee);
     const open = [...unseen, ...unanswered];
     const wanted = input.shots ?? (open.length ? open : toSee.map(({ id }) => id));
-    const chosen = plan.shots.flatMap(({ id }, i) => (wanted.includes(id) ? [i] : []));
+    const all = plan.shots.flatMap(({ id }, i) => (wanted.includes(id) ? [i] : []));
+    const chosen = all.slice(0, MOST_SHOTS);
     if (!chosen.length) {
       const ids = plan.shots.map((shot) => shot.id).join(", ");
       throw new AppError(422, "unknown_ref", `There is no such shot. There are: ${ids}.`);
@@ -289,6 +292,8 @@ export const sceneLook = defineTool({
         text: [
           notCounted(kept.problems),
           `Each shot stands under its words, with the frames before, at, and after what happens. In [ ] is what is said during this shot. Captions come later.\n${contained(now.map(({ id, heard }) => `${id}: ${heardText(heard)}`).join("\n"))}`,
+          all.length > chosen.length &&
+            `${all.length - chosen.length} more are left. Call scene_look again for them.`,
           'Judge each one as somebody without sound: {"shot","sees","tells","fix"} in saw. If tells is no, repair it with scene and look again.',
           drawn.notes.length && `The light:\n${lines(drawn.notes)}`,
           report(checked),
