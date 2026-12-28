@@ -111,7 +111,8 @@ test("a film from the first version opens, is drawn, and can be changed", async 
   const changed = await use("scene", { shots: [{ id: "boast", camera: { angle: 30 } }] });
   expect(changed.text).not.toContain("NOT saved");
   const its = and(eq(scenes.projectId, episodeId), eq(scenes.name, "film"));
-  const [{ film }] = (await db().select().from(scenes).where(its)) as [{ film: FilmInput }];
+  const [row] = await db().select().from(scenes).where(its);
+  const { film } = row!;
   expect(film.shots).toHaveLength(FIRST.shots.length);
   expect(film.cast).toEqual(FIRST.cast);
   expect(await server.services.scenes.list(ana.userId, projectId)).toEqual([]);
