@@ -59,7 +59,7 @@ export function planAd(
     promise: { title: words.promise },
     run: {},
     price: { title: words.priceTitle ?? "Yours for", price: words.price, note: words.action },
-    end: { title: words.name, note: words.note, action: words.action },
+    end: { title: words.name, note: words.note ?? words.price, action: words.action },
   };
   const texts = words.points.map(({ text }) => ({ title: text }));
   const needs = (points: number) =>

@@ -329,7 +329,7 @@ function stack(
       )
     : null;
   const note = c.note
-    ? fit(c.note, noteH - gap, { role: "body", max: 60, min: 40, maxLines: 2, color: colors.ink })
+    ? fit(c.note, noteH - gap, { role: "body", max: 72, min: 40, maxLines: 2, color: colors.ink })
     : null;
   const heights = [
     title?.box.h,
@@ -492,7 +492,7 @@ function arch(s: Stage, c: Content) {
   ctx.clip();
   filmed(s, c, box);
   ctx.restore();
-  const room = tall ? { ...safe, h: area.y - safe.y - 24 * u } : { ...safe, w: w * 0.46 - safe.x };
+  const room = tall ? { ...safe, h: area.y - safe.y - 80 * u } : { ...safe, w: w * 0.46 - safe.x };
   stack(s, c, room, tall ? "center" : "left", "middle");
 }
 

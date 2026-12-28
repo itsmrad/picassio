@@ -1,13 +1,15 @@
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newId } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import type { KeyInput } from "../src/ai/keys.ts";
 import type { ProviderId } from "../src/ai/providers.ts";
 import { seal } from "../src/ai/seal.ts";
 import { createApp } from "../src/app.ts";
 import { type Database, openDatabase } from "../src/db/client.ts";
-import { providerKeys } from "../src/db/schema.ts";
+import { jobs, providerKeys } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { createServices, type Services } from "../src/services.ts";
 
@@ -136,3 +138,22 @@ const buzz = [1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 21]
   .join("+");
 /** For FFmpeg's `aevalsrc`: a buzz at a changing pitch, in syllables, which passes for a voice. */
 export const VOICE = `0.12*(${buzz})*max(0,sin(2*PI*2*t))`;
+
+/** Holds places of a person for jobs of these types, for as long as a test needs. */
+export async function fillPlaces(
+  { services }: Pick<Awaited<ReturnType<typeof testServer>>, "services">,
+  ownerId: string,
+  ...types: string[]
+) {
+  const { db } = services.database;
+  const leaseUntil = new Date(Date.now() + 600_000);
+  const status = "running" as const;
+  const rows = types.map((type) => ({
+    id: newId("tsk"),
+    ...{ type, ownerId, payload: {}, leaseUntil, status },
+  }));
+  await db.insert(jobs).values(rows);
+  return async () => {
+    for (const { id } of rows) await db.delete(jobs).where(eq(jobs.id, id));
+  };
+}

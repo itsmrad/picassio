@@ -2,6 +2,7 @@ import { type ProjectDoc, projectDurationMs, snapToFrame } from "@picassio/core"
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useStuckFiles } from "../dock/import.ts";
 import { smartActions } from "../dock/smart.ts";
 import { useUploads } from "../dock/uploads.ts";
 import { playback } from "../editor/playback.ts";
@@ -596,6 +597,7 @@ function ArrivingFiles({ doc }: { doc: ProjectDoc }) {
   const arriving = useView((s) => s.arriving);
   const pxPerMs = useView((s) => s.pxPerMs);
   const uploads = useUploads((s) => s.uploads);
+  const stuck = useStuckFiles((s) => !!s.text);
   if (!arriving.length) return null;
   const rows = rowTops(doc);
   return arriving.map(({ assetId, name, trackId, ms }, i) => {
@@ -605,7 +607,9 @@ function ArrivingFiles({ doc }: { doc: ProjectDoc }) {
     const upload = uploads[assetId];
     const share = upload ? Math.floor((100 * upload.sentBytes) / upload.totalBytes) : 100;
     const status = !upload
-      ? "Preparing"
+      ? stuck
+        ? "Stuck. See the library."
+        : "Preparing"
       : upload.state === "failed"
         ? "Stopped. See the library."
         : upload.state === "offline"
