@@ -1,3 +1,4 @@
+import { FIGURE_NAMES, figureNamed } from "./figures.ts";
 import { cut } from "./template.ts";
 
 /** Reads a small part of SVG: shapes, groups, and our own marks for how they move. */
@@ -21,6 +22,8 @@ export interface Mark {
   text: string;
   /** The transform it was written with. */
   matrix: Matrix;
+  /** Part of a figure that we drew, and not of what was written. */
+  ours?: true;
 }
 
 export const STILL: Matrix = [1, 0, 0, 1, 0, 0];
@@ -50,7 +53,7 @@ export const numbers = (text = "") =>
   (text.match(/[-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/gi) ?? []).map(Number);
 
 const SHAPES = ["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"];
-export const TAGS = ["g", ...SHAPES, "icon", "person", "text"];
+export const TAGS = ["g", ...SHAPES, "figure", "icon", "person", "text"];
 
 /** The marks in a scene, or what is wrong with it in words that say what to change. */
 export function readScene(source: string): { marks: Mark[]; problems: string[] } {
@@ -108,12 +111,73 @@ export function readScene(source: string): { marks: Mark[]; problems: string[] }
     };
     if (SHAPES.includes(tag) && !mark.curves.length)
       problems.push(`<${tag}${at.id ? ` id="${cut(at.id)}"` : ""}> has no size or no path`);
+    if (tag === "figure") fillIn(mark, problems);
     parent.children.push(mark);
     if (!alone) open.push(mark);
   }
   if (open.length > 1) problems.push(`<${cut(open.at(-1)!.tag)}> is never closed`);
   return { marks: root.children, problems: [...new Set(problems)] };
 }
+
+/** Turns `<figure name="whale" x y width>` into a group with all that it is made of. */
+function fillIn(mark: Mark, problems: string[]) {
+  const { name = "", then = "", fill = "", ...rest } = mark.at;
+  const first = drawn(name, { ...rest, fill }, problems);
+  mark.tag = "g";
+  // The colour is that of one part and not of all.
+  mark.at = rest;
+  if (!first) return;
+  mark.children = [first];
+  if (!then) return;
+  const [, step, next = ""] = /^\s*([\d.]+)\s+(\S+)\s*$/.exec(then) ?? [];
+  if (!step) {
+    problems.push(`then="${cut(then)}": write a step and a figure, such as "2 sleeper-awake"`);
+    return;
+  }
+  const second = drawn(next, { ...rest, fill }, problems);
+  if (!second) return;
+  first.at = { out: `${step} swap` };
+  second.at = { in: `${step} swap` };
+  mark.children.push(second);
+}
+
+function drawn(name: string, at: Record<string, string>, problems: string[]): Mark | undefined {
+  const { x, y, width, height, flip, fill } = at;
+  const figure = figureNamed(name);
+  if (!figure) {
+    problems.push(
+      `there is no figure "${cut(name)}". There are ${FIGURE_NAMES.join(", ")}. Or draw it yourself`,
+    );
+    return;
+  }
+  const [left = 0] = numbers(x);
+  const [top = 0] = numbers(y);
+  const [high] = numbers(height);
+  const wide = numbers(width)[0] ?? (high ? (high * 400) / figure.high : 400);
+  const size = wide / 400;
+  const isFlipped = flip !== undefined && flip !== "false";
+  return {
+    ...{ tag: "g", at: {}, curves: [], text: "", ours: true },
+    children: marksOf(figure.marks.replaceAll("@", fill || figure.color)),
+    matrix: isFlipped ? [-size, 0, 0, size, left + wide, top] : [size, 0, 0, size, left, top],
+  };
+}
+
+const known = new Map<string, Mark[]>();
+function marksOf(source: string): Mark[] {
+  let marks = known.get(source);
+  if (!marks) {
+    if (known.size > 100) known.clear();
+    marks = readScene(source).marks.map(asOurs);
+    known.set(source, marks);
+  }
+  return marks;
+}
+const asOurs = (mark: Mark): Mark => ({
+  ...mark,
+  ours: true,
+  children: mark.children.map(asOurs),
+});
 
 const unescaped = (text: string) =>
   text
