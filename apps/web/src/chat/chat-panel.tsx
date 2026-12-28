@@ -1,11 +1,11 @@
 import { CircleAlert, Clapperboard, History, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useEditor, useEditorStore } from "../editor/store.ts";
-import { MakeVideo, RunLine } from "../runs/make-video.tsx";
+import { RunLine } from "../runs/run-line.tsx";
 import { type Run, useRun } from "../runs/server.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -21,6 +21,10 @@ import { suggestions } from "./suggestions.ts";
 import { type TurnActions, TurnView } from "./turn.tsx";
 import { type Chat, type Edit, isActive, type Mode, type Turn } from "./types.ts";
 
+/** Loaded when it is first opened. Most visits only need the conversation. */
+const MakeVideo = lazy(async () => ({
+  default: (await import("../runs/make-video.tsx")).MakeVideo,
+}));
 const NO_EDITS: Edit[] = [];
 
 /** The conversation about the open project. */
@@ -28,7 +32,7 @@ export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
   const [video, setVideo] = useState(false);
-  const { run, loading } = useRun(projectId);
+  const newest = useRun(projectId);
   useEffect(() => {
     const store = createChat(serverChat(projectId), projectId);
     setChat(store);
@@ -44,10 +48,12 @@ export function ChatPanel() {
               Back to chat
             </Button>
           </header>
-          <MakeVideo run={run} loading={loading} />
+          <Suspense fallback={null}>
+            <MakeVideo {...newest} />
+          </Suspense>
         </>
       ) : (
-        chat && <Conversation chat={chat} run={run} onVideo={() => setVideo(true)} />
+        chat && <Conversation chat={chat} run={newest.run} onVideo={() => setVideo(true)} />
       )}
     </aside>
   );

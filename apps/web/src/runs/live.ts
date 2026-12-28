@@ -16,6 +16,19 @@ export interface JobEvent {
   message: string | null;
 }
 
+const TITLES: Record<Run["status"], string> = {
+  active: "Making your video",
+  review: "Your script is ready",
+  paused: "Paused",
+  succeeded: "Your video is ready",
+  failed: "Something did not work",
+  cancelled: "Stopped",
+};
+export const runTitle = ({ status, pausedBy }: Pick<Run, "status" | "pausedBy">) =>
+  status === "paused" && pausedBy === "run_limit"
+    ? "Stopped at your spending limit"
+    : TITLES[status];
+
 /** Puts an event into a run. `complete` is false when the run has to be read again. */
 export function applyRun(run: Run, event: RunEvent): { run: Run; complete: boolean } {
   const { changed, total, done, ...now } = event;
@@ -60,6 +73,8 @@ export function sceneState(run: Run, sceneId: string): { state: SceneState; task
   const isDone = (t: Task) => t.status === "succeeded";
   const making = mine.filter((t) => t.kind !== "update");
   if (!making.length || !making.every(isDone)) return { state: "waiting" };
-  const placing = run.tasks.filter((t) => t.kind === "assemble" || (t.kind === "update" && mine.includes(t)));
+  const placing = run.tasks.filter(
+    (t) => t.kind === "assemble" || (t.kind === "update" && mine.includes(t)),
+  );
   return { state: placing.length && placing.every(isDone) ? "done" : "ready" };
 }

@@ -1,52 +1,51 @@
 import { findClip } from "@picassio/core";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { useMarkClips } from "../chat/mark.ts";
 import { dollars } from "../chat/words.ts";
 import { useEditor } from "../editor/store.ts";
+import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Popover } from "../ui/popover.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { Spinner } from "../ui/spinner.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import { toast } from "../ui/toast.tsx";
 import { LimitField } from "./brief-form.tsx";
-import { sceneState } from "./live.ts";
+import { runTitle, type SceneState, sceneState } from "./live.ts";
 import type { Scene } from "./plan.ts";
 import { ScenePicture } from "./scene-picture.tsx";
-import { type Run, redoScene, resume, stop, type Task } from "./server.ts";
-
-export const TITLES: Record<Run["status"], string> = {
-  active: "Making your video",
-  review: "Your script is ready",
-  paused: "Stopped at your spending limit",
-  succeeded: "Your video is ready",
-  failed: "Something did not work",
-  cancelled: "Stopped",
-};
+import { type Run, redoScene, resume, runKey, stop, type Task } from "./server.ts";
 
 /** A run as it works: what it costs, each scene, and what to do when it stops. */
 export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
   const { status, tasks, plan, spentUsd, budgetUsd } = run;
+  const queries = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [limit, setLimit] = useState<number | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const done = tasks.filter((t) => t.status === "succeeded").length;
   const working = tasks.filter((t) => t.status === "started");
-  // Continuing at the old limit would stop again at once.
-  const nextLimit = limit ?? (status === "paused" ? Math.ceil(budgetUsd * 1.5) : budgetUsd);
+  const atLimit = run.pausedBy === "run_limit";
+  // Another limit or an empty account stopped it, so a higher limit here would not help.
+  const asksLimit = status !== "paused" || atLimit;
+  const nextLimit = limit ?? (atLimit ? Math.ceil(budgetUsd * 1.5) : roomyLimit(run));
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
+    setRefused(null);
     try {
       await work();
       setLimit(null);
     } catch (error) {
-      toast((error as Error).message, { kind: "error" });
+      setRefused((error as Error).message);
     }
+    // Also after a refusal: it may have moved on in another tab.
+    await readAgain(queries, runKey(run.id));
     setBusy(false);
   };
-  const again = () => act(() => resume(run.id, nextLimit));
+  const again = () => act(() => resume(run.id, asksLimit ? { budgetUsd: nextLimit } : {}));
 
   return (
     <section aria-label="Video in progress" className="flex min-h-0 flex-1 flex-col">
@@ -54,7 +53,7 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
         <header className="flex flex-col gap-1.5">
           <h3 className="font-semibold text-lg">{plan?.title ?? "Your video"}</h3>
           <p role="status" className="text-text-2">
-            {TITLES[status]}
+            {runTitle(run)}
             {working.length > 1 && `, ${working.length} steps at once`}
           </p>
           <Progress value={done / Math.max(1, tasks.length)} label="Steps finished" />
@@ -73,7 +72,7 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
             </p>
           )}
         </header>
-        <Steps tasks={tasks.filter((t) => !t.scenes?.length)} />
+        <Steps tasks={tasks.filter((t) => !t.scenes.length)} />
         {plan && (
           <ol aria-label="Scenes" className="flex flex-col divide-y divide-bg-3">
             {plan.scenes.map((scene, i) => (
@@ -93,6 +92,11 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
         )}
       </div>
       <footer className="flex flex-none flex-col gap-2 border-t border-bg-3 px-4 py-3">
+        {refused && (
+          <p role="alert" className="text-danger text-sm">
+            {refused}
+          </p>
+        )}
         {status === "active" ? (
           <>
             <Button busy={busy} onClick={() => act(() => stop(run.id))}>
@@ -104,7 +108,7 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
           <>
             {status !== "succeeded" && (
               <>
-                <LimitField value={nextLimit} onChange={setLimit} />
+                {asksLimit && <LimitField value={nextLimit} onChange={setLimit} />}
                 <Button look="primary" busy={busy} onClick={again}>
                   {status === "failed" ? "Try again" : "Continue"}
                 </Button>
@@ -119,6 +123,10 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
     </section>
   );
 }
+
+/** The limit it has, or a higher one when most of it is used and the work would soon stop. */
+const roomyLimit = ({ spentUsd, budgetUsd }: Run) =>
+  spentUsd > budgetUsd * 0.9 ? Math.ceil(spentUsd * 1.5) : budgetUsd;
 
 /** Work that is not for one scene. Finished steps fold away. */
 function Steps({ tasks }: { tasks: Task[] }) {
@@ -156,6 +164,14 @@ function Steps({ tasks }: { tasks: Task[] }) {
     </div>
   );
 }
+
+const SAYS: Record<SceneState, string> = {
+  waiting: "Waiting",
+  working: "Working on it",
+  ready: "Ready, added with the rest",
+  done: "Done",
+  failed: "It did not work.",
+};
 
 interface RowProps {
   run: Run;
@@ -200,13 +216,7 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
         <span
           className={state === "failed" ? "text-danger text-sm" : "truncate text-sm text-text-2"}
         >
-          {state === "failed"
-            ? (task?.error ?? "It did not work.")
-            : state === "working"
-              ? (task?.message ?? "Working on it")
-              : state === "done"
-                ? "Done"
-                : "Waiting"}
+          {(state === "failed" ? task?.error : task?.message) ?? SAYS[state]}
         </span>
         {state === "working" && <Progress value={task?.progress ?? 0} label={`Scene ${number}`} />}
       </div>
@@ -226,9 +236,7 @@ function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [limit, setLimit] = useState<number | null>(null);
-  const { spentUsd, budgetUsd } = run;
-  // Most of it is used, so another scene would soon stop.
-  const limitUsd = limit ?? (spentUsd > budgetUsd * 0.9 ? Math.ceil(spentUsd * 1.5) : budgetUsd);
+  const limitUsd = limit ?? roomyLimit(run);
   return (
     <Popover
       label={`Make scene ${number} again`}
@@ -252,7 +260,7 @@ function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">
           onChange={(e) => setNote(e.target.value)}
         />
         <LimitField value={limitUsd} onChange={setLimit} />
-        <p className="text-sm text-text-2">This video has cost {dollars(spentUsd)} so far.</p>
+        <p className="text-sm text-text-2">This video has cost {dollars(run.spentUsd)} so far.</p>
         <Button
           look="primary"
           onClick={() => {

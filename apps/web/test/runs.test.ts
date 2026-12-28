@@ -1,8 +1,8 @@
 import type { Plan } from "@picassio/server/plan";
 import { expect, test } from "vitest";
 import { FIRST, limitOf, toRequest } from "../src/runs/brief.ts";
-import { applyJob, applyRun, type RunEvent, sceneState } from "../src/runs/live.ts";
-import { moveScene, planMs, sceneMs } from "../src/runs/plan.ts";
+import { applyJob, applyRun, type RunEvent, runTitle, sceneState } from "../src/runs/live.ts";
+import { moveScene, planMs, removeScene, restoreScene, sceneMs } from "../src/runs/plan.ts";
 import type { Run, Task } from "../src/runs/server.ts";
 
 const task = (key: string, status: Task["status"], scenes: string[] = []) =>
@@ -43,12 +43,28 @@ test("the run is read again when steps were added, an event was missed, or a pla
   expect(applyRun(before, event({ status: "review" })).complete).toBe(false);
 });
 
-test("a scene is done when every step that makes it is, and failed when one failed", () => {
-  const drawing = run(task("a", "succeeded", ["s01", "s02"]), task("b", "pending", ["s02"]));
-  expect(sceneState(drawing, "s01").state).toBe("done");
+test("a scene is made step by step, and done when it is on the timeline", () => {
+  const made = [task("a", "succeeded", ["s01", "s02"]), task("b", "pending", ["s02"])];
+  const assemble = (status: Task["status"]) => ({ ...task("assemble", status), kind: "assemble" });
+  const update = (status: Task["status"]) => ({ ...task("u", status, ["s01"]), kind: "update" });
+  const drawing = run(...made, assemble("pending") as Task);
+  expect(sceneState(drawing, "s01").state).toBe("ready");
   expect(sceneState(drawing, "s02").state).toBe("waiting");
   expect(sceneState(drawing, "s03").state).toBe("waiting");
+  expect(sceneState(run(...made, assemble("succeeded") as Task), "s01").state).toBe("done");
+  const again = run(...made, assemble("succeeded") as Task, update("pending") as Task);
+  expect(sceneState(again, "s01").state).toBe("ready");
   expect(sceneState(run(task("a", "failed", ["s01"])), "s01").state).toBe("failed");
+});
+
+test("a pause is read again for its reason, and only a limit of this video is called one", () => {
+  const before = run(task("a", "succeeded"), task("b", "pending"));
+  const { run: paused, complete } = applyRun(before, event({ status: "paused" }));
+  expect(complete).toBe(false);
+  expect(runTitle({ ...paused, pausedBy: "no_credit" })).toBe("Paused");
+  const stopped = { ...paused, pausedBy: "run_limit" as const };
+  expect(runTitle(stopped)).toBe("Stopped at your spending limit");
+  expect(applyRun(stopped, event({})).run.pausedBy).toBeNull();
 });
 
 const scene = (id: string, chapter: number, narration = "one two three") =>
@@ -60,6 +76,15 @@ test("a scene that moves past a chapter joins it, so chapters stay whole", () =>
   expect(order(moveScene(plan, "s02", 1))).toEqual(["s01:0", "s03:1", "s02:1"]);
   expect(order(moveScene(plan, "s03", -1))).toEqual(["s01:0", "s03:0", "s02:0"]);
   expect(moveScene(plan, "s01", -1)).toBe(plan);
+});
+
+test("a removed scene comes back to its place, once", () => {
+  const without = removeScene(plan, "s02");
+  const back = restoreScene(without, plan.scenes[1]!, 1);
+  expect(back).toEqual(plan);
+  expect(restoreScene(back, plan.scenes[1]!, 1)).toBe(back);
+  const short = { ...plan, scenes: plan.scenes.slice(0, 1) };
+  expect(restoreScene(short, plan.scenes[2]!, 2).scenes.map((s) => s.id)).toEqual(["s01", "s03"]);
 });
 
 test("a scene lasts as long as its words take to say", () => {

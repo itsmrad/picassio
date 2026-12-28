@@ -1,14 +1,21 @@
 import type { ProjectDoc } from "@picassio/core";
 import { drawFrame, fontsUsed, loadFonts } from "@picassio/render";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const WIDTH = 160;
 
-/** The project at one moment, small. Drawn again when the project changes. */
+/** The project at one moment, small. Drawn again when the project changes, but only in view. */
 export function ScenePicture({ doc, timeMs }: { doc: ProjectDoc; timeMs: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [inView, setInView] = useState(false);
   const { width, height } = doc.canvas;
   useEffect(() => {
+    const watch = new IntersectionObserver((seen) => setInView(seen.at(-1)!.isIntersecting));
+    watch.observe(canvas.current!);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!inView) return;
     let stale = false;
     const pictures = new Map<string, HTMLImageElement>();
     const draw = () => {
@@ -33,7 +40,7 @@ export function ScenePicture({ doc, timeMs }: { doc: ProjectDoc; timeMs: number 
     return () => {
       stale = true;
     };
-  }, [doc, timeMs]);
+  }, [doc, timeMs, inView]);
   return (
     <canvas
       ref={canvas}

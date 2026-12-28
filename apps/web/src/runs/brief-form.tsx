@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { useEngines } from "../chat/server.ts";
 import { dollars } from "../chat/words.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { Field } from "../ui/field.tsx";
 import { NumberField } from "../ui/number-field.tsx";
@@ -38,6 +39,8 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
   const request = toRequest(brief, projectId);
   const cost = useCost(brief, projectId);
   const limit = limitOf(brief);
+  const least = cost.data?.leastUsd ?? 0;
+  const tooLow = least > limit;
 
   const send = async () => {
     const of = JSON.stringify(request);
@@ -47,7 +50,7 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
     try {
       await start(request, attempt.current.key);
       setBrief({ ...brief, text: "" });
-      await queries.invalidateQueries({ queryKey: ["runs", projectId] });
+      await readAgain(queries, ["runs", projectId]);
       onStarted();
     } catch (problem) {
       setError((problem as Error).message);
@@ -129,6 +132,10 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
         <p aria-live="polite" className="text-sm text-text-2">
           {!isReady(brief) ? (
             "Write what it is about to see what it will cost."
+          ) : tooLow ? (
+            <span className="text-text-1">
+              Writing the script can cost up to {dollars(least)}. Set a limit of at least that.
+            </span>
           ) : cost.data ? (
             <>
               Usually {dollars(cost.data.lowUsd)} to {dollars(cost.data.highUsd)}, ready in about{" "}
@@ -161,7 +168,7 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
           onClick={() => void send()}
           busy={sending}
           // The price is always seen before money is spent, and the server reads the saved shape.
-          disabled={!isReady(brief) || !cost.data || !saved}
+          disabled={!isReady(brief) || !cost.data || tooLow || !saved}
         >
           {brief.review ? "Write the script" : "Make the video"}
         </Button>
@@ -175,13 +182,14 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
   );
 }
 
-/** Text does not change the price much, so it is not asked for again on every letter. */
+/** Only a much longer text changes the price, so it is not asked for again on every letter. */
 function useCost(brief: Brief, projectId: string) {
-  const { brief: _, budgetUsd, ...choices } = toRequest(brief, projectId);
+  // The limit does not change the price, and one that is too low must not hide it.
+  const { brief: text, budgetUsd: _, ...choices } = toRequest(brief, projectId);
   return useQuery({
-    queryKey: ["run-cost", choices, isReady(brief)],
+    queryKey: ["run-cost", choices, isReady(brief), Math.ceil(text.length / 2000)],
     enabled: isReady(brief),
-    queryFn: () => estimate(toRequest(brief, projectId)),
+    queryFn: () => estimate({ ...choices, brief: text }),
   });
 }
 
@@ -195,7 +203,8 @@ export function LimitField({ value, onChange }: { value: number; onChange(usd: n
         value={value}
         min={0.1}
         max={1000}
-        step={0.5}
+        // Two decimals, so that a limit can be set to the cent.
+        step={0.25}
         onChange={onChange}
         className="w-28"
       />

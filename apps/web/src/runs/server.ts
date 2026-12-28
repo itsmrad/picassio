@@ -84,8 +84,7 @@ export const redoScene = async (
   budgetUsd: number,
 ) => asRun(await read(one.scenes.$post({ param: { id }, json: { scenes: [scene], budgetUsd } })));
 
-export const stop = async (id: string) =>
-  asRun(await read(one.cancel.$post({ param: { id } })));
+export const stop = async (id: string) => asRun(await read(one.cancel.$post({ param: { id } })));
 /**
  * Approves the script, or continues after a stop, a failure, or a limit. To approve, `version` is
  * the script on the screen.
