@@ -19,8 +19,27 @@ export const MATCH_FIRST = { label: "Match my first video", width: 1080, height:
 
 const BIN = ["projects", "removed"];
 
+/** Projects, episodes, and whole series, the last removed first. */
 export const useBin = () =>
-  useQuery({ queryKey: BIN, queryFn: () => read(api.projects.removed.$get()) });
+  useQuery({
+    queryKey: BIN,
+    queryFn: async () => {
+      const [projects, series] = await Promise.all([
+        read(api.projects.removed.$get()),
+        read(api.series.removed.$get()),
+      ]);
+      return [
+        ...projects.map(({ id, name, deletedAt, seriesName, season, episodeNo }) => ({
+          ...{ id, name, deletedAt, isSeries: false },
+          about: seriesName && `Season ${season}, episode ${episodeNo} of ${seriesName}`,
+        })),
+        ...series.map(({ projectName, ...one }) => ({
+          ...{ ...one, isSeries: true },
+          about: `Series in ${projectName}`,
+        })),
+      ].sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!));
+    },
+  });
 
 const complain = (error: Error) => toast(error.message, { kind: "error" });
 

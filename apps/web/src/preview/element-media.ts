@@ -34,16 +34,25 @@ const pictureOf = (video: HTMLVideoElement): Picture | null =>
     ? { image: video, width: video.videoWidth, height: video.videoHeight }
     : null;
 
-/** Resolves once the element shows the place it was sent to. */
+const NEWS = ["seeked", "loadeddata", "canplay", "error"];
+const LOOK_MS = 50;
+
+const isSettled = (video: HTMLVideoElement) =>
+  !!video.error || (!video.seeking && video.readyState >= 2);
+
+/** Resolves once the element shows the place it was sent to. Never, when it is released before. */
 function settled(video: HTMLVideoElement): Promise<void> {
-  if (!video.seeking && video.readyState >= 2) return Promise.resolve();
+  if (isSettled(video)) return Promise.resolve();
   return new Promise((resolve) => {
     const check = () => {
-      if (!video.error && (video.seeking || video.readyState < 2)) return;
-      for (const name of ["seeked", "loadeddata", "error"]) video.removeEventListener(name, check);
-      resolve();
+      if (!isSettled(video) && video.isConnected) return;
+      clearInterval(timer);
+      for (const name of NEWS) video.removeEventListener(name, check);
+      if (isSettled(video)) resolve();
     };
-    for (const name of ["seeked", "loadeddata", "error"]) video.addEventListener(name, check);
+    // Firefox can say "seeked" before it has the picture. "canplay" follows only if more can be played.
+    const timer = setInterval(check, LOOK_MS);
+    for (const name of NEWS) video.addEventListener(name, check);
   });
 }
 

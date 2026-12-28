@@ -16,6 +16,8 @@ const Point = z.tuple([place, place, place]);
 const Spot = z.tuple([place, place]);
 const time = z.number().min(0).max(MAX_SECONDS);
 const degrees = z.number().min(-360).max(360);
+/** One or more words that are spoken, such as "hat" or "the last hat". It begins on the first of them. */
+const On = z.string().min(1).max(80);
 
 export const MATERIALS = [
   ...(["plastic", "wood", "cloth", "metal", "glass", "glow", "snow"] as const),
@@ -48,6 +50,8 @@ export const HAIR = [
   "spikes",
   "curls",
   "sides",
+  ...(["ponytail", "pigtails", "bob", "wavy", "side-part", "slicked"] as const),
+  ...(["bowl", "afro", "dreads", "mohawk", "topknot", "buzz"] as const),
 ] as const;
 export const HATS = [
   "none",
@@ -59,9 +63,19 @@ export const HATS = [
   "straw",
   "hood",
   "helmet",
+  "chef",
+  "peaked",
+  "hard-hat",
+  "headband",
 ] as const;
 export const BEARDS = ["none", "full", "long", "moustache", "goatee"] as const;
-export const OUTFITS = ["coat", "shirt", "dress", "robe", "suit", "apron", "shawl"] as const;
+export const OUTFITS = [
+  ...(["coat", "shirt", "dress", "robe", "suit", "apron", "shawl"] as const),
+  ...(["hoodie", "baker", "police", "doctor", "teacher", "king"] as const),
+  ...(["builder", "postman", "footballer", "grandma", "ninja"] as const),
+  /** Nothing but its own fur, feathers, or metal. */
+  "fur",
+] as const;
 export const EXTRAS = [
   ...(["glasses", "blush", "freckles", "scarf", "backpack", "cape", "earrings"] as const),
   ...(["horns", "fangs", "scar", "wings", "pointed-ears"] as const),
@@ -75,22 +89,32 @@ const figure = {
   eyes: Colour.default("#6b3d1c"),
 };
 
+/** Whose head somebody has. All but the first have fur, feathers, or metal: `skin` is its colour, `hairColour` that of the belly. */
+export const HEADS = [
+  ...(["human", "dog", "cat", "wolf", "fox", "bear", "rabbit", "cow", "pig"] as const),
+  ...(["horse", "mouse", "bird", "monkey", "dinosaur", "robot"] as const),
+] as const;
 export const Person = z.strictObject({
   kind: z.literal("person"),
   ...figure,
+  /** Their own, or that of an animal or a robot on a body with two legs and two hands. */
+  head: z.enum(HEADS).default("human"),
   /** Small heads with drawn faces, or large ones with eyes that stand out. */
   look: z.enum(["classic", "big-head"]).default("classic"),
-  skin: Colour.default("#f0b48a"),
-  hair: z.enum(HAIR).default("short"),
-  hairColour: Colour.default("#4a2416"),
+  // Without a colour or a hat they get what goes with the outfit, and people differ: see `dress.ts`.
+  skin: Colour.optional(),
+  hair: z.enum(HAIR).optional(),
+  hairColour: Colour.optional(),
   beard: z.enum(BEARDS).default("none"),
-  hat: z.enum(HATS).default("none"),
-  hatColour: Colour.default("#7c2430"),
-  outfit: z.enum(OUTFITS).default("coat"),
-  top: Colour.default("#1f6f69"),
-  trim: Colour.default("#f6e6bd"),
-  legs: Colour.default("#3d4f7a"),
-  shoes: Colour.default("#2a211d"),
+  hat: z.enum(HATS).optional(),
+  hatColour: Colour.optional(),
+  outfit: z.enum(OUTFITS).optional(),
+  top: Colour.optional(),
+  trim: Colour.optional(),
+  legs: Colour.optional(),
+  shoes: Colour.optional(),
+  /** A letter or a number, large on the chest and small on the cap. */
+  sign: z.string().min(1).max(2).optional(),
   extras: z.array(z.enum(EXTRAS)).max(6).default([]),
 });
 export type Person = z.infer<typeof Person>;
@@ -106,13 +130,17 @@ export const ANIMALS = [
   "pig",
   "horse",
   "mouse",
+  "bird",
+  "monkey",
+  "dinosaur",
 ] as const;
 export const Animal = z.strictObject({
   kind: z.literal("animal"),
   ...figure,
   animal: z.enum(ANIMALS),
-  colour: Colour.default("#a8703c"),
-  belly: Colour.default("#f1dfc3"),
+  /** Without them, those of such an animal in a picture book. */
+  colour: Colour.optional(),
+  belly: Colour.optional(),
   collar: Colour.optional(),
 });
 export type Animal = z.infer<typeof Animal>;
@@ -147,6 +175,8 @@ export const MOODS = [
     "neon",
     "red",
     "underground",
+    "evening",
+    "warm",
   ] as const),
 ] as const;
 export const GROUNDS = [
@@ -159,6 +189,8 @@ export const GROUNDS = [
   "wood",
   "tiles",
   "water",
+  "paving",
+  "cobbles",
 ] as const;
 export const WEATHER = ["none", "snow", "rain", "fog", "leaves", "embers", "dust"] as const;
 
@@ -201,6 +233,7 @@ export const FEELINGS = [
     "sleepy",
     "evil",
   ] as const),
+  ...(["shocked", "crying", "smug", "dizzy", "grinning"] as const),
 ] as const;
 const Standing = z.strictObject({
   /** x and z. */
@@ -216,6 +249,8 @@ const Standing = z.strictObject({
   /** Eyes that shine in this colour. */
   glow: Colour.optional(),
   hidden: z.boolean().optional(),
+  /** How many times as large as in the cast. It stays so, as after a "grow". */
+  size: z.number().min(0.1).max(8).optional(),
 });
 export type Standing = z.infer<typeof Standing>;
 
@@ -252,6 +287,10 @@ export const Place = z.strictObject({
     .default([]),
   /** Where everybody is, unless a shot says otherwise. */
   people: z.record(Name, Standing).default({}),
+  /** How many others are there and do what one does in this place. 0 is an empty place. */
+  crowd: z.number().int().min(0).max(24).optional(),
+  /** What is written on the signs, boards, and screens of the ready place, by their names. */
+  words: z.record(z.string().max(31), z.string().max(40)).optional(),
 });
 export type Place = z.infer<typeof Place>;
 
@@ -303,16 +342,25 @@ export const DEEDS = [
     "flicker",
     "try-handle",
   ] as const),
+  // Those in which a body, a thing, and the place change together: `deeds/table.ts`.
+  ...([
+    ...(["dig", "bury", "pick-up", "put-down", "give", "take", "throw", "catch"] as const),
+    ...(["eat", "drink", "push", "pull", "hit", "kick", "hug", "climb"] as const),
+    ...(["pour", "write", "type", "hide", "peek", "trip", "faint", "sneak", "carry"] as const),
+  ] as const),
 ] as const;
 export const Deed = z.strictObject({
   /** A figure, or the id of a prop. */
   who: Name,
   do: z.enum(DEEDS),
-  /** Seconds from the start of the shot. */
+  /** Seconds from the start of the shot, or from the word. */
   at: time.default(0),
+  on: On.optional(),
   for: z.number().min(0.05).max(MAX_SECONDS).optional(),
   /** Where they go or look: a name, "camera", degrees for turn, or a point. */
   to: z.union([Spot, Point, degrees, z.string().max(31)]).optional(),
+  /** What they do it with, or to: the id of a prop, or the name of a ready prop. */
+  thing: z.string().max(31).optional(),
   feeling: z.enum(FEELINGS).optional(),
   colour: Colour.optional(),
   /** For grow: how many times as large. For open: how far, where 0.15 is a crack and 1 is wide open. */
@@ -320,7 +368,7 @@ export const Deed = z.strictObject({
 });
 export type Deed = z.infer<typeof Deed>;
 
-export const SIZES = ["eyes", "close", "medium", "full", "wide"] as const;
+export const SIZES = ["eyes", "close", "medium", "full", "wide", "place"] as const;
 export const MOVES = [
   "still",
   "push",
@@ -331,22 +379,22 @@ export const MOVES = [
   "down",
   "around",
   "crash",
+  "glide",
 ] as const;
 export const Camera = z.strictObject({
   /** One or more names, a prop, or a point. Without it, everybody in the shot. */
   on: z.union([Name, z.array(Name).min(1).max(8), Point]).optional(),
-  size: z.enum(SIZES).default("medium"),
+  /** "place" is the usual one: from above the heads, with a wide lens, the place and its people. */
+  size: z.enum(SIZES).default("place"),
   /** Degrees around the subject. 0 is in front of the face, 90 their left side, 180 behind. */
   angle: degrees.default(20),
-  /** Looks up at them from below, or down from above. A number is degrees upwards. */
-  height: z
-    .union([z.enum(["low", "eye", "high", "top"]), z.number().min(-60).max(89)])
-    .default("eye"),
+  /** Looks up at them from below, or down from above. A number is degrees upwards. Without it, what suits the size. */
+  height: z.union([z.enum(["low", "eye", "high", "top"]), z.number().min(-60).max(89)]).optional(),
   move: z.enum(MOVES).default("still"),
   /** 1 is usual, 2 twice as far. */
   much: z.number().min(0).max(4).default(1),
-  /** In millimetres: 24 bends and shows more, 85 is flat and close. */
-  lens: z.number().min(14).max(135).default(50),
+  /** In millimetres: 24 bends and shows more, 85 is flat and close. Without it, what suits the size. */
+  lens: z.number().min(14).max(135).optional(),
   /** The world leans, for unease. */
   lean: z.number().min(-45).max(45).default(0),
   /** A hand that holds the camera. 0 is a stand. */
@@ -358,6 +406,17 @@ export const Camera = z.strictObject({
   to: Point.optional(),
   look: Point.optional(),
   lookTo: Point.optional(),
+  /** Whose shoulder stands at the edge of the picture. */
+  over: Name.optional(),
+  /** A fast cut to a thing or a face, and back. */
+  glimpse: z
+    .strictObject({
+      on: z.union([Name, Point]),
+      at: time,
+      for: z.number().min(0.2).max(3).default(0.6),
+      size: z.enum(SIZES).default("close"),
+    })
+    .optional(),
 });
 export type Camera = z.infer<typeof Camera>;
 
@@ -373,10 +432,27 @@ export const Line = z.strictObject({
 });
 export type Line = z.infer<typeof Line>;
 
+/**
+ * What is told over the whole film, in whole sentences. Its parts follow each other, one for each
+ * change of speaker, and shots hang on its words, so nobody has to speak in pieces.
+ */
+export const Told = z.strictObject({
+  /** "narrator", or one of the cast. */
+  who: Name.default("narrator"),
+  /** *This* is a stressed word. It stands out in the captions. */
+  text: z.string().min(1).max(1500),
+  /** Silence before it, in seconds. */
+  pause: z.number().min(0).max(10).default(0.1),
+  voice: z.string().max(80).optional(),
+  unseen: z.boolean().default(false),
+});
+export type Told = z.infer<typeof Told>;
+
 export const Noise = z.strictObject({
   /** The name of a sound that is ready, or a file. */
   sound: z.string().min(1).max(80),
   at: time.default(0),
+  on: On.optional(),
   /** Large letters on the picture, such as CRASH. */
   word: z.string().max(14).optional(),
   /** The whole picture trembles with it. */
@@ -384,9 +460,31 @@ export const Noise = z.strictObject({
   quieter: z.number().min(0).max(40).default(0),
 });
 
+/** Drawn in the picture. What is not a word belongs to a deed: earth to digging, a splash to a fall. */
+export const EFFECTS = [
+  ...(["word", "sign", "earth", "splash", "smoke", "sparks", "tears", "sweat"] as const),
+  ...(["speed-lines", "zzz", "bulb"] as const),
+] as const;
+export const Effect = z.strictObject({
+  show: z.enum(EFFECTS),
+  /** Whom or what it belongs to: a name, or a point. */
+  to: z.union([Name, Point]).optional(),
+  /** Seconds from the start of the shot, or from the word. */
+  at: time.default(0),
+  /** A word that is spoken in the shot. It begins with it. */
+  on: z.string().min(1).max(80).optional(),
+  for: z.number().min(0.1).max(20).optional(),
+  /** Of a word, such as +1, and of a sign, such as 1 HOUR LATER or DAY: 12. */
+  text: z.string().min(1).max(30).optional(),
+  colour: Colour.optional(),
+});
+export type Effect = z.infer<typeof Effect>;
+
 export const Shot = z.strictObject({
   id: Name,
   place: Name,
+  /** The words of the narration that it begins with. It lasts until the next shot that has some. */
+  on: On.optional(),
   /** Without it, as long as what is said. */
   seconds: z.number().min(0.3).max(30).optional(),
   camera: Camera.prefault({}),
@@ -397,6 +495,7 @@ export const Shot = z.strictObject({
   says: z.array(Line).max(6).default([]),
   sounds: z.array(Noise).max(8).default([]),
   ...Look,
+  effects: z.array(Effect).max(6).default([]),
 });
 export type Shot = z.infer<typeof Shot>;
 
@@ -432,11 +531,18 @@ export const Score = z.strictObject({
 });
 export type Score = z.infer<typeof Score>;
 
+/** Ways to tell a story. `ways` says what each of them is. */
+export const WAY_NAMES = ["town", "quiet"] as const;
+
 export const Film = z.strictObject({
   title: z.string().min(1).max(80),
+  way: z.enum(WAY_NAMES).optional(),
   /** Small at the top of the picture, such as PART 1. */
   label: z.string().max(40).optional(),
   shape: z.enum(["9:16", "16:9", "1:1", "4:5"]).default("9:16"),
+  narration: z.array(Told).max(24).optional(),
+  /** Words a minute of the narration. A voice that is slower is played faster, up to a quarter. */
+  pace: z.number().min(80).max(260).optional(),
   /** Music that our code plays. */
   score: Score.optional(),
   /** A file with music instead. */

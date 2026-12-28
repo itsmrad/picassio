@@ -1,9 +1,10 @@
 import type { FilmInput } from "@picassio/scenes";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 
 import { may, requireRight } from "../access/project.ts";
 import type { Database } from "../db/client.ts";
 import { scenes } from "../db/schema.ts";
+import { FILM_REPAIRED, PACE_TOLD, type SeenShots } from "./seen.ts";
 
 export type Scene = typeof scenes.$inferSelect;
 type Kept = Scene["kept"];
@@ -14,11 +15,6 @@ const MOST_KEPT = 40;
 /** The scenes of projects, and the people and places in them. */
 export class Scenes {
   private readonly database: Database;
-  /**
-   * What each shot looked like when the assistant last saw it, by project and scene, and what was
-   * wrong with its light. After a restart it looks again.
-   */
-  readonly seen = new Map<string, Map<string, { look: string; dark?: string }>>();
   constructor(database: Database) {
     this.database = database;
   }
@@ -39,8 +35,17 @@ export class Scenes {
     return (await this.list(ownerId, projectId)).find((scene) => scene.name === name);
   }
 
-  /** Saves the film. Whoever is not in it any more is kept, so that they can come back. */
-  async save(ownerId: string, projectId: string, name: string, film: FilmInput): Promise<Scene> {
+  /**
+   * Saves the film. Whoever is not in it any more is kept, so that they can come back. With `isNew`,
+   * nothing that was seen of the last story counts for this one.
+   */
+  async save(
+    ownerId: string,
+    projectId: string,
+    name: string,
+    film: FilmInput,
+    isNew = false,
+  ): Promise<Scene> {
     return this.db.transaction(async (tx) => {
       await requireRight(tx, ownerId, projectId, "edit");
       const its = and(eq(scenes.projectId, projectId), eq(scenes.name, name));
@@ -49,16 +54,28 @@ export class Scenes {
         cast: without({ ...old?.kept.cast, ...old?.film.cast }, film.cast),
         places: without({ ...old?.kept.places, ...old?.film.places }, film.places),
       };
+      const ids = [PACE_TOLD, FILM_REPAIRED, ...film.shots.map((shot) => shot.id)];
+      const before = Object.entries((!isNew && old?.seen) || {});
+      const seen = Object.fromEntries(before.filter(([id]) => ids.includes(id)));
       const [saved] = await tx
         .insert(scenes)
-        .values({ projectId, name, film, kept })
+        .values({ projectId, name, film, kept, seen })
         .onConflictDoUpdate({
           target: [scenes.projectId, scenes.name],
-          set: { film, kept, updatedAt: new Date() },
+          set: { film, kept, seen, updatedAt: new Date() },
         })
         .returning();
       return saved!;
     });
+  }
+
+  /** Keeps what was seen of these shots. For somebody who may only look, nothing is kept. */
+  async keepSeen(ownerId: string, projectId: string, name: string, some: SeenShots) {
+    const mine = may(ownerId, "edit", scenes.projectId);
+    await this.db
+      .update(scenes)
+      .set({ seen: sql`${scenes.seen} || ${JSON.stringify(some)}::jsonb` })
+      .where(and(eq(scenes.projectId, projectId), eq(scenes.name, name), mine));
   }
 
   async filmed(projectId: string, name: string, assetId: string, placed: string[]) {

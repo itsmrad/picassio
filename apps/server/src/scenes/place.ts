@@ -1,23 +1,26 @@
 import {
   AssetRef,
   type Canvas,
-  captionCues,
-  captionLook,
   clipEnd,
   isTall,
   newId,
   type ProjectDoc,
   SAFE,
-  type SpokenWord,
 } from "@picassio/core";
-import { type FilmPlan, FPS, type PlannedSound, SHAPES } from "@picassio/scenes";
-import { clearOfFaces } from "@picassio/scenes/check";
+import { type FilmPlan, FPS, SHAPES } from "@picassio/scenes";
+import { Acting } from "@picassio/scenes/act";
+import { isWith, letteringOf, roomFor } from "@picassio/scenes/effects/room";
 import type { Draft } from "../agent/draft.ts";
 import { type Asset, Assets } from "../assets/service.ts";
+import { captionStyle, filmCaptions } from "./captions.ts";
 
 /** What voices are brought to, in LUFS, and how far below them music stays. */
 const VOICE_LUFS = -15;
-const MUSIC_BELOW = 19;
+const MUSIC_BELOW = 10;
+/** What the project takes from the music while somebody speaks, and gives back between the words. */
+const DUCK_DB = 4;
+/** The sound of a place is felt more than heard. */
+const ROOM_BELOW = 22;
 /** Music in a film where nobody speaks is all there is to hear. */
 const ALONE_LUFS = -20;
 const HIT_DB = -4;
@@ -29,6 +32,10 @@ export interface ToPlace {
   title: string;
   label?: string;
   music?: Asset;
+  /** Steps, knocks, and doors, each at its moment and already as loud as it should be. */
+  contacts?: Asset;
+  /** The quiet sound of the places. */
+  rooms?: Asset;
   /** In LUFS, by file. */
   loudness: Record<string, number>;
   /** The files that lines and noises name. */
@@ -39,7 +46,7 @@ export interface ToPlace {
 
 /** Puts a filmed scene on the timeline: picture, voices, captions, effects, and music. */
 export function arrange(draft: Draft, given: ToPlace): string[] {
-  const { asset, plan, title, label, music, loudness, files, replaces } = given;
+  const { asset, plan, title, label, music, contacts, rooms, loudness, files, replaces } = given;
   const placed: string[] = [];
   const own = (id = newId("clip")) => {
     placed.push(id);
@@ -60,7 +67,7 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
       type: "project.update",
       canvas: { width, height, fps: FPS },
       // Little, because the music is quiet by itself.
-      ducking: { enabled: true, amountDb: -6 },
+      ducking: { enabled: true, amountDb: -DUCK_DB },
     });
   }
   const { canvas } = draft.doc;
@@ -84,7 +91,11 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
   for (const line of lines) {
     const voice = line.voice && files.get(line.voice);
     if (!voice) continue;
-    const durationMs = Math.min(voice.durationMs ?? 0, Math.round(line.seconds * 1000) + 120);
+    const all = Math.floor((voice.durationMs ?? 0) / (line.speed ?? 1));
+    // The film does not go on without its picture.
+    const left = at + length - ms(line.from);
+    const durationMs = Math.min(all, Math.round(line.seconds * 1000) + 120, left);
+    if (durationMs <= 0) continue;
     const track = draft.trackFor("voice", ms(line.from), durationMs);
     draft.do({
       type: "clip.add",
@@ -96,11 +107,14 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
         startMs: ms(line.from),
         durationMs,
         assetId: known(voice),
+        ...(line.speed && { speed: line.speed }),
         gainDb: between(VOICE_LUFS - (loudness[voice.id] ?? VOICE_LUFS), -12, 14),
       },
     });
   }
-  addCaptions(draft, captionWordsOf(lines, files, at), at + length, own);
+  const tall = isTall(canvas);
+  const labelled = { y: tall ? SAFE.top + 0.02 : 0.06, size: tall ? 0.02 : 0.035 };
+  const taken = addCaptions(draft, plan, at, own, label ? labelled : undefined);
 
   const add = (role: "music" | "sfx", file: Asset, startMs: number, gainDb: number) => {
     const durationMs = Math.min(file.durationMs ?? 0, at + length - startMs);
@@ -124,6 +138,14 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
     const file = files.get(sound);
     if (file) add("sfx", file, ms(from), (hit ? HIT_DB : NOISE_DB) - quieter);
   }
+  if (contacts) add("sfx", contacts, at, 0);
+  if (rooms)
+    add(
+      "sfx",
+      rooms,
+      at,
+      VOICE_LUFS - ROOM_BELOW - (loudness[rooms.id] ?? VOICE_LUFS - ROOM_BELOW),
+    );
   if (music) {
     const speaks = lines.some((line) => line.voice);
     const { ducking } = draft.doc.audio;
@@ -132,11 +154,10 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
     const wanted = speaks ? VOICE_LUFS - MUSIC_BELOW : ALONE_LUFS;
     add("music", music, at, wanted + ducked - (loudness[music.id] ?? wanted));
   }
-  addWords(draft, canvas, plan, ms, own);
+  addWords(draft, canvas, plan, ms, own, taken);
   if (label)
     addText(draft, canvas, label, at, length, own, {
-      y: isTall(canvas) ? SAFE.top + 0.02 : 0.06,
-      size: isTall(canvas) ? 0.02 : 0.035,
+      ...labelled,
       weight: 700,
     });
   return placed;
@@ -160,92 +181,91 @@ function removeOld(draft: Draft, mainId: string, replaces: string[]): number {
   return last ? clipEnd(last) : 0;
 }
 
-/** When each word is said: as the voice service told, or shared out over the time by its length. */
-export function captionWordsOf(
-  lines: PlannedSound["lines"],
-  files: Map<string, Asset>,
-  at: number,
-): SpokenWord[] {
-  return lines.flatMap((line) => {
-    const start = at + line.from * 1000;
-    const end = start + line.seconds * 1000;
-    const told = line.voice ? files.get(line.voice)?.transcript?.words : undefined;
-    const own = line.text.trim().split(/\s+/);
-    // Names come out wrong in what a service heard, so only its times are used.
-    const fits = told?.length === own.length;
-    const sizes = own.map((word) => word.length + 2 + (/[.,!?…:;]$/.test(word) ? 3 : 0));
-    const all = sizes.reduce((a, b) => a + b, 0);
-    let before = 0;
-    return own.map((text, i): SpokenWord => {
-      const from = fits ? start + told![i]!.startMs : start + ((end - start) * before) / all;
-      before += sizes[i]!;
-      const to = fits ? start + told![i]!.endMs : start + ((end - start) * before) / all;
-      return {
-        text,
-        startMs: Math.round(from),
-        endMs: Math.round(Math.min(Math.max(to, from + 40), end)),
-        clipEndMs: Math.round(end) + 300,
-        clipId: "",
-      };
-    });
-  });
+/** A part of the height of the picture where something is written already. */
+interface Taken {
+  y: number;
+  /** From its middle to its edge. */
+  half: number;
+  from: number;
+  to: number;
 }
 
-function addCaptions(draft: Draft, words: SpokenWord[], end: number, own: (id: string) => string) {
-  if (!words.length) return;
-  // All words of a group stand still, and the one that is spoken lights up.
-  const style = { ...captionLook(draft.doc, "bold"), highlight: "color" as const };
-  const clips = captionCues(words, style.wordsPerCue).filter((clip) => clip.startMs < end);
+/** Answers with where they stand, so that nothing else is written over them. */
+function addCaptions(
+  draft: Draft,
+  plan: FilmPlan,
+  at: number,
+  own: (id: string) => string,
+  label?: { y: number; size: number },
+): Taken[] {
+  const { canvas } = draft.doc;
+  const style = captionStyle(canvas);
+  const end = at + Math.round(plan.seconds * 1000);
+  const under = label && label.y + label.size;
+  const clips = filmCaptions(plan, style, canvas, at, under);
+  const taken = clips.map(({ y = style.y, startMs, durationMs, words }) => ({
+    y,
+    half: style.text.size * (words.length > 1 ? 1.15 : 0.6),
+    ...{ from: startMs, to: startMs + durationMs },
+  }));
+  if (label) taken.push({ y: label.y, half: label.size / 2, from: at, to: end });
+  if (!clips.length) return taken;
   const from = clips[0]!.startMs;
   const track = draft.trackFor("captions", from, end - from);
   if (!track.clips.length)
     draft.do({ type: "track.update", trackId: track.id, patch: { captionStyle: style } });
   for (const clip of clips) {
     own(clip.id);
-    draft.do({
-      type: "clip.add",
-      trackId: track.id,
-      clip: { ...clip, durationMs: Math.min(clip.durationMs, end - clip.startMs) },
-    });
+    draft.do({ type: "clip.add", trackId: track.id, clip });
   }
+  return taken;
 }
 
 const SHOWN_MS = 750;
-/** KNOCK and its like, large over the picture, a little askew, and not over a face. */
+const SHORTEST_MS = 200;
+/** KNOCK and its like, large over the picture, a little askew, and never over a face. */
 function addWords(
   draft: Draft,
   canvas: Canvas,
   plan: FilmPlan,
   ms: (time: number) => number,
   own: () => string,
+  taken: Taken[],
 ) {
-  const { lines, noises } = plan.sound;
-  const shown = noises.filter((n) => n.word);
-  const tall = isTall(canvas);
-  const size = tall ? 0.075 : 0.14;
+  const { noises } = plan.sound;
+  const shown = noises.filter((n) => n.word).sort((a, b) => a.from - b.from);
+  const cuts = plan.shots.map((shot) => shot.from / FPS);
   for (const [i, { word, from }] of shown.entries()) {
     const next = shown[i + 1];
-    const long = Math.min(SHOWN_MS, next ? Math.max(200, ms(next.from) - ms(from)) : SHOWN_MS);
-    const isSaid = lines.some((l) => from < l.from + l.seconds && from + long / 1000 > l.from);
-    const usual = tall ? [0.2, 0.26, 0.23][i % 3]! : 0.2;
-    // Where the captions are is free while nobody speaks.
-    const heights = tall ? [0.17, 0.33, 0.4, 0.47] : [0.12, 0.35, 0.5, 0.62];
-    const { x, y } = clearOfFaces(
-      plan,
-      [0, 0.1, 0.2, 0.3, 0.5, 0.7].map((k) => from + k),
-      [usual, ...heights, ...(isSaid ? [] : [tall ? 0.6 : 0.8])].map((y) => ({
-        x: [0.38, 0.6, 0.48][i % 3]!,
-        y,
-        wide: Math.min(0.9, (word!.length * 0.62 * size * canvas.height) / canvas.width),
-        high: size,
-      })),
+    // It goes with its picture, unless it came too late to be read by then.
+    const cut = cuts.find((one) => ms(one) - ms(from) >= SHORTEST_MS) ?? plan.seconds;
+    const until = Math.min(ms(cut), next ? ms(next.from) : Number.POSITIVE_INFINITY);
+    const long = Math.min(SHOWN_MS, Math.max(SHORTEST_MS, until - ms(from)));
+    const shot = plan.shots.findLast((one) => one.from / FPS <= from + 0.5 / FPS)!;
+    const during = { at: Math.max(0, from - shot.from / FPS), for: long / 1000 };
+    const acting = new Acting(shot);
+    const written = [
+      ...taken
+        .filter((one) => ms(from) < one.to && ms(from) + long > one.from)
+        .map(({ y, half }) => ({ x: 0.5, y, wide: 1, high: 2 * half })),
+      ...letteringOf(acting, plan.shape).flatMap((one) =>
+        isWith(one.effect, during) ? one.box : [],
+      ),
+    ];
+    const text = word!.toUpperCase();
+    const { x, y, letters, tilt } = roomFor(
+      { show: "word", text, ...during },
+      acting,
+      plan.shape,
+      written,
+      i,
     );
-    addText(draft, canvas, word!.toUpperCase(), ms(from), long, own, {
+    addText(draft, canvas, text, ms(from), long, own, {
       x,
       y,
-      size,
+      size: letters,
       weight: 900,
-      rotation: [-8, 6, -4][i % 3]!,
+      rotation: tilt,
       pop: true,
     });
   }

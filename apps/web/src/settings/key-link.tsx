@@ -28,13 +28,14 @@ export const PROVIDER_NAMES: Record<string, string> = {
 };
 /** Not in the list above, because messages about keys also say "this server". */
 export const providerName = (id: string) =>
-  id === "server" ? "This server" : (PROVIDER_NAMES[id] ?? id);
+  id === "server" || id === "server-voice" ? "This server" : (PROVIDER_NAMES[id] ?? id);
 
 /**
  * Where to fix what a message about a key says: at the provider it names first. Read from the words,
  * because a job or an answer that failed long ago has kept nothing else.
  */
 export function keyAddress(message: string): string {
+  if (message.includes("Claude Code")) return "/settings/connect";
   const [first] = Object.entries(PROVIDER_NAMES)
     .map(([id, name]) => ({ id, at: message.search(new RegExp(`\\b(${name}|${id})\\b`, "i")) }))
     .filter(({ at }) => at >= 0)

@@ -606,7 +606,7 @@ test("a reset stops work that costs money, and none starts after it", async () =
     expect((await busy.anonymous("POST", "/api/auth/reset-password", body)).status).toBe(200);
     for (const finish of held) expect(await finish()).toBe(401);
     const gone = { userId: zoe.userId, sessionId: "ended" };
-    const again = askedBy(gone, () => queue.retry(failed.id, zoe.userId));
+    const again = askedBy(gone, true, () => queue.retry(failed.id, zoe.userId));
     await expect(again).rejects.toMatchObject({ code: "signed_out" });
 
     const rowOf = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0]!;

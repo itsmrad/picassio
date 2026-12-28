@@ -1,5 +1,6 @@
 import { Link } from "wouter";
 import { ago } from "../lib/format.ts";
+import { useSeriesActions } from "../series/server.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { focusHeading } from "../ui/focus-heading.ts";
@@ -9,6 +10,7 @@ import { useBin, useProjectActions } from "./use-projects.ts";
 export function BinPage() {
   const bin = useBin();
   const { restore } = useProjectActions();
+  const series = useSeriesActions();
   return (
     <Page wide>
       <div className="mb-4 flex items-center gap-2 touch:-mt-2">
@@ -34,23 +36,28 @@ export function BinPage() {
         <EmptyState
           className="py-24"
           title="The bin is empty"
-          hint="Projects you delete wait here for 7 days."
+          hint="What you delete waits here for 7 days."
         />
       )}
       {!!bin.data?.length && (
-        <p className="mb-2 text-text-2">Projects wait here for 7 days, then they are gone.</p>
+        <p className="mb-2 text-text-2">What you delete waits here for 7 days, then it is gone.</p>
       )}
       <ul className="divide-y divide-line">
         {bin.data?.map((project) => (
           <li key={project.id} className="flex items-center gap-3 py-2">
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">{project.name}</p>
-              <p className="text-sm text-text-2">Deleted {ago(project.deletedAt!)}</p>
+              <p className="truncate text-sm text-text-2">
+                {project.about && `${project.about}, deleted `}
+                {!project.about && "Deleted "}
+                {ago(project.deletedAt!)}
+              </p>
             </div>
             <Button
               onClick={async () => {
                 // Its row, and with it this button, is about to go.
-                if (await restore(project.id)) focusHeading();
+                const back = project.isSeries ? series.restore : restore;
+                if (await back(project.id)) focusHeading();
               }}
               aria-label={`Restore ${project.name}`}
             >

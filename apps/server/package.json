@@ -5,11 +5,12 @@
   "type": "module",
   "exports": {
     "./app": "./src/app.ts",
-    "./plan": "./src/studio/plan.ts"
+    "./plan": "./src/studio/plan.ts",
+    "./recipe": "./src/style/recipe.ts"
   },
   "scripts": {
     "dev": "tsx watch --clear-screen=false --env-file-if-exists=../../.env.local src/main.ts",
-    "start": "tsx --env-file-if-exists=../../.env.local src/main.ts",
+    "start": "tsx --no-wasm-code-gc --env-file-if-exists=../../.env.local src/main.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
@@ -41,6 +42,7 @@
     "nodemailer": "10.6.7",
     "onnxruntime-node": "^1.31.1",
     "pg": "^8.23.1",
+    "phonon-tts": "0.10.2",
     "pino": "^10.4.0",
     "playwright-core": "1.66.0",
     "request-filtering-agent": "3.3.2",

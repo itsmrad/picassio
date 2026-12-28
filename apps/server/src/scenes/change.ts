@@ -10,6 +10,7 @@ import {
   type Voices,
 } from "@picassio/scenes";
 import { checkFilm } from "@picassio/scenes/check";
+import { checkPace, tooSlow } from "@picassio/scenes/pace";
 import type { z } from "zod";
 
 type Loose = Record<string, unknown>;
@@ -18,10 +19,13 @@ type Named = Record<string, Loose | null>;
 export interface Change {
   start_over?: boolean;
   title?: string;
+  way?: string;
   label?: string;
   shape?: string;
   music?: string;
   score?: Loose;
+  narration?: Loose[];
+  pace?: number;
   cast?: Named;
   places?: Named;
   shots?: Loose[];
@@ -63,9 +67,10 @@ export function changed(old: FilmInput | undefined, change: Change, known: Known
     title: change.title ?? base?.title ?? "Untitled scene",
     ...{ cast: merged("cast", Figure), places: merged("places", Place), shots },
   };
-  for (const key of ["label", "shape", "music", "score"] as const) {
+  const narration = change.narration && keepVoices(change.narration, base?.narration as Loose[]);
+  for (const key of ["way", "label", "shape", "music", "score", "narration", "pace"] as const) {
     // An empty text takes it away.
-    const value = change[key] ?? base?.[key];
+    const value = (key === "narration" ? narration : change[key]) ?? base?.[key];
     if (!value) continue;
     if (isGood("film", FilmSchema.shape[key], value)) film[key] = value;
     else if (base?.[key]) film[key] = base[key];
@@ -98,12 +103,7 @@ function mergeShots(
     const id = String(shot.id ?? `shot${all.size + i + 1}`);
     const before = all.get(id);
     const camera = { ...(before?.camera as Loose), ...(shot.camera as Loose) };
-    // The same words said again keep the voice that was made for them.
-    const said = (before?.says ?? []) as Loose[];
-    const says = (shot.says as Loose[] | undefined)?.map?.((line) => {
-      const same = said.find((l) => l.who === line?.who && l.text === line?.text);
-      return same?.voice ? { voice: same.voice, ...line } : line;
-    });
+    const says = keepVoices(shot.says as Loose[] | undefined, before?.says as Loose[]);
     const made = {
       ...before,
       ...shot,
@@ -116,6 +116,15 @@ function mergeShots(
   return order ? order.map((id) => all.get(id)!).filter(Boolean) : [...all.values()];
 }
 
+/** The same words said again keep the voice that was made for them. */
+function keepVoices(lines: Loose[] | undefined, before: Loose[] = []) {
+  const isBy = (one: Loose, who: unknown) => (one.who ?? "narrator") === (who ?? "narrator");
+  return lines?.map?.((line) => {
+    const same = before.find((l) => isBy(l, line?.who) && l.text === line?.text);
+    return same?.voice ? { voice: same.voice, ...line } : line;
+  });
+}
+
 export interface Checked {
   film?: Film;
   plan?: FilmPlan;
@@ -125,9 +134,11 @@ export interface Checked {
   faults: string[];
   /** A viewer would notice, but it may be meant. */
   flaws: string[];
+  /** What its way of telling asks for and it does not have. Filming waits once for that. */
+  pace: string[];
 }
 
-const NONE = { faults: [], flaws: [] };
+const NONE = { faults: [], flaws: [], pace: [] };
 
 /** Everything that is wrong with a film, at once. */
 export function check(input: FilmInput, voices: Voices = {}): Checked {
@@ -136,9 +147,11 @@ export function check(input: FilmInput, voices: Voices = {}): Checked {
   if (error)
     return { ...NONE, problems: error.issues.map((i) => `${i.path.join(".")}: ${plain(i)}`) };
   const { plan, problems } = planFilm(film, voices);
-  return problems.length
-    ? { ...NONE, film, problems }
-    : { film, plan, problems, ...checkFilm(plan) };
+  if (problems.length) return { ...NONE, film, problems };
+  const { faults, flaws } = checkFilm(plan);
+  const slow = film.way && tooSlow(plan, film.way);
+  if (slow) faults.push(slow);
+  return { film, plan, problems, faults, flaws, pace: film.way ? checkPace(plan, film.way) : [] };
 }
 
 function plain(issue: z.core.$ZodIssue): string {

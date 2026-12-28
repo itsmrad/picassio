@@ -831,6 +831,44 @@ describe("a picture that fills the frame", () => {
     expect(direct).toBe(0);
   });
 
+  it.each(["iris", "dots", "ink"] as const)(
+    "%s covers all of the clip before, bit by bit",
+    (type) => {
+      const doc = project({
+        trk_main: [
+          video("a", { durationMs: 1000 }),
+          video("b", { startMs: 1000, transitionIn: { type, durationMs: 1000 } }),
+        ],
+      });
+      /** Which part of the pixels has the new colour, and how many are of neither. */
+      const seen = (timeMs: number, opaque: boolean) => {
+        const canvas = createCanvas(180, 320);
+        const pictures = { a: plain("#c80000", true), b: { ...plain("#0000c8", true), opaque } };
+        drawFrame(canvas.getContext("2d") as unknown as Ctx, doc, timeMs, {
+          picture: (clip) => pictures[clip.assetId as "a" | "b"],
+        });
+        const data = canvas.data();
+        let [blue, wrong] = [0, 0];
+        for (let i = 0; i < data.length; i += 4) {
+          blue += data[i + 2]! / 200;
+          // At an edge the two share a pixel, and nothing dark shows between them.
+          if (Math.abs(data[i]! + data[i + 2]! - 200) > 3) wrong++;
+        }
+        return { blue: blue / (data.length / 4), wrong };
+      };
+      for (const opaque of [true, false]) {
+        const steps = [1000, 1250, 1500, 1750, 1970].map((t) => seen(t, opaque));
+        expect(steps.map((s) => s.wrong)).toEqual([0, 0, 0, 0, 0]);
+        const parts = steps.map((s) => s.blue);
+        expect(parts).toEqual([...parts].sort((x, y) => x - y));
+        expect(parts[0]).toBe(0);
+        expect(parts[2]).toBeGreaterThan(0.2);
+        expect(parts[2]).toBeLessThan(0.9);
+        expect(parts[4]).toBeGreaterThan(0.999);
+      }
+    },
+  );
+
   it("does not colour what shows through it", () => {
     const color = { temperature: 0.8, vignette: 1, grain: 1 };
     const doc = project({ trk_main: [video("a")], trk_overlay: [video("b", { color })] });

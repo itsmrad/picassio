@@ -62,7 +62,7 @@ const develop = /* glsl */ `
     vec2 p = (at - 0.5) * vec2(min(1.0, aspect) , min(1.0, 1.0 / aspect));
     c *= 1.0 - corners * smoothstep(0.2, 0.62, length(p) );
     c = film(c * light);
-    c = mix(c, c * c * (3.0 - 2.0 * c), 0.18);
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.32);
     c = mix(vec3(dot3(c)), c, 1.1);
     gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
   }`;

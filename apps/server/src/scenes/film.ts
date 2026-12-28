@@ -22,6 +22,7 @@ import { DISK_FULL, ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
 import { openCamera, type Size } from "./browser.ts";
+import { type Broken, watch } from "./watch.ts";
 
 export const FILM_JOB = "scene.film";
 /** Drawn at this part of the full size, then made larger. Blocks lose nothing by it, and time is halved. */
@@ -45,6 +46,10 @@ export interface FilmedScene {
   before?: string;
   /** Only the small one is there yet. */
   draft?: boolean;
+  /** What a viewer would see go wrong in it, also after it was drawn a second time. */
+  broken?: string[];
+  /** It was filmed again to repair the one before, so the next fault goes to the user. */
+  isLast?: boolean;
   /** Another video of the scene took its place. */
   old?: boolean;
 }
@@ -72,7 +77,7 @@ export const isFilmed = (asset: Asset, { shots, shape }: FilmPlan) => {
 export async function startFilming(
   services: Services,
   place: { ownerId: string; projectId: string },
-  scene: { name: string; film: FilmInput; voices: Voices; before?: Asset },
+  scene: { name: string; film: FilmInput; voices: Voices; before?: Asset; isLast?: boolean },
 ): Promise<Asset> {
   const { assets, config, database, jobs } = services;
   const { ownerId, projectId } = place;
@@ -94,7 +99,7 @@ export async function startFilming(
   }
   const before = scene.before && sceneOf(scene.before);
   const about: FilmedScene = {
-    ...{ name: scene.name, film: scene.film, voices: scene.voices },
+    ...{ name: scene.name, film: scene.film, voices: scene.voices, isLast: scene.isLast },
     shots: plan.shots.map((shot) => ({ hash: hashOfShot(shot, plan.shape), frames: shot.frames })),
     // A draft is small, so nothing can be taken from it.
     ...(before &&
@@ -157,6 +162,8 @@ export async function filmScene(
   };
   try {
     const kept = await keptShots(services, about, join(work, "before.mp4"), signal);
+    /** What is wrong in the draft too is in the scene itself, and drawing it again would not help. */
+    let early: Broken[] = [];
     // What was filmed before is there in full size, so a small one first would only be worse.
     if (!asset.files.original && !kept) {
       const size = sizeAt(plan.shape, DRAFT_HIGH);
@@ -166,21 +173,45 @@ export async function filmScene(
         undefined,
         2,
       );
-      await assets.update(assetId, { generation: { scene: { ...about, draft: true } } });
+      early = await watch(services, path, plan, signal);
+      const now = { ...about, draft: true, broken: early.map(({ what }) => what) };
+      await assets.update(assetId, { generation: { scene: now } });
       await store(path, false);
     }
     const size = sizeAt(plan.shape, height * DRAWN);
-    const path = await draw(
-      ...([services, plan, size, { ...size, width, height }, join(work, "full"), signal] as const),
-      (part) =>
-        progress(
-          DRAFT_PART + part * (0.97 - DRAFT_PART),
-          kept ? "Filming what changed" : "Filming in full size. You can watch the draft",
-        ),
-      kept,
-    );
-    await store(path, !kept || !!asset.files.original);
-    await assets.update(assetId, { generation: { scene: { ...about, draft: undefined } } });
+    const inFull = (name: string, from?: Kept) =>
+      draw(
+        ...([services, plan, size, { ...size, width, height }, join(work, name), signal] as const),
+        (part) =>
+          progress(
+            DRAFT_PART + part * (0.97 - DRAFT_PART),
+            from ? "Filming what changed" : "Filming in full size. You can watch the draft",
+          ),
+        from,
+      );
+    const finish = async (path: string, broken: Broken[], isFirst: boolean) => {
+      await store(path, !isFirst || !kept || !!asset.files.original);
+      const done = { ...about, draft: undefined, broken: broken.map(({ what }) => what) };
+      await assets.update(assetId, { generation: { scene: done } });
+    };
+    const path = await inFull("full", kept);
+    const broken = await watch(services, path, plan, signal);
+    await finish(path, broken, true);
+    const again = broken.filter(({ shot }) => !early.some((one) => one.shot === shot));
+    if (again.length) {
+      services.log.warn({ asset: assetId, broken: again }, "a film is drawn again in part");
+      const bad = new Set(again.map(({ shot }) => shot));
+      const good = plan.shots.filter(({ id }) => !bad.has(id) && !bad.has(undefined));
+      const at = new Map(good.map((shot) => [hashOfShot(shot, plan.shape), shot.from]));
+      // The first film is there already, so a failure here costs nothing but the repair.
+      try {
+        const better = await inFull("again", at.size ? { path, at } : undefined);
+        await finish(better, await watch(services, better, plan, signal), false);
+      } catch (error) {
+        if (jobSignal.aborted) throw error;
+        services.log.warn({ err: error, asset: assetId }, "a film was not drawn again");
+      }
+    }
     // Its shots are in the new one. It goes when no undo needs it any more.
     const old = about.before && (await assets.forCleanUp(about.before));
     if (old)
@@ -221,7 +252,8 @@ export async function filmStopped({ assets }: Services, job: Job) {
   }
   if (!about.draft) return;
   const error = `${why} Only the small draft is there. Film the scene again for the full size.`;
-  await assets.update(assetId, { error, generation: { scene: { ...about, draft: undefined } } });
+  // It stays a draft, so that the next film takes no small pictures from it.
+  await assets.update(assetId, { error });
 }
 
 interface Piece {

@@ -90,6 +90,10 @@ export const ANIMAL_SHAPES: Record<(typeof ANIMALS)[number], AnimalShape> = {
     ears: { kind: "point", size: [0.22, 0.36] },
     ...{ tail: [0.26, 1.1], hooves: true },
   },
+  // These stand on two legs, and are built like people. The numbers are for whoever asks how large they are.
+  bird: dog,
+  monkey: dog,
+  dinosaur: dog,
   mouse: {
     ...dog,
     ...{ long: 0.7, wide: 0.48, high: 0.42, legs: 0.16, thick: 0.13, neck: 0.1, head: 0.62 },
@@ -114,12 +118,25 @@ interface Shape {
   sits: number;
 }
 
+const UPRIGHT: Shape = {
+  ...{ y: 2.47, z: 0.2, face: 0.43, high: 3.05, half: 0.6, hips: 1, sits: 0.2 },
+};
+/** Animals that have hands. */
+export const isUpright = ({ animal }: Extract<Figure, { kind: "animal" }>) =>
+  animal === "bird" || animal === "monkey" || animal === "dinosaur";
+
+/** Goes on four legs, and takes things with its mouth. All others have hands. */
+export const isFourLegged = (figure: Figure | undefined): figure is FourLegged =>
+  figure?.kind === "animal" && !isUpright(figure);
+export type FourLegged = Extract<Figure, { kind: "animal" }>;
+
 /** Of a figure at size 1. */
 export function faceOf(figure: Figure): Shape {
+  if (figure.kind === "animal" && isUpright(figure)) return UPRIGHT;
   if (figure.kind === "person")
     return figure.look === "big-head"
       ? { y: 2.3, z: 0.2, face: 0.62, high: 3.05, half: 0.8, hips: 0.78, sits: 0 }
-      : { y: 2.47, z: 0.2, face: 0.43, high: 3.05, half: 0.6, hips: 1, sits: 0.2 };
+      : UPRIGHT;
   if (figure.kind === "animal") {
     const { legs, high, neck, long, head, wide } = ANIMAL_SHAPES[figure.animal];
     const y = legs + high * 0.8 + neck;

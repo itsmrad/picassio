@@ -1,10 +1,15 @@
 import * as THREE from "three";
-import { ANIMAL_SHAPES } from "./animals.ts";
+import { ANIMAL_SHAPES, isUpright } from "./animals.ts";
 import { classic } from "./classic.ts";
+import { bendOf, HEAD_BOWS, trunkOf } from "./deeds/limbs.ts";
+import { drawnBox, type Pen, type Side } from "./drawn.ts";
+import { type Dressed, dressed } from "./dress.ts";
+import { drawEyes, drawMouth, living } from "./faces.ts";
+import { BEASTS, beastHead, beastTail, fur } from "./heads.ts";
 import { group, mesh, paint, partMesh } from "./parts.ts";
 import type { Pose, Way } from "./pose.ts";
 import type { Animal, Built, Figure, Person } from "./schema.ts";
-import { clamp, ease, mix } from "./sums.ts";
+import { clamp, mix } from "./sums.ts";
 import { toy } from "./toy.ts";
 
 /** A figure that stands on the stage. */
@@ -38,8 +43,19 @@ const darker = (colour: string, by: number) =>
 
 export function buildFigure(figure: Figure): Body {
   if (figure.kind === "person")
-    return figure.look === "big-head" ? person(figure) : classic(figure, hatOf(figure), stand);
-  return figure.kind === "animal" ? animal(figure) : built(figure);
+    return figure.look === "big-head" ? person(dressed(figure)) : classic(figure, stand);
+  if (figure.kind === "built") return built(figure);
+  if (!isUpright(figure)) return animal(figure);
+  const { animal: head, colour: skin, belly: hairColour, ...own } = figure;
+  const { size, eyes, name, collar } = own;
+  return classic(
+    {
+      ...{ kind: "person", look: "classic", outfit: "fur", beard: "none" },
+      ...{ head, size, eyes, name, skin, hairColour, hatColour: collar },
+      extras: collar ? ["scarf"] : [],
+    },
+    stand,
+  );
 }
 
 const WHITE = toy({ colour: "#f6f2e8", gloss: 160, shine: 0.7, edge: 0.4 });
@@ -149,7 +165,7 @@ function mouth(w: number, fangs: boolean) {
   };
 }
 
-function person(p: Person): Body {
+function person(p: Dressed): Body {
   const [skin, hair] = [paint(p.skin), paint(p.hairColour, "plastic")];
   const soft = p.outfit === "robe" || p.outfit === "shawl" || p.outfit === "dress";
   const [top, trim, legs, shoes] = [
@@ -312,12 +328,12 @@ function person(p: Person): Body {
     ...{ root, head, hand: armR.hand, height: 3, reach: 0.72 },
     face: { at: new THREE.Vector3(0, 0.5, 0.58), half: [0.56, 0.45] },
     show(pose) {
-      const bend = pose.lean * (1 - ease((Math.abs(pose.lean) - 0.5) / 0.5));
-      stand(root, { ...pose, lean: pose.lean - bend }, p.size);
+      const { bend, lean } = bendOf(pose);
+      stand(root, { ...pose, lean }, p.size);
       upper.rotation.x = bend;
       legL.rotation.x = -pose.legL;
       legR.rotation.x = -pose.legR;
-      if (long) long.rotation.x = -Math.min(pose.legL, pose.legR) * 0.8 - bend;
+      if (long) long.rotation.x = -Math.max(0, Math.min(pose.legL, pose.legR)) * 0.8 - bend;
       const rest = pose.squash;
       body.scale.set(1 / Math.sqrt(rest), rest, 1 / Math.sqrt(rest));
       head.position.y = 1.76 * rest;
@@ -346,7 +362,7 @@ function stand(root: THREE.Group, pose: Pose, size: number) {
   root.visible = !pose.hidden;
 }
 
-function clothes(p: Person, top: THREE.Material, trim: THREE.Material): THREE.Object3D[] {
+function clothes(p: Dressed, top: THREE.Material, trim: THREE.Material): THREE.Object3D[] {
   const chest = box(1.0, 1.0, 0.56, [0, 1.2, 0], top, 0.1);
   const buttons = (m: THREE.Material) =>
     [0, 1, 2].map((i) => box(0.09, 0.09, 0.05, [0, 1.02 + i * 0.22, 0.29], m, 0.03));
@@ -395,7 +411,7 @@ function clothes(p: Person, top: THREE.Material, trim: THREE.Material): THREE.Ob
 }
 
 /** Cloth over the legs, in rows that get wider. */
-function skirt(p: Person, top: THREE.Material, trim: THREE.Material) {
+function skirt(p: Dressed, top: THREE.Material, trim: THREE.Material) {
   const low = p.outfit === "dress" ? 2 : 3;
   const it = at(new THREE.Group(), 0, 0.8, 0);
   for (let i = 0; i < low; i++)
@@ -412,7 +428,19 @@ function skirt(p: Person, top: THREE.Material, trim: THREE.Material) {
   return it;
 }
 
-function hairOf({ hair, hat }: Person, m: THREE.Material): THREE.Object3D[] {
+/** shortcut: large heads have few haircuts, so each new one is the nearest old one there, until they are sculpted too. */
+const LIKE: Partial<Record<Dressed["hair"], Dressed["hair"]>> = {
+  ...({ ponytail: "bun", topknot: "bun", pigtails: "braids", bob: "long", wavy: "long" } as const),
+  ...({
+    dreads: "long",
+    afro: "curls",
+    mohawk: "spikes",
+    buzz: "short",
+    slicked: "short",
+  } as const),
+};
+
+function hairOf({ hair, hat }: Dressed, m: THREE.Material): THREE.Object3D[] {
   if (hair === "none") return [];
   const covered = hat !== "none" && hat !== "crown";
   const back = box(1.42, 0.95, 0.34, [0, 0.72, -0.5], m, 0.12);
@@ -431,7 +459,7 @@ function hairOf({ hair, hat }: Person, m: THREE.Material): THREE.Object3D[] {
   ]);
   const sides = (h: number, y: number) =>
     [-1, 1].map((s) => box(0.2, h, 0.62, [s * 0.7, y, -0.26], m, 0.08));
-  switch (hair) {
+  switch (LIKE[hair] ?? hair) {
     case "sides":
       return [...sides(0.42, 0.56), box(1.36, 0.42, 0.3, [0, 0.56, -0.5], m, 0.1)];
     case "short":
@@ -506,8 +534,8 @@ function hairOf({ hair, hat }: Person, m: THREE.Material): THREE.Object3D[] {
 }
 
 /** Braids hang, and swing a little later than the head. */
-function hairTails({ hair, trim }: Person, m: THREE.Material) {
-  if (hair !== "braids") return null;
+function hairTails({ hair, trim }: Dressed, m: THREE.Material) {
+  if ((LIKE[hair] ?? hair) !== "braids") return null;
   const braids = [-1, 1].map((side) => {
     const it = at(new THREE.Group(), side * 0.74, 0.42, -0.2);
     for (let i = 0; i < 4; i++)
@@ -534,7 +562,7 @@ function hairTails({ hair, trim }: Person, m: THREE.Material) {
   };
 }
 
-function beardOf({ beard, hairColour }: Person): THREE.Object3D[] {
+function beardOf({ beard, hairColour }: Dressed): THREE.Object3D[] {
   if (beard === "none") return [];
   const m = paint(hairColour);
   const lip = [-0.14, 0.14].map((x) => box(0.3, 0.1, 0.12, [x, 0.29, 0.62], m, 0.045));
@@ -554,7 +582,7 @@ function beardOf({ beard, hairColour }: Person): THREE.Object3D[] {
   return [...lip, ...list.map(([x, y, w, h, z]) => box(w!, h!, 0.24, [x!, y!, z!], m, 0.09))];
 }
 
-function hatOf({ hat, hatColour, trim }: Person): THREE.Object3D[] {
+function hatOf({ hat, hatColour, trim }: Dressed): THREE.Object3D[] {
   const m = paint(hatColour, hat === "crown" || hat === "helmet" ? "metal" : "cloth");
   const T = paint(trim);
   switch (hat) {
@@ -622,30 +650,30 @@ function hatOf({ hat, hatColour, trim }: Person): THREE.Object3D[] {
 
 function animal(a: Animal): Body {
   const s = ANIMAL_SHAPES[a.animal];
-  const [fur, belly, dark] = [paint(a.colour), paint(a.belly), paint(darker(a.colour, 0.55))];
-  const [root, body, head] = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
-  const { long, wide, high, legs, neck, head: h, snout } = s;
+  const { colours, socks } = BEASTS[a.animal];
+  const [own, belly] = [a.colour ?? colours[0], a.belly ?? colours[1]];
+  const looks = { kind: a.animal, fur: own, belly, eyes: a.eyes };
+  const [root, body, trunk] = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
+  const { long, wide, high, legs, neck, head: h } = s;
   const y = legs + high / 2;
-  body.add(
-    box(wide, high, long, [0, y, 0], fur, 0.16),
-    box(wide * 0.8, high * 0.3, long * 0.86, [0, y - high * 0.42, 0], belly, 0.1),
+  const key = [a.animal, own, belly].join();
+  trunk.add(
+    at(
+      drawnBox(
+        [wide, high, long],
+        `body${key}`,
+        (pen, side, w, tall) => {
+          fur(pen, w, tall, own, side);
+          bodyMarks(pen, a.animal, side, w, tall, own, belly);
+        },
+        { round: Math.min(0.2, high * 0.3) },
+      ),
+      0,
+      y,
+      0,
+    ),
   );
-  if (s.patches)
-    for (const [i, [x, py, z]] of [
-      [1, 0.1, 0.2],
-      [-1, 0.15, -0.25],
-      [1, -0.1, -0.35],
-    ].entries())
-      body.add(
-        box(
-          0.06,
-          high * 0.5,
-          long * (0.26 + i * 0.04),
-          [x! * wide * 0.49, y + py! * high, z! * long],
-          dark,
-          0.1,
-        ),
-      );
+  const foot = !socks ? own : socks === "belly" ? belly : socks;
   const limbs = [
     [-1, 1],
     [1, 1],
@@ -653,155 +681,167 @@ function animal(a: Animal): Body {
     [1, -1],
   ].map(([sx, sz]) => {
     const w = s.thick;
+    const leg = drawnBox(
+      [w, legs + 0.16, w],
+      `leg${key}`,
+      (pen, side, wide, tall) => {
+        fur(pen, wide, tall, own, `leg${side}`);
+        // Its socks end in points.
+        pen.fillStyle = foot;
+        pen.beginPath();
+        pen.moveTo(0, tall);
+        for (let i = 0; i <= 6; i++) pen.lineTo((i / 6) * wide, tall * (i % 2 ? 0.52 : 0.64));
+        pen.lineTo(wide, tall);
+        pen.fill();
+      },
+      { round: 0.07 },
+    );
+    const paw = drawnBox(
+      [w * 1.16, 0.17, w * 1.4],
+      `foot${key}`,
+      (pen, side, wide, tall) => {
+        fur(pen, wide, tall, foot, "foot");
+        if (side !== "front") return;
+        pen.strokeStyle = darker(foot, 0.25);
+        pen.lineWidth = 0.016;
+        for (const k of s.hooves ? [0.5] : [0.33, 0.67]) {
+          pen.beginPath();
+          pen.moveTo(wide * k, tall);
+          pen.lineTo(wide * k, tall * 0.35);
+          pen.stroke();
+        }
+      },
+      { round: 0.06 },
+    );
     return at(
-      group(
-        box(w, legs + 0.1, w, [0, -legs / 2, 0], fur, 0.07),
-        box(w * 1.12, 0.14, w * 1.3, [0, -legs + 0.07, w * 0.1], s.hooves ? dark : belly, 0.05),
-      ),
+      group(at(leg, 0, -legs / 2 + 0.05, 0), at(paw, 0, -legs + 0.085, w * 0.12)),
       sx! * (wide / 2 - w / 2),
       legs,
       sz! * (long / 2 - w / 2 - 0.02),
     );
   });
   const [hx, hy, hz] = [0, y + high * 0.3 + neck, long / 2 + h * 0.18 + neck * 0.35];
-  if (neck > 0.15) {
+  const [coat, pale] = [paint(own, "cloth"), paint(belly, "cloth")];
+  if (neck > 0.12) {
     const n = box(
-      wide * 0.56,
+      wide * 0.6,
       neck + high * 0.7,
       wide * 0.6,
       [0, y + high * 0.25 + neck * 0.4, long / 2 + neck * 0.1],
-      fur,
+      coat,
       0.12,
     );
     n.rotation.x = 0.35;
-    body.add(n);
+    trunk.add(n);
   }
-  at(head, hx, hy, hz);
-  head.add(box(h * 1.12, h, h * 0.92, [0, h * 0.35, 0], fur, 0.18));
-  const nose = [
-    box(
-      h * snout.wide,
-      h * snout.high,
-      h * snout.long,
-      [0, h * 0.12, h * (0.42 + snout.long / 2)],
-      s.pale ? belly : fur,
-      0.09,
-    ),
-    box(
-      h * 0.2,
-      h * 0.14,
-      h * 0.1,
-      [0, h * (0.12 + snout.high * 0.4), h * (0.44 + snout.long)],
-      paint(s.nose),
-      0.04,
-    ),
-  ];
-  const r = h * 0.2;
-  const look = eyes(a.eyes, a.colour, r, h * 0.52, darker(a.colour, 0.5));
-  at(look.root, 0, h * 0.56, h * 0.44);
-  const lips = mouth(h * 0.28, a.animal === "wolf" || a.animal === "bear");
-  at(lips.root, 0, h * 0.0, h * (0.44 + snout.long));
-  const ears = [-1, 1].map((side) => {
-    const it = at(new THREE.Group(), side * h * 0.4, h * 0.82, -h * 0.05);
-    const [w, tall] = s.ears.size;
-    if (s.ears.kind === "point")
-      it.add(
-        mesh("cone", [h * w, h * tall, h * 0.2], [0, (h * tall) / 2 - 0.03, 0], fur),
-        mesh(
-          "cone",
-          [h * w * 0.55, h * tall * 0.65, h * 0.2],
-          [0, (h * tall) / 2 - 0.06, h * 0.03],
-          belly,
-        ),
-      );
-    else if (s.ears.kind === "round")
-      it.add(
-        mesh("sphere", [h * w, h * tall, h * 0.2], [0, h * tall * 0.35, 0], fur),
-        mesh(
-          "sphere",
-          [h * w * 0.6, h * tall * 0.6, h * 0.2],
-          [0, h * tall * 0.33, h * 0.04],
-          belly,
-        ),
-      );
-    else
-      it.add(
-        box(
-          h * w,
-          h * tall,
-          h * 0.18,
-          [side * h * 0.12, s.ears.kind === "hang" ? -h * tall * 0.36 : (h * tall) / 2 - 0.04, 0],
-          s.ears.kind === "hang" ? dark : fur,
-          0.07,
-        ),
-      );
-    it.rotation.z = s.ears.kind === "hang" ? 0 : -side * 0.16;
-    return it;
-  });
-  if (s.horns)
-    for (const side of [-1, 1]) {
-      const horn = mesh(
-        "cone",
-        [0.16, 0.4, 0.16],
-        [side * h * 0.58, h * 0.98, 0],
-        paint("#efe3c8"),
-      );
-      horn.rotation.z = -side * 0.7;
-      head.add(horn);
-    }
-  if (a.collar)
-    body.add(
-      box(wide * 0.8, 0.14, wide * 0.8, [0, hy - h * 0.12, long / 2 - 0.02], paint(a.collar), 0.05),
+  const face = beastHead(looks);
+  face.root.scale.setScalar(h);
+  const head = at(group(face.root), hx, hy, hz);
+  if (a.collar) {
+    const ring = box(wide * 0.74, 0.12, wide * 0.74, [0, 0, 0], paint(a.collar, "cloth"), 0.05);
+    const tag = mesh(
+      "cylinder",
+      [0.16, 0.05, 0.16],
+      [0, -0.1, wide * 0.38],
+      paint("#e8b73a", "metal"),
     );
-  head.add(...nose, look.root, lips.root, ...ears);
-  const tail = at(new THREE.Group(), 0, y + high * 0.3, -long / 2);
-  const [tw, tl] = s.tail;
-  if (tl > 0.3)
-    for (let i = 0; i < 3; i++)
-      tail.add(
-        box(
-          tw * (1 - i * 0.12),
-          tw * (1 - i * 0.12),
-          tl / 2.6,
-          [0, i * tl * 0.14, -tl * (0.16 + i * 0.3)],
-          i === 2 && s.tip ? belly : fur,
-          0.07,
-        ),
-      );
-  else tail.add(mesh("sphere", [tw, tw, tw], [0, 0, -tw * 0.3], belly));
-  root.add(body, head, tail, ...limbs);
-  const hand = at(new THREE.Group(), 0, h * 0.02, h * (0.5 + snout.long));
-  head.add(hand);
+    tag.rotation.x = Math.PI / 2;
+    const it = at(group(ring, tag), 0, hy - h * 0.2, long / 2 + neck * 0.12);
+    it.rotation.x = 0.2;
+    trunk.add(it);
+  }
+  if (a.animal === "fox" || a.animal === "wolf") {
+    // The light fur of the breast.
+    const breast = mesh(
+      "sphere",
+      [wide * 0.72, high * 0.95, 0.3],
+      [0, y + high * 0.02, long / 2 - 0.02],
+      pale,
+    );
+    trunk.add(breast);
+  }
+  const tail = beastTail(looks) ?? new THREE.Group();
+  const tailAt = y + high * 0.26;
+  at(tail, 0, tailAt, -long / 2 + 0.04);
+  const [front, back] = [limbs.slice(0, 2), limbs.slice(2)];
+  // On its hind legs it turns round them, and the front with the head comes up.
+  const hind = at(new THREE.Group(), 0, legs, -long / 2 + s.thick / 2);
+  hind.add(at(group(trunk, head, tail, ...front), 0, -legs, long / 2 - s.thick / 2));
+  body.add(hind, ...back);
+  root.add(body);
+  const level = new THREE.Euler();
+  face.hand.position.multiplyScalar(h);
+  head.add(face.hand);
   return {
-    ...{ root, head, hand, height: hy + h * 0.9, reach: wide / 2 + 0.1 },
+    ...{ root, head, hand: face.hand, height: hy + h * 0.9, reach: wide / 2 + 0.1 },
     face: { at: new THREE.Vector3(0, h * 0.4, h * 0.6), half: [h * 0.5, h * 0.42] },
     show(pose) {
       stand(root, pose, a.size);
       const both = (pose.legL + pose.legR) / 2;
       const swing = pose.legL - both;
-      for (const [i, l] of limbs.entries()) l.rotation.x = (i === 0 || i === 3 ? 1 : -1) * swing;
-      // Sitting, the front stays up and the back goes down.
       const sits = clamp(both / 1.35);
-      body.rotation.x = -sits * 0.5;
-      body.position.y = -sits * high * 0.12;
-      limbs[2]!.rotation.x -= sits * 1.2;
-      limbs[3]!.rotation.x -= sits * 1.2;
-      tail.position.y = (y + high * 0.3) * (1 - sits * 0.45);
-      body.scale.y = pose.squash;
-      head.position.y = hy * pose.squash + sits * 0.2;
-      head.rotation.set(pose.head[1], pose.head[0], pose.head[2], "YXZ");
-      const glad = pose.face.smile > 0.4 ? 12 : 2.4;
+      const { left, right, turn, down } = trunkOf(a, pose);
+      const [bow, { paws }] = [pose.bend ?? 0, pose];
+      hind.rotation.x = turn;
+      for (const [i, leg] of front.entries()) {
+        const to = i ? pose.armR : pose.armL;
+        const up = i ? right : left;
+        // As far as the arm of a person points, and straight down while the trunk is tilted.
+        const reach = Math.atan2(to[2], -to[1]);
+        leg.rotation.x = mix((i ? -1 : 1) * swing + sits * 0.42, -Math.max(0, reach), up) - bow;
+        if (paws) leg.rotation.x = -paws[i]! - turn;
+        leg.rotation.z = Math.sin(Math.atan2(to[0], 1.2)) * up * 0.8;
+      }
+      for (const [i, leg] of back.entries())
+        leg.rotation.x = (i ? 1 : -1) * swing * (1 - sits) - sits * 1.25;
+      body.position.y = -down;
+      hind.scale.y = pose.squash;
+      // The head looks where it wants, however the trunk is tilted.
+      level.set(pose.head[1] + bow * HEAD_BOWS, pose.head[0], pose.head[2], "YXZ");
+      head.quaternion.setFromEuler(level).premultiply(hind.quaternion.clone().invert());
+      const glad = pose.face.smile > 0.4;
       tail.rotation.set(
-        0.5 + pose.face.worry * -0.3,
-        Math.sin(pose.t * glad) * (glad > 5 ? 0.6 : 0.2),
+        clamp(pose.face.worry) * -0.8 - hind.rotation.x * 0.8,
+        Math.sin(pose.t * (glad ? 12 : 2.4)) * (glad ? 0.6 : 0.2),
         0,
       );
-      for (const [i, ear] of ears.entries())
-        ear.rotation.x = pose.face.worry > 0.6 ? -0.5 : Math.sin(pose.t * 1.3 + i * 2) ** 12 * 0.4;
-      look.show(pose);
-      lips.show(pose);
+      face.show(pose);
     },
   };
+}
+
+function bodyMarks(
+  pen: Pen,
+  kind: Animal["animal"],
+  side: Side,
+  w: number,
+  h: number,
+  own: string,
+  belly: string,
+) {
+  const mark = (x: number, y: number, rx: number, ry: number, colour: string) => {
+    pen.fillStyle = colour;
+    pen.beginPath();
+    pen.ellipse(x * w, y * h, rx * w, ry * h, 0.3, 0, Math.PI * 2);
+    pen.fill();
+  };
+  if (side === "side" || kind === "dog" || kind === "cat" || kind === "rabbit") {
+    pen.fillStyle = belly;
+    pen.beginPath();
+    pen.moveTo(0, h);
+    pen.lineTo(0, h * 0.72);
+    pen.quadraticCurveTo(w / 2, h * 0.92, w, h * 0.74);
+    pen.lineTo(w, h);
+    pen.fill();
+  }
+  const deep = darker(own, 0.4);
+  if (kind === "cow") {
+    mark(0.3, 0.3, 0.2, 0.3, "#3a2c2a");
+    if (side === "side") mark(0.8, 0.5, 0.13, 0.26, "#3a2c2a");
+  }
+  if (kind === "cat" && side === "side")
+    for (const x of [0.2, 0.4, 0.6, 0.8]) mark(x, 0.15, 0.028, 0.32, deep);
+  if (kind === "dog" && side === "side") mark(0.42, 0.2, 0.22, 0.36, deep);
 }
 
 /** How far to the front the parts come at a point, so that a face lies on them and does not float. */
@@ -825,15 +865,8 @@ function built(b: Built): Body {
   const [middle, whole] = [size.getCenter(new THREE.Vector3()), size.getSize(new THREE.Vector3())];
   const { face } = b;
   const skin = b.parts[0]!.colour;
-  const look = face && eyes(b.eyes, skin, face.eye, face.apart, null);
-  const lips = face && mouth(face.eye * 1.6, false);
-  if (face) {
-    const [x, y, z] = face.at;
-    at(look!.root, x, y, frontOf(b.parts, x + face.apart / 2, y) ?? z);
-    const low = y - face.eye * 2;
-    at(lips!.root, x, low, (frontOf(b.parts, x, low) ?? z) + face.eye * 0.1);
-    head.add(look!.root, lips!.root);
-  }
+  const look = face && flatFace(b, face, skin);
+  if (look) head.add(look.plate);
   root.add(head);
   const hand = at(new THREE.Group(), size.max.x, middle.y, size.max.z);
   head.add(hand);
@@ -863,7 +896,28 @@ function built(b: Built): Body {
         "YXZ",
       );
       look?.show(pose);
-      lips?.show(pose);
     },
   };
+}
+
+/** The same drawn face as everybody has, laid over whatever shape is there. */
+function flatFace(
+  b: Built,
+  { at: [x, y, z], eye, apart }: NonNullable<Built["face"]>,
+  skin: string,
+) {
+  const plan = { y: eye * 1.7, apart: apart / 2, rx: eye * 0.42, ry: eye * 0.74 };
+  const [w, h] = [apart + eye * 3.4, eye * 5.4];
+  const shape = new THREE.PlaneGeometry(w, h, 24, 20);
+  const spots = shape.getAttribute("position")!;
+  for (let i = 0; i < spots.count; i++) {
+    const [px, py] = [x + spots.getX(i), y + plan.y - h / 2 + spots.getY(i)];
+    spots.setXYZ(i, px, py, (frontOf(b.parts, px, py) ?? z) + 0.012);
+  }
+  shape.computeVertexNormals();
+  const looks = { skin, eyes: b.eyes, hairColour: darker(skin, 0.35) };
+  return living(shape, [w, h], (pen, pose) => {
+    drawEyes(pen, looks, pose, plan);
+    drawMouth(pen, pose.face, plan.y + eye * 2, plan.ry / 0.06);
+  });
 }

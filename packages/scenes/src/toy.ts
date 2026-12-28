@@ -9,6 +9,8 @@ import * as THREE from "three";
 export const LAMPS = 3;
 /** People whose feet darken the floor under them. */
 export const FEET = 6;
+/** Places where the ground is dug open, and so is not drawn. */
+export const HOLES = 4;
 /** Objects that stop light are also in this layer. */
 export const SHADOWS = 1;
 
@@ -33,6 +35,8 @@ export const light = {
   lamp: { value: Array.from({ length: LAMPS }, () => new THREE.Color()) },
   lampReach: { value: Array.from({ length: LAMPS }, () => 1) },
   feet: { value: Array.from({ length: FEET }, () => new THREE.Vector4()) },
+  /** The middle of each hole, and how wide it is. */
+  holes: { value: Array.from({ length: HOLES }, () => new THREE.Vector4()) },
   far: { value: new THREE.Vector2(10, 40) },
   farColour: colour(),
   middle: vec3(),
@@ -57,7 +61,7 @@ const fragment = /* glsl */ `
   uniform vec3 paint; uniform vec3 shines; uniform float opacity; uniform float gloss; uniform float shine; uniform float edge;
   uniform vec3 above, below, sunWay, sun, keyAt, key, rimWay, rim, farColour, middle;
   uniform vec3 lampAt[${LAMPS}]; uniform vec3 lamp[${LAMPS}]; uniform float lampReach[${LAMPS}];
-  uniform vec4 feet[${FEET}];
+  uniform vec4 feet[${FEET}]; uniform vec4 holes[${HOLES}];
   uniform vec2 far; uniform float keyEdge; uniform float night; uniform float sunShade; uniform float shadeDot;
   uniform mat4 shadeFrom; uniform highp sampler2DShadow shade;
   #ifdef PICTURE
@@ -74,6 +78,12 @@ const fragment = /* glsl */ `
   }
 
   void main() {
+    if (normalOf.y > 0.9) {
+      for (int i = 0; i < ${HOLES}; i++) {
+        vec3 d = at - holes[i].xyz;
+        if (holes[i].w > 0.0 && abs(d.y) < 0.07 && dot(d.xz, d.xz) < holes[i].w * holes[i].w) discard;
+      }
+    }
     vec4 base = vec4(paint, opacity);
     #ifdef PICTURE
     base *= texture2D(picture, uvOf);
@@ -95,9 +105,9 @@ const fragment = /* glsl */ `
       for (int i = 0; i < ${FEET}; i++) {
         vec3 d = at - feet[i].xyz;
         float r = feet[i].w;
-        if (r > 0.0 && d.y < 0.4) open *= 1.0 - 0.62 * exp(-dot(d.xz, d.xz) / (r * r)) * clamp(1.0 + d.y * 0.8, 0.0, 1.0);
+        if (r > 0.0 && d.y < 0.4) open *= 1.0 - 0.8 * exp(-dot(d.xz, d.xz) / (r * r)) * clamp(1.0 + d.y * 0.8, 0.0, 1.0);
       }
-    } else open = mix(0.62, 1.0, clamp(at.y * 1.1 + 0.15, 0.0, 1.0));
+    } else open = mix(0.5, 1.0, clamp(at.y * 1.1 + 0.15, 0.0, 1.0));
     float dark = shadow(n);
     vec3 got = sky * open;
     got += sun * max(dot(n, sunWay), 0.0) * mix(1.0, dark, sunShade);

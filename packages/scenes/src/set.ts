@@ -1,12 +1,19 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { PropNow } from "./act.ts";
+import { buildCrowd } from "./crowd.ts";
 import { MOOD } from "./moods.ts";
-import { group, type Material, mesh, paint, partMesh } from "./parts.ts";
+import { group, mesh, paint } from "./parts.ts";
 import { PROPS } from "./ready.ts";
-import type { GROUNDS, Place, Prop, WEATHER } from "./schema.ts";
-import { clamp, radians, seeded } from "./sums.ts";
+import type { GROUNDS, Part, Place, Prop, WEATHER } from "./schema.ts";
+import { radians, seeded } from "./sums.ts";
 import { toy } from "./toy.ts";
+import { WORLDS } from "./worlds/all.ts";
+import type { Passing, Piece, Surface, World } from "./worlds/blocks.ts";
+import { pieceMesh } from "./worlds/build.ts";
+import { farAway, paintedFar } from "./worlds/far.ts";
+import { paintOf } from "./worlds/paints.ts";
+import { paintedSky } from "./worlds/sky.ts";
 
 export interface Lamp {
   /** Where it shines from, in the world. */
@@ -30,7 +37,14 @@ export interface StageSet {
   /** Everything that a person can walk into. */
   solids: { name: string; root: THREE.Object3D }[];
   lamps: Lamp[];
-  walls: { mesh: THREE.Object3D; out: THREE.Vector3; at: THREE.Vector3 }[];
+  /** `solid` is what stands along it, such as an oven. `isGone` is for a whole shot. */
+  walls: {
+    mesh: THREE.Object3D;
+    out: THREE.Vector3;
+    at: THREE.Vector3;
+    solid?: Prop;
+    isGone?: boolean;
+  }[];
   loose: { root: THREE.Object3D; half: number }[];
   /** What hangs above people, by its id. */
   hanging: { root: THREE.Object3D; id?: string }[];
@@ -61,14 +75,15 @@ export function joined(root: THREE.Object3D): THREE.Group {
   return made;
 }
 
-function words(text: string, width: number, colour: string) {
+/** `high` is the most that one line may take, in blocks. */
+function words(text: string, width: number, colour: string, high = width * 0.215) {
   if (typeof document === "undefined") return group();
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
   canvas.height = 512;
   const pen = canvas.getContext("2d")!;
   const lines = text.length > 14 ? halves(text) : [text];
-  let size = 220 / Math.sqrt(lines.length);
+  let size = Math.min(440, (high / width) * 1024) / Math.sqrt(lines.length);
   const font = () => {
     pen.font = `900 ${size}px "Scene Sans", sans-serif`;
   };
@@ -107,18 +122,20 @@ export function buildProp(prop: Prop): PropBody {
   const parts = prop.parts ?? ready?.parts(colour) ?? [];
   // What is seen through an open door can be another in each shot.
   const beyond = prop.prop === "door" ? parts.find((part) => part.material === "glow") : undefined;
-  const view = beyond && partMesh(beyond);
-  const still = joined(group(...parts.filter((part) => part !== beyond).map(partMesh)));
+  const view = beyond && pieceMesh(beyond as Piece);
+  const still = joined(
+    group(...parts.filter((part) => part !== beyond).map((part) => pieceMesh(part as Piece))),
+  );
   const inner = group(still, ...(view ? [view] : []));
   let leaf: THREE.Group | undefined;
   let grip: THREE.Group | undefined;
   if (ready?.door) {
     const { hinge, parts: moving, handle } = ready.door;
-    const it = joined(group(...moving(colour).map(partMesh)));
+    const it = joined(group(...moving(colour).map((part) => pieceMesh(part))));
     it.position.set(-hinge[0], -hinge[1], -hinge[2]);
     leaf = group(it);
     if (handle) {
-      grip = joined(group(...handle.parts.map(partMesh)));
+      grip = joined(group(...handle.parts.map((part) => pieceMesh(part))));
       grip.position.set(...(handle.at.map((v, i) => v - hinge[i]!) as [number, number, number]));
       leaf.add(grip);
     }
@@ -173,7 +190,7 @@ export function buildProp(prop: Prop): PropBody {
 
 const GROUND: Record<
   (typeof GROUNDS)[number],
-  { colour: string; material: Material; bumps: number }
+  { colour: string; material: Surface; bumps: number }
 > = {
   grass: { colour: "#5f9a45", material: "grass", bumps: 26 },
   snow: { colour: "#cfe0ff", material: "snow", bumps: 40 },
@@ -184,7 +201,223 @@ const GROUND: Record<
   wood: { colour: "#7a4a2a", material: "wood", bumps: 0 },
   tiles: { colour: "#d8cdb8", material: "tiles", bumps: 0 },
   water: { colour: "#2f7fa8", material: "glass", bumps: 0 },
+  paving: { colour: "#efdcb8", material: "paving", bumps: 0 },
+  cobbles: { colour: "#a8a39a", material: "cobbles", bumps: 0 },
 };
+
+type Live = (
+  t: number,
+  eye: THREE.Vector3,
+  look: THREE.Vector3,
+  scene: THREE.Object3D | null,
+) => void;
+interface Around extends Pick<StageSet, "walls" | "loose" | "lamps"> {
+  things: THREE.Object3D[];
+  live: Live;
+}
+const forward = new THREE.Vector3(0, 0, 1);
+
+/**
+ * Gives back the memory of what is not drawn any more. three.js would hold it until the end of the
+ * film. A place that is kept for later stays. What others use too is only loaded again.
+ */
+export function forget(root: THREE.Object3D) {
+  if (root instanceof THREE.Mesh) {
+    root.geometry.dispose();
+    const { map, uniforms } = root.material;
+    for (const picture of [map, uniforms?.picture?.value]) picture?.dispose();
+  }
+  if (root instanceof THREE.InstancedMesh) root.dispose();
+  for (const it of root.children) if (!it.userData.isKept) forget(it);
+}
+
+const known = new Map<string, Around>();
+/** A town takes a second to build, and most stories come back to it. Only one shot is drawn at a time. */
+function surround(world: World, place: Place, name: string): Around {
+  const key = JSON.stringify([name, place.from, place.crowd, place.words, place.mood]);
+  let made = known.get(key);
+  if (!made) {
+    // Two places are what a story goes to and fro between. More would fill the memory.
+    if (known.size > 2) {
+      const [oldest, gone] = known.entries().next().value!;
+      known.delete(oldest);
+      for (const it of gone.things) forget(it);
+    }
+    made = around(world, place, name);
+    for (const it of made.things) it.userData.isKept = true;
+    known.set(key, made);
+  }
+  return made;
+}
+
+const plainOf = (pieces: Piece[]) => pieces.filter((p) => p.shape !== "words");
+/** Further from the middle than this, a thing takes the cheap paint, but keeps its shadow. */
+const FAR_OFF = 7;
+/** Everything around the people: houses on all sides, what stands between them, cars, birds, and a crowd. */
+function around(world: World, place: Place, name: string): Around {
+  const [walls, loose, things]: [Around["walls"], Around["loose"], THREE.Object3D[]] = [[], [], []];
+  const said = place.words ?? {};
+  const all = world.around(!!place.mood && MOOD[place.mood].sun.power < 1);
+  const made = (pieces: Piece[], isFar = false) => {
+    const [plain, written] = [plainOf(pieces), pieces.filter((p) => p.shape === "words")];
+    const signs = written.map((p) => {
+      const sign = words((p.name && said[p.name]) ?? p.text ?? "", p.size[0], p.colour, p.size[1]);
+      sign.position.set(...p.at);
+      if (p.turn) sign.rotation.set(...(p.turn.map(radians) as [number, number, number]));
+      return sign;
+    });
+    const things = isFar
+      ? farAway(plain)
+      : [joined(group(...plain.map((part) => pieceMesh(part))))];
+    return group(...things, ...signs);
+  };
+  for (const { pieces, at, turn } of all.sides ?? []) {
+    const side = made(pieces, true);
+    side.position.set(...at);
+    side.rotation.y = radians(turn);
+    // Too far away for a shadow that anybody sees.
+    side.traverse((m) => (m.castShadow = false));
+    things.push(side);
+    const out = forward
+      .clone()
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), radians(turn))
+      .negate();
+    // The camera knows how to look past a thing that is built of parts.
+    const parts = plainOf(pieces) as Part[];
+    const solid: Prop = { prop: "built", parts, at, turn, size: 1 };
+    walls.push({ mesh: side, out, at: new THREE.Vector3(...at), solid });
+  }
+  if (all.floor) {
+    const floor = made(all.floor);
+    floor.traverse((m) => (m.castShadow = false));
+    floor.userData.isFloor = true;
+    things.push(floor);
+  }
+  if (all.litter) things.push(made(all.litter, true));
+  for (const { pieces, at, turn = 0, half } of all.loose ?? []) {
+    const one = made(pieces);
+    one.position.set(...at);
+    one.rotation.y = radians(turn);
+    if (Math.hypot(at[0], at[2]) > FAR_OFF) {
+      paintedFar(one);
+      one.traverse((m) => (m.castShadow = true));
+    }
+    things.push(one);
+    loose.push({ root: one, half });
+  }
+  const crowd = buildCrowd(
+    world.spots,
+    place.crowd ?? world.crowd,
+    name,
+    (prop) => buildProp({ prop, at: [0, 0, 0], turn: 0, size: 1 }).root,
+    loose,
+  );
+  const lamps = (all.lights ?? []).map(({ at, flame = false, ...it }): Lamp => {
+    const spot = new THREE.Object3D();
+    spot.position.set(...at);
+    things.push(spot);
+    return { ...it, spot, flame, on: 1 };
+  });
+  const cars = (all.passing ?? []).map((way) => passes(way));
+  const birds = all.birds ? flock(all.birds, name) : undefined;
+  things.push(crowd.root, ...cars.map((c) => c.root), ...(birds ? [birds.root] : []));
+  return {
+    ...{ walls, loose, things, lamps },
+    live(t, eye, look, scene) {
+      crowd.show(t, eye, look, scene);
+      for (const it of cars) it.show(t);
+      birds?.show(t);
+    },
+  };
+}
+
+/**
+ * What is drawn first hides what comes later, and hidden things cost no time. People come first,
+ * then what is near, the houses, the ground, and the sky at last.
+ */
+function nearestFirst({ root, loose }: StageSet) {
+  const near = loose.map((it) => it.root);
+  for (const it of root.children) if (it.userData.isCrowd) near.push(...it.children);
+  inOrder(root, LAST);
+  for (const it of root.children) if (it.userData.isFloor) inOrder(it, LAST + 1);
+  return (eye: THREE.Vector3) => {
+    const far = near.map((it) => [it.position.distanceTo(eye), it] as const);
+    far.sort((a, b) => a[0] - b[0]);
+    for (const [i, [, it]] of far.entries()) inOrder(it, 1 + i);
+  };
+}
+/** Rooms have no sun, so what comes in through the windows is a lamp before the people. */
+function daylight({ room = [8.4, 5, 10], mood }: Place, root: THREE.Object3D): Lamp {
+  const spot = new THREE.Object3D();
+  spot.position.set(room[0] * 0.4, room[1] * 0.8, 6);
+  root.add(spot);
+  const colour = mood === "day" ? "#fff2dc" : MOOD[mood!].key.colour;
+  return { spot, colour, power: 4.5, reach: 15, flame: false, on: 1 };
+}
+
+const LAST = 200;
+const inOrder = (it: THREE.Object3D, n: number) => it.traverse((m) => (m.renderOrder = n));
+
+/** Drives from one side to the other, and comes again after a while. */
+function passes({ prop, colour, from, to, speed, every, after }: Passing) {
+  const { root } = buildProp({ prop, colour, at: [0, 0, 0], turn: 0, size: 1 });
+  const [a, b] = [new THREE.Vector3(...from), new THREE.Vector3(...to)];
+  const takes = a.distanceTo(b) / speed;
+  root.rotation.y = Math.atan2(a.z - b.z, b.x - a.x);
+  return {
+    root,
+    show(t: number) {
+      // As if it had been driving before the film began.
+      const now = (t + after) % Math.max(every, takes);
+      root.visible = now < takes;
+      root.position.lerpVectors(a, b, now / takes);
+      root.position.y += Math.sin(t * 17) * 0.012;
+    },
+  };
+}
+
+/** Birds that circle high over the houses. */
+function flock(count: number, name: string) {
+  const random = seeded(`${name}birds`);
+  const wing = new THREE.BufferGeometry();
+  wing.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute([0, 0, 0.1, 0, 0, -0.1, 0.46, 0, -0.08], 3),
+  );
+  const many = new THREE.InstancedMesh(
+    wing,
+    new THREE.MeshBasicMaterial({ color: "#5a6a88", side: THREE.DoubleSide, fog: false }),
+    count * 2,
+  );
+  many.frustumCulled = false;
+  const each = Array.from({ length: count }, () => ({
+    ...{ far: 16 + random() * 12, up: 15 + random() * 8, from: random() * 6.3 },
+    ...{ pace: 0.16 + random() * 0.08, beat: 7 + random() * 3 },
+  }));
+  const [m, one] = [new THREE.Matrix4(), new THREE.Object3D()];
+  one.rotation.order = "YXZ";
+  return {
+    root: many,
+    show(t: number) {
+      for (const [i, b] of each.entries()) {
+        const a = b.from + t * b.pace;
+        one.position.set(
+          Math.sin(a) * b.far,
+          b.up + Math.sin(t + i) * 0.5,
+          Math.cos(a) * b.far - 6,
+        );
+        for (const s of [0, 1]) {
+          one.rotation.set(0, a + Math.PI / 2, 0);
+          one.scale.set(s ? 1 : -1, 1, 1);
+          one.rotation.z = (s ? 1 : -1) * Math.sin(t * b.beat + i) * 0.6;
+          one.updateMatrix();
+          many.setMatrixAt(i * 2 + s, m.copy(one.matrix));
+        }
+      }
+      many.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
 
 export function buildSet(place: Place, name: string): StageSet {
   const root = new THREE.Group();
@@ -201,10 +434,14 @@ export function buildSet(place: Place, name: string): StageSet {
   const ground = GROUND[place.ground ?? (place.inside ? "wood" : "grass")];
   const tone = place.groundColour ?? ground.colour;
   const random = seeded(name);
-  if (place.inside) room(place, set, paint(tone, ground.material));
+  if (place.inside) room(place, set, paintOf(tone, ground.material));
   else {
-    const floor = mesh("box", [80, 0.4, 80], [0, -0.2, 0], paint(tone, ground.material), 0.01);
+    const floor = pieceMesh({
+      ...{ shape: "box", size: [80, 0.4, 80], at: [0, -0.2, 0] },
+      ...{ colour: tone, material: ground.material },
+    });
     floor.castShadow = false;
+    floor.userData.isFloor = true;
     root.add(floor);
     for (let i = 0; i < ground.bumps; i++) {
       const w = 1 + random() * 2.6;
@@ -216,7 +453,7 @@ export function buildSet(place: Place, name: string): StageSet {
         "box",
         [w, high * 2, w * 0.8],
         [x, 0, z],
-        paint(tone, ground.material),
+        paintOf(tone, ground.material),
         0.1,
       );
       bump.castShadow = false;
@@ -247,6 +484,14 @@ export function buildSet(place: Place, name: string): StageSet {
     if (prop.id) set.props.set(prop.id, body);
   }
   root.add(joined(still));
+  const world = place.from ? WORLDS[place.from] : undefined;
+  const others = world && surround(world, place, name);
+  if (others) {
+    root.add(...others.things);
+    set.walls.push(...others.walls);
+    set.loose.push(...others.loose);
+    set.lamps.push(...others.lamps);
+  }
   for (const { prop, count, nearest, farthest, size, colour } of place.scatter) {
     const model = buildProp({ prop, colour, at: [0, 0, 0], turn: 0, size: 1 }).root;
     for (let i = 0; i < count; i++) {
@@ -270,6 +515,13 @@ export function buildSet(place: Place, name: string): StageSet {
       set.loose.push({ root: one, half: 1.2 * scale });
     }
   }
+  if (place.inside && place.mood && MOOD[place.mood].sun.power > 1)
+    set.lamps.push(daylight(place, root));
+  const order = nearestFirst(set);
+  root.userData.live = ((t, eye, look, scene) => {
+    order(eye);
+    others?.live(t, eye, look, scene);
+  }) satisfies Live;
   return set;
 }
 
@@ -286,6 +538,7 @@ function room(
   const z = -3 + long / 2;
   const base = mesh("box", [w + 24, 0.3, long + 1], [0, -0.15, z], floor, 0.02);
   base.castShadow = false;
+  base.userData.isFloor = true;
   set.root.add(base);
   const add = (
     made: THREE.Object3D,
@@ -301,12 +554,17 @@ function room(
     wall === "wood"
       ? [-1, 1].map((s) => mesh("box", [0.32, h, 0.32], [s * w * 0.31, h / 2, -2.85], beam))
       : [];
-  const skirting = paint(mood === "day" ? "#efe7d6" : "#3c2a20", "wood");
+  const isPale = wall === "plaster" || wall === "tiles";
+  const above = isPale ? paint(pale(wallColour), "plaster") : side;
+  const isDay = mood === "day" || mood === "warm";
+  const skirting = paint(isDay ? "#efe7d6" : "#3c2a20", "wood");
+  // Boards on so long a beam would be drawn as grey lines.
+  const rafter = isDay && isPale ? paint(pale(wallColour), "plastic") : beam;
   add(
     joined(
       group(
         mesh("box", [w + 0.6, h, 0.3], [0, h / 2, -3.05], side, 0.02),
-        mesh("box", [w, 0.3, 0.12], [0, h - 0.3, -2.86], beam, 0.03),
+        mesh("box", [w, 0.3, 0.12], [0, h - 0.3, -2.86], rafter, 0.03),
         mesh("box", [w, 0.26, 0.1], [0, 0.13, -2.87], skirting, 0.03),
         ...posts,
       ),
@@ -326,15 +584,10 @@ function room(
       [(s * w) / 2, 0, 0],
     );
   const beams = Array.from({ length: Math.floor(long / 2.4) }, (_, i) =>
-    mesh("box", [w, 0.26, 0.26], [0, h - 0.13, -1.6 + i * 2.4], beam, 0.04),
+    mesh("box", [w, 0.26, 0.26], [0, h - 0.13, -1.6 + i * 2.4], rafter, 0.04),
   );
   add(
-    joined(
-      group(
-        mesh("box", [w + 0.6, 0.3, long], [0, h + 0.15, z], side, 0.02),
-        ...(wall === "wood" || wall === "stone" ? beams : []),
-      ),
-    ),
+    joined(group(mesh("box", [w + 0.6, 0.3, long], [0, h + 0.15, z], above, 0.02), ...beams)),
     [0, 1, 0],
     [0, h, 0],
   );
@@ -346,29 +599,27 @@ function room(
   );
 }
 
+const pale = (colour: string) =>
+  `#${new THREE.Color(colour).lerp(new THREE.Color("#fff3dc"), 0.6).getHexString()}`;
+
 /** A sky that is light at its foot, with what belongs to the hour. */
 export function buildSky(mood: keyof typeof MOOD) {
-  const { sky, stars, moon, sun } = MOOD[mood];
-  const shape = new THREE.SphereGeometry(70, 24, 16);
-  const [top, low] = sky.map((c) => new THREE.Color(c)) as [THREE.Color, THREE.Color];
-  const colours: number[] = [];
-  const at = shape.getAttribute("position")!;
-  for (let i = 0; i < at.count; i++) {
-    const c = low.clone().lerp(top, clamp((at.getY(i) / 70) * 1.7) ** 0.7);
-    colours.push(c.r, c.g, c.b);
-  }
-  shape.setAttribute("color", new THREE.Float32BufferAttribute(colours, 3));
+  const { stars, moon } = MOOD[mood];
+  // Its middle is a little lower than the ground, so that the foot of the sky is never a line.
+  const shape = new THREE.SphereGeometry(70, 32, 20).rotateY(-Math.PI / 2);
   const root = group(
     new THREE.Mesh(
       shape,
       new THREE.MeshBasicMaterial({
-        vertexColors: true,
+        map: paintedSky(mood),
         side: THREE.BackSide,
         fog: false,
         depthWrite: false,
       }),
     ),
   );
+  root.userData.isAir = true;
+  inOrder(root, LAST + 2);
   const random = seeded(mood);
   const add = (
     shapeOf: THREE.BufferGeometry,
@@ -419,39 +670,33 @@ export function buildSky(mood: keyof typeof MOOD) {
       () => on(Math.PI + 0.42, 0.5, 60, new THREE.Vector3(4, 4, 1)),
       1,
     );
-  if (mood === "day" || mood === "grey" || mood === "golden") {
-    const tone = new THREE.Color(
-      mood === "day" ? "#ffffff" : mood === "grey" ? "#c2c9d0" : "#ffd9b8",
-    );
-    const clouds = Array.from(
-      { length: 9 },
-      (_, i) => [i * 0.7 + random() * 0.4, 0.2 + random() * 0.4] as const,
-    );
-    add(
-      cube,
-      tone,
-      (i) => {
-        const [yaw, up] = clouds[Math.floor(i / 3)]!;
-        return on(
-          yaw + ((i % 3) - 1) * 0.07,
-          up + (i % 3 === 1 ? 0.02 : 0),
-          62,
-          new THREE.Vector3(6 - (i % 3), i % 3 === 1 ? 3 : 1.8, 2),
-        );
-      },
-      27,
-    );
-  }
-  void sun;
   return root;
 }
 
 interface Drops {
-  root: THREE.InstancedMesh;
+  root: THREE.Object3D;
   show(t: number, eye: THREE.Vector3, look: THREE.Vector3): void;
 }
-/** Things that fall or float in the air. None comes so near to the lens that it covers a face. */
-export function buildWeather(kind: (typeof WEATHER)[number]): Drops | null {
+/**
+ * What moves by itself: things that fall or float in the air, and those who belong to the place.
+ * shortcut: the stage knows only the first, so the others are found through the scene that both are
+ * in. When stage.ts keeps what `buildSet` answers in `live`, it can show them itself.
+ */
+export function buildWeather(kind: (typeof WEATHER)[number]): Drops {
+  const air = buildAir(kind);
+  const root = group(...(air ? [air.root] : []));
+  root.userData.isAir = true;
+  return {
+    root,
+    show(t, eye, look) {
+      air?.show(t, eye, look);
+      for (const other of root.parent?.children ?? [])
+        (other.userData.live as Live | undefined)?.(t, eye, look, root.parent);
+    },
+  };
+}
+/** None comes so near to the lens that it covers a face. */
+function buildAir(kind: (typeof WEATHER)[number]) {
   const looks = {
     snow: { count: 360, size: [0.05, 0.05, 0.05], colour: "#e6efff", fall: 1.1, drift: 0.35 },
     rain: { count: 520, size: [0.012, 0.42, 0.012], colour: "#a9c4e6", fall: 13, drift: 0 },
@@ -494,7 +739,7 @@ export function buildWeather(kind: (typeof WEATHER)[number]): Drops | null {
   const around = (v: number, middle: number) => middle - w / 2 + ((((v * w - middle) % w) + w) % w);
   return {
     root,
-    show(t, eye, look) {
+    show(t: number, eye: THREE.Vector3, look: THREE.Vector3) {
       const clear = Math.min(4.5, eye.distanceTo(look) * 0.62);
       for (const [i, d] of each.entries()) {
         const y = ((((d.y * h - t * fall * d.v) % h) + h) % h) - 0.1;
