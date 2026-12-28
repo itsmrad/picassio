@@ -460,6 +460,16 @@ test("the cost of an answer belongs to its job", async () => {
   expect(rows.map((r) => r.jobId)).toEqual([jobId]);
 });
 
+test("a result cut in the middle of an emoji is told like any other", async () => {
+  const { chats } = server.services;
+  const { chat } = await newChat();
+  // A long result is cut after so many letters, and an emoji is two of them.
+  const summary = `${"a".repeat(3999)}🦊`.slice(0, 4000);
+  const part = { type: "tool" as const, id: "t1", name: "look", title: "Looking" };
+  const parts = [{ ...part, status: "done" as const, summary }];
+  await chats.step(await chats.get(chat.id, ana.userId), "msg_1", parts, 0);
+});
+
 test("half an emoji in a message is no reason to fail", async () => {
   const { ask, answered } = await newChat();
   claude.will(["Hello \ud83d"]);

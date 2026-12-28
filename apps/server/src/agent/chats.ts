@@ -606,7 +606,7 @@ export class Chats {
       projectId: chat.projectId,
       type: "chat.step",
       data: {
-        ...{ chatId: chat.id, messageId, at, part: parts[at] },
+        ...{ chatId: chat.id, messageId, at, part: storable(parts[at]) },
         textBefore: before?.type === "text" ? before.text.length : null,
       },
     });
