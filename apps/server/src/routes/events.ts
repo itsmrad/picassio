@@ -13,7 +13,7 @@ const HEARTBEAT_MS = 15_000;
 const MAX_QUEUE = 1000;
 
 /** One stream per open page. Without a project it carries only account-wide events. */
-export const eventRoutes = ({ access, events, projects }: Services) =>
+export const eventRoutes = ({ access, auth, events, projects }: Services) =>
   new Hono<AppEnv>().get(
     "/",
     requireScope("read", { query: "projectId" }),
@@ -75,9 +75,10 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
           }
 
           while (open && !(grant?.expiresAt && grant.expiresAt <= new Date())) {
-            // In case the message that a key was revoked got lost.
-            if (grant && Date.now() - checked >= HEARTBEAT_MS) {
-              await access.verify(bearer);
+            // Sessions end without a message, and the one that a key was revoked may get lost.
+            if (Date.now() - checked >= HEARTBEAT_MS) {
+              if (grant) await access.verify(bearer);
+              else if (!(await auth.api.getSession({ headers: c.req.raw.headers }))) break;
               checked = Date.now();
             }
             const event = queue.shift();
@@ -94,8 +95,10 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
             if (open && !queue.length) await stream.write(": ping\n\n");
           }
         } catch (error) {
-          // The key ended. Closing the stream says so; the next connection gets a 401.
-          if (!(error instanceof AppError)) throw error;
+          // The key ended. Closing the stream says so; the next connection gets a 401. Anything else,
+          // such as a database that is away, goes to our log: thrown, it would be printed with the
+          // person's session in it.
+          if (!(error instanceof AppError)) c.get("log").warn({ err: error }, "event stream ended");
         } finally {
           unsubscribe();
         }

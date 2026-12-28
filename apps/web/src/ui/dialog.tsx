@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { Dialog as Radix } from "radix-ui";
 import { type ReactNode, useRef } from "react";
 import { cx } from "./cx.ts";
+import { focusHeading } from "./focus-heading.ts";
 import { IconButton } from "./icon-button.tsx";
 
 interface Props {
@@ -35,8 +36,12 @@ export function Dialog({
 }: Props) {
   const wasOpen = useRef(false);
   const openedBy = useRef<HTMLElement | null>(null);
+  const panel = useRef<HTMLElement | null>(null);
   // While drawing, because by the time an effect runs `autoFocus` has moved the focus.
-  if (open && !wasOpen.current) openedBy.current = opener();
+  if (open && !wasOpen.current) {
+    openedBy.current = opener();
+    panel.current = openedBy.current?.closest<HTMLElement>("[data-region]") ?? null;
+  }
   wasOpen.current = open;
   return (
     <Radix.Root open={open} onOpenChange={(next) => !next && onClose?.()}>
@@ -52,7 +57,10 @@ export function Dialog({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            openedBy.current?.focus();
+            // What it deleted may have held the button.
+            if (openedBy.current?.isConnected) openedBy.current.focus();
+            else if (panel.current?.isConnected) panel.current.focus();
+            else focusHeading();
           }}
           {...(!description && { "aria-describedby": undefined })}
           style={{ maxWidth: width }}
@@ -70,7 +78,11 @@ export function Dialog({
             </div>
             {onClose && (
               <Radix.Close asChild>
-                <IconButton label="Close" shortcut="escape">
+                <IconButton
+                  label="Close"
+                  shortcut="escape"
+                  className="-mt-0.5 -mr-1.5 max-md:-mt-2.5 max-md:-mr-3"
+                >
                   <X />
                 </IconButton>
               </Radix.Close>

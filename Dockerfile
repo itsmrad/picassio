@@ -1,6 +1,6 @@
 # One image for the web server and for workers. ROLE says which of the two a container is.
 FROM node:24-bookworm-slim AS base
-ENV ONNXRUNTIME_NODE_INSTALL=skip
+ENV ONNXRUNTIME_NODE_INSTALL=skip ORT_DISABLE_TELEMETRY=1
 WORKDIR /app
 
 FROM base AS programs
@@ -22,9 +22,12 @@ RUN npm run build --workspace @picassio/web
 FROM source AS server
 RUN --mount=type=cache,target=/root/.bun/install/cache \
   bun install --frozen-lockfile --production --filter @picassio/server
+# What runs the models comes with a copy for every system. Only the one for this image stays.
+RUN find node_modules/.bun/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v* \
+  -mindepth 2 -maxdepth 2 ! -path "*/linux/$(node -p process.arch)" -exec rm -r {} +
 
 FROM base
-ENV NODE_ENV=production DATA_DIR=/data \
+ENV NODE_ENV=production DATA_DIR=/data MODELS_DIR=/data/models \
   FFMPEG_PATH=/usr/local/bin/ffmpeg FFPROBE_PATH=/usr/local/bin/ffprobe
 COPY --from=programs /ffmpeg /usr/local/bin
 COPY --from=programs /opt/yt-dlp /opt/yt-dlp

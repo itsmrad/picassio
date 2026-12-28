@@ -2,7 +2,8 @@ import type { TranscriptWord } from "@picassio/core";
 import { callProvider, ProviderError } from "../ai/http.ts";
 import { AppError } from "../errors.ts";
 import { guessLanguage, shortCode } from "./elevenlabs.ts";
-import { fromBytes, join, lengthMs, type Pcm, splitAtQuiet, toWav } from "./pcm.ts";
+import { findParts, fromBytes, join, lengthMs, type Pcm, readPart, toWav } from "./pcm.ts";
+import { USD_PER_RUPEE } from "./rupees.ts";
 import type { Listener, Voicer } from "./types.ts";
 import { alignScript, splitText } from "./words.ts";
 
@@ -43,7 +44,7 @@ export const sarvamVoice: Voicer = {
       const sound = fromBytes(Buffer.concat(audios.map((a) => Buffer.from(a, "base64"))), RATE);
       // It does not say when each word is spoken, so listen to the result.
       const heard = await hear(key, sound, spoken);
-      return { sound, words: alignScript(heard.words, part) };
+      return { sound, ms: lengthMs(sound), words: alignScript(heard.words, part) };
     });
     return {
       bytes: toWav(join(parts.map((p) => p.sound))),
@@ -55,13 +56,13 @@ export const sarvamVoice: Voicer = {
 };
 
 export const sarvamListener: Listener = {
-  usdPerMinute: 0.49 / 85,
+  usdPerMinute: 0.49 * USD_PER_RUPEE,
   model: "saaras:v4",
   async listen(key, sound, { language }) {
-    const parts = await inOrder(splitAtQuiet(sound, LONGEST_SECONDS), async (part) => ({
-      sound: part,
-      ...(await hear(key, part, language)),
-    }));
+    const parts = await inOrder(await findParts(sound, LONGEST_SECONDS), async ({ start, end }) => {
+      const part = await readPart(sound, start, end);
+      return { ms: lengthMs(part), ...(await hear(key, part, language)) };
+    });
     return {
       language: language ?? parts.find((p) => p.words.length)?.language ?? "en",
       words: shiftWords(parts),
@@ -96,11 +97,11 @@ async function hear(key: string, sound: Pcm, language?: string) {
 }
 
 /** Moves each part's words to where the part begins in the whole. */
-function shiftWords(parts: { sound: Pcm; words: TranscriptWord[] }[]): TranscriptWord[] {
+function shiftWords(parts: { ms: number; words: TranscriptWord[] }[]): TranscriptWord[] {
   let offset = 0;
-  return parts.flatMap(({ sound, words }) => {
+  return parts.flatMap(({ ms, words }) => {
     const from = Math.round(offset);
-    offset += lengthMs(sound);
+    offset += ms;
     return words.map((w) => ({ ...w, startMs: w.startMs + from, endMs: w.endMs + from }));
   });
 }

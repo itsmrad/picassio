@@ -3,6 +3,7 @@ import { backdrop } from "../art.ts";
 import { contrast, readable } from "../color.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import {
+  backOf,
   CAST,
   faceAt,
   MOODS,
@@ -93,8 +94,9 @@ function draw(s: Stage, c: Content) {
   for (let i = 0; i <= now; i++)
     lean = lerp(lean, target(i), EASE.inOut(clamp01((s.realMs - start(i)) / 900)));
   const seated = c.people.some((one) => CAST[one.look].idle === "wheelchair");
-  const sway = w * (seated ? 0.02 : 0.05);
-  const push = 1 + 0.05 * EASE.soft(clamp01(s.realMs / s.durationMs));
+  const sway = w * (seated ? 0.02 : s.pick(0.03, 0.015, 0.03));
+  const closer = s.pick(0.05, 0.02, 0.03);
+  const push = 1 + closer * EASE.soft(clamp01(s.realMs / s.durationMs));
   /** Where the camera shows a point of the people. */
   const seen = (at: Point, lean: number, push: number): Point => ({
     x: w / 2 - lean * sway + (at.x - w / 2) * push,
@@ -113,21 +115,25 @@ function draw(s: Stage, c: Content) {
   }
 
   // Seen from the waist or the knees up, so that the faces are large.
-  const size = Math.min(h * s.pick(1.42, 0.86, 1.02), w * s.pick(1, 1.3, 1.02));
+  const size = Math.min(h * s.pick(1.42, 0.86, 1.02), w * s.pick(1, 1.12, 1.02));
   const feet = h + size * s.pick(0.42, 0.17, 0.45);
   // A wheelchair is wide, and has to fit beside the other one.
-  const seat = s.pick(1, 0.72, 0.88);
+  const seat = s.pick(1, 0.83, 0.88);
   const places = c.people.map((one, i) => {
     const pose = CAST[one.look].idle;
     const sits = pose === "wheelchair";
-    const side = sits
-      ? s.pick(0.29, 0.345, 0.33)
-      : s.pick(two ? 0.21 : 0.25, two && seated ? 0.225 : 0.24, 0.23);
+    const side = sits ? s.pick(0.29, 0.34, 0.33) : s.pick(two ? 0.21 : 0.25, 0.24, 0.23);
+    const tall = sits ? size * seat : size;
+    // So far in that no elbow or wheel leaves the frame, even when the camera has come closest.
+    const x = Math.max(
+      w * side,
+      w / 2 - (w / 2 - sway - 20 * u) / (1 + closer) + backOf(one.look, tall),
+    );
     return {
-      x: w * (sideOf(i) ? 1 - side : side),
+      x: sideOf(i) ? w - x : x,
       // Someone who sits is lower, but not by so much that the face leaves the others.
-      y: sits ? feet - size * 0.92 + size * seat * 0.836 : feet,
-      size: sits ? size * seat : size,
+      y: sits ? feet - size * 0.92 + tall * 0.836 : feet,
+      size: tall,
       pose,
       flip: sideOf(i),
     };
@@ -181,7 +187,7 @@ function draw(s: Stage, c: Content) {
       const { hair, mouth } = faceAt(at, at.x, at.y, at.size);
       return { hair: seen(hair, lean, push), mouth: seen(mouth, lean, push) };
     });
-  const faces = facesFrom(target(now), 1.025);
+  const faces = facesFrom(target(now), 1 + closer / 2);
   const live = facesFrom(lean, push)[by]!;
   bubble(s, c, land, now, start(now), { faces, live, size });
 }

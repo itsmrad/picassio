@@ -15,6 +15,8 @@ interface Thing {
   tail?: number;
   /** Smaller than the others, when it is long. */
   size?: number;
+  /** Steam rises from it and stays behind. */
+  steams?: boolean;
   /** Goes through water. */
   floats?: boolean;
   draw(s: Stage, land: Land, r: number, turn: number): void;
@@ -203,6 +205,7 @@ const things = {
   train: {
     tail: 4.6,
     size: 0.82,
+    steams: true,
     draw(s, land, r, turn) {
       const { colors, ctx } = s;
       const car = (from: number, to: number, color: string) => {
@@ -244,7 +247,7 @@ const things = {
       for (let i = 0; i < 5; i++) {
         const age = (s.realMs / 1500 + i / 5) % 1;
         ctx.fillStyle = mix(land.sky, land.light, 0.75 * (1 - age));
-        circle(ctx, (1.15 - age * 2.6) * r, (-1.15 - age * 0.9) * r, (0.14 + age * 0.3) * r);
+        circle(ctx, (1.15 - age * 2) * r, (-1.12 - age * 0.5) * r, (0.13 + age * 0.22) * r);
         ctx.fill();
       }
     },

@@ -140,6 +140,15 @@ test("does not clear away an upload that is finished at that moment", async () =
   vi.restoreAllMocks();
 });
 
+test("an exported file is not shown as one that can be generated again", async () => {
+  const { id } = await server.services.assets.create({
+    ...{ ownerId: ana.userId, kind: "video", name: "Test.mp4", mime: "video/mp4" },
+    ...{ status: "ready", source: "export" },
+    generation: { export: { format: "mp4" }, revision: 3 },
+  });
+  expect((await ana("GET", `/api/assets/${id}`)).body.generation).toBeNull();
+});
+
 test("refuses an empty change", async () => {
   const { id } = (await start()).body.asset;
   expect((await ana("PATCH", `/api/assets/${id}`, {})).status).toBe(400);
@@ -261,9 +270,54 @@ test("a shared video is public until its owner stops sharing it", async () => {
   expect(page.body).toContain("My &lt;b&gt;trip&lt;/b&gt;");
   expect((await server.anonymous("GET", `${path}/video`)).body).toBe("0123456789");
 
+  expect(page.body).toContain("<video");
+  const allowed = (answer: { headers: Headers }) => answer.headers.get("content-security-policy")!;
+  expect(allowed(page)).toContain("script-src 'self';");
+  // The video itself comes from the store, by a redirect that the page must allow.
+  vi.spyOn(storage, "signedUrl").mockResolvedValue("https://store.example/uploads/s?sig=1");
+  expect(allowed(await server.anonymous("GET", path))).toMatch(
+    /media-src [^;]* https:\/\/store\.example;/,
+  );
+  vi.restoreAllMocks();
+  expect(allowed(await server.anonymous("GET", "/docs/api"))).toContain("script-src 'self'");
+  expect(allowed(await ana("GET", `/api/assets/${id}/files/original`))).toContain("sandbox");
+  await assets.update(id, { mime: "image/gif" });
+  const animation = (await server.anonymous("GET", path)).body;
+  expect(animation).toMatch(new RegExp(`<img src="[^"]*${path}/video"`));
+  expect(animation).not.toContain("<video");
+
   const bob = await server.signUp("bob");
   expect((await bob("DELETE", `/api/shares/${share.id}`)).status).toBe(404);
   await ana("DELETE", `/api/shares/${share.id}`);
-  expect((await server.anonymous("GET", path)).status).toBe(404);
+  const gone = await server.anonymous("GET", path);
+  expect(gone.status).toBe(404);
+  expect(gone.body).toContain("This video is not available");
   expect((await server.anonymous("GET", `${path}/video`)).status).toBe(404);
+});
+
+test("a project lists the files it uses from elsewhere, and only its owner's", async () => {
+  const make = async (person: typeof ana, name: string) =>
+    (await person("POST", "/api/projects", { name })).body.id as string;
+  const [first, second] = [await make(ana, "First"), await make(ana, "Second")];
+  const used = (await start({ projectId: first })).body.asset;
+  const other = (await start({ projectId: first })).body.asset;
+  const own = (await start({ projectId: second })).body.asset;
+  const { id, kind, name, durationMs, width, height, hasAudio } = used;
+  const asset = { id, kind, name, durationMs, width, height, hasAudio };
+  const added = await ana("POST", `/api/projects/${second}/commits`, {
+    label: "Add",
+    ops: [{ type: "asset.add", asset }],
+  });
+  expect(added.status).toBe(200);
+  const listed = async (person: typeof ana, projectId: string) =>
+    (await person("GET", `/api/assets?projectId=${projectId}`)).body.map(
+      (a: { id: string }) => a.id,
+    );
+  expect((await listed(ana, second)).sort()).toEqual([own.id, used.id].sort());
+  expect(await listed(ana, first)).toEqual([other.id, used.id]);
+  const ben = await server.signUp("ben");
+  expect(await listed(ben, second)).toEqual([]);
+
+  await ana("DELETE", `/api/assets/${used.id}`);
+  expect(await listed(ana, second)).toEqual([own.id]);
 });

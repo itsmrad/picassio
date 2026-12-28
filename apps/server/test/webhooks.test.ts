@@ -176,7 +176,11 @@ test("a server that never answers holds up nobody else, and one test waits at a 
       .select()
       .from(jobRows)
       .where(and(eq(jobRows.type, "webhook.send"), isNull(jobRows.finishedAt)));
-    expect(waiting.length).toBe(6);
+    // A job of the test before this one may still be ending.
+    const ours = waiting.filter(({ payload }) =>
+      hooks.some(({ body }) => body.id === (payload as { webhookId: string }).webhookId),
+    );
+    expect(ours.length).toBe(6);
     await until(async () => received.filter((r) => r.path === "/silent").length >= 2);
     const bob = await server.signUp("bob");
     const other = await jobs.enqueue({ type: "export.test", ownerId: bob.userId, payload: {} });
@@ -203,6 +207,66 @@ test("a server that never answers holds up nobody else, and one test waits at a 
       .where(like(jobRows.idempotencyKey, `${id}:test:%`));
     expect(tests.length).toBe(2);
     for (const { body } of hooks) await ana("DELETE", `/api/webhooks/${body.id}`);
+  });
+});
+
+test("a paused address gets only tests, and a failed message can be sent again", async () => {
+  await withPrivateAllowed(async () => {
+    const { id } = (await add("/again")).body;
+    const { webhooks, database } = server.services;
+    const tell = (eventId: string) =>
+      webhooks.tell(ana.userId, "export.finished", eventId, { jobId: eventId });
+    const list = async () => (await ana("GET", `/api/webhooks/${id}/deliveries`)).body;
+
+    expect((await ana("PATCH", `/api/webhooks/${id}`, { paused: true })).body.paused).toBe(true);
+    await tell("while-paused");
+    expect(await list()).toEqual([]);
+    failures = 1;
+    await ana("POST", `/api/webhooks/${id}/test`);
+    // The silent servers of the test before can hold both places for 10 seconds.
+    await until(async () => (await list())[0]?.status === "failed", 15_000);
+    const [failed] = await list();
+    expect(failed).toMatchObject({ event: "test", error: "Your server answered 500." });
+
+    const again = `/api/webhooks/${id}/deliveries/${failed.id}/retry`;
+    const other = (await add("/other")).body.id;
+    expect((await ana("POST", again.replace(id, other))).status).toBe(404);
+    const eve = await server.signUp("eve");
+    expect((await eve("POST", again)).status).toBe(404);
+    expect((await eve("GET", `/api/webhooks/${id}/deliveries`)).status).toBe(404);
+    expect((await eve("PATCH", `/api/webhooks/${id}`, { paused: false })).status).toBe(404);
+    expect((await ana("POST", again)).status).toBe(200);
+    await until(async () => (await list())[0].status === "sent");
+    expect((await list())[0]).toMatchObject({ id: failed.id, error: null });
+    expect((await ana("POST", again)).status).toBe(409);
+
+    await ana("PATCH", `/api/webhooks/${id}`, { paused: false });
+    for (let i = 0; i < 21; i++) await tell(`event-${i}`);
+    const last = await list();
+    expect(last.length).toBe(20);
+    expect(last[0].event).toBe("export.finished");
+    // Waits for the last answers, so that they do not count in another test.
+    const waiting = and(eq(jobRows.type, "webhook.send"), isNull(jobRows.finishedAt));
+    await until(async () => (await database.db.$count(jobRows, waiting)) === 0, 10_000);
+
+    // Only messages that ended over 30 days ago go. One still being tried stays, however old.
+    const [newest, old, stuck] = last;
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 3600_000);
+    const change = (job: string, values: Partial<typeof jobRows.$inferInsert>) =>
+      database.db.update(jobRows).set(values).where(eq(jobRows.id, job));
+    await change(newest.id, { finishedAt: daysAgo(29) });
+    await change(old.id, { finishedAt: daysAgo(31) });
+    await change(stuck.id, { createdAt: daysAgo(31), finishedAt: null });
+    const { jobs } = server.services;
+    const work = await jobs.enqueue({ type: "export.old", ownerId: ana.userId, payload: {} });
+    await change(work.id, { status: "succeeded", finishedAt: daysAgo(31) });
+    await webhooks.removeOld();
+    const left = (await database.db.select({ id: jobRows.id }).from(jobRows)).map((r) => r.id);
+    expect([newest, old, stuck, work].map((job) => left.includes(job.id))).toEqual([
+      ...[true, false, true, true],
+    ]);
+    await change(stuck.id, { finishedAt: new Date() });
+    for (const made of [id, other]) await ana("DELETE", `/api/webhooks/${made}`);
   });
 });
 

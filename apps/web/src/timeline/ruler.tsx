@@ -94,9 +94,13 @@ export function Ruler() {
       aria-valuemin={0}
       aria-valuemax={duration}
       aria-valuenow={0}
-      className="absolute inset-0"
+      className="absolute inset-0 -outline-offset-2"
     >
-      <canvas ref={ref} className="pointer-events-none" style={{ width, height: RULER_PX }} />
+      <canvas
+        ref={ref}
+        className="pointer-events-none tabular-nums"
+        style={{ width, height: RULER_PX }}
+      />
     </div>
   );
 }

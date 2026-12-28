@@ -15,9 +15,11 @@ import {
   type OpInput,
   type ProjectDoc,
   snapToFrame,
+  sourceAfter,
   Track,
   type TrackRole,
 } from "@picassio/core";
+import { roleOf } from "../dock/place.ts";
 
 /**
  * Turns what a person does on the timeline into operations. Nothing here touches the screen.
@@ -264,7 +266,7 @@ export function trimClip(
   const earlier = start - toMs;
   const ops: OpInput[] = [];
   if (isSourced(clip)) {
-    const inMs = Math.max(0, Math.round(clip.inMs - earlier * clip.speed));
+    const inMs = sourceAfter(clip, -earlier);
     ops.push({ type: "clip.update", clipId: clip.id, patch: { inMs } });
   }
   ops.push({ type: "clip.trim", clipId: clip.id, edge: "end", toMs: end + earlier, ripple });
@@ -394,13 +396,11 @@ export function insertClips(
   const group: { clip: Clip; target: Track }[] = [];
   for (const { trackId, role, clip } of items) {
     const usable = now.tracks.filter((t) => accepts(t, clip.type));
-    let target =
-      usable.find((t) => t.id === trackId) ?? usable.find((t) => t.role === role) ?? usable[0];
+    let target = usable.find((t) => t.id === trackId) ?? usable.find((t) => t.role === role);
+    // There is never a second main track.
+    if (role === "main") target ??= usable[0];
     if (!target) {
-      const added = newTrack(
-        now,
-        clip.type === "audio" ? "sfx" : clip.type === "caption" ? "captions" : "overlay",
-      );
+      const added = newTrack(now, role === "main" ? "overlay" : role);
       add(added.op);
       target = now.tracks.find((t) => t.id === added.id)!;
     }
@@ -452,7 +452,7 @@ export function placeAsset(
   const hovered = doc.tracks.find((t) => t.id === at.trackId);
   const type =
     asset.kind === "video" && hovered?.kind === "audio" && asset.hasAudio ? "audio" : asset.kind;
-  const role = hovered?.role ?? (type === "audio" ? (asset.hasAudio ? "music" : "sfx") : "main");
+  const role = hovered && accepts(hovered, type) ? hovered.role : roleOf({ ...asset, kind: type });
   const clip = {
     type,
     id: newId("clip"),

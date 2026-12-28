@@ -1,15 +1,17 @@
-import type { assets, jobs } from "./db/schema.ts";
+import type { assets, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
+import { type Example, effective, type Style } from "./style/service.ts";
 
 /**
  * What people and programs see of each row. The rest, such as file paths and storage keys, stays on
  * the server. `reference/notes.ts` describes the same fields, and a test compares the two.
  */
 export function shownProject(project: Project) {
-  const { id, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt } = project;
-  return { id, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
+  const { id, ownerId, name, revision, doc, durationMs, coverAssetId } = project;
+  const { createdAt, updatedAt } = project;
+  return { id, ownerId, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
 }
 
 /** Without the document: whoever sent the edit has it, and it can be large. */
@@ -25,11 +27,13 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
     ...{ width, height, fps, hasAudio, tags, createdAt },
     files: Object.keys(files) as (keyof typeof files)[],
     hasTranscript: transcript !== null,
-    /** How it was made, so it can be made again or varied. */
-    generation: generation && {
-      request: generation.request as GenerateRequest,
-      costUsd: generation.costUsd as number,
-    },
+    /** How it was made, so it can be made again or varied. An export has no request to repeat. */
+    generation: generation?.request
+      ? {
+          request: generation.request as GenerateRequest,
+          costUsd: generation.costUsd as number,
+        }
+      : null,
   };
 }
 
@@ -59,5 +63,30 @@ export function shownTask(task: RunTask) {
   return {
     ...{ key, kind, title, needs, status, input, output, error, jobId },
     ...{ startedAt, finishedAt },
+  };
+}
+
+export function shownUsage(call: typeof usage.$inferSelect) {
+  const { id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units } = call;
+  return {
+    ...{ id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units },
+    createdAt: call.createdAt,
+  };
+}
+
+export function shownStyle(style: Style) {
+  const { id, name, measured, chosen, createdAt, updatedAt } = style;
+  return { id, name, values: effective(style), measured, chosen, createdAt, updatedAt };
+}
+
+/** Without the analysis, which has pictures in it and is read one at a time. */
+export function shownExample({ analysis, ...example }: Example & { costUsd: number }) {
+  const { id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt } = example;
+  return {
+    ...{ id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt },
+    durationMs: analysis?.durationMs ?? null,
+    costUsd: example.costUsd,
+    notes: analysis?.notes ?? [],
+    canRetry: status === "failed" || !!analysis?.unseen,
   };
 }

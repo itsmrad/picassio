@@ -5,9 +5,10 @@ import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@p
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { forgetSnapshots } from "../src/media/export.ts";
+import { ExportSettings, expectedBytes, planExport } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
-import { mostThreads, renderThreads } from "../src/media/render-pool.ts";
+import { mostThreads, renderThreads, threadsWhenFree } from "../src/media/render-pool.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -96,7 +97,7 @@ async function exported(projectId: string, settings: Record<string, unknown>) {
   expect(job.status, job.error).toBe("succeeded");
   const asset = await server.services.assets.get(job.result.assetId, ana.userId);
   const path = join(server.services.config.DATA_DIR, "files", asset.files.original!);
-  return { asset, path, info: await server.services.ffmpeg.probe(path) };
+  return { jobId: job.id, asset, path, info: await server.services.ffmpeg.probe(path) };
 }
 
 /** Reads the number on every frame. */
@@ -194,6 +195,12 @@ test("drawn frames are the same frames, at another size, rate, and format", asyn
     exported(id, { format: "gif", startMs: 1000, endMs: 3000 }),
     exported(id, { format: "mp4", startMs: 6000, endMs: 8000, fps: 60 }),
   ]);
+  // One person's exports wait for each other, so that imports get their turn.
+  const { jobs } = server.services;
+  const runs = await Promise.all([webm, gif, part].map((e) => jobs.get(e.jobId, ana.userId)));
+  runs.sort((a, b) => +a.startedAt! - +b.startedAt!);
+  for (const i of [1, 2])
+    expect(+runs[i]!.startedAt!).toBeGreaterThanOrEqual(+runs[i - 1]!.finishedAt!);
   expect(webm.info.video).toMatchObject({ codec: "vp9", width: 640, height: 360 });
   expect(webm.info.audio?.codec).toBe("opus");
   expect(await frameNumbers(webm.path)).toEqual(cutFrames);
@@ -219,6 +226,32 @@ test("every player is told which colours the video has", async () => {
   }
 }, 60_000);
 
+test("a video inside a graphic has the colours of a video", async () => {
+  // Without a note about its colours, as many files are.
+  const green = ["-f", "lavfi", "-i", "color=0x20c040:s=1280x720:d=1", "-pix_fmt", "yuv420p"];
+  const assetId = await importFile("green.mp4", "video/mp4", green);
+  const middle = async (clip: WithoutId<ClipInput>) => {
+    const id = await project([{ role: "main", clips: [clip] }], { width: 640, height: 360 });
+    const { path } = await exported(id, { format: "png", startMs: 500 });
+    const { stdout } = await server.services.ffmpeg.run([
+      ...["-i", path, "-vf", "crop=2:2:320:180,format=rgb24", "-f", "rawvideo", "pipe:1"],
+    ]);
+    return [...stdout.subarray(0, 3)];
+  };
+  const time = { startMs: 0, durationMs: 1000 };
+  const graphic = {
+    template: "photo",
+    theme: "signal",
+    variant: "full",
+    content: { image: assetId },
+  };
+  const [clip, photo] = [
+    await middle({ type: "video", assetId, ...time }),
+    await middle({ type: "graphic", graphic, ...time }),
+  ];
+  for (let i = 0; i < 3; i++) expect(Math.abs(clip[i]! - photo[i]!)).toBeLessThan(6);
+}, 60_000);
+
 test("a see-through background shows the same in every frame", async () => {
   const clip = { type: "text", text: ".", startMs: 0, durationMs: 2000 } as const;
   const id = await project([{ role: "overlay", clips: [clip] }], {
@@ -238,6 +271,72 @@ test("a see-through background shows the same in every frame", async () => {
   expect(await corner({ format: "png", startMs: 1500 })).toEqual([255, 0, 0, 128]);
 }, 60_000);
 
+test("a held note starts on time and stays even when it is played faster or slower", async () => {
+  const note = ["-f", "lavfi", "-i", "sine=f=110:r=48000:d=12"];
+  const assetId = await importFile("note.wav", "audio/wav", note);
+  // The first one plays from the very beginning of its file.
+  const clips = [0.25, 0.5, 1.5, 3].map((speed, i) => ({
+    ...{ type: "audio" as const, assetId, startMs: i * 2000, durationMs: 2000, speed },
+    inMs: i && 1000,
+  }));
+  const id = await project([{ role: "music", kind: "audio", clips }]);
+  const { path } = await exported(id, { format: "wav" });
+  const { stdout } = await server.services.ffmpeg.run([
+    ...["-i", path, "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"],
+  ]);
+  // Four waves at a time, away from the cuts, but with the very start.
+  const size = Math.round((4 * 48_000) / 110);
+  const levels: number[] = [];
+  for (let at = 0; at + size <= stdout.length / 4; at += size) {
+    const ms = (at / 48) % 2000;
+    if ((at && ms < 50) || ms > 1900) continue;
+    let power = 0;
+    for (let i = at; i < at + size; i++) power += stdout.readFloatLE(i * 4) ** 2;
+    levels.push(10 * Math.log10(power / size));
+  }
+  const [first, ...rest] = levels;
+  expect(Math.max(...rest) - Math.min(...rest)).toBeLessThan(1);
+  // The change of speed rises out of the silence before the file, but it does not leave a hole.
+  expect(rest[0]! - first!).toBeLessThan(5);
+}, 60_000);
+
+test("knows about how much room an export takes", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { doc } = await server.services.projects.get(id, ana.userId);
+  const settings = ExportSettings.parse({ format: "wav" });
+  // Twelve seconds of two channels with two bytes each.
+  expect(expectedBytes(planExport(doc, settings), settings)).toBe(12 * 48_000 * 4);
+});
+
+test("room for a new export is what the unfinished ones leave", async () => {
+  const { assets, config, projects } = server.services;
+  const id = await project(
+    [{ role: "main", clips: [{ type: "video", assetId: film, startMs: 0, durationMs: 40_000 }] }],
+    { width: 3840, height: 2160 },
+  );
+  const { doc } = await projects.get(id, ana.userId);
+  const settings = ExportSettings.parse({ format: "mp4" });
+  const bytes = expectedBytes(planExport(doc, settings), settings);
+  const ask = () => ana("POST", `/api/projects/${id}/exports`, settings);
+  const cancel = async (job: string) => {
+    await ana("POST", `/api/jobs/${job}/cancel`);
+    await until(async () => (await ana("GET", `/api/jobs/${job}`)).body.status === "cancelled");
+  };
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = ((await assets.usedBytes(ana.userId)) + 1.5 * bytes) / 1024 ** 3;
+  try {
+    const first = await ask();
+    expect(first.status).toBe(201);
+    expect((await ask()).body.error.code).toBe("storage_full");
+    await cancel(first.body.id);
+    const again = await ask();
+    expect(again.status).toBe(201);
+    await cancel(again.body.id);
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
+}, 60_000);
+
 test("large frames get fewer threads when memory is short", () => {
   const [hd, large] = [
     { width: 1920, height: 1080 },
@@ -245,8 +344,24 @@ test("large frames get fewer threads when memory is short", () => {
   ];
   expect(renderThreads(hd, 64e9)).toBe(mostThreads());
   expect(renderThreads(large, 8e9)).toBe(1);
-  expect(renderThreads(hd, 1e6)).toBe(1);
+  expect(renderThreads(hd, 1e9)).toBe(1);
+  expect(() => renderThreads(large, 4e9)).toThrow("too little free memory");
 });
+
+test("an export waits until there is memory for it", async () => {
+  const hd = { width: 1920, height: 1080 };
+  const looks = [1e8, 64e9];
+  const onWait = vi.fn();
+  const { signal } = new AbortController();
+  expect(await threadsWhenFree(hd, { signal, onWait, free: () => looks.shift()! })).toBe(
+    mostThreads(),
+  );
+  expect(onWait).toHaveBeenCalledTimes(1);
+  // No machine has this much, so it says so at once.
+  const wall = { width: 1_000_000, height: 1_000_000 };
+  await expect(threadsWhenFree(wall, { signal, onWait })).rejects.toThrow("too little free memory");
+  expect(onWait).toHaveBeenCalledTimes(1);
+}, 20_000);
 
 test("see-through videos stay see-through, from import to export", async () => {
   const { ffmpeg, assets, config } = server.services;
@@ -297,6 +412,11 @@ test("see-through videos stay see-through, from import to export", async () => {
     const stored = (name: "proxy" | "thumb" | "strip") =>
       join(config.DATA_DIR, "files", asset.files[name]!);
     expect((await ffmpeg.probe(stored("proxy"))).mimes).toContain("video/webm");
+    const sent = await server.app.request(`/api/assets/${assetId}/files/proxy`, {
+      headers: { cookie: ana.cookie },
+    });
+    expect(sent.headers.get("content-type")).toBe("video/webm");
+    await sent.body?.cancel();
     const [hidden] = await colours(stored("proxy"), ["-c:v", "libvpx-vp9"]);
     expect(hidden![3]).toBeLessThan(5);
     near(await colours(stored("thumb")), [white!, red!]);
@@ -368,7 +488,7 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
 test("a still picture, and captions as files", async () => {
   const words = [
     { text: "Hello", startMs: 0, endMs: 400 },
-    { text: "<you>", startMs: 500, endMs: 900 },
+    { text: "<you>\n\n", startMs: 500, endMs: 900 },
   ];
   const id = await project(
     [
@@ -468,7 +588,9 @@ test("a second try goes on from the finished parts", async () => {
 const ffmpegProcesses = () =>
   execFileSync("ps", ["-eo", "args"], { encoding: "utf8" })
     .split("\n")
-    .filter((line) => line.includes("ffmpeg") && line.includes(server.services.config.DATA_DIR));
+    .filter((line) => line.includes("ffmpeg") && line.includes(server.services.config.DATA_DIR))
+    // The film may still be getting its previews.
+    .filter((line) => !line.includes("/ingest-"));
 
 test("cancel stops everything within a second and leaves nothing behind", async () => {
   const id = await project(

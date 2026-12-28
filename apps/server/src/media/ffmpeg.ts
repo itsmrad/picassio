@@ -14,6 +14,7 @@ const MAX_PIXELS = 120_000_000;
 const DECODER_THREADS = "8";
 /** Silence is made in memory: about 20 minutes of stereo. A tiny file can ask for days of it. */
 const MAX_SILENCE_BYTES = 500_000_000;
+const GAP_FOUND = "Failed to compensate for timestamp";
 const MINUTE = 60_000;
 
 /**
@@ -69,12 +70,7 @@ export class Ffmpeg {
     if (options.onProgress) common.push("-progress", "pipe:3");
     const fillsGaps = args.some((arg) => arg.includes("aresample=async=1"));
     if (fillsGaps) common.push("-max_alloc", String(MAX_SILENCE_BYTES));
-    const result = await start(this.ffmpeg, [...common, ...guardInputs(args)], options);
-    // FFmpeg goes on without the rest of the sound and calls that a success.
-    if (fillsGaps && result.log.includes("Failed to compensate for timestamp")) {
-      throw new FfmpegError("There is a very long gap in the sound.", "gap");
-    }
-    return result;
+    return start(this.ffmpeg, [...common, ...guardInputs(args)], options);
   }
 
   /**
@@ -153,10 +149,10 @@ export class Ffmpeg {
   }
 
   /** Loudness of the whole file. `lufs` is -Infinity for silence. */
-  async loudness(path: string, options: { signal?: AbortSignal } = {}) {
+  async loudness(path: string, options: Pick<RunOptions, "signal" | "timeoutMs"> = {}) {
     const { log } = await this.run(["-i", path, "-map", "0:a:0", "-af", METER, "-f", "null", "-"], {
-      ...options,
       timeoutMs: 30 * MINUTE,
+      ...options,
     });
     return readMeter(log);
   }
@@ -231,17 +227,26 @@ async function start(program: string, args: string[], options: RunOptions) {
     child.stdout.destroy();
   };
   signal?.addEventListener("abort", kill);
-  let late = false;
-  const timer = setTimeout(() => {
-    late = true;
+  let stopped: FfmpegError | null = null;
+  const stop = (error: FfmpegError) => {
+    stopped ??= error;
     kill();
-  }, timeoutMs);
+  };
+  const timer = setTimeout(
+    () => stop(new FfmpegError(`FFmpeg was stopped after ${timeoutMs / 1000} s.`, "timed-out")),
+    timeoutMs,
+  );
   // Below the web server, which has to answer while media is processed.
   if (child.pid) ignoreErrors(() => setPriority(child.pid!, 10));
 
   let log = "";
   child.stderr.setEncoding("utf8").on("data", (text: string) => {
     log = (log + text).slice(-1_000_000);
+    // FFmpeg would go on without the rest of the sound, after 20 minutes of silence, and call that
+    // a success.
+    if (log.slice(-text.length - GAP_FOUND.length).includes(GAP_FOUND)) {
+      stop(new FfmpegError("There is a very long gap in the sound.", "gap"));
+    }
   });
   (child.stdio[3] as Readable).setEncoding("utf8").on("data", (text: string) => {
     const done = [...text.matchAll(/^out_time_us=(\d+)/gm)].at(-1);
@@ -256,10 +261,9 @@ async function start(program: string, args: string[], options: RunOptions) {
       reject(new FfmpegError(`Could not start ${program}: ${error.message}`, "not-started")),
     );
     child.on("close", (code, killedBy) => {
-      if (code === 0) resolve();
-      else if (late) {
-        reject(new FfmpegError(`FFmpeg was stopped after ${timeoutMs / 1000} s.`, "timed-out"));
-      } else if (killedBy) reject(new FfmpegError(`FFmpeg was killed by ${killedBy}.`, "killed"));
+      if (stopped) reject(stopped);
+      else if (code === 0) resolve();
+      else if (killedBy) reject(new FfmpegError(`FFmpeg was killed by ${killedBy}.`, "killed"));
       else {
         const reason = log.includes("No space left on device") ? "disk-full" : "failed";
         reject(new FfmpegError(lastErrors(log) || `FFmpeg ended with code ${code}.`, reason));
@@ -278,7 +282,8 @@ async function start(program: string, args: string[], options: RunOptions) {
     await Promise.all([closed, pipes]);
   } catch (error) {
     signal?.throwIfAborted();
-    throw error;
+    // Whoever read the output only saw that it broke off.
+    throw stopped ?? error;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", kill);

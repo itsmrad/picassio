@@ -1,4 +1,4 @@
-import { createCanvas, ImageData } from "@napi-rs/canvas";
+import { type Canvas, createCanvas, ImageData } from "@napi-rs/canvas";
 import {
   type ClipOf,
   ColorAdjust,
@@ -21,24 +21,31 @@ class Picture {
   readonly size: Size;
   /** Lets the renderer skip the work that see-through pictures need. */
   readonly opaque: boolean;
-  private canvas: CanvasImageSource | undefined;
+  private readonly canvas: Canvas;
+  private isDrawn = false;
 
-  constructor(pixels: Buffer, size: Size, opaque: boolean) {
+  /** `canvas`: of this size, and free to draw on. */
+  constructor(
+    pixels: Buffer,
+    size: Size,
+    opaque: boolean,
+    canvas = createCanvas(size.width, size.height),
+  ) {
     this.pixels = pixels;
     this.size = size;
     this.opaque = opaque;
+    this.canvas = canvas;
   }
 
   get image(): CanvasImageSource {
-    if (!this.canvas) {
+    if (!this.isDrawn) {
       const { width, height } = this.size;
-      const canvas = createCanvas(width, height);
       const { buffer, byteOffset, length } = this.pixels;
       const bytes = new Uint8ClampedArray(buffer as ArrayBuffer, byteOffset, length);
-      canvas.getContext("2d").putImageData(new ImageData(bytes, width, height), 0, 0);
-      this.canvas = canvas as unknown as CanvasImageSource;
+      this.canvas.getContext("2d").putImageData(new ImageData(bytes, width, height), 0, 0);
+      this.isDrawn = true;
     }
-    return this.canvas;
+    return this.canvas as unknown as CanvasImageSource;
   }
 }
 
@@ -48,6 +55,8 @@ class FrameReader {
   private readonly output: Output;
   private readonly size: Size;
   private readonly opaque: boolean;
+  /** One for all frames, because making and dropping large ones takes longer than drawing them. */
+  private readonly canvas: Canvas;
   private readonly isKept: (n: number) => boolean;
   private next: number;
   private ended = false;
@@ -66,6 +75,7 @@ class FrameReader {
     const { step } = at;
     this.size = size;
     this.opaque = !video.transparent;
+    this.canvas = createCanvas(size.width, size.height);
     this.next = first;
     // A fast clip skips frames. FFmpeg drops them by the same sum.
     this.isKept = (n) =>
@@ -101,7 +111,8 @@ class FrameReader {
       if (this.isKept(this.next)) {
         const bytes = this.size.width * this.size.height * 4;
         const pixels = await this.output.read(bytes);
-        if (pixels?.length === bytes) this.current = new Picture(pixels, this.size, this.opaque);
+        if (pixels?.length === bytes)
+          this.current = new Picture(pixels, this.size, this.opaque, this.canvas);
         else this.ended = true;
       }
       this.next++;
@@ -230,7 +241,10 @@ export class FrameRenderer {
     if (!picture) {
       const args = ["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"].concat([
         "-vf",
-        `scale=${width}:${height},format=rgba`,
+        // A graphic can hold a video, whose colours need more care.
+        info.kind === "video"
+          ? drawable(info.video!, { width, height })
+          : `scale=${width}:${height},format=rgba`,
         "-f",
         "rawvideo",
         "pipe:1",

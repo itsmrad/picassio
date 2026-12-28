@@ -111,6 +111,27 @@ test("the forgery check still applies to cookies", async () => {
   expect((await post({ authorization: "Basic abc" })).status).toBe(403);
 });
 
+test("another website cannot write with a person's cookie, whatever it says it sends", async () => {
+  const project = (await ana("POST", "/api/projects", { name: "p" })).body.id;
+  const send = async (method: string, headers: Record<string, string>) => {
+    const init = { method, headers, ...(method !== "GET" && { body: '{"name":"new"}' }) };
+    return (await server.app.request(`/api/projects/${project}`, init)).status;
+  };
+  const { key } = (await ana("POST", "/api/api-keys", { name: "k", scopes: ["edit"] })).body;
+  const json = { "content-type": "application/json" };
+  for (const origin of ["https://elsewhere.example", "http://localhost:5174", "null"]) {
+    for (const type of ["application/json", "application/x-unknown", "text/plain"]) {
+      const headers = { cookie: ana.cookie, origin, "content-type": type };
+      expect(await send("PATCH", headers), `${origin} ${type}`).toBe(403);
+    }
+    expect(await send("DELETE", { cookie: ana.cookie, origin })).toBe(403);
+    expect(await send("PATCH", { authorization: `Bearer ${key}`, origin, ...json })).toBe(200);
+  }
+  const ours = { cookie: ana.cookie, origin: "http://localhost:5173" };
+  expect(await send("PATCH", { ...ours, ...json })).toBe(200);
+  expect(await send("GET", { cookie: ana.cookie, origin: "https://elsewhere.example" })).toBe(200);
+});
+
 /** Every route behind sign-in, with ids filled in. */
 const routes = (ids: { project: string; asset: string; job: string; run: string }) => {
   const seen = new Map<
@@ -121,7 +142,7 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     if (
       method === "ALL" ||
       !path.startsWith("/api/") ||
-      /^\/api\/(auth|health|ready|openapi\.json)/.test(path)
+      /^\/api\/(auth|health|ready|setup|openapi\.json)(\/|$)/.test(path)
     )
       continue;
     const name = `${method} ${path}`;
@@ -140,6 +161,7 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     });
     const filled = path
       .replace(":id", id)
+      .replace(":assetId", ids.asset)
       .replace(":file", "original")
       .replace(/:\w+/g, ids.project);
     const scope = scopeNeeded(handler) ?? seen.get(name)?.scope;
@@ -183,7 +205,12 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  expect(closed.filter((name) => !/api-keys|webhooks/.test(name))).toEqual(["POST /api/live/jobs"]);
+  // An API key must not read, change, or use up the keys a person has saved.
+  const people = /\/(api-keys|providers|webhooks)/;
+  expect(closed.filter((name) => !people.test(name))).toEqual([
+    "POST /api/live/jobs",
+    "GET /api/connections",
+  ]);
 });
 
 test("a route nobody gave a scope is closed to keys", async () => {
@@ -197,6 +224,33 @@ test("a route nobody gave a scope is closed to keys", async () => {
   expect(answer.status).toBe(403);
   expect((await eve("GET", "/api/brand-new")).body).toBe("secret");
   await other.close();
+});
+
+test("another account reaches nothing of ours through any route, signed in or with a key", async () => {
+  const project = await makeProject("private");
+  const ids = {
+    project,
+    asset: await makeAsset(project),
+    job: await makeJob(project),
+    run: await makeRun(project),
+  };
+  const bob = await server.signUp("bob");
+  const { key } = (await bob("POST", "/api/api-keys", { name: "k", scopes: everything })).body;
+  // Lists without an id show only what is theirs. These need no id of ours to answer.
+  const own =
+    /\/(sounds|providers|usage|api-keys|connections|webhooks|styles|smart|imports|models|estimate|removed)|^(GET|POST) \/api\/projects$|^GET \/api\/(assets|runs|shares)$|\/import$|\/jobs$/;
+  for (const [name, { method, path }] of routes(ids)) {
+    for (const send of [bob, withKey(key)]) {
+      const { status, body } = await send(method, path, bodyFor(method, ids));
+      expect([name, JSON.stringify(body)]).toEqual([name, expect.not.stringContaining("private")]);
+      if (!own.test(name)) expect([name, [400, 403, 404].includes(status)]).toEqual([name, true]);
+    }
+  }
+  expect((await ana("GET", `/api/projects/${project}`)).body).toMatchObject({
+    ...{ revision: 0, name: "private" },
+  });
+  expect((await ana("GET", `/api/assets/${ids.asset}`)).body.name).toBe("a.mp4");
+  expect((await ana("GET", `/api/runs/${ids.run}`)).body.status).toBe("active");
 });
 
 test("a key for one project cannot reach another through any route", async () => {
@@ -213,6 +267,9 @@ test("a key for one project cannot reach another through any route", async () =>
     const answer = await key(method, path, bodyFor(method, ids));
     if (name === "GET /api/projects") {
       expect(answer.body.map((p: { id: string }) => p.id)).toEqual([mine]);
+    } else if (name === "GET /api/generate/models") {
+      // The same list for everybody.
+      expect(answer.status).toBe(200);
     } else if (name === "GET /api/sounds") {
       // The same list for everyone. It holds nothing of any project.
       expect(answer.body).toEqual(SOUNDS);

@@ -40,7 +40,7 @@ export { beatsFromCues, type SpokenWord } from "./cues.ts";
 export { ICON_NAMES } from "./icons.ts";
 export type { Picture, Speech, TextRecord } from "./stage.ts";
 export type { GraphicTemplate } from "./template.ts";
-export { type Ground, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
+export { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
   [
@@ -87,7 +87,7 @@ export interface GraphicSpec {
   seed?: number;
   /** `none` is transparent, for graphics over footage. */
   ground?: Ground;
-  /** Keeps the caption area free. The renderer sets it for videos that have captions. */
+  /** Keeps the caption area free, for drawing and lint on their own. In a video its captions decide. */
   captions?: boolean;
   /** Moves the mouths of talking characters. */
   speech?: Speech;
@@ -253,7 +253,7 @@ function drawInto(
     height: options.height,
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
     variant: chooseVariant(template, spec),
-    captions: spec.captions ?? options.captions ?? false,
+    captions: options.captions ?? spec.captions ?? false,
     rtl: readsRightToLeft(spec.content),
     beats: spec.beats,
     speech: spec.speech,
@@ -313,6 +313,7 @@ export function lintGraphic(
     problems.push(
       `durationMs: ${template.id} needs at least ${template.minMs} ms, this has ${durationMs}`,
     );
+  problems.push(...(template.thin?.(spec.content) ?? []));
   const items = template.items?.(spec.content).length ?? 0;
   const { beats } = spec;
   if (beats?.length && items && beats.length !== items)

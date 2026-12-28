@@ -48,7 +48,7 @@ function fakeServer() {
     remote,
     failures,
     lostAnswers,
-    start: { id: "prj", name: "Test", doc, revision },
+    start: { id: "prj", ownerId: "usr", name: "Test", doc, revision },
     agent: (ops: OpInput[]) => save(applyOps(doc, ops as never), null).revision,
     doc: () => doc,
   };
@@ -242,6 +242,22 @@ test("a second undo passes over an edit that cannot be undone", async () => {
   await saved(editor);
   await editor.getState().undo();
   expect(asked).toEqual([false, true, false]);
+});
+
+test("redo is not offered for an undo that someone else has edited after", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const undone = server.agent([text("agent", 0)]);
+  server.remote.undo = async () => ({ revision: undone, effects: [] });
+  await editor.getState().undo();
+  expect(editor.getState()).toMatchObject({ undoneAt: undone, revision: undone });
+  server.remote.undo = async () => {
+    const revision = server.agent([text("second", 5000)]);
+    server.agent([text("later", 9000)]);
+    return { revision, effects: [] };
+  };
+  await editor.getState().undo();
+  expect(editor.getState()).toMatchObject({ undoneAt: undone + 1, revision: undone + 2 });
 });
 
 test("a drag shows each step from where it began, and leaves nothing behind", async () => {

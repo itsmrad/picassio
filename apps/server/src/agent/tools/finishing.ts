@@ -5,9 +5,11 @@ import {
   captionCues,
   captionLook,
   captionWords,
+  insideX,
   isSourced,
   isTall,
   isVisual,
+  newCaptionStyle,
   newId,
   type OpInput,
   type ProjectDoc,
@@ -56,13 +58,13 @@ export const captions = defineTool({
         return { text: "There are no captions yet. Use create first." };
       }
     }
-    const trackId = track?.id ?? draft.trackFor("captions", 0, 1).id;
-    const now = track?.captionStyle ?? captionLook(doc, "classic");
-    const base = input.look
-      ? captionLook(doc, input.look)
-      : input.action === "create" && !track?.clips.length
-        ? captionLook(doc, "classic")
-        : now;
+    const target = track ?? draft.trackFor("captions", 0, 1);
+    const trackId = target.id;
+    const now =
+      target.captionStyle && target.clips.length
+        ? target.captionStyle
+        : newCaptionStyle(doc, target);
+    const base = input.look ? captionLook(doc, input.look) : now;
     const style = CaptionStyle.parse({
       ...base,
       wordsPerCue: input.words_at_once ?? base.wordsPerCue,
@@ -289,25 +291,28 @@ function reshape(draft: Draft, width: number, height: number, fit: "cover" | "co
   const textScale = Math.min(1.7, Math.max(0.6, shrink));
   for (const track of draft.doc.tracks) {
     if (track.locked) continue;
-    if (track.captionStyle) {
+    // Without captions the style waits: the first ones get what suits the picture by then.
+    if (track.captionStyle && track.clips.length) {
       const style = tall
         ? { ...track.captionStyle, ...tallCaptions(track.captionStyle) }
         : { ...track.captionStyle, y: 0.85 };
       draft.do({ type: "track.update", trackId: track.id, patch: { captionStyle: style } });
-      if (style.wordsPerCue !== track.captionStyle.wordsPerCue && track.clips.length) {
+      if (style.wordsPerCue !== track.captionStyle.wordsPerCue) {
         const clips = captionCues(captionWords(draft.doc, track.id), style.wordsPerCue);
         draft.do({ type: "captions.set", trackId: track.id, clips });
       }
     }
     for (const clip of track.clips) {
       if (clip.type === "text") {
-        const { x, y } = clip.transform;
+        const { y } = clip.transform;
         const size = Math.max(0.02, Math.round(clip.style.size * textScale * 1000) / 1000);
+        const x = insideX(draft.doc.canvas, clip.transform.x, clip.text, size);
         const patch = {
           style: { size, ...(tall && { maxWidth: Math.min(clip.style.maxWidth, 0.64) }) },
-          ...(tall && {
-            transform: { x, y: Math.min(SAFE.bottom - 0.05, Math.max(SAFE.top + 0.03, y)) },
-          }),
+          transform: {
+            x,
+            y: tall ? Math.min(SAFE.bottom - 0.05, Math.max(SAFE.top + 0.03, y)) : y,
+          },
         };
         draft.do({ type: "clip.update", clipId: clip.id, patch });
       } else if (clip.type !== "caption" && isVisual(clip) && clip.transform.scale === 1) {
@@ -350,6 +355,8 @@ export const undo = defineTool({
   title: "Undoing",
   description:
     "Take back the newest change from before this message, whoever made it, or what you did yourself for this message. Everything done for one chat message counts as one change. Call it once per change.",
+  outside:
+    "Take back the newest edit you made that is not undone yet. Call it once per edit. The user's own changes stay: they can undo those in the editor.",
   input: z.object({}),
   does: "edit",
   async run(session) {

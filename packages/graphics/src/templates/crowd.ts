@@ -23,21 +23,33 @@ const Content = z
   .refine(
     (c) => {
       const told = sharesIn(c.headline);
-      return !told.length || told.some(([n, all]) => n * c.of === c.count * all);
+      return !told.length || told.some((share) => tells(share, c));
     },
     { error: "`count` and `of` must be the figure that the headline tells", path: ["count"] },
   );
 type Content = z.infer<typeof Content>;
 
-/** Every "3 in 10", "3 of 10", and "3 out of 10". A year, as in "up 5 in 2023", is not a share. */
-const sharesIn = (headline: string) =>
-  [
-    ...headline
-      .replaceAll("*", "")
-      .matchAll(/(?<![\d.,])(\d+)\s+(?:in|of|out of)\s+(\d+)(?![\d.,]*\d)/gi),
-  ]
-    .map(([, n, all]) => [Number(n), Number(all)] as const)
-    .filter(([n, all]) => n <= all && all <= 100);
+/**
+ * Every "3 in 10", "3 of 10", "3 out of 10", "3/10", and "30% of". A year, as in "up 5 in 2023", and a
+ * date, as in "9/11", are not shares.
+ */
+function sharesIn(headline: string): [part: number, all: number][] {
+  const plain = headline.replaceAll("*", "");
+  const pairs = (pattern: RegExp) =>
+    [...plain.matchAll(pattern)].map(([, n, all]): [number, number] => [Number(n), Number(all)]);
+  return [
+    ...pairs(/(?<![\d.,])(\d+)\s+(?:in|of|out of)\s+(\d+)(?![\d.,]*\d)/gi),
+    ...pairs(/(?<![\d.,/])(\d+)\/(\d|10|100)(?![\d.,/]*\d)/g),
+    ...pairs(/(?<![\d.,])(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\b/gi).map(([n]): [number, number] => [
+      n,
+      100,
+    ]),
+  ].filter(([n, all]) => n <= all && all <= 100);
+}
+
+/** Drawn people are whole, so "33% of" may be 1 in 3. Other shares must be exact. */
+const tells = ([n, all]: [number, number], { count, of }: { count: number; of: number }) =>
+  all === 100 ? Math.abs((n * of) / 100 - count) <= 0.5 : n * of === count * all;
 
 export const crowd = template({
   id: "crowd",
