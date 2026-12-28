@@ -320,6 +320,25 @@ test("signing in with the old password during a reset does not outlive it", asyn
   for (const { email } of [amy, abe]) expect(await signIn(email, NEXT)).toBe(200);
 });
 
+test("a reset that cannot end everything leaves the password and the link as they were", async () => {
+  const pia = await server.signUp("pia");
+  const { email } = await emailOf(pia.userId);
+  await linkFor(email, 1);
+  await pia("POST", "/api/api-keys", { name: "k", scopes: ["read"] });
+  await ask(email);
+  const token = await tokenIn(await linkFor(email, 2));
+  const reset = () => post("reset-password", { token, newPassword: NEXT });
+  const { access } = server.services;
+  const broken = vi.spyOn(access, "revokeAll").mockRejectedValueOnce(new Error("no database"));
+  expect((await reset()).status).toBe(500);
+  broken.mockRestore();
+  expect([await signIn(email, NEXT), await signIn(email, PASSWORD)]).toEqual([401, 200]);
+
+  expect((await reset()).status).toBe(200);
+  expect(await access.list(pia.userId)).toEqual([]);
+  expect([await signIn(email, PASSWORD), await signIn(email, NEXT)]).toEqual([401, 200]);
+});
+
 test("a reset stops work that costs money, and none starts after it", async () => {
   const busy = await testServer({
     ...{ SMTP_URL: mailbox.url, MAIL_FROM: "a@example.com" },

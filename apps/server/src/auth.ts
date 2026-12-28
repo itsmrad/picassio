@@ -22,6 +22,11 @@ export function createAuth(
   const guessing = slowGuessing();
   const mail = createMail(config, log);
   const link = (path: string) => new URL(path, config.APP_URL).href;
+  /** Sessions first, because `lockAsker` lets nobody in without one. */
+  const signOutEverywhere = async (userId: string) => {
+    await db.delete(schema.session).where(eq(schema.session.userId, userId));
+    await endAccess(userId);
+  };
   return betterAuth({
     appName: "Picassio",
     baseURL: config.APP_URL,
@@ -44,13 +49,21 @@ export function createAuth(
       onPasswordReset: async ({ user }, request) => {
         // The other links this person asked for must not work either.
         await db.delete(schema.verification).where(eq(schema.verification.value, user.id));
-        // Better Auth did this before it saved the password, and the old one still worked in between.
-        await db.delete(schema.session).where(eq(schema.session.userId, user.id));
-        await endAccess(user.id);
+        // Again, because the old password still worked until the new one was saved.
+        await signOutEverywhere(user.id);
         guessing.passwordReset(user.email, request);
       },
     },
     databaseHooks: {
+      verification: {
+        delete: {
+          // Before the link is used up and the password saved. If this fails, neither happens, and
+          // the person can press the button again.
+          before: async ({ value: userId }, c) => {
+            if (c?.path === "/reset-password") await signOutEverywhere(userId);
+          },
+        },
+      },
       session: {
         create: {
           // The password may have been changed after it was checked. A reset that saves it only

@@ -53,7 +53,8 @@ Anyone who can open the page can sign up.
 
 To confirm addresses and reset forgotten passwords, set `SMTP_URL` and `MAIL_FROM` to those of any mail
 server. People can work without confirming their address. Without a mail server nobody can reset a
-password, and the page says so. If an email could not be sent, the log says `email was not sent`.
+password, and the page says so. Begin `SMTP_URL` with `smtps://`, or add `?requireTLS=true` to it.
+Otherwise emails with reset links may travel unencrypted. If an email could not be sent, the log says `email was not sent`.
 
 ### Update
 
