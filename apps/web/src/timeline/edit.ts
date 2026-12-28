@@ -16,6 +16,7 @@ import {
   OpError,
   type OpInput,
   type ProjectDoc,
+  readOps,
   snapToFrame,
   sourceAfter,
   Track,
@@ -35,10 +36,7 @@ type Move = Extract<OpInput, { type: "clip.move" }>["moves"][number];
 /** All operations, or null when the project would refuse them. */
 export function tryOps(doc: ProjectDoc, ops: OpInput[]): ProjectDoc | null {
   try {
-    return applyOps(
-      doc,
-      ops.map((op) => Op.parse(op)),
-    );
+    return applyOps(doc, readOps(ops));
   } catch (error) {
     if (error instanceof OpError) return null;
     throw error;
