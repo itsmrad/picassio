@@ -100,9 +100,9 @@ export class Generate {
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
-  async start(context: SpendContext, input: GenerateRequest): Promise<Asset> {
+  async start(context: SpendContext, input: GenerateRequest, id?: string): Promise<Asset> {
     // It has a job of its own, and goes on when the one that asked for it has ended.
-    return this.prepare({ ...context, jobId: undefined }, input, true);
+    return this.prepare({ ...context, jobId: undefined }, input, true, id);
   }
 
   /**

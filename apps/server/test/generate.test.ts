@@ -1503,3 +1503,33 @@ test.each(["before it is written down", "right before sending"])(
   },
   30_000,
 );
+
+test("a request sent again with its key makes and pays for one picture", async () => {
+  const { database, config } = server.services;
+  await database.db.delete(usage);
+  const wish = { kind: "image", prompt: "a blue door" };
+  const send = (body: object, key: string, who = ana) =>
+    who("POST", "/api/generate", body, { "idempotency-key": key });
+  const all = await Promise.all(Array.from({ length: 5 }, () => send(wish, "door")));
+  expect(all.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
+  const [id, ...others] = new Set(all.map((r) => r.body.id));
+  expect(others).toEqual([]);
+  await settled(id);
+  expect((await send(wish, "door")).body).toMatchObject({ id, status: "ready" });
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  expect(await database.db.select().from(usage)).toHaveLength(1);
+
+  // The key belongs to this request, and to this person.
+  const other = await send({ ...wish, prompt: "a red door" }, "door");
+  expect([other.status, other.body.error.code]).toEqual([409, "key_used"]);
+  expect((await send(wish, "x".repeat(201))).status).toBe(400);
+  expect((await send(wish, "")).status).toBe(400);
+  const bob = await server.signUp("bob");
+  expect((await send(wish, "door", bob)).body.id).not.toBe(id);
+
+  // One that was refused before it started can be sent again.
+  config.FAL_KEY = undefined;
+  expect((await send(wish, "later")).status).toBe(422);
+  config.FAL_KEY = "fal-secret";
+  expect((await send(wish, "later")).status).toBe(201);
+});

@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import type { OpInput } from "@picassio/core";
+import { applyOps, Op, type OpInput } from "@picassio/core";
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { registerFonts } from "@picassio/render/node";
 import { createServer } from "vite";
@@ -483,12 +483,19 @@ test("a project with many files keeps only a few open", { tag: "@realtime" }, as
     }),
   );
   const copies = Array.from({ length: 40 }, (_, i) => `copy-${i}`);
-  await open([
+  // The server has no such files and would refuse them, so they join on the way to the page.
+  const ops = [
     ...copies.map((id): OpInput => ({ type: "asset.add", asset: { ...assets.counter, id } })),
     ...copies.map((assetId, i) =>
       video(project, { id: `v${i}`, assetId, startMs: i * 500, durationMs: 500, inMs: i * 100 }),
     ),
-  ]);
+  ].map((op) => Op.parse(op));
+  await page.route(/\/api\/projects\/prj_\w+$/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({ response, json: { ...json, doc: applyOps(json.doc, ops) } });
+  });
+  await open([]);
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press("ArrowDown");
     if (i % 8 === 0)

@@ -46,6 +46,21 @@ This protects edits made in the app and by other programs.
 If no answer comes, send the same request with the same `commitId` (any text up to 64 characters).
 The edit is saved once, and both answers give the same revision.
 
+`POST /generate` and `POST /runs` cost money. Send them with an `Idempotency-Key` header: any text of
+1 to 200 characters, a new one for each thing you want. Sent again with the same key, they answer with
+the asset or run that was started first, and you pay once. A key used before for something else gets
+`409` and `key_used`.
+
+```sh
+curl -s $API/generate -H "$AUTH" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: cover-for-monday' -d '{"kind":"image","prompt":"a red bicycle"}'
+```
+
+## Fields nobody knows
+
+A field with a wrong name is refused with `400`, so a misspelled limit is never left out in silence.
+JSON needs the header `Content-Type: application/json`.
+
 ## Request limits
 
 | For | Requests a minute |

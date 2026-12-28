@@ -196,11 +196,18 @@ const table = (head: string[], rows: string[][]) => html`<div class="scroll"><ta
   )}</tbody>
 </table></div>`;
 
-const parameters = ({ parameters }: Operation) =>
-  parameters.length > 0 &&
-  html`<h3>Address</h3><ul>${parameters.map(({ name, required, schema }) =>
-    row(name, required, html`${typeName(schema)}`, schema),
-  )}</ul>`;
+function parameters({ parameters }: Operation) {
+  const list = (title: string, some: Operation["parameters"]) =>
+    some.length > 0 &&
+    html`<h3>${title}</h3><ul>${some.map(({ name, required, schema }) =>
+      row(name, required, html`${typeName(schema)}`, schema),
+    )}</ul>`;
+  const isHeader = (p: Operation["parameters"][number]) => p.in === "header";
+  return html`${list(
+    "Address",
+    parameters.filter((p) => !isHeader(p)),
+  )}${list("Header", parameters.filter(isHeader))}`;
+}
 
 function section(
   name: string,

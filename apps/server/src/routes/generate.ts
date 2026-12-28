@@ -1,11 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
+import { generateOnce } from "../generate/once.ts";
 import { GenerateRequest, MediaKind } from "../generate/request.ts";
 import type { Services } from "../services.ts";
 import { shownAsset, shownJob } from "../shown.ts";
 import type { AppEnv } from "./context.ts";
-import { valid } from "./valid.ts";
+import { idempotencyKey, valid } from "./valid.ts";
 
 const Listening = z.object({
   language: z
@@ -15,7 +16,7 @@ const Listening = z.object({
     .describe("Two letters, such as en. Without it, the language is recognised."),
 });
 
-export const generateRoutes = ({ ai, generate, speech }: Services) =>
+export const generateRoutes = ({ ai, assets, generate, speech }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/models",
@@ -46,7 +47,8 @@ export const generateRoutes = ({ ai, generate, speech }: Services) =>
       async (c) => {
         const request = c.req.valid("json");
         const context = { ownerId: c.get("userId"), purpose: request.kind };
-        return c.json(shownAsset(await generate.start(context, request)), 201);
+        const asset = await generateOnce({ assets, generate }, context, request, idempotencyKey(c));
+        return c.json(shownAsset(asset), 201);
       },
     )
     .post("/:assetId/retry", requireScope("generate", { param: "assetId" }), async (c) =>

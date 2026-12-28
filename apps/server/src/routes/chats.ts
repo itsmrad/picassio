@@ -18,10 +18,10 @@ const inChat = { param: "id" };
 const TYPICAL = { input: 0, cacheRead: 14_000, cacheWrite: 2000, output: 500 };
 const model = z.string().max(220);
 const at = z.number().int().min(0).max(86_400_000);
-const PointedAt = z.object({
+const PointedAt = z.strictObject({
   clipIds: z.array(z.string().max(64)).max(500).optional(),
   assetIds: z.array(z.string().max(64)).max(50).optional(),
-  range: z.object({ startMs: at, endMs: at }).optional(),
+  range: z.strictObject({ startMs: at, endMs: at }).optional(),
   playheadMs: at.optional(),
 });
 
@@ -93,7 +93,7 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
       valid(
         "json",
         z
-          .object({
+          .strictObject({
             text: z.string().trim().min(1).max(8000),
             model: model.default(DEFAULT_MODEL),
             /** "propose" shows the edits for review instead of making them. */

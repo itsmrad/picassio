@@ -485,6 +485,8 @@ export interface Note {
   /** For requests or answers that are a file instead of JSON. */
   sends?: "file";
   answers?: "file" | "events";
+  /** Takes an Idempotency-Key. */
+  once?: true;
 }
 
 /** Words for each route open to API keys. A route without an entry is still listed. */
@@ -647,6 +649,7 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /generate": {
     title: "Generate media",
+    once: true,
     about: "This costs money. Wait until the status of the media is ready.",
     answer: Asset,
   },
@@ -718,6 +721,7 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /runs": {
     title: "Make a video from a brief",
+    once: true,
     about:
       "Writes a script, then voices, pictures, captions, and music, and puts them in the project. It stops for you to read the script unless justMakeIt is true. This costs money, up to budgetUsd.",
     answer: Run,
