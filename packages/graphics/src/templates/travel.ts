@@ -348,6 +348,15 @@ const VALUE = {
 } as const;
 const LABEL = { ...VALUE, max: 36, min: 24, weight: undefined } as const;
 
+/** How large the boards may be, and how far apart they then stand. The first that shows all is used. */
+const SIZES = [
+  [1, 12],
+  [0.85, 12],
+  [0.7, 12],
+  [0.7, 6],
+  [0.6, 6],
+] as const;
+
 const touch = (a: Box, b: Box, gap: number) =>
   a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
@@ -381,7 +390,7 @@ function signs(
   const width = 330 * u;
   // The nearest first, which gets the best place. Everything is settled for the end of the journey,
   // so no board ever moves to another height. One that finds no free place is left out.
-  const settle = (scale: number, roof: number) => {
+  const settle = (scale: number, gap: number, roof: number) => {
     const taken = [way.thing, way.words, ...(way.steam ? [way.steam] : [])];
     return places.toReversed().flatMap((place, k) => {
       const stop = c.stops[places.length - 1 - k]!;
@@ -391,24 +400,25 @@ function signs(
         layout(s, words, room, { ...options, max: options.max * scale }).box.w;
       const w = Math.max(value ? measure(value, VALUE) : 0, measure(stop.label, LABEL)) + 36 * u;
       const h = (value ? 100 : 60) * u * scale;
-      for (let lift = 44 * u; place.rest.y - lift - h > roof; lift += 8 * u)
+      for (let lift = gap * 3.5; place.rest.y - lift - h > roof; lift += 6 * u)
         for (const side of [0.5, 0.97, 0.03]) {
           const x = Math.max(s.safe.x, place.rest.x - w * side);
           const box = { x, y: place.rest.y - lift - h, w, h };
           const low = box.y + h > s.safe.y + s.safe.h;
-          if (low || taken.some((other) => touch(box, other, 12 * u))) continue;
+          if (low || taken.some((other) => touch(box, other, gap))) continue;
           taken.push(box);
           return { ...place, stop, value, box, scale };
         }
       return [];
     });
   };
-  // Boards stay below the words. Where they do not all fit, they get smaller, then stand beside them.
+  // Boards stay below the words. Where they do not all fit, they get smaller and stand closer
+  // together, then beside the words.
   let posts: ReturnType<typeof settle> = [];
   for (const roof of [way.words.y + way.words.h, s.safe.y])
-    for (const scale of [1, 0.85, 0.7]) {
+    for (const [scale, gap] of SIZES) {
       if (posts.length === places.length) break;
-      const tried = settle(scale, roof);
+      const tried = settle(scale, gap * u, roof);
       if (tried.length > posts.length) posts = tried;
     }
   const raise = 110 * u;
@@ -527,7 +537,7 @@ function wording(s: Stage, c: Content, land: Land, now: { way: number; counted: 
     ...(now.counted ? names.map((each) => layout(s, each, { ...big, h: 56 * u }, name).box.w) : []),
   );
   // Words that read from the right keep together at the side away from the signs.
-  if (s.rtl && wide) room = { ...room, x: from(widest + 4 * u), w: widest + 4 * u };
+  if (s.rtl && wide) room = { ...room, x: from(widest * 1.04), w: widest * 1.04 };
   const block = {
     x: align === "right" ? room.x + room.w - widest : room.x,
     y: safe.y,
