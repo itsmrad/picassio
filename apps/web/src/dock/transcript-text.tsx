@@ -1,8 +1,20 @@
 import { phrases, rangeOfWords, type SpokenWord } from "@picassio/core";
-import { Scissors } from "lucide-react";
-import { type KeyboardEvent, memo, type PointerEvent, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Scissors, Undo2 } from "lucide-react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  memo,
+  type PointerEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { playback } from "../editor/playback.ts";
 import { Button } from "../ui/button.tsx";
+import { IconButton } from "../ui/icon-button.tsx";
+import { Input } from "../ui/input.tsx";
+import type { CutWords } from "./bring-back.ts";
 import { clock } from "./clock.ts";
 import { follow } from "./transcript.ts";
 
@@ -19,11 +31,20 @@ interface Props {
   /** Starts a new caption at this word, or joins its caption to the one before. null: not here. */
   split(word: SpokenWord): (() => void) | null;
   join(word: SpokenWord): (() => void) | null;
+  /** Words that were cut from the video, in the order of the video. */
+  cuts: CutWords[];
+  onBringBack(cut: CutWords): void;
+  /** What is searched for, and where it is said. */
+  find: string;
+  onFind(text: string): void;
+  matches: SpokenWord[][];
+  /** Opens the list of matches, to cut them. */
+  onCutMatches(): void;
 }
 
 /** The words of the video as text. Click one to go there; choose some and delete them to cut. */
 export function TranscriptText(props: Props) {
-  const { words, names, captioned, onCut, canFix, onFix } = props;
+  const { words, names, captioned, onCut, canFix, onFix, cuts, matches } = props;
   const list = useRef<HTMLDivElement>(null);
   /** Where choosing began, and where it is now. */
   const [chosen, setChosen] = useState<{ from: number; to: number } | null>(null);
@@ -43,6 +64,19 @@ export function TranscriptText(props: Props) {
   const last = chosen ? Math.max(chosen.from, chosen.to) : -1;
   const selected = chosen ? words.slice(first, last + 1) : [];
   useSpokenMark(list, words);
+  const lines = useMemo(() => phrases(words), [words]);
+  const cutsAt = useMemo(() => placeCuts(words, cuts), [words, cuts]);
+  const found = useMemo(() => new Set(matches.flat()), [matches]);
+  /** What was cut right before, inside, or after the chosen words. */
+  const beside =
+    chosen && cuts.length
+      ? Array.from({ length: last - first + 2 }, (_, n) => cutsAt.get(first + n) ?? []).flat()[0]
+      : undefined;
+  const bringBack = (cut: CutWords) => {
+    // The button that was pressed goes away.
+    list.current?.focus();
+    props.onBringBack(cut);
+  };
 
   const choose = (from: number, to: number) => {
     setChosen({ from, to });
@@ -51,6 +85,18 @@ export function TranscriptText(props: Props) {
   const go = (i: number) => {
     choose(i, i);
     playback.getState().seek(words[i]!.startMs);
+  };
+  const at = matches.findIndex(
+    (match) => match[0] === words[first] && match.length === selected.length,
+  );
+  const step = (by: 1 | -1) => {
+    const starts = matches.map((match) => words.indexOf(match[0]!));
+    if (!starts.length) return;
+    const next =
+      by > 0 ? starts.findIndex((i) => i > first) : starts.findLastIndex((i) => i < first);
+    const to = next < 0 ? (by > 0 ? 0 : starts.length - 1) : next;
+    choose(starts[to]!, starts[to]! + matches[to]!.length - 1);
+    playback.getState().seek(matches[to]![0]!.startMs);
   };
   const cut = () => {
     if (!selected.length) return;
@@ -102,6 +148,48 @@ export function TranscriptText(props: Props) {
   let index = 0;
   return (
     <>
+      <div className="sticky top-0 z-1 flex items-center gap-1 bg-bg-1 px-4 pb-2">
+        <Input
+          type="search"
+          size="sm"
+          className="flex-1"
+          aria-label="Find words"
+          placeholder="Find words"
+          value={props.find}
+          onChange={(event) => props.onFind(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
+            else if (event.key === "Escape" && props.find) props.onFind("");
+            else return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        />
+        {props.find.trim() && (
+          <>
+            <span role="status" className="px-1 text-sm text-text-2 tabular-nums">
+              {matches.length ? `${at < 0 ? "" : `${at + 1} of `}${matches.length}` : "Not said"}
+            </span>
+            {matches.length > 0 && (
+              <>
+                <IconButton size="sm" label="Previous match" onClick={() => step(-1)}>
+                  <ChevronUp />
+                </IconButton>
+                <IconButton size="sm" label="Next match" onClick={() => step(1)}>
+                  <ChevronDown />
+                </IconButton>
+                <Button
+                  size="sm"
+                  title="Look at all of them, then cut"
+                  onClick={props.onCutMatches}
+                >
+                  Cut all
+                </Button>
+              </>
+            )}
+          </>
+        )}
+      </div>
       <div
         ref={list}
         role="listbox"
@@ -130,7 +218,7 @@ export function TranscriptText(props: Props) {
         }}
         onDoubleClick={() => chosen && correct(chosen.to)}
       >
-        {phrases(words).map((phrase) => {
+        {lines.map((phrase) => {
           const start = index;
           index += phrase.words.length;
           const inside = first < index && last >= start;
@@ -142,6 +230,9 @@ export function TranscriptText(props: Props) {
               captioned={captioned}
               first={inside ? first : -1}
               last={inside ? last : -1}
+              cuts={cutsIn(cutsAt, start, index)}
+              onBringBack={bringBack}
+              found={found.size ? phrase.words.map((w) => (found.has(w) ? 1 : 0)).join("") : ""}
               fix={fix && fix.at >= start && fix.at < index ? fix : null}
               onType={(typed) => setFix((fix) => fix && { ...fix, typed })}
               onFixed={(text) => {
@@ -153,9 +244,26 @@ export function TranscriptText(props: Props) {
             />
           );
         })}
+        {cutsAt.has(words.length) && (
+          <div className="grid grid-cols-[40px_1fr] py-1">
+            <span className="col-start-2">
+              <Cuts cuts={cutsAt.get(words.length)!} onBringBack={bringBack} />
+            </span>
+          </div>
+        )}
       </div>
       {selected.length > 0 && (
-        <div className="sticky bottom-0 flex items-center gap-2 border-line border-t bg-bg-1 px-4 py-2">
+        <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-line border-t bg-bg-1 px-4 py-2">
+          {beside && (
+            <div className="flex w-full items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-sm text-text-2">
+                Cut here: "{beside.text}"
+              </span>
+              <Button size="sm" title="Put these words back" onClick={() => bringBack(beside)}>
+                <Undo2 /> Bring back
+              </Button>
+            </div>
+          )}
           <span className="flex-1 text-sm text-text-2 tabular-nums">
             {selected.length === 1 ? "1 word" : `${selected.length} words`}
           </span>
@@ -187,19 +295,102 @@ export function TranscriptText(props: Props) {
   );
 }
 
+const NONE_AT: [number, CutWords[]][] = [];
+
+/** Cut words by the number of the word they came before. After the last word: how many there are. */
+function placeCuts(words: SpokenWord[], cuts: CutWords[]) {
+  const places = new Map<number, CutWords[]>();
+  let i = 0;
+  for (const cut of cuts) {
+    while (i < words.length && (words[i]!.startMs + words[i]!.endMs) / 2 < cut.atMs) i++;
+    if (!places.has(i)) places.set(i, []);
+    places.get(i)!.push(cut);
+  }
+  return places;
+}
+
+/** Only those before the words from `start` to `end`. */
+function cutsIn(places: Map<number, CutWords[]>, start: number, end: number) {
+  if (!places.size) return NONE_AT;
+  const inside: [number, CutWords[]][] = [];
+  for (let i = start; i < end; i++) if (places.has(i)) inside.push([i, places.get(i)!]);
+  return inside.length ? inside : NONE_AT;
+}
+
+/** More cut words than this in one place start folded, such as the rest of a long recording. */
+const MOST_CUT = 30;
+
+/** Words that are no longer in the video. The bar below does the same for the keyboard. */
+function Cuts({ cuts, onBringBack }: { cuts: CutWords[]; onBringBack(cut: CutWords): void }) {
+  const count = cuts.reduce((sum, cut) => sum + cut.count, 0);
+  const [open, setOpen] = useState(false);
+  const look = "rounded-clip py-0.5 text-left text-text-3 hover:bg-bg-3 hover:text-text-1";
+  if (count > MOST_CUT && !open)
+    return (
+      <button
+        type="button"
+        aria-hidden
+        tabIndex={-1}
+        title="Show them"
+        className={`${look} mr-1 px-1 text-sm`}
+        onClick={() => setOpen(true)}
+      >
+        {count.toLocaleString("en")} words cut
+      </button>
+    );
+  return cuts.map((cut) => (
+    <button
+      key={cut.key}
+      type="button"
+      aria-hidden
+      tabIndex={-1}
+      title="Bring back"
+      className={`${look} mr-1 inline line-through`}
+      onClick={() => onBringBack(cut)}
+    >
+      {cut.text}
+    </button>
+  ));
+}
+
 interface PhraseProps {
   words: SpokenWord[];
   start: number;
   captioned: boolean;
   first: number;
   last: number;
+  /** What was cut, by the number of the word it came before. */
+  cuts: [number, CutWords[]][];
+  onBringBack(cut: CutWords): void;
+  /** A 1 for every word that the search found. */
+  found: string;
   fix: { at: number; typed: string } | null;
   onType(typed: string): void;
   onFixed(text: string | null): void;
 }
 
+const sameCuts = (a: PhraseProps["cuts"], b: PhraseProps["cuts"]) => {
+  const names = (cuts: PhraseProps["cuts"]) =>
+    cuts
+      .map(([at, cut]) => `${at} ${cut.map((c) => `${c.key} ${c.count} ${c.atMs} ${c.source}`)}`)
+      .join();
+  return a === b || names(a) === names(b);
+};
+
 const Phrase = memo(
-  ({ words, start, captioned, first, last, fix, onType, onFixed }: PhraseProps) => (
+  ({
+    words,
+    start,
+    captioned,
+    first,
+    last,
+    cuts,
+    onBringBack,
+    found,
+    fix,
+    onType,
+    onFixed,
+  }: PhraseProps) => (
     <div className="grid grid-cols-[40px_1fr] py-1 [contain-intrinsic-size:auto_28px] [content-visibility:auto]">
       <span className="text-sm text-text-3 leading-[inherit] tabular-nums">
         {clock(words[0]!.startMs)}
@@ -207,30 +398,32 @@ const Phrase = memo(
       <span>
         {words.map((word, n) => {
           const i = start + n;
+          const cut = cuts.find(([at]) => at === i)?.[1];
+          const before = cut && <Cuts cuts={cut} onBringBack={onBringBack} />;
           if (i === fix?.at)
             return (
-              <WordInput
-                key={i}
-                text={word.text}
-                typed={fix.typed}
-                onType={onType}
-                onDone={onFixed}
-              />
+              <Fragment key={i}>
+                {before}
+                <WordInput text={word.text} typed={fix.typed} onType={onType} onDone={onFixed} />
+              </Fragment>
             );
           const opens = captioned && n > 0 && word.clipId !== words[n - 1]!.clipId;
           return (
-            <span
-              key={i}
-              id={`word-${i}`}
-              data-i={i}
-              role="option"
-              tabIndex={-1}
-              aria-selected={i >= first && i <= last}
-              data-opens={opens || undefined}
-              className="rounded-clip py-0.5 data-opens:ml-0.5 data-opens:border-line-control data-opens:border-l data-opens:pl-1.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"
-            >
-              {word.text}{" "}
-            </span>
+            <Fragment key={i}>
+              {before}
+              <span
+                id={`word-${i}`}
+                data-i={i}
+                role="option"
+                tabIndex={-1}
+                aria-selected={i >= first && i <= last}
+                data-opens={opens || undefined}
+                data-found={found[n] === "1" || undefined}
+                className="scroll-mt-12 scroll-mb-24 rounded-clip py-0.5 not-aria-selected:data-found:bg-mark-fill not-aria-selected:data-found:text-on-mark data-opens:ml-0.5 data-opens:border-line-control data-opens:border-l data-opens:pl-1.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"
+              >
+                {word.text}{" "}
+              </span>
+            </Fragment>
           );
         })}
       </span>
@@ -242,6 +435,8 @@ const Phrase = memo(
     a.first === b.first &&
     a.last === b.last &&
     a.fix === b.fix &&
+    a.found === b.found &&
+    sameCuts(a.cuts, b.cuts) &&
     a.words.length === b.words.length &&
     a.words.every((w, i) => {
       const other = b.words[i]!;

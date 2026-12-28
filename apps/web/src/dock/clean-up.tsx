@@ -2,25 +2,29 @@ import {
   type Clip,
   type Cut,
   findCleanUp,
+  mergeRanges,
   type OpInput,
   type ProjectDoc,
+  rangeOfWords,
   type SpokenWord,
   totalMs,
 } from "@picassio/core";
 import { ArrowLeft } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { type Editor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { cx } from "../ui/cx.ts";
 import { NumberField } from "../ui/number-field.tsx";
+import { bringBackOps, type CutWords } from "./bring-back.ts";
 import { clock } from "./clock.ts";
 import { SMART } from "./smart.ts";
-import { cutName, cutOps, cutsIn, staysBehind } from "./transcript.ts";
+import { cutName, cutOps, cutsIn, search, staysBehind, wordNames } from "./transcript.ts";
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-const unlock = (name: string) => `${name} is locked. Unlock it in the timeline, then cut.`;
+const unlock = (name: string, then = "cut") =>
+  `${name} is locked. Unlock it in the timeline, then ${then}.`;
 
 function describe(cut: Cut) {
   const { startMs, endMs, pauseMs } = cut;
@@ -39,6 +43,14 @@ export function cutVideo(editor: Editor, label: string, ops: OpInput[]) {
   return false;
 }
 
+/** Plays cut words again, unless a locked part would get out of step. */
+export function bringBack(editor: Editor, cut: CutWords) {
+  const { doc, commit, say } = editor.getState();
+  const locked = staysBehind(doc, cut.atMs);
+  if (locked) return say(unlock(locked.name, "bring the words back"), "error");
+  commit(`Bring back "${cut.text.slice(0, 40)}"`, bringBackOps(doc, cut));
+}
+
 /** Finds pauses, filler words, and repeated takes, and cuts the ones that stay ticked. */
 export function CleanUp({
   doc,
@@ -55,14 +67,10 @@ export function CleanUp({
   back: string;
   onBack(): void;
 }) {
-  const editor = useEditorStore();
-  const backButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => backButton.current?.focus(), []);
   const [pauses, setPauses] = useState(true);
   const [longest, setLongest] = useState(0.6);
   const [fillers, setFillers] = useState(true);
   const [repeats, setRepeats] = useState(false);
-  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
 
   const everywhere = useMemo(
     () =>
@@ -75,9 +83,108 @@ export function CleanUp({
     [doc, words, pauses, longest, fillers, repeats],
   );
   const found = clips ? cutsIn(clips, everywhere) : everywhere;
-  const chosen = found.filter((cut) => !kept.has(cutName(doc, cut)));
+  const parts = found.map((cut) => ({
+    ...{ key: cutName(doc, cut), startMs: cut.startMs, endMs: cut.endMs },
+    text: describe(cut),
+  }));
+
+  return (
+    <PartsToCut doc={doc} title={SMART.cut.title} parts={parts} back={back} onBack={onBack}>
+      <div className="flex items-center gap-2">
+        <Checkbox label="Pauses longer than" checked={pauses} onChange={setPauses} />
+        <NumberField
+          label="Longest pause to keep"
+          className="w-18"
+          value={longest}
+          min={0.2}
+          max={10}
+          step={0.1}
+          unit="s"
+          disabled={!pauses}
+          onChange={setLongest}
+        />
+      </div>
+      <Checkbox label="Filler words, such as um and uh" checked={fillers} onChange={setFillers} />
+      <Checkbox label="Repeated words and takes" checked={repeats} onChange={setRepeats} />
+    </PartsToCut>
+  );
+}
+
+/** Every place where something is said, to look at before it is cut. */
+export function CutFound({
+  doc,
+  words,
+  text,
+  onBack,
+}: {
+  doc: ProjectDoc;
+  words: SpokenWord[];
+  text: string;
+  onBack(): void;
+}) {
+  const parts = useMemo(() => {
+    const names = wordNames(doc, words);
+    const said = (from: number, to: number) =>
+      words
+        .slice(Math.max(0, from), to)
+        .map((word) => word.text)
+        .join(" ");
+    return search(words, text).map((match) => {
+      const first = words.indexOf(match[0]!);
+      const end = first + match.length;
+      const [startMs, endMs] = rangeOfWords(words, match);
+      return {
+        ...{ key: names[first]!, startMs, endMs, text: said(first, end) },
+        before: said(first - 3, first),
+        after: said(end, end + 3),
+      };
+    });
+  }, [doc, words, text]);
+  return (
+    <PartsToCut
+      doc={doc}
+      title={`Cut "${text.trim()}"`}
+      parts={parts}
+      back="Transcript"
+      onBack={onBack}
+    />
+  );
+}
+
+interface Part {
+  /** Stays the same when the project changes elsewhere. */
+  key: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  /** The words around it. */
+  before?: string;
+  after?: string;
+}
+
+/** A list to look through. Only what stays ticked is cut, as one edit. */
+function PartsToCut({
+  doc,
+  title,
+  parts,
+  back,
+  onBack,
+  children,
+}: {
+  doc: ProjectDoc;
+  title: string;
+  parts: Part[];
+  back: string;
+  onBack(): void;
+  children?: ReactNode;
+}) {
+  const editor = useEditorStore();
+  const backButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => backButton.current?.focus(), []);
+  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
+  const chosen = parts.filter((part) => !kept.has(part.key));
   const label = `Cut ${chosen.length === 1 ? "1 part" : `${chosen.length} parts`}`;
-  const ranges = chosen.map((c): [number, number] => [c.startMs, c.endMs]);
+  const ranges = mergeRanges(chosen.map((c) => [c.startMs, c.endMs] as const));
   const locked = staysBehind(doc, Math.min(...ranges.map(([start]) => start)));
 
   return (
@@ -92,31 +199,19 @@ export function CleanUp({
         >
           <ArrowLeft /> {back}
         </Button>
-        <h3 className="font-semibold text-sm">{SMART.cut.title}</h3>
-        <div className="flex items-center gap-2">
-          <Checkbox label="Pauses longer than" checked={pauses} onChange={setPauses} />
-          <NumberField
-            label="Longest pause to keep"
-            className="w-18"
-            value={longest}
-            min={0.2}
-            max={10}
-            step={0.1}
-            unit="s"
-            disabled={!pauses}
-            onChange={setLongest}
-          />
-        </div>
-        <Checkbox label="Filler words, such as um and uh" checked={fillers} onChange={setFillers} />
-        <Checkbox label="Repeated words and takes" checked={repeats} onChange={setRepeats} />
+        <h3 className="font-semibold text-sm wrap-anywhere">{title}</h3>
+        {children}
       </div>
       <ul aria-label="Parts to cut" className="flex-1 border-line border-t py-1">
-        {found.map((cut) => {
-          const key = cutName(doc, cut);
+        {parts.map(({ key, startMs, text, before, after }) => {
+          const context = [before, text, after].filter(Boolean).join(" ");
           return (
-            <li key={key} className="flex items-center gap-2 px-4 hover:bg-bg-2">
+            <li
+              key={key}
+              className="flex items-center gap-2 px-4 [contain-intrinsic-size:auto_28px] [content-visibility:auto] hover:bg-bg-2"
+            >
               <Checkbox
-                label={<span className="sr-only">{`Cut ${describe(cut)}`}</span>}
+                label={<span className="sr-only">{`Cut ${context}`}</span>}
                 checked={!kept.has(key)}
                 onChange={(cutIt) => {
                   const next = new Set(kept);
@@ -129,19 +224,25 @@ export function CleanUp({
                 type="button"
                 className="flex touch:min-h-11 touch:items-center min-w-0 flex-1 gap-2 py-1 text-left"
                 title="Go there"
-                onClick={() => playback.getState().seek(Math.max(0, cut.startMs - 500))}
+                onClick={() => playback.getState().seek(Math.max(0, startMs - 500))}
               >
-                <span className="text-sm text-text-3 tabular-nums">{clock(cut.startMs)}</span>
-                <span className="truncate">{describe(cut)}</span>
+                <span className="text-sm text-text-3 tabular-nums">{clock(startMs)}</span>
+                <span className="truncate">
+                  {before && <span className="text-text-2">{before} </span>}
+                  <span className={cx((before || after) && "font-semibold")}>{text}</span>
+                  {after && <span className="text-text-2"> {after}</span>}
+                </span>
               </button>
             </li>
           );
         })}
-        {!found.length && (
-          <li className="px-4 py-3 text-sm text-text-2">Nothing to cut with these settings.</li>
+        {!parts.length && (
+          <li className="px-4 py-3 text-sm text-text-2">
+            {children ? "Nothing to cut with these settings." : "Nobody says this any more."}
+          </li>
         )}
       </ul>
-      {found.length > 0 && (
+      {parts.length > 0 && (
         <div className="sticky bottom-0 flex items-center gap-2 border-line border-t bg-bg-1 px-4 py-2">
           <span className={cx("flex-1 text-sm", locked ? "text-warn" : "text-text-2")}>
             {locked ? unlock(locked.name) : `${seconds(totalMs(ranges))} shorter`}

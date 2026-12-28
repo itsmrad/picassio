@@ -3,11 +3,13 @@ import {
   type Cut,
   clipEnd,
   findClip,
+  findWords,
   isSourced,
   mergeRanges,
   newId,
   type OpInput,
   type ProjectDoc,
+  plain,
   type Range,
   type SourcedClip,
   type SpokenWord,
@@ -25,6 +27,14 @@ export function shownWords(spoken: SpokenWord[], captions: SpokenWord[]): Spoken
     return !(next < captions.length && captions[next]!.startMs <= middle);
   });
   return [...captions, ...uncovered].sort((a, b) => a.startMs - b.startMs);
+}
+
+/** Where something is said. Without a match of whole words, the words that contain it. */
+export function search(words: SpokenWord[], text: string): SpokenWord[][] {
+  const whole = findWords(words, text);
+  const part = plain(text);
+  if (whole.length || !part) return whole;
+  return words.filter((word) => plain(word.text).includes(part)).map((word) => [word]);
 }
 
 export interface Found<C extends Clip = Clip> {

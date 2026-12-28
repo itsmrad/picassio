@@ -11,7 +11,7 @@ import {
 import { captionStyleOf } from "@picassio/render";
 import { useQueries } from "@tanstack/react-query";
 import { AudioLines, Ellipsis } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
@@ -22,9 +22,10 @@ import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { Select } from "../ui/select.tsx";
+import { cutWords } from "./bring-back.ts";
 import { CaptionGallery } from "./caption-gallery.tsx";
 import { CaptionLook as LookFields } from "./caption-sections.tsx";
-import { CleanUp, cutVideo } from "./clean-up.tsx";
+import { bringBack, CleanUp, CutFound, cutVideo } from "./clean-up.tsx";
 import { aboutHowLong, dollars } from "./draft.ts";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
@@ -34,6 +35,7 @@ import {
   cutOps,
   joinOps,
   rewordOps,
+  search,
   shownWords,
   splitOps,
   wordNames,
@@ -41,13 +43,13 @@ import {
 import { TranscriptText } from "./transcript-text.tsx";
 import { useTranscripts } from "./use-transcripts.ts";
 
-const names = new Intl.DisplayNames("en", { type: "language" });
+const languages = new Intl.DisplayNames("en", { type: "language" });
 const AUTOMATIC = "auto";
 const LANGUAGES = [
   { value: AUTOMATIC, label: "Detect the language" },
   ..."ar bn de en es fr gu hi id it ja kn ko ml mr nl pa pl pt ru ta te tr uk ur vi zh"
     .split(" ")
-    .map((value) => ({ value, label: names.of(value) ?? value }))
+    .map((value) => ({ value, label: languages.of(value) ?? value }))
     .sort((a, b) => a.label.localeCompare(b.label)),
 ];
 
@@ -57,7 +59,9 @@ export function CaptionsPanel() {
   const projectId = useEditor((s) => s.projectId);
   const doc = useEditor((s) => s.doc);
   const said = useTranscripts(projectId, doc);
-  const [view, setView] = useState<"words" | "style" | "clean">("words");
+  const [view, setView] = useState<"words" | "style" | "clean" | "found">("words");
+  const [find, setFind] = useState("");
+  const wanted = useDeferredValue(find);
   const file = useRef<HTMLInputElement>(null);
 
   const track = captionsOf(doc);
@@ -67,6 +71,9 @@ export function CaptionsPanel() {
     () => shownWords(spoken, track ? captionWords(doc, track.id) : []),
     [doc, spoken, track],
   );
+  const names = useMemo(() => wordNames(doc, words), [doc, words]);
+  const cuts = useMemo(() => cutWords(doc, said.transcripts), [doc, said.transcripts]);
+  const matches = useMemo(() => search(words, wanted), [words, wanted]);
   const { commit, say } = editor.getState();
   const inCaption = (word: SpokenWord) => !track?.locked && cues.some((c) => c.id === word.clipId);
   /** A change to the captions around a word, or null when there is nothing to change. */
@@ -116,6 +123,9 @@ export function CaptionsPanel() {
 
   if (view === "clean")
     return <CleanUp doc={doc} words={spoken} back="Transcript" onBack={() => setView("words")} />;
+
+  if (view === "found")
+    return <CutFound doc={doc} words={words} text={find} onBack={() => setView("words")} />;
 
   return (
     <div className="flex min-h-full flex-col">
@@ -201,7 +211,13 @@ export function CaptionsPanel() {
           {words.length > 0 ? (
             <TranscriptText
               words={words}
-              names={wordNames(doc, words)}
+              names={names}
+              cuts={cuts}
+              onBringBack={(cut) => bringBack(editor, cut)}
+              find={find}
+              onFind={setFind}
+              matches={matches}
+              onCutMatches={() => setView("found")}
               captioned={cues.length > 0}
               canFix={inCaption}
               split={captionEdit("Split caption", splitOps)}
