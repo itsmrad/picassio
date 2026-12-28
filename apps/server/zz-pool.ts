@@ -1,0 +1,21 @@
+// node zz-pool.ts <film> <seconds> <threads> [encoder threads]: the pool as an export runs it
+import { readFileSync, rmSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { Ffmpeg } from "./src/media/ffmpeg.ts";
+import { ExportSettings, pictureEncoder } from "./src/media/export-settings.ts";
+import { mostThreads, renderParts } from "./src/media/render-pool.ts";
+import { emptyProject } from "./zz-doc.ts";
+const [film, secs, threads, per] = [process.argv[2]!, Number(process.argv[3]), Number(process.argv[4]), Number(process.argv[5] ?? 4)];
+const programs = { FFMPEG_PATH: process.env.FFMPEG_PATH ?? "ffmpeg", FFPROBE_PATH: process.env.FFPROBE_PATH ?? "ffprobe" };
+const info = await new Ffmpeg(programs).probe(film);
+const { doc, files } = emptyProject(film, info, secs, process.env.PLAIN !== "1");
+const size = { width: 1920, height: 1080 }, fps = 30;
+const encoder = pictureEncoder(ExportSettings.parse({ format: "mp4" }), { fps, size }, per);
+const n = 12, len = (secs * fps) / n;
+const parts = Array.from({ length: n }, (_, i) => ({ from: i * len, to: (i + 1) * len, path: `/tmp/zz-${process.pid}-${i}.mp4` }));
+const cpu = () => { const f = readFileSync("/proc/stat", "utf8").split("\n")[0]!.split(/\s+/).slice(1).map(Number); const all = f.slice(0, 8).reduce((a, b) => a + b, 0); return { all, idle: f[3]! + f[4]! }; };
+const a = cpu(), t = performance.now();
+await renderParts({ programs, doc, files, size, fps, encoder } as any, parts, { signal: new AbortController().signal, threads, onFrames: () => {} });
+const w = (performance.now() - t) / 1000, b = cpu();
+console.log(`cores ${availableParallelism()} (usual threads ${mostThreads()}), threads ${threads}, encoder threads ${per}: ${(secs * fps / w).toFixed(1)} frames/s, machine busy ${(100 * (1 - (b.idle - a.idle) / (b.all - a.all))).toFixed(0)}%`);
+for (const p of parts) rmSync(p.path);
