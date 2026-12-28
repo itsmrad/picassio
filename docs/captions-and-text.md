@@ -8,6 +8,10 @@ Open **Graphics** and click a card: a title, a lower third (a name over the pict
 list, a chart, a map, and more. It is added at the playhead. **Theme** changes its colours and fonts.
 It holds example words: change them in **Inspect**, which opens next.
 
+Titles, captions, and graphics can be written in Simplified and Traditional Chinese, Japanese, and
+Korean; you do not have to choose a font. A rare letter that no font has is reported. In a Chinese or
+Japanese transcript a whole sentence may count as one word, so it is highlighted in one sweep.
+
 ## Change what is selected
 
 Click a clip on the timeline and open **Inspect**. You find its text, style, position, size, crop,
