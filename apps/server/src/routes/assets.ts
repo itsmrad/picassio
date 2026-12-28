@@ -7,6 +7,7 @@ import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
+import { addFromLink } from "../assets/from-link.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
@@ -23,7 +24,7 @@ const DERIVED_TYPES = {
   peaks: "application/octet-stream",
 };
 
-export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
+export const assetRoutes = ({ assets, database, jobs, projects, storage }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/",
@@ -62,6 +63,24 @@ export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
         if (input.projectId) await projects.get(input.projectId, c.get("userId"));
         const asset = await assets.startUpload(c.get("userId"), input);
         return c.json({ asset: shownAsset(asset), partBytes: MAX_PART_BYTES }, 201);
+      },
+    )
+    .post(
+      "/from-link",
+      requireScope("edit", { body: "projectId" }),
+      valid(
+        "json",
+        z.object({ url: z.string().max(2000), projectId: z.string().min(1).nullish() }),
+      ),
+      async (c) => {
+        const input = c.req.valid("json");
+        if (input.projectId) await projects.get(input.projectId, c.get("userId"));
+        const { asset, job } = await addFromLink(
+          { assets, database, jobs },
+          c.get("userId"),
+          input,
+        );
+        return c.json({ asset: shownAsset(asset), job: shownJob(job) }, 202);
       },
     )
     .get("/:id", requireScope("read", { param: "id" }), async (c) => {

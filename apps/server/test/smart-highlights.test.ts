@@ -1,6 +1,6 @@
 import type { TranscriptWord } from "@picassio/core";
 import { describe, expect, it } from "vitest";
-import { chooseHighlights, sentences } from "../src/smart/highlights.ts";
+import { chooseHighlights, sentences, Wishes } from "../src/smart/highlights.ts";
 
 /** Each word takes 300 ms and is followed by 100 ms of quiet. A sentence is followed by 700 ms. */
 function said(text: string): TranscriptWord[] {
@@ -21,13 +21,14 @@ const words = said(
 );
 const lines = sentences(words);
 const total = words.at(-1)!.endMs + 2000;
+const even = (n: number) => ({ hook: n, flow: n, value: n, share: n });
 const pick = (firstLine: number, lastLine: number, more = {}) => ({
   firstLine,
   lastLine,
   firstWords: "",
   title: "A title",
   reason: "It is good.",
-  score: 50,
+  scores: even(50),
   ...more,
 });
 
@@ -71,8 +72,8 @@ describe("choosing highlights", () => {
     const clips = chooseHighlights(
       lines,
       [
-        pick(1, 2, { score: 60 }),
-        pick(2, 3, { score: 90, title: "Better" }),
+        pick(1, 2, { scores: even(60) }),
+        pick(2, 3, { scores: even(90), title: "Better" }),
         pick(4, 3),
         pick(4, 99),
         pick(1.5, 2),
@@ -80,6 +81,28 @@ describe("choosing highlights", () => {
       total,
     );
     expect(clips.map((c) => c.title)).toEqual(["Better"]);
+  });
+
+  it("works out the score from its four sides, of which the opening counts most", () => {
+    const scores = { hook: 90, flow: 50, value: 50, share: 50 };
+    const [first, second] = chooseHighlights(
+      lines,
+      [pick(1, 1, { scores: { ...even(50), value: 90 } }), pick(3, 3, { scores })],
+      total,
+    );
+    expect(first).toMatchObject({ score: 64, scores });
+    expect(second!.score).toBe(60);
+  });
+
+  it("keeps to the length and the number that were asked for", () => {
+    // Each line takes about 12 seconds.
+    const picks = [pick(1, 1), pick(2, 2), pick(4, 4)];
+    const asked = (wishes: object) =>
+      chooseHighlights(lines, picks, total, undefined, Wishes.parse(wishes)).length;
+    expect(asked({})).toBe(3);
+    expect(asked({ length: "short" })).toBe(3);
+    expect(asked({ length: "medium" })).toBe(0);
+    expect(asked({ count: 2 })).toBe(2);
   });
 
   it("splits at pauses when a transcript has no punctuation", () => {

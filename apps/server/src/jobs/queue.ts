@@ -75,6 +75,7 @@ const CHANNEL = "picassio_jobs";
 /** Beginnings of the types that use no AI service. All others may spend money. */
 const FREE = [
   "asset.ingest",
+  "asset.link",
   "asset.stock",
   "asset.transcribe.local",
   "export",
@@ -178,6 +179,27 @@ export class Jobs {
       .where(and(eq(jobs.id, jobId), eq(jobs.ownerId, ownerId)));
     if (!job) throw notFound("Job");
     return job;
+  }
+
+  /** A person's newest jobs of one kind, in any project. */
+  newest(ownerId: string, type: string, limit: number): Promise<Job[]> {
+    return this.db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.ownerId, ownerId), eq(jobs.type, type)))
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(limit);
+  }
+
+  /** Ids of the jobs whose idempotency key begins like this. */
+  async withKeys(ownerId: string, beginning: string): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(
+        and(eq(jobs.ownerId, ownerId), sql`starts_with(${jobs.idempotencyKey}, ${beginning})`),
+      );
+    return rows.map(({ id }) => id);
   }
 
   async list(ownerId: string, projectId: string, type?: string, before?: string) {
