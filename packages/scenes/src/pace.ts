@@ -3,6 +3,7 @@ import { facesAt, READABLE_FACE } from "./check.ts";
 import type { FilmPlan } from "./plan.ts";
 import { ONLY_FACE } from "./told.ts";
 import { WAYS, type WayName } from "./ways/index.ts";
+import { wordsIn } from "./words.ts";
 
 /** How a film is told, in numbers, from its plan alone. Times are seconds, shares are 0 to 1. */
 export interface Pace {
@@ -244,17 +245,7 @@ function sentencesOf({
   });
 }
 
-const NO_SPACES =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
-/** Some languages write no spaces between their words. */
-const countWords = (text: string) =>
-  text
-    .split(/\s+/)
-    .filter((word) => /[\p{L}\p{N}]/u.test(word))
-    .reduce((sum, word) => sum + (NO_SPACES.test(word) ? wordsIn(word) : 1), 0);
-const wordsIn = (text: string) =>
-  [...segmenter.segment(text)].filter(({ isWordLike }) => isWordLike).length;
+const countWords = (text: string) => wordsIn(text).length;
 const share = (all: boolean[]) => all.filter(Boolean).length / all.length;
 const tenth = (n: number) => n.toFixed(1);
 const percent = (n: number) => `${Math.round(n * 100)}%`;
