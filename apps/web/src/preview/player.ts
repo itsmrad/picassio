@@ -58,7 +58,7 @@ class Round {
     this.timing = timing;
     this.endMs = endMs;
     this.files = files;
-    this.mixer = context && new Mixer(context, timing, (id) => files.media.ready(id));
+    this.mixer = context && new Mixer(context, timing, files.media);
   }
 
   /** Opens what shows now or soon, and closes what is over. */
