@@ -23,6 +23,8 @@ export async function newProject(page: Page, format = "Vertical, 9:16") {
   await page.getByRole("button", { name: "New project" }).click();
   await page.getByRole("menuitem", { name: format }).click();
   await expect(page.getByLabel("Project name")).toHaveValue("Untitled project");
+  // The chat loads its code separately, and asks the server for more once it is there.
+  await expect(page.locator("[data-region]:empty")).toHaveCount(0);
   await settled();
 }
 
@@ -45,13 +47,15 @@ function waitUntilSettled(page: Page) {
     streaming = true;
     changedAt = Date.now();
   });
-  return () =>
-    expect
+  return () => {
+    changedAt = Date.now();
+    return expect
       .poll(() => streaming && !asking.size && Date.now() - changedAt > 250, {
         message: "the editor has everything it asked for",
         intervals: [50],
       })
       .toBe(true);
+  };
 }
 
 export async function renameTo(page: Page, name: string) {

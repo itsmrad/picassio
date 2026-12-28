@@ -128,7 +128,7 @@ test("a first video, from signing up to the finished file", async ({ page }, inf
     const { width, height } = (await saved()).canvas;
     await button("Export").click();
     await page.getByRole("dialog").getByRole("button", { name: "Export", exact: true }).click();
-    const ready = page.getByRole("dialog").getByRole("button", { name: "Download", exact: true });
+    const ready = page.getByRole("dialog").getByRole("button", { name: /^Download MP4/ });
     await expect(ready).toBeVisible({ timeout: 90_000 });
     const started = page.waitForEvent("download");
     await ready.click();

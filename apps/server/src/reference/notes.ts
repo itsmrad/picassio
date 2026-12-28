@@ -14,6 +14,7 @@ import {
 } from "@picassio/core";
 import { z } from "zod";
 import { ExportSettings } from "../media/export-settings.ts";
+import { STOCK_SOURCES } from "../stock/sources.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { PARTS as STYLE_PARTS } from "../style/parts.ts";
 
@@ -106,6 +107,16 @@ const Asset = z.strictObject({
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
     .nullable()
     .describe("How it was made here, or null."),
+  attribution: z
+    .strictObject({
+      title: z.string().optional(),
+      author: z.string().optional(),
+      license: z.string(),
+      licenseUrl: z.string().optional(),
+      sourceUrl: z.string(),
+    })
+    .nullable()
+    .describe("Who made it and under which licence, for stock media."),
   createdAt: date,
 });
 const AssetDetails = Asset.extend({
@@ -180,6 +191,21 @@ const Usage = z.strictObject({
     .describe("The newest 100 calls."),
 });
 const Estimate = z.strictObject({ model: z.string(), usd: z.number(), seconds: z.number() });
+const StockItem = z.strictObject({
+  source: z.enum(STOCK_SOURCES),
+  id: z.string(),
+  kind: z.enum(["video", "image", "audio"]),
+  title: z.string(),
+  author: z.string().optional(),
+  license: z.string(),
+  licenseUrl: z.string().optional(),
+  sourceUrl: z.string().describe("Its page. Show this and the author wherever you list it."),
+  thumbUrl: z.string().optional(),
+  previewUrl: z.string().optional().describe("A small copy to watch or listen to."),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  durationMs: z.number().optional(),
+});
 const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
 const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
 const UploadState = Received.extend({ partBytes: z.int().describe("The largest part to send.") });
@@ -614,15 +640,42 @@ export const NOTES: Record<string, Note> = {
     about: "Uses the same settings, except for those you send. This costs money.",
     answer: Asset,
   },
+  "GET /generate/voices/:voiceId/sample": {
+    title: "Listen to a voice",
+    about: "Free. Only for voices whose sample is true in the list of models.",
+    answers: "file",
+  },
+  "POST /generate/:assetId/transcript/estimate": {
+    title: "Ask what a transcript would cost",
+    about: "Nothing is made or charged.",
+    answer: Estimate.extend({
+      provider: z.string().nullable().describe("Null when this server does it, for free."),
+    }),
+  },
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
-    about: "This can cost money. The words are in the media details when the job is done.",
+    about:
+      "This can cost money. Without a key for it, English is written down for free. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /usage": {
     title: "See what was spent",
     about: "In total, and for each provider, project, and run.",
     answer: Usage,
+  },
+  "GET /stock": {
+    title: "Find free pictures, clips, and sounds",
+    about: "Others made these and let everyone use them.",
+    answer: z.strictObject({
+      source: z.enum(STOCK_SOURCES).describe("Where these come from."),
+      items: z.array(StockItem),
+      more: z.boolean().describe("There is another page."),
+    }),
+  },
+  "POST /stock": {
+    title: "Add one of them to your media",
+    about: "Send the source, kind, and id of a result. Wait until its status is ready.",
+    answer: Asset,
   },
   "GET /sounds": {
     title: "List music and effects",

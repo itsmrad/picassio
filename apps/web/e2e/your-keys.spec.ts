@@ -117,14 +117,16 @@ test("captions and the chat lead to the missing key too", async ({ page, project
   await page.getByRole("menuitem", { name: "Add as voice" }).click();
   await page.getByRole("tab", { name: "Captions" }).click();
   await page.getByRole("combobox", { name: "Spoken language" }).click();
-  await page.getByRole("option", { name: "English" }).first().click();
-  await page.getByRole("button", { name: "Transcribe" }).click();
-  const open = page.getByRole("button", { name: "Open Settings" });
-  expect(await opened(open.click())).toBe("/settings/your-keys#elevenlabs");
+  // English needs no key.
+  await page.getByRole("option", { name: "French" }).click();
+  const refused = page.getByRole("region", { name: "Files to write down" }).getByRole("alert");
+  const settings = refused.getByRole("link", { name: /^Settings/ });
+  expect(await opened(settings.click())).toBe("/settings/your-keys#elevenlabs");
 
   await page.getByRole("button", { name: /^Model:/ }).click();
   await page.getByRole("menuitemradio", { name: /GPT-6 Luna/ }).click();
   await page.getByRole("textbox", { name: "Message" }).fill("Cut the pauses");
   await page.keyboard.press("Enter");
+  const open = page.getByRole("button", { name: "Open Settings" });
   expect(await opened(open.click())).toBe("/settings/your-keys#openai");
 });

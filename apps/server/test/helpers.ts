@@ -34,6 +34,7 @@ export async function testServer(
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
+    MODELS_DIR: process.env.MODELS_DIR,
     ...settings,
   });
   const services = await createServices(config, {
