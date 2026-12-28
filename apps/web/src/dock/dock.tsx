@@ -3,8 +3,9 @@ import { useEditor } from "../editor/store.ts";
 import { Loading } from "../ui/loading.tsx";
 import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
-import { FilePicker, Library, upload, useLibrary } from "./library.tsx";
+import { FilePicker, Library, recordVoice, upload, useLibrary } from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
+import { stop, useRecorder } from "./recorder.ts";
 import { usePlacing } from "./use-generated.ts";
 import { useSmartNews } from "./use-smart-jobs.ts";
 
@@ -39,7 +40,23 @@ export function Dock(props: { chat?: ReactNode; timeline?: ReactNode; onShow(): 
     onShow();
     pick();
   };
-  useActions([{ label: "Upload media", group: "Library", run: uploadMedia }]);
+  const isRecording = useRecorder((s) => s.step === "recording");
+  const record = () => {
+    openTab("library");
+    onShow();
+    recordVoice();
+  };
+  useActions([
+    { label: "Upload media", group: "Library", run: uploadMedia },
+    isRecording
+      ? { label: "Stop recording", group: "Library", run: () => stop() }
+      : {
+          label: "Record your voice",
+          group: "Library",
+          also: "voice-over microphone",
+          run: record,
+        },
+  ]);
   const tab = useDock(({ tab }) =>
     (tab === "chat" && !chat) || (tab === "timeline" && !timeline) ? "library" : tab,
   );

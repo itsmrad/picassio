@@ -18,6 +18,14 @@ the page, it continues too. For files over 2 GB you may have to choose the file 
 After the upload, Picassio prepares the file: a small picture, a smaller copy for smooth playback,
 and the sound wave. You can use the file as soon as it shows its picture.
 
+## Recording your voice
+
+In the **Library**, choose **Record**, and allow the microphone when your browser asks. **Start
+recording** plays the video from the playhead while you speak. Choose **Stop**, listen, then **Keep** or
+**Discard**. A recording you keep is uploaded and lands on a Voice track where you spoke it. If the page
+closes before you choose, the recording is offered again when you open the project in the same browser.
+Browsers allow the microphone only at an address that starts with `https`, or on `localhost`.
+
 ## The Library
 
 - **This project** shows the media of this project. **Everything** shows all your media.
