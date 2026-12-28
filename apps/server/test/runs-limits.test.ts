@@ -98,6 +98,19 @@ test("a lower budget holds for steps that are already running", async () => {
   expect(run.message).toContain("$1.00");
 });
 
+test("a budget below a cent is refused, because it would be saved as nothing", async () => {
+  doing.set("a", async () => ({ review: "Read the plan." }));
+  const { id } = await create([step("plan")]);
+  await reach(id, "review");
+  for (const path of ["resume", "redo"]) {
+    const change = { tasks: ["plan"], budgetUsd: 1e-300 };
+    expect((await ana("POST", `/api/runs/${id}/${path}`, change)).status, path).toBe(400);
+  }
+  expect((await ana("POST", `/api/runs/${id}/resume`, { budgetUsd: 0.01 })).body.budgetUsd).toBe(
+    0.01,
+  );
+});
+
 test("nothing is done again while steps of the run are in progress", async () => {
   const { open, opened } = gate();
   doing.set("a", async () => ({ review: "Read the plan." }));

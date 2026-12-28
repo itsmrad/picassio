@@ -12,8 +12,8 @@ A healthy server answers:
 {"ok":true,"database":true,"storage":true,"worker":true,"ffmpeg":true}
 ```
 
-A `false` shows which part to fix. The server's messages are in the terminal, or in
-`docker compose logs`.
+A `false` shows which part to fix. With Docker Compose, `ffmpeg` is not in the answer. The server's
+messages are in the terminal, or in `docker compose logs`.
 
 ## `"ffmpeg":false`, or "We could not process this file"
 
