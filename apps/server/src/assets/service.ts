@@ -73,7 +73,8 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
-const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "peaks"];
+/** What an import stores for an asset. */
+const FILES = ["original", "proxy.mp4", "proxy.webm", "thumb", "strip", "peaks"];
 const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";
@@ -455,9 +456,13 @@ export class Assets {
     // An import that stopped halfway may have stored files that the row does not name yet.
     const names = [...FILES, "proxy.mp4", "proxy.webm"];
     const files = names.map((name) => `assets/${id}/${name}`);
+    // What was seen in a copy is stored with its original, which may have gone before the copy.
+    const from = asset.source === "edited" && (asset.generation?.from as string | undefined);
+    const last = from && !(await this.db.$count(assets, eq(assets.id, from)));
+    const seen = lookKeys(last ? { id: from, durationMs: asset.durationMs } : asset);
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
-    await this.storage.remove([...Object.values(asset.files), ...files, ...lookKeys(asset)]);
+    await this.storage.remove([...Object.values(asset.files), ...files, ...seen]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
   }
