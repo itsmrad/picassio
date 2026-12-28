@@ -10,6 +10,7 @@ import {
   Clip,
   Ducking,
   MAX_CLIPS,
+  MAX_MARKERS,
   MAX_MS,
   MAX_TRACKS,
   Marker,
@@ -147,7 +148,7 @@ export const Op = z.discriminatedUnion("type", [
     trackId: id,
     clips: z.array(CaptionClip).max(5000),
   }),
-  z.strictObject({ type: z.literal("markers.set"), markers: z.array(Marker).max(1000) }),
+  z.strictObject({ type: z.literal("markers.set"), markers: z.array(Marker).max(MAX_MARKERS) }),
   z.strictObject({ type: z.literal("doc.restore"), doc: ProjectDoc }),
 ]);
 export type Op = z.infer<typeof Op>;
@@ -223,6 +224,9 @@ export function assertWithinLimits(before: ProjectDoc, after: ProjectDoc) {
     if (track.clips.some((clip) => clip.startMs > MAX_MS || clip.durationMs > MAX_MS)) {
       throw new OpError("invalid", `"${track.name}" would be longer than 24 hours. Remove a part.`);
     }
+  }
+  if (after.markers.length > MAX_MARKERS) {
+    throw new OpError("invalid", `A project can have ${MAX_MARKERS} markers. Remove some first.`);
   }
   if (after.markers.some((marker) => marker.atMs > MAX_MS)) {
     throw new OpError("invalid", "A marker would be later than 24 hours. Remove it first.");
@@ -609,18 +613,40 @@ function cutBack(clip: Clip, durationMs: number) {
   if (clip.type === "text") clip.animateOut = "none";
 }
 
+/** Time to read a title or see a picture. A cut inside a longer one shortens it down to this. */
+const SEEN_MS = 5000;
+
+/** Titles and pictures. One that is animated has moments of its own, so a cut takes a piece out. */
+const isStill = (clip: Clip) =>
+  (clip.type === "text" || clip.type === "image") &&
+  Object.keys(clip.transform.keyframes).length === 0;
+
 /** Removes a span of time from every unlocked track and closes the gap. */
 function deleteRange(doc: ProjectDoc, from: number, to: number) {
   const length = to - from;
+  const main = doc.tracks.find((t) => t.role === "main");
+  const videoEnd = Math.max(
+    0,
+    ...doc.tracks
+      .filter((t) => !t.locked && t.role !== "music")
+      .flatMap((t) => t.clips.slice(-1).map(clipEnd)),
+  );
   for (const track of doc.tracks) {
     if (track.locked) continue;
     const first = firstEndingAfter(track.clips, from);
     const kept = track.clips.slice(0, first);
     const removed: string[] = [];
-    for (const clip of track.clips.slice(first)) {
+    for (const [i, clip] of track.clips.slice(first).entries()) {
       const end = clipEnd(clip);
       if (clip.startMs >= to) {
         clip.startMs -= length;
+        kept.push(clip);
+      } else if (track !== main && clip.startMs < from && end > to && isStill(clip)) {
+        // Stays one clip, for as long as before if nothing comes after it too soon.
+        const next = track.clips[first + i + 1]?.startMs ?? Number.POSITIVE_INFINITY;
+        const until = Math.min(next, Math.max(end, videoEnd)) - length;
+        const seenMs = Math.min(clip.durationMs, SEEN_MS, until - clip.startMs);
+        clip.durationMs = Math.max(clip.durationMs - length, seenMs);
         kept.push(clip);
       } else if (track.role === "music") {
         // Music plays on through a cut; it only gets shorter.
@@ -651,8 +677,19 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
     for (const id of removed) namesInUse.get(doc)?.free(id);
     assertNoOverlap(track);
   }
+  moveMarkers(doc, from, to);
+}
+
+/** After a span of time is gone. A scene that was all inside it takes its marker along. */
+function moveMarkers(doc: ProjectDoc, from: number, to: number) {
+  const goesOn = doc.tracks.some((t) => t.clips.some((clip) => clipEnd(clip) > from));
+  doc.markers = doc.markers.filter((marker, i, all) => {
+    if (marker.atMs < from || marker.atMs >= to) return true;
+    const next = all[i + 1];
+    return next ? next.atMs > to : goesOn;
+  });
   for (const marker of doc.markers) {
-    if (marker.atMs >= to) marker.atMs -= length;
+    if (marker.atMs >= to) marker.atMs -= to - from;
     else if (marker.atMs > from) marker.atMs = from;
   }
 }

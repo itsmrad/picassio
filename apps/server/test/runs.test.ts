@@ -61,6 +61,10 @@ beforeAll(async () => {
     if (count(`fails/${task.key}`) === 1) throw new AppError(422, "bad", "The brief is empty.");
     return undefined;
   });
+  runs.handle("busy", async () => {
+    const cause = new AppError(429, "rate_limit", "The model is busy.");
+    throw new TypeError("Failed after 3 attempts.", { cause });
+  });
   runs.handle("hangs", async ({ run, task, signal }) => {
     if (count(`${run.id}/${task.key}`) > 1) return { output: { value: 1 } };
     await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
@@ -283,3 +287,13 @@ test.each([
   },
   60_000,
 );
+
+test("a step that a library stopped says what the service said", async () => {
+  const { id } = await create([{ key: "busy", kind: "busy", title: "Busy", input: {} }]);
+  const error = await until(async () => {
+    const { jobId } = (await state(id)).tasks[0];
+    return jobId && (await ana("GET", `/api/jobs/${jobId}`)).body.error;
+  });
+  expect(error).toBe("The model is busy.");
+  await ana("POST", `/api/runs/${id}/cancel`);
+});

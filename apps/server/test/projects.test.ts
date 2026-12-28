@@ -349,6 +349,13 @@ test("removes, restores, and duplicates projects", async () => {
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(200);
 });
 
+test("a copy of a project with the longest name has a name that is allowed", async () => {
+  const name = `${"a".repeat(194)}😀${"b".repeat(4)}`;
+  const { id } = (await ana("POST", "/api/projects", { name })).body;
+  const copy = (await ana("POST", `/api/projects/${id}/duplicate`)).body;
+  expect(copy.name).toBe(`${"a".repeat(194)} copy`);
+});
+
 test("two servers edit one project, and neither works on what it remembers", async () => {
   const id = await newProject();
   const { projects: here, database, events } = server.services;

@@ -175,11 +175,11 @@ function place(
   return layout;
 }
 
-const spaceBetween = (a: MeasuredWord, b: MeasuredWord, line: MeasuredWord[]) =>
+export const spaceBetween = (a: MeasuredWord, b: MeasuredWord, line: MeasuredWord[]) =>
   (line.indexOf(a) < line.indexOf(b) ? b : a).spaceBefore;
 
 /** Order from left to right. Runs of the other direction read their own way inside the line. */
-function visualOrder(tokens: MeasuredWord[], rtl: boolean): MeasuredWord[] {
+export function visualOrder(tokens: MeasuredWord[], rtl: boolean): MeasuredWord[] {
   const own = tokens.map((t) => (FIRST_LETTER.test(t.text) ? isRtl(t.text) : null));
   const runs: Array<{ rtl: boolean; tokens: MeasuredWord[] }> = [];
   tokens.forEach((token, i) => {

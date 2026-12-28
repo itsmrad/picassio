@@ -34,6 +34,7 @@ export const lowerThird = template({
         role: "heading",
         max: 74,
         maxLines: 1,
+        keepAlign: true,
         color: s.variant === "plate" ? colors.onAccent : colors.ink,
         on: s.variant === "plate" ? colors.accent : colors.bg,
       },
@@ -43,7 +44,7 @@ export const lowerThird = template({
           s,
           c.role,
           { ...room, w: room.w - pad * 2, h: 60 * u },
-          { role: "label", maxLines: 1, color: colors.ink },
+          { role: "label", maxLines: 1, keepAlign: true, color: colors.ink },
         )
       : null;
     const nameHeight = name.box.h + 26 * u;

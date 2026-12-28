@@ -166,3 +166,13 @@ it("fades a repeat before its end when the file has nothing more", () => {
   expect(first!.endMs).toBe(1000);
   expect(runGain(doc, first!, 997.5)).toBeCloseTo(0.5);
 });
+
+it("hears a file once the project knows that it has sound", () => {
+  const known = pieces([["a", 0, 0]]);
+  const [asset] = Object.values(known.assets);
+  const told = (hasAudio: boolean) =>
+    Op.parse({ type: "asset.add", asset: { ...asset, hasAudio } });
+  const silent = applyOps(known, [told(false)]);
+  expect(soundRuns(silent)).toHaveLength(0);
+  expect(soundRuns(applyOps(silent, [told(true)]))).toHaveLength(1);
+});

@@ -9,8 +9,11 @@ import {
   type ProjectDoc,
   SOUNDS,
   type Sound,
+  UNTITLED,
 } from "@picassio/core";
 import { TEMPLATES, THEMES } from "@picassio/graphics";
+import { PLACES } from "@picassio/graphics/scenery";
+import { THING_NAMES } from "@picassio/graphics/things";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
 import { type Asset, Assets } from "../assets/service.ts";
@@ -31,7 +34,7 @@ import {
   replaceScenes,
   timingOf,
   type Voiced,
-  varyArt,
+  varyLooks,
   withHits,
 } from "./assemble.ts";
 import {
@@ -577,7 +580,7 @@ export class Studio {
       // One that could not be made leaves the one from before.
       pictures.set(id, { ...pictures.get(id), failed: undefined, ...output });
     }
-    const varied: Piece[] = varyArt(
+    const varied: Piece[] = varyLooks(
       plan.scenes.map((scene) => ({
         scene,
         graphic: drawn.get(scene.id)!.graphic,
@@ -600,6 +603,7 @@ export class Studio {
     const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
     const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
+    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, UNTITLED);
     const revision = await this.commitOnce(
       ctx,
       () => run.id,
@@ -762,7 +766,13 @@ const updateTask = (
 const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter"];
 const CHOICE = Object.values(TEMPLATES).filter((t) => !NEED_FILES.includes(t.id));
 const MENU: Menu = {
-  templates: CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n"),
+  templates: `${CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n")}
+
+# What can be drawn
+- "travel" moves one of these and nothing else: ${THING_NAMES.join(", ")}.
+- "fill" has water or coins in a jar. "crowd" and "dialogue" have people.
+- The places behind them are ${PLACES.join(", ")}, and a room for "dialogue".
+- The others draw words, figures, and boxes, some with a small icon.`,
   templateIds: new Set(CHOICE.map((t) => t.id)),
   themes: Object.values(THEMES)
     .map((t) => `- ${t.name}: ${t.goodFor}`)

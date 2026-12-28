@@ -24,6 +24,10 @@ compose up --detach --no-build --wait
 curl --fail-with-body --silent --show-error "$APP_URL/api/ready"
 curl --fail --silent --show-error "$APP_URL/" | grep --quiet '<div id="root"'
 
+# Nothing else that lies in the folder it was built from. This lists what should not be there.
+compose exec -T worker sh -c '! ls -A /app |
+  grep -vxE "apps|bun.lock|docs|node_modules|package.json|packages|scripts|tsconfig.json"'
+
 # Every font is in the image: this fails when one is missing, and there is no network to get it from.
 docker run --rm --network none --entrypoint node "$PICASSIO_IMAGE" --import tsx --eval \
   'import("@picassio/render/node").then((render) => render.registerFonts())'
