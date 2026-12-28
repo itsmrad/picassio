@@ -233,6 +233,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
+  costs counts towards the same $1.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
@@ -301,6 +303,9 @@ models with their limits and prices. The asset exists at once as "processing"; `
 keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
 written down before anything else happens, so a second worker asks for the result instead of paying
 again. Money goes back only when the provider cannot have charged.
+
+A voice must be on our list, or, with a person's own key, be a professional clone that ElevenLabs says
+is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
