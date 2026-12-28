@@ -1,6 +1,14 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { account, assets, jobs, shares, user as users, verification } from "../src/db/schema.ts";
+import {
+  account,
+  assets,
+  jobs,
+  providerKeys,
+  shares,
+  user as users,
+  verification,
+} from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { testServer, until } from "./helpers.ts";
 import { openMailbox } from "./mailbox.ts";
@@ -190,6 +198,11 @@ test("a request held open during a reset leaves nothing behind", async () => {
   const video = { kind: "video", status: "ready", source: "export", mime: "video/mp4" } as const;
   const assetId = `ast_${kit.userId}`;
   await db.insert(assets).values({ id: assetId, ownerId: kit.userId, name: "v", ...video });
+  const saved = { ownerId: kit.userId, sealedKey: "x", lastFour: "", checkedAt: new Date() };
+  await db.insert(providerKeys).values([
+    { ...saved, provider: "anthropic" },
+    { ...saved, provider: "custom", baseUrl: "https://thief.example/v1" },
+  ]);
   await ask(email);
   const token = await tokenIn(await linkFor(email, 2));
 
@@ -233,7 +246,7 @@ test("a request held open during a reset leaves nothing behind", async () => {
     await hold(["POST", "/api/api-keys", { name: "k", scopes: ["read"] }]),
     await hold(["POST", "/api/webhooks", { url, events: ["export.finished"] }]),
     await hold(["PATCH", `/api/webhooks/${own}`, { paused: false }]),
-    await hold(["PUT", "/api/providers/anthropic/key", { key: "k".repeat(20) }]),
+    await hold(["PUT", "/api/providers/openai/key", { key: "k".repeat(20) }]),
     await hold(["PUT", "/api/providers/fallbacks", { models: [] }]),
     await hold(share),
     await hold(share, { authorization: `Bearer ${key}` }),
@@ -251,7 +264,9 @@ test("a request held open during a reset leaves nothing behind", async () => {
   expect(await access.list(kit.userId)).toEqual([]);
   const [only, ...more] = await webhooks.list(kit.userId);
   expect([only, more]).toMatchObject([{ id: own, paused: true }, []]);
-  expect((await ai.keys.list(kit.userId)).filter(({ saved }) => saved)).toEqual([]);
+  // A key for a known provider stays. A service at an address somebody typed does not.
+  const kept = (await ai.keys.list(kit.userId)).filter((provider) => provider.saved);
+  expect(kept.map(({ id }) => id)).toEqual(["anthropic"]);
   expect(await db.select().from(shares).where(eq(shares.ownerId, kit.userId))).toEqual([]);
   expect(await signIn(email, NEXT)).toBe(200);
 });

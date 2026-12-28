@@ -75,6 +75,8 @@ export async function createServices(
   const auth = createAuth(database.db, config, log, async (userId) => {
     await access.revokeAll(userId);
     await webhooks.pauseAll(userId);
+    // Its address may be a thief's, who would go on reading prompts.
+    await ai.keys.remove(userId, "custom");
   });
   const generate = new Generate({
     ai,
