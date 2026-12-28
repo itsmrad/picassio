@@ -205,6 +205,11 @@ export const generateMedia = defineTool({
       referenceAssetIds: await startsFrom(input.from),
       params: { lyrics: input.lyrics },
     });
+    const ordered = session.orderedAlready(request);
+    if (ordered) {
+      const text = `You ordered ${quoted(input.name)} before you were interrupted, and it is paid for: file ${session.assets.of(ordered.id)}. Use it. If you want another one, give it another name.`;
+      throw new AppError(409, "already_ordered", text);
+    }
     if (input.kind === "voice" && input.voice) {
       Object.assign(request, findVoice(ready, input.model, input.voice));
     }
@@ -246,8 +251,9 @@ function withLooks(
     const text = `The plan does not say how ${quoted(name)} looks. It knows ${names || "nobody"}. Describe others in the prompt.`;
     throw new AppError(422, "who_is_it", text);
   });
-  const whole = [looks?.style, ...who, prompt].filter(Boolean).join("\n");
-  return kind === "video" ? withoutLetters(whole) : whole;
+  // Only what the model wrote: the person agreed to the rest, word for word.
+  const wanted = kind === "video" ? withoutLetters(prompt) : prompt;
+  return [looks?.style, ...who, wanted].filter(Boolean).join("\n");
 }
 
 const LETTERS =
@@ -271,13 +277,12 @@ async function refuseWithoutPicture(session: EditSession) {
   const { looks, budget, ownerId } = session.options;
   if (!looks?.who.length || !budget) return;
   const hasPictures = !(await whatIsReady(session.services, ownerId)).image.problem;
-  const isLater = session.library.some(
-    (a) =>
-      a.kind === "video" &&
-      a.generation &&
-      a.status !== "failed" &&
-      a.createdAt >= budget.createdAt,
-  );
+  // A clip that shows one of them already decided how they look.
+  const isLater = session.library.some((a) => {
+    const { request } = (a.generation ?? {}) as { request?: { prompt?: string } };
+    const shows = looks.who.some((who) => request?.prompt?.includes(who.looks));
+    return a.kind === "video" && a.status !== "failed" && shows;
+  });
   if (!hasPictures && !isLater) return;
   const how = hasPictures
     ? "Make one picture of each character and place first, and give those that can be seen here"
@@ -422,7 +427,10 @@ export const progress = defineTool({
     const writing = await writingNow();
     // Not while another call is adding a file.
     await session.inTurn(() => session.reloadFiles());
-    const files = session.library.filter((a) => ids.includes(a.id) || isBeingMade(a));
+    // Others who work on this project make files too, and the chat must not wait for those.
+    const files = session.library.filter(
+      (a) => ids.includes(a.id) || (isBeingMade(a) && a.ownerId === ownerId),
+    );
     const isOpen = (a: Asset) => isBeingMade(a) || writing.includes(a.id);
     for (const file of files) session.follow(file.id, isOpen(file));
     const exports = (await services.jobs.list(ownerId, projectId, "export")).slice(0, MAX_EXPORTS);

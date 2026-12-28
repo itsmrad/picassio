@@ -170,8 +170,13 @@ export async function createServices(
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
   jobs.handle(STUDY, (context) => studyJob(services, context), { perPerson: 1, long: true });
+  // First, because a stop has to end the wait before the chat could go on.
+  jobs.onFinish((job) => services.chats.answered(job));
   jobs.onFinish((job) => services.chats.goOn(job.ownerId));
   // Waits for a model and for files being made. `Chats` limits how many a person has.
-  jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waitsForJobs: true });
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context), {
+    waitsForJobs: true,
+    stopped: (job) => services.chats.cancelled(job),
+  });
   return services;
 }
