@@ -1,5 +1,5 @@
 import { contrast, isDark, mix } from "./color.ts";
-import { clamp01, EASE, noise } from "./ease.ts";
+import { clamp01, EASE, lerp, noise } from "./ease.ts";
 import data from "./people.json" with { type: "json" };
 import type { Land } from "./scenery.ts";
 import type { Stage } from "./stage.ts";
@@ -91,6 +91,9 @@ const FIGURE: Record<Pose, { middle: number; feet: number }> = {
   walk: { middle: 430, feet: 2880 },
   wheelchair: { middle: 770, feet: 2405 },
 };
+/** How far the back or an elbow reaches behind the middle, whether they listen or talk, with the edge. */
+const BACK = { stand: 425, jacket: 550, rest: 650, arms: 520, wheelchair: 965 };
+export const backOf = (name: Name, size: number) => (BACK[CAST[name].idle] * size) / 2900;
 /**
  * Where the upper body of someone who stands meets walking legs: how far down, from left to right,
  * and where the hips of the walking legs start there. Those are always 648 wide.
@@ -184,11 +187,12 @@ export function person(
 ) {
   const { ctx, realMs } = s;
   const look: Look = CAST[actor.name];
-  const { middle, feet } = FIGURE[actor.from ?? actor.pose];
-  const own = NAMES.indexOf(actor.name);
-  // Who walks keeps their own upper body and clothes.
+  // Who walks keeps their own upper body and clothes. In a wheelchair they stay seated.
   const hips = actor.pose === "walk" ? HIPS[look.idle as keyof typeof HIPS] : undefined;
-  const pose: Drawing = data.poses[hips ? look.idle : actor.pose];
+  const stance = (pose: Pose) => (look.idle === "wheelchair" ? look.idle : pose);
+  const { middle, feet } = FIGURE[stance(actor.from ?? actor.pose)];
+  const own = NAMES.indexOf(actor.name);
+  const pose: Drawing = data.poses[hips ? look.idle : stance(actor.pose)];
   const hair: Drawing = data.hair[look.hair];
   const mood = data.moods[actor.mood];
   const [paper, line] = [land.light, lineOn(look.skin, land.dark)];
@@ -287,15 +291,23 @@ export function person(
     ctx.restore();
   }
   const open = actor.talk ?? 0;
-  // The widest mouth is a laugh, so only the cheerful open theirs that far.
-  const widest = CHEERFUL.has(actor.mood) ? 2 : 1;
-  part(
-    open < 0.12 ? mood.mouth : data.mouths[Math.min(widest, open < 0.4 ? 0 : open < 0.75 ? 1 : 2)]!,
-  );
+  const [small, middling, laugh] = data.mouths;
+  if (CHEERFUL.has(actor.mood)) {
+    // The other mouths look frightened or cross under happy eyes, so theirs is a laugh, more or less open.
+    const closed = actor.talk === undefined || (open < 0.12 && actor.mood !== "laughing");
+    ctx.save();
+    ctx.translate(0, SMILE);
+    if (!closed) ctx.scale(1, lerp(0.5, 1, clamp01(open * 1.3)));
+    ctx.translate(0, -SMILE);
+    part(closed ? mood.mouth : laugh!);
+    ctx.restore();
+  } else part(open < 0.12 ? mood.mouth : open < 0.4 ? small! : middling!);
   if (look.extra) paint(data.extras[look.extra], line);
   ctx.restore();
 }
 const EYES = 330;
+/** The upper edge of a laugh. */
+const SMILE = 385;
 const CHEERFUL = new Set<Mood>(["happy", "laughing", "in love"]);
 
 /** 1 while the eyes are closed: a short blink every few seconds, now and then two. */
