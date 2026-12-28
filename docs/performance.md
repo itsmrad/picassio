@@ -54,7 +54,7 @@ with 200. No request failed.
 - **Every process read every event again, one at a time**, waiting in line with everything else. The
   message now holds the event. With 20 people, news of an edit went from 13 seconds to 0.2.
 - **An edit was compared with every clip.** Clips it did not touch are now skipped: 0.72 to 0.13 ms.
-- **One person's 500 files held up everyone.** Whoever has the fewest jobs running now goes first.
+- **One person's 500 files held up everyone.** People now take turns.
 - **Losing the database could stop the web server.** A connection lost in the middle of a change ended
   the whole process. It happened in 2 of our outage runs. Now only that change fails, and the editor
   sends it again.

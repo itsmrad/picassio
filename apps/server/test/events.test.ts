@@ -249,3 +249,38 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
     await db.execute(sql`select 1`);
   },
 );
+
+test.runIf(url)("connections lost just as a change begins do not use up the pool", async () => {
+  const target = new URL(url!);
+  let losing = false;
+  let lost = 0;
+  const proxy = createServer((client) => {
+    const upstream = connect(Number(target.port), target.hostname);
+    client.on("data", (data) => {
+      if (!losing || !data.includes("begin")) return upstream.write(data);
+      lost++;
+      client.destroy();
+    });
+    upstream.pipe(client);
+    for (const [one, other] of [
+      [client, upstream],
+      [upstream, client],
+    ] as const) {
+      one.on("error", () => {});
+      one.on("close", () => other.destroy());
+    }
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, resolve));
+  const address = new URL(url!);
+  address.host = `localhost:${(proxy.address() as AddressInfo).port}`;
+  const database = await openDatabase({ url: address.href });
+  const change = () => database.db.transaction((tx) => tx.execute(sql`select 1`));
+
+  losing = true;
+  for (let n = 0; n < 12; n++) await expect(change()).rejects.toThrow();
+  expect(lost).toBe(12);
+  losing = false;
+  await change();
+  await database.close();
+  proxy.close();
+});

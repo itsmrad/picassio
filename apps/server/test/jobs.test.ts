@@ -109,6 +109,30 @@ test("one person's many jobs do not hold up someone else's", async () => {
   expect(order.indexOf(bob.userId)).toBe(1);
 });
 
+test("people take turns, also with one job at a time or while one of theirs takes long", async () => {
+  const queue = worker();
+  const [bob, eve] = [await server.signUp("bob"), await server.signUp("eve")];
+  const order: string[] = [];
+  let finish = () => {};
+  queue.handle("turn", async ({ job }) => {
+    order.push(job.payload.name as string);
+    if (job.payload.long) await new Promise<void>((resolve) => (finish = resolve));
+    return {};
+  });
+  const add = (name: string, person: typeof ana, long = false) =>
+    enqueue("turn", { ownerId: person.userId, payload: { name, long } });
+  await add("long", ana, true);
+  for (let n = 0; n < 5; n++) await add("bob", bob);
+  await add("ana", ana);
+  for (let n = 0; n < 2; n++) await add("eve", eve);
+  // The long job takes one of two places, so everything else goes through the other.
+  await queue.start(2);
+  await until(async () => order.length === 9);
+  finish();
+  await queue.stop();
+  expect(order).toEqual(["long", "bob", "eve", "ana", "bob", "eve", "bob", "bob", "bob"]);
+});
+
 test("a run that lost its lease stops, also when the same process has the job again", async () => {
   const { database, jobs } = server.services;
   const queue = worker();
@@ -323,7 +347,9 @@ test("thousands of jobs from one person do not slow down the next person's", asy
   const bob = await server.signUp("bea");
   const other = await enqueue("crowded", { ownerId: bob.userId });
   const claim = () =>
-    (queue as unknown as { claim(waits: boolean): Promise<Job | null> }).claim(true);
+    (
+      queue as unknown as { claim(takes: () => boolean, served: string[]): Promise<Job | null> }
+    ).claim(() => true, []);
   const started = Date.now();
   expect((await claim())?.id).toBe(other.id);
   expect(await claim()).toBeNull();

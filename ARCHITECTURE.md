@@ -73,7 +73,7 @@ worker dies, another takes over when the lease ends. Handlers must therefore be 
 A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
 and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
 
-Of jobs with the same priority, first comes that of whoever has the fewest running.
+Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
 use this machine, so `WORKER_CONCURRENCY` limits them.
