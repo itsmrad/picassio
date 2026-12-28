@@ -118,6 +118,16 @@ test("a line that was left out goes, also when it was said before", () => {
   expect(kept).toEqual(["We", "love", "the", "moon.", "Truly."]);
 });
 
+test("after a word stays more than before the next one, so that no ending is cut off", () => {
+  const doc = talk();
+  const words = [word("Space.", 10_100), word("Big.", 15_000), word("Really.", 29_500)];
+  const said = new Map([["ast_1", wordsOf({ language: "en", words })]]);
+  const tight = applyOps(doc, tighten(doc, spokenWords(doc, said)));
+  const [first, second] = tight.tracks.find((t) => t.role === "main")!.clips;
+  expect(first).toMatchObject({ inMs: 10_000, durationMs: 400 + 240 });
+  expect(second).toMatchObject({ inMs: 15_000 - 100 });
+});
+
 /** What is still heard of these words, one every 350 ms from the start of the clip. */
 function kept(text: string) {
   const doc = talk();

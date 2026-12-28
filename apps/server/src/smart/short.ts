@@ -1,5 +1,6 @@
 import {
   type CaptionStyle,
+  type Cut,
   clipEnd,
   findCleanUp,
   isTall,
@@ -23,7 +24,9 @@ import type { Look } from "./look.ts";
 
 /** Longer pauses than this are cut down to `LEAVE_MS`. A breath stays, or it sounds rushed. */
 export const PAUSE_MS = 650;
-export const LEAVE_MS = 260;
+export const LEAVE_MS = 340;
+/** Words fade away, but begin at once, so more of what stays is after the word: 240 ms, and 100 before. */
+const LATER_MS = 70;
 
 /** Says whether something goes on between two moments, although nobody speaks. */
 export type Busy = (fromMs: number, toMs: number) => boolean;
@@ -49,9 +52,15 @@ export function tighten(
     const isGone = gone.some(([from, to]) => from < endMs && startMs < to);
     return reason !== "pause" || isGone || !isBusy(startMs, endMs);
   });
+  const ends = new Set(words.map(({ clipEndMs }) => clipEndMs));
+  const later = ({ reason, startMs, endMs }: Cut) =>
+    reason === "pause" && startMs > 0 && !ends.has(endMs) ? LATER_MS : 0;
   const draft = new Draft(doc);
   draft.removeTime(
-    mergeRanges([...gone, ...cuts.map(({ startMs, endMs }): Range => [startMs, endMs])]),
+    mergeRanges([
+      ...gone,
+      ...cuts.map((cut): Range => [cut.startMs + later(cut), cut.endMs + later(cut)]),
+    ]),
   );
   return draft.ops;
 }
