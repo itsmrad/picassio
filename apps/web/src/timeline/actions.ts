@@ -76,7 +76,7 @@ export function timelineActions(editor: Editor) {
     return move(
       short,
       () => act.nudge(editor, by()),
-      () => !act.nudgeBy(editor, by()) && "It cannot go further.",
+      () => act.cannotNudge(editor, by()),
     );
   };
   const onClip = (label: string, key: string) =>

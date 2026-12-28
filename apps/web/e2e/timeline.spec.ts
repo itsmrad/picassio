@@ -664,6 +664,12 @@ test("keys nudge what is selected by exactly one frame", async ({ project }) => 
   for (let i = 0; i < 4; i++) await page.keyboard.press(".");
   await page.keyboard.press(",");
   await expect.poll(() => places("trk_overlay")).toEqual(["title 1100-3100"]);
+
+  // Main clips stay together, so a frame could only swap them.
+  await project.clip("a").click();
+  await page.keyboard.press(".");
+  await expect(page.getByText(/^These clips stay together/).first()).toBeVisible();
+  expect(await places()).toEqual(["a 0-4000", "b 4000-8000", "c 8000-12000"]);
 });
 
 test.describe("with a finger", () => {

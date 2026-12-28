@@ -295,16 +295,59 @@ test("closing a gap brings back what follows, with the titles over it", () => {
   expect(gapAt(main, 4000)).toEqual({ startMs: 4000, endMs: 6000 });
   expect(gapAt(main, 3999)).toBeNull();
   expect(gapAt(main, 9000)).toBeNull();
-  const closed = run(doc, closeGapAt(doc, "trk_main", 5000));
+  const { ops, lost } = closeGapAt(doc, "trk_main", 5000);
+  const closed = run(doc, ops);
   expect(places(closed, "trk_main")).toEqual(["a 0-4000", "c 4000-7000"]);
-  expect(places(closed, "trk_music")).toEqual(["music 0-9000"]);
-  // "over-b" stood over the gap, in the way of "over-c", so that track stays as it is.
+  expect(places(closed, "trk_music")).toEqual(["music 0-7000"]);
+  // "over-b" stood over the gap, exactly where "over-c" has to go.
+  expect(places(closed, "trk_overlay")).toEqual(["over-c 4500-5500"]);
+  expect(lost).toBe(1);
+  expect(closeGapAt(doc, "trk_main", 1000).ops).toEqual([]);
+});
+
+test("closing a gap never leaves captions behind, whatever stands over it", () => {
+  const caption = (id: string, startMs: number, durationMs: number) => ({
+    type: "caption" as const,
+    id,
+    startMs,
+    durationMs,
+    words: [0, 1].map((i) => ({
+      text: `${id}${i}`,
+      startMs: (i * durationMs) / 2,
+      endMs: ((i + 1) * durationMs) / 2,
+    })),
+  });
+  const close = (...clips: ReturnType<typeof caption>[]) => {
+    const doc = run(project(), [
+      { type: "clip.remove", clipIds: ["b", "over-b"], ripple: "none" },
+      { type: "captions.set", trackId: "trk_captions", clips },
+    ]);
+    const { ops, lost } = closeGapAt(doc, "trk_main", 5000);
+    return { after: places(run(doc, ops), "trk_captions"), lost };
+  };
+  const later = [caption("two", 6500, 1000), caption("three", 7600, 1000)];
+  const moved = ["two 4500-5500", "three 5600-6600"];
+
+  // Over the gap with room, with less room, with none, and across each of its edges.
+  expect(close(caption("in", 4000, 400), ...later)).toEqual({
+    after: ["in 4000-4400", ...moved],
+    lost: 0,
+  });
+  expect(close(caption("in", 4100, 700), ...later)).toEqual({
+    after: ["in 4100-4500", ...moved],
+    lost: 0,
+  });
+  expect(close(caption("in", 4600, 700), ...later)).toEqual({ after: moved, lost: 1 });
+  expect(close(caption("in", 3000, 2000), ...later).after).toEqual(["in 3000-4000", ...moved]);
+  expect(close(caption("in", 5600, 800), ...later).after).toEqual(["in 4000-4400", ...moved]);
+});
+
+test("with a voice of its own, closing a gap moves the pictures only", () => {
+  const doc = run(withVoice(project()), [{ type: "clip.remove", clipIds: ["b"], ripple: "none" }]);
+  const closed = run(doc, closeGapAt(doc, "trk_main", 5000).ops);
+  expect(places(closed, "trk_main")).toEqual(["a 0-4000", "c 4000-7000"]);
   expect(places(closed, "trk_overlay")).toEqual(places(doc, "trk_overlay"));
-  const alone = run(doc, [{ type: "clip.remove", clipIds: ["over-b"], ripple: "none" }]);
-  expect(places(run(alone, closeGapAt(alone, "trk_main", 5000)), "trk_overlay")).toEqual([
-    "over-c 4500-5500",
-  ]);
-  expect(closeGapAt(doc, "trk_main", 1000)).toEqual([]);
+  expect(places(closed, "trk_voice")).toEqual(["voice 0-9000"]);
 });
 
 test("only a caption sticks to captions", () => {

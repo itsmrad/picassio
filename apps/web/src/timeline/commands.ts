@@ -119,9 +119,12 @@ export function mainGap(editor: Editor): Track | null {
 }
 
 export function closeGap(editor: Editor, trackId: string) {
-  const { doc, commit } = editor.getState();
-  const ops = closeGapAt(doc, trackId, playheadFrame(doc));
-  if (ops.length) commit("Close gap", ops);
+  const { doc, commit, say } = editor.getState();
+  const { ops, lost } = closeGapAt(doc, trackId, playheadFrame(doc));
+  if (!ops.length || !commit("Close gap", ops) || !lost) return;
+  say(
+    `Gap closed. ${plural(lost, "1 clip")} over it had no room and went too. Undo brings it back.`,
+  );
 }
 
 export function copy(editor: Editor) {
@@ -209,6 +212,13 @@ function firstSelected(editor: Editor) {
   if (!found) return null;
   const clip = found.track.clips.find((c) => selection.includes(c.id))!;
   return { clip, track: found.track };
+}
+
+/** Why a move by a frame is not possible: main clips that stay together could only swap places. */
+export function cannotNudge(editor: Editor, shiftMs: number): string | null {
+  if (firstSelected(editor)?.track.role === "main" && closeGaps())
+    return "These clips stay together. Turn off Close gaps to move one by a frame.";
+  return nudgeBy(editor, shiftMs) ? null : "It cannot go further.";
 }
 
 /** Moves the selection by a time, or one place along the main track. */
