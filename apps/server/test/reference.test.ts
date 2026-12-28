@@ -97,6 +97,12 @@ test("real answers match what the reference says", async () => {
     `/projects/${id}/versions/${version.id}/restore`,
     {},
   );
+  const comments = `/projects/${id}/comments`;
+  const comment = await matches("POST /projects/:id/comments", comments, { atMs: 0, text: "Hi" });
+  await matches("GET /projects/:id/comments", comments);
+  const one = `${comments}/${comment.id}`;
+  await matches("PATCH /projects/:id/comments/:commentId", one, { done: true });
+  await matches("DELETE /projects/:id/comments/:commentId", one);
   const { asset } = await matches("POST /assets", "/assets", {
     ...{ name: "a.mp4", mime: "video/mp4", sizeBytes: 3, projectId: id },
   });
@@ -227,6 +233,18 @@ test("real answers match what the reference says", async () => {
     assetId: asset.id,
     clips: [{ startMs: 0, endMs: 5000, title: "One" }],
   });
+  const captions = [
+    {
+      ...{ type: "caption", id: "clip_b", startMs: 0, durationMs: 1000 },
+      words: [{ text: "Hi.", startMs: 0, endMs: 500 }],
+    },
+  ];
+  await ana("POST", `/api/projects/${id}/commits`, {
+    ...{ label: "Say", ops: [{ type: "captions.set", trackId: "trk_captions", clips: captions }] },
+  });
+  const publish = { projectId: id, model: "anthropic/claude-haiku-5-5" };
+  await matches("POST /smart/publish/estimate", "/smart/publish/estimate", publish);
+  await matches("POST /smart/publish", "/smart/publish", publish);
   await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
@@ -431,6 +449,8 @@ test("a zero character is refused in ids and names, and replaced in edits", asyn
     await ana("POST", `/api/projects/${id}/versions`, { name }),
     await ana("POST", "/api/assets", { name, mime: "video/mp4", sizeBytes: 1 }),
     await ana("POST", `/api/projects/${id}/undo`, { groupId: name }),
+    await ana("POST", `/api/projects/${id}/undo`, { commitId: name }),
+    await ana("POST", `/api/projects/${id}/redo`, { commitId: name }),
   ];
   expect(refused.map((r) => [r.status, r.body.error.code])).toEqual(
     refused.map(() => [400, "invalid"]),

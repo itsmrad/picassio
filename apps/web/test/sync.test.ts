@@ -6,9 +6,22 @@ import {
   type OpInput,
   type ProjectDoc,
 } from "@picassio/core";
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createEditor } from "../src/editor/store.ts";
 import type { Change, Remote } from "../src/editor/sync.ts";
+import { auth } from "../src/lib/api.ts";
+import { toast } from "../src/ui/toast.tsx";
+
+vi.mock("../src/ui/toast.tsx", () => ({ toast: vi.fn() }));
+vi.mock("../src/lib/api.ts", async (original) => ({
+  ...(await original<typeof import("../src/lib/api.ts")>()),
+  auth: { getSession: vi.fn(), $store: { notify: vi.fn() } },
+}));
+beforeEach(() => {
+  vi.mocked(toast).mockClear();
+  vi.stubGlobal("window", new EventTarget());
+});
+afterEach(() => vi.restoreAllMocks());
 
 /** A server in memory, whose answers can be held back, lost, or refused. */
 function fakeServer() {
@@ -344,4 +357,211 @@ test("whoever may only view is told so, and nothing is changed or sent", async (
   expect(editor.getState().notice?.text).toContain("You can only view this");
   expect(editor.getState().doc).toBe(before);
   expect(editor.getState().status).toBe("saved");
+});
+
+const offline = () => Object.assign(new Error("Offline."), { status: 0 });
+
+test("an edit made while others wait for the connection does not hide that they wait", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  editor.getState().commit("Add", [text("b", 2000)]);
+  expect(editor.getState().status).toBe("offline");
+  await saved(editor);
+  expect(ids(server.doc())).toEqual(["a", "b"]);
+});
+
+test("edits on their way are saved after leaving, also when the first try fails", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  editor.getState().commit("Add", [text("b", 2000)]);
+  await editor.getState().close();
+  expect(ids(server.doc())).toEqual(["a", "b"]);
+});
+
+test("says which edits were lost when the server stays away after leaving", async () => {
+  vi.useFakeTimers();
+  try {
+    const server = fakeServer();
+    const editor = createEditor(server.start, server.remote);
+    server.failures.push(...Array.from({ length: 50 }, offline));
+    editor.getState().commit("Add", [text("a", 0)]);
+    editor.getState().commit("Trim", [text("b", 2000)]);
+    const closed = vi.fn();
+    void editor.getState().close().then(closed);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(closed).toHaveBeenCalled();
+    expect(ids(server.doc())).toEqual([]);
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      'Test: "Add" and 1 more were not saved. Offline.',
+      { kind: "error" },
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("closing the tab after leaving warns until the edits are saved", async () => {
+  const closingTabWarns = () =>
+    !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  const closed = editor.getState().close();
+  expect(closingTabWarns()).toBe(true);
+  await closed;
+  expect(ids(server.doc())).toEqual(["a"]);
+  expect(closingTabWarns()).toBe(false);
+});
+
+test("each edit refused after leaving is told", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const locked = () => Object.assign(new Error("Track is locked."), { status: 422 });
+  server.failures.push(locked(), locked());
+  editor.getState().commit("Add", [text("a", 0)]);
+  editor.getState().commit("Trim", [text("b", 2000)]);
+  await editor.getState().close();
+  expect(vi.mocked(toast).mock.calls.map(([told]) => told)).toEqual([
+    'Test: "Add" was not saved. Track is locked.',
+    'Test: "Trim" was not saved. Track is locked.',
+  ]);
+});
+
+test("undo of an edit that is then refused leaves the edit before it alone", async () => {
+  const server = fakeServer();
+  const undo = vi.spyOn(server.remote, "undo");
+  const editor = createEditor(server.start, server.remote);
+  editor.getState().commit("Add", [text("a", 0)]);
+  await saved(editor);
+  server.failures.push(Object.assign(new Error("Track is locked."), { status: 422 }));
+  editor.getState().commit("Add", [text("b", 2000)]);
+  await editor.getState().undo();
+  expect(undo).not.toHaveBeenCalled();
+  expect(ids(editor.getState().doc)).toEqual(["a"]);
+  // The next one is about the edit before.
+  await editor.getState().undo();
+  expect(undo).toHaveBeenCalledTimes(1);
+});
+
+test("undo of an edit that someone left behind does not reach an older one", async () => {
+  const server = fakeServer();
+  const undo = vi.spyOn(server.remote, "undo");
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  void editor.getState().undo();
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  await editor.getState().close();
+  expect(undo).not.toHaveBeenCalled();
+  expect(toast).not.toHaveBeenCalled();
+});
+
+test("tries again at once after leaving when the connection returns", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  // Four failures in a row put the next try four seconds away.
+  server.failures.push(offline(), offline(), offline(), offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  void editor.getState().close();
+  await vi.waitFor(() => {
+    window.dispatchEvent(new Event("online"));
+    expect(ids(server.doc())).toEqual(["a"]);
+  }, 1000);
+});
+
+test("says that the project is gone, not a clip, when it was deleted after leaving", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const gone = { status: 404, code: "not_found" };
+  server.failures.push(Object.assign(new Error("Project was not found."), gone));
+  editor.getState().commit("Add", [text("a", 0)]);
+  await editor.getState().close();
+  expect(toast).toHaveBeenCalledExactlyOnceWith(
+    'Test: "Add" was not saved. Project was not found.',
+    { kind: "error" },
+  );
+});
+
+/** The real way to the server, with these answers in turn. Returns the commit id of each request. */
+function answering(...answers: ((init: RequestInit) => Response | Promise<Response>)[]) {
+  const sent: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    sent.push(JSON.parse(String(init?.body)).commitId);
+    return answers[Math.min(sent.length, answers.length) - 1]!(init!);
+  });
+  return sent;
+}
+const added = () => {
+  const { doc } = fakeServer().start;
+  const next = applyOps(doc, [Op.parse(text("a", 0))]);
+  return Response.json({ revision: 1, effects: diffDocs(doc, next) });
+};
+
+test.each([403, 408])(
+  "a %s page of something on the way does not drop the edit",
+  async (status) => {
+    const sent = answering(() => new Response("<html>Blocked</html>", { status }), added);
+    const editor = createEditor(fakeServer().start);
+    editor.getState().commit("Add", [text("a", 0)]);
+    await saved(editor);
+    expect(sent).toEqual([sent[0], sent[0]]);
+    expect(ids(editor.getState().doc)).toEqual(["a"]);
+    expect(editor.getState().notice).toBeNull();
+  },
+);
+
+test("a save that is never answered is sent again", async () => {
+  const limit = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+  const never = ({ signal }: RequestInit) =>
+    new Promise<Response>((_, reject) =>
+      signal?.addEventListener("abort", () => reject(signal.reason)),
+    );
+  const sent = answering(never, added);
+  const editor = createEditor(fakeServer().start);
+  editor.getState().commit("Add", [text("a", 0)]);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  limit.abort();
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  await saved(editor);
+  expect(sent).toEqual([sent[0], sent[0]]);
+});
+
+test("whoever signs in next is not told about the edits of the person before", async () => {
+  vi.useFakeTimers();
+  try {
+    answering(() => Response.json({ error: { code: "not_found", message: "" } }, { status: 404 }));
+    vi.mocked(auth.getSession).mockResolvedValue({ data: { user: { id: "other" } } } as never);
+    const editor = createEditor(fakeServer().start);
+    editor.getState().commit("Add", [text("a", 0)]);
+    const closed = vi.fn();
+    void editor.getState().close().then(closed);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(closed).toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an undo whose answer got lost is asked for again as the same one", async () => {
+  const server = fakeServer();
+  const asked: string[] = [];
+  server.remote.undo = async ({ commitId }) => {
+    asked.push(commitId);
+    if (asked.length === 1) throw offline();
+    return { revision: 0, effects: [] };
+  };
+  const editor = createEditor(server.start, server.remote);
+  expect(await editor.getState().undo()).toBe(true);
+  expect(asked).toEqual([asked[0], asked[0]]);
+  expect(editor.getState().notice).toBeNull();
+  await editor.getState().undo();
+  expect(asked[2]).not.toBe(asked[0]);
 });

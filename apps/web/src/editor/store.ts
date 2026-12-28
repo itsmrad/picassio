@@ -1,8 +1,9 @@
 import { applyOps, OpError, type OpInput, type ProjectDoc, readOps } from "@picassio/core";
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
-import { ApiError, api, auth, read } from "../lib/api.ts";
+import { ApiError, api, auth, read, unreachable } from "../lib/api.ts";
 import { type Role, VIEW_ONLY } from "../people/roles.ts";
+import { toast } from "../ui/toast.tsx";
 import { ProjectSync, type Remote, type SyncStatus } from "./sync.ts";
 
 export interface EditorState {
@@ -50,7 +51,14 @@ export interface EditorState {
 }
 
 const GONE = "This clip or track was just deleted.";
-const isGone = (error: Error) => (error as { code?: string }).code === "not_found";
+/** A 404 is about the whole project. Its own message says so. */
+const isGone = (error: Error & { code?: string; status?: number }) =>
+  error.code === "not_found" && error.status !== 404;
+
+/** Long enough for a slow connection. Sending an edit again is safe. */
+const LONGEST_SAVE_MS = 30_000;
+/** Someone else has signed in since. */
+const OTHER_PERSON = "other_person";
 
 export function createEditor(
   project: {
@@ -68,6 +76,7 @@ export function createEditor(
     let dragging = false;
     /** Set when an undo was refused, so that the next one passes over that edit. */
     let skip = false;
+    let closed = false;
     const sync = new ProjectSync(project, remote, {
       onDoc(doc, revision) {
         const clips = new Set(doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
@@ -81,8 +90,15 @@ export function createEditor(
         }));
       },
       onStatus: (status) => set({ status }),
-      onRefused: (error, label) =>
-        get().say(`"${label}" was not saved. ${isGone(error) ? GONE : error.message}`, "error"),
+      onRefused(error, label, more) {
+        const what = more ? `"${label}" and ${more} more were` : `"${label}" was`;
+        const text = `${what} not saved. ${isGone(error) ? GONE : error.message}`;
+        // The project's name and the edit are not for whoever is here now.
+        if (closed && (error as { code?: string }).code === OTHER_PERSON) return;
+        // After leaving, the editor that would show it is gone.
+        if (closed) toast(`${get().name}: ${text}`, { kind: "error" });
+        else get().say(text, "error");
+      },
       onRemoved(clipIds) {
         // Whoever has a clip selected was working on it.
         const mine = get().selection.filter((id) => clipIds.includes(id)).length;
@@ -181,7 +197,18 @@ export function createEditor(
       setName: (name) => set({ name }),
       catchUp: (revision) => sync.catchUp(revision),
       retry: sync.retry,
-      close: () => sync.close(),
+      async close() {
+        closed = true;
+        const done = sync.close();
+        if (!sync.unsaved) return done;
+        // The editor's own warning went away with its screen.
+        const warn = (event: Event) => event.preventDefault();
+        window.addEventListener("beforeunload", warn);
+        window.addEventListener("online", sync.retry);
+        await done;
+        window.removeEventListener("beforeunload", warn);
+        window.removeEventListener("online", sync.retry);
+      },
     };
   });
 }
@@ -215,14 +242,20 @@ function serverRemote({ id, userId }: { id: string; userId: string }): Remote {
   const param = { id };
   return {
     commit: async (json) => {
-      const send = () => read(project.commits.$post({ param, json }));
+      const send = () => {
+        const signal = AbortSignal.timeout(LONGEST_SAVE_MS);
+        return read(project.commits.$post({ param, json }, { init: { signal } }));
+      };
       try {
         return await send();
       } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+        if (!(error instanceof ApiError)) throw error;
+        // Our server always names a code, so something on the way answered in its place.
+        if (error.code === "unknown" && [403, 408].includes(error.status)) throw unreachable();
+        if (error.status !== 404) throw error;
         // They may have come back since the refusal, so only a second one counts.
         if (await isStillHere(userId)) return send();
-        throw new ApiError(401, "signed_out", "Sign in again to save this.");
+        throw new ApiError(401, OTHER_PERSON, "Sign in again to save this.");
       }
     },
     undo: (json) => read(project.undo.$post({ param, json })),

@@ -10,6 +10,7 @@ import {
   type Phrase,
   type ProjectDoc,
   phrases,
+  SENTENCE_END,
   type SpokenWord,
   spokenWords,
   type TranscriptWord,
@@ -140,13 +141,8 @@ export async function findHighlights(
       check: ({ clips }) => clips.flatMap((pick) => problemsWith(pick, lines)),
       // Most of it is thinking.
       maxOutputTokens: 16_000,
-    }).catch((error) => {
-      if (signal.aborted) throw error;
-      const known = appErrorIn(error);
-      const message = known?.code === "declined" ? DECLINED : known?.message;
-      throw new PermanentError(message ?? NO_ANSWER, { cause: error });
-    });
-    if (!value) throw new PermanentError("The model gave no usable answer. Try again.");
+    }).catch(failForGood(signal, DECLINED));
+    if (!value) throw new PermanentError(UNUSABLE);
     picks.push(...value.clips);
   }
   const chosen = chooseHighlights(lines, picks, durationMs, peaks);
@@ -156,20 +152,35 @@ export async function findHighlights(
 
 const DECLINED = "The model declined to read this transcript. Pick the clips yourself.";
 const NO_ANSWER = "The model did not finish its answer. Try again.";
+export const UNUSABLE = "The model gave no usable answer. Try again.";
 const NOTHING_FOUND =
   "We found no part that works as a short clip. Try a video with more talk, or cut one yourself.";
+
+/** For a call that was paid for: the queue must not make it again by itself. */
+export const failForGood =
+  (signal: AbortSignal, declined: string) =>
+  (error: unknown): never => {
+    if (signal.aborted) throw error;
+    const known = appErrorIn(error);
+    const message = known?.code === "declined" ? declined : known?.message;
+    throw new PermanentError(message ?? NO_ANSWER, { cause: error });
+  };
 
 /** One line per sentence, or per pause when the transcript has no punctuation. */
 export function sentences(words: TranscriptWord[]): Phrase[] {
   const spoken = words.map((word) => ({ ...word, clipId: "", clipEndMs: Infinity }));
-  const ends = words.filter((word) => /[.?!।]$/.test(word.text)).length;
+  const ends = words.filter((word) => SENTENCE_END.test(word.text)).length;
   return phrases(spoken, ends > words.length / 50 ? 4000 : 500);
 }
 
+/** How a model sees a line, so that it can name it. */
+export const numbered = ({ startMs, text }: Phrase, i: number) =>
+  `${i} [${clock(startMs)}] ${text}\n`;
+
 function parts(lines: Phrase[]): string[] {
   const texts = [""];
-  for (const [i, { startMs, text }] of lines.entries()) {
-    const line = `${i} [${clock(startMs)}] ${text}\n`;
+  for (const [i, phrase] of lines.entries()) {
+    const line = numbered(phrase, i);
     if (texts.at(-1)!.length + line.length > PART_CHARACTERS) texts.push("");
     texts[texts.length - 1] += line;
   }

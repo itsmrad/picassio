@@ -19,6 +19,7 @@ import {
   isPlaced,
   type PlacedClip,
   placeOp,
+  shortestTurn,
   snapAngle,
   snapBox,
   type TextClip,
@@ -80,7 +81,8 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || editing || cancelDrag.current) return;
-    const part = (e.target as HTMLElement).dataset.part as Part | undefined;
+    const pressed = e.target as HTMLElement;
+    const part = pressed.closest<HTMLElement>("[data-part]")?.dataset.part as Part | undefined;
     // A selected clip stays in hand even when another one lies over it.
     const { x, y } = pointer(e);
     const held = chosen.find(({ clip }) => {
@@ -117,8 +119,11 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
         },
         click() {
           // On something already selected, a click goes to what lies on top.
-          const top = !part && hit(e);
+          // The room for a finger cannot be seen, so a tap there is for what is under it.
+          const unseen = "finger" in pressed.dataset;
+          const top = (!part || unseen) && hit(e);
           if (top) take(top.clip.id);
+          else if (unseen) editor.getState().select([]);
         },
       },
       pointer,
@@ -209,6 +214,8 @@ const CORNERS = [
 const CORNER_PX = 12;
 /** On anything smaller, corners go around it, so that there is something left to hold. */
 const SMALL_PX = 36;
+/** A fingertip takes this much around a corner or the knob. */
+const FINGER_PX = 44;
 
 function Frame(props: {
   id: string;
@@ -221,6 +228,10 @@ function Frame(props: {
   const { box, scale, handles } = props;
   const small = Math.min(box.width, box.height) * scale < SMALL_PX;
   const out = small ? 2 - CORNER_PX : -CORNER_PX / 2;
+  // Room for a finger on two corners and between them. Without it, corners take presses outside only.
+  const roomy = Math.min(box.width, box.height) * scale >= 3 * FINGER_PX;
+  const BORDER_PX = 1;
+  const reach = (CORNER_PX - FINGER_PX) / (roomy ? 2 : 1) - BORDER_PX;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a button cannot hold the handles
     <div
@@ -248,12 +259,23 @@ function Frame(props: {
               data-part="scale"
               className={`absolute rounded-full border border-[#0006] bg-[#fff] ${cursor}`}
               style={{ width: CORNER_PX, height: CORNER_PX, [x]: out, [y]: out }}
-            />
+            >
+              <i
+                data-finger
+                className="absolute hidden size-11 touch:block"
+                style={{ [x]: reach, [y]: reach }}
+              />
+            </i>
           ))}
           <i
             data-part="rotate"
             className="-translate-x-1/2 absolute -bottom-7 left-1/2 size-3.5 cursor-grab rounded-full border border-[#0006] bg-[#fff]"
-          />
+          >
+            <i
+              data-finger
+              className="-translate-1/2 absolute top-1/2 left-1/2 hidden size-11 touch:block"
+            />
+          </i>
         </>
       )}
     </div>
@@ -325,7 +347,7 @@ function placeDrag(start: Start, ids: string[], part: Part | undefined): Drag {
       label: "Turn",
       change({ x, y, from, shift, alt }) {
         const turned = box.rotation + angle({ x, y }) - angle(from);
-        const near = ((turned + 180) % 360) - 180;
+        const near = shortestTurn(turned);
         const rotation = alt ? Math.round(near * 10) / 10 : snapAngle(near, shift);
         return { ops: [placeOp(first, { rotation }, ms)], guides: [] };
       },

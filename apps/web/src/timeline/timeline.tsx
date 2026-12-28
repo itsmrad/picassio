@@ -11,6 +11,7 @@ import { ContextMenu } from "../ui/context-menu.tsx";
 import { useActions, useFinder } from "../ui/shortcuts.ts";
 import { timelineActions, trackActions } from "./actions.ts";
 import { clipMenu } from "./clip-menu.ts";
+import { Comments } from "./comments.tsx";
 import { cancelDrag, rowAt, rowTops, startDrag, timeAt } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { AddTrack, TrackHeader } from "./header.tsx";
@@ -23,8 +24,9 @@ import { Toolbar } from "./toolbar.tsx";
 import {
   contentWidth,
   endZoom,
-  HEADER_PX,
+  headerPx,
   MARKERS_PX,
+  NOT_PHONE,
   ROW_GAP_PX,
   RULER_PX,
   rowHeight,
@@ -62,6 +64,8 @@ export function Timeline() {
   const selected = useMemo(() => new Set(selection), [selection]);
   const pxPerMs = useView((s) => s.pxPerMs);
   const viewWidth = useView((s) => s.width);
+  const phone = useView((s) => s.phone);
+  const headerWidth = useView(headerPx);
   const { fromMs, toMs } = useNearby();
   const scroller = useRef<HTMLDivElement>(null);
   const carrying = useView((s) => s.lifted !== null);
@@ -98,7 +102,7 @@ export function Timeline() {
     doc.tracks,
   );
 
-  useSize(scroller, rows.length);
+  const seen = useSize(scroller, rows.length);
   useZoomAndScroll(scroller);
   useFollow(scroller);
   useEffect(() => cancelDrag, []);
@@ -106,8 +110,8 @@ export function Timeline() {
   // The first look at a project shows all of it.
   const hasClips = duration > 0;
   useEffect(() => {
-    if (hasClips) zoomToFit(editor.getState().doc);
-  }, [editor, hasClips]);
+    if (hasClips && seen) zoomToFit(editor.getState().doc);
+  }, [editor, hasClips, seen]);
 
   const focusClip = useCallback((id: string) => {
     flushSync(() => view.setState({ focused: id }));
@@ -159,7 +163,7 @@ export function Timeline() {
           ref={scroller}
           className="relative min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
           // A clip that takes the focus must not end up under the names or the ruler.
-          style={{ scrollPadding: `${TOP_PX}px 0 0 ${HEADER_PX}px` }}
+          style={{ scrollPadding: `${TOP_PX}px 0 0 ${headerWidth}px` }}
           onPointerDown={onPointerDown}
           onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
@@ -169,20 +173,23 @@ export function Timeline() {
           }}
           {...drop}
         >
-          <div className="relative min-h-full" style={{ width: width + HEADER_PX }}>
+          <div className="relative min-h-full" style={{ width: width + headerWidth }}>
             {/* Behind the tracks, so that a press between or below them is one on an empty place. */}
             <div
               data-part="lane"
               className="absolute inset-y-0 right-0"
-              style={{ left: HEADER_PX }}
+              style={{ left: headerWidth }}
             />
-            <div className="sticky top-0 z-30 flex bg-bg-1" style={{ height: RULER_PX }}>
-              <div className="sticky left-0 z-10 bg-bg-1" style={{ width: HEADER_PX }}>
+            <div
+              className="sticky top-0 z-30 flex bg-bg-1 max-sm:z-40"
+              style={{ height: RULER_PX }}
+            >
+              <div className="sticky left-0 z-10 bg-bg-1" style={{ width: headerWidth }}>
                 <AddTrack />
               </div>
               <div
                 className="sticky overflow-hidden"
-                style={{ left: HEADER_PX, width: viewWidth, height: RULER_PX }}
+                style={{ left: headerWidth, width: viewWidth, height: RULER_PX }}
               >
                 <Ruler />
                 <LoopRange />
@@ -191,7 +198,7 @@ export function Timeline() {
               <div
                 className="pointer-events-none sticky z-20 overflow-hidden"
                 style={{
-                  left: HEADER_PX - HEAD_PX,
+                  left: headerWidth - HEAD_PX,
                   width: viewWidth + HEAD_PX,
                   marginLeft: -viewWidth - HEAD_PX,
                 }}
@@ -205,12 +212,14 @@ export function Timeline() {
             >
               <div
                 className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-6"
-                style={{ width: HEADER_PX }}
+                style={{ width: headerWidth }}
               >
                 Markers
               </div>
-              <div className="relative flex-1" data-part="lane">
+              {/* The ruler is lower than a fingertip, so on a phone this row moves the playhead too. */}
+              <div className="relative flex-1" data-part={phone ? "ruler" : "lane"}>
                 <Markers endMs={duration} />
+                <Comments />
               </div>
             </div>
 
@@ -261,7 +270,7 @@ export function Timeline() {
                     role="rowheader"
                     tabIndex={-1}
                     className="sticky left-0 z-20 shrink-0"
-                    style={{ width: HEADER_PX }}
+                    style={{ width: headerWidth }}
                   >
                     <TrackHeader track={track} />
                   </div>
@@ -282,11 +291,13 @@ export function Timeline() {
                     {!hasClips && !expecting && track.role === "main" && (
                       <p
                         className="pointer-events-none sticky grid h-full place-items-center text-text-2"
-                        style={{ left: HEADER_PX, width: viewWidth }}
+                        style={{ left: headerWidth, width: viewWidth }}
                       >
                         {isViewer
                           ? "Nothing is here yet."
-                          : "Drag media here, then ask for changes in the chat."}
+                          : phone
+                            ? "Add media from the library."
+                            : "Drag media here, then ask for changes in the chat."}
                       </p>
                     )}
                   </div>
@@ -343,7 +354,7 @@ function MoreBelow({ scroller }: { scroller: React.RefObject<HTMLDivElement | nu
   return (
     <button
       type="button"
-      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-lg"
+      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 max-sm:h-11 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-lg"
       onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
     >
       {count} more {count === 1 ? "track" : "tracks"}
@@ -352,21 +363,28 @@ function MoreBelow({ scroller }: { scroller: React.RefObject<HTMLDivElement | nu
   );
 }
 
-/** The width of the lanes follows the panel. */
+/** The width of the lanes follows the panel. Returns whether it was ever on screen. */
 function useSize(scroller: React.RefObject<HTMLDivElement | null>, rows: number) {
   const editor = useEditorStore();
+  const [seen, setSeen] = useState(false);
   useLayoutEffect(() => {
     const element = scroller.current!;
-    const measure = () =>
+    const measure = () => {
+      // Behind another tab on a phone.
+      if (!element.clientWidth) return;
+      setSeen(true);
+      view.setState({ phone: !matchMedia(NOT_PHONE).matches });
       view.setState({
-        width: Math.max(100, element.clientWidth - HEADER_PX),
+        width: Math.max(100, element.clientWidth - headerPx()),
         moreBelow: countBelow(element, editor.getState().doc),
       });
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, [editor, scroller, rows]);
+  return seen;
 }
 
 function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
@@ -383,7 +401,7 @@ function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
     let frame = 0;
     const zoomBy = (by: number, clientX: number) => {
       factor *= by;
-      const at = clientX - element.getBoundingClientRect().left - HEADER_PX;
+      const at = clientX - element.getBoundingClientRect().left - headerPx();
       frame ||= requestAnimationFrame(() => {
         frame = 0;
         zoomTo(editor.getState().doc, view.getState().pxPerMs * factor, Math.max(0, at));
@@ -431,21 +449,26 @@ function useFollow(scroller: React.RefObject<HTMLDivElement | null>) {
       (s) => s.playing,
       (playing) => playing && view.setState({ following: true }),
     );
-    const moved = playback.subscribe(
-      (s) => s.timeMs,
-      (timeMs) => {
-        const { pxPerMs, scrollLeft, width, following, dragging } = view.getState();
-        const { playing } = playback.getState();
-        if (dragging || (playing && !following)) return;
-        const x = timeMs * pxPerMs - scrollLeft;
-        if (x < 0 || x > width * (playing ? 0.9 : 1)) {
-          scroller.current!.scrollLeft = timeMs * pxPerMs - width * 0.1;
-        }
-      },
-    );
+    const element = scroller.current!;
+    let missed = false;
+    const follow = () => {
+      // Behind another tab on a phone, where nothing can be scrolled.
+      missed = !element.clientWidth;
+      const { pxPerMs, scrollLeft, width, following, dragging } = view.getState();
+      const { playing, timeMs } = playback.getState();
+      if (missed || dragging || (playing && !following)) return;
+      const x = timeMs * pxPerMs - scrollLeft;
+      if (x < 0 || x > width * (playing ? 0.9 : 1)) {
+        element.scrollLeft = timeMs * pxPerMs - width * 0.1;
+      }
+    };
+    const moved = playback.subscribe((s) => s.timeMs, follow);
+    const shown = new ResizeObserver(() => missed && follow());
+    shown.observe(element);
     return () => {
       started();
       moved();
+      shown.disconnect();
     };
   }, [scroller]);
 }
@@ -513,7 +536,7 @@ function Overlays({ fps }: { fps: number }) {
   return (
     <div
       className="pointer-events-none absolute right-0 bottom-0"
-      style={{ left: HEADER_PX, top: TOP_PX }}
+      style={{ left: headerPx(), top: TOP_PX }}
     >
       <Playhead />
       {snapMs !== null && (
@@ -564,7 +587,7 @@ function ArrivingFiles({ doc }: { doc: ProjectDoc }) {
         title={name}
         className="pointer-events-none absolute z-10 flex flex-col justify-center overflow-hidden rounded-clip border border-mark border-dashed bg-bg-2/90 px-2 text-xs leading-tight"
         style={{
-          left: HEADER_PX + ms * pxPerMs + before * (ARRIVING_PX + 2),
+          left: headerPx() + ms * pxPerMs + before * (ARRIVING_PX + 2),
           top: TOP_PX + row.top,
           width: ARRIVING_PX,
           height: row.bottom - row.top,

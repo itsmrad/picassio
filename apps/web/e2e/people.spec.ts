@@ -82,6 +82,16 @@ test("a viewer sees every change and makes none, and can leave", async ({ page, 
   expect(await titles(guest)).toEqual(["Seen"]);
   expect(await savedTitles(page)).toEqual(["Seen"]);
 
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("c");
+  await page.getByRole("textbox", { name: /^New comment/ }).fill("Shorter");
+  await page.getByRole("button", { name: "Add comment" }).last().click();
+  await guest.getByRole("button", { name: /^Comment at .*Shorter/ }).click();
+  const comments = guest.getByRole("dialog", { name: "Comments at" });
+  await expect(comments.getByText("Shorter")).toBeVisible();
+  await expect(comments.getByRole("button")).toHaveCount(0);
+  await guest.keyboard.press("Escape");
+
   await guest.getByRole("button", { name: "All projects" }).click();
   await expect(guest.getByText("View only, ")).toBeVisible();
   await guest.getByRole("button", { name: "Options for Coffee" }).click();

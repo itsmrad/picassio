@@ -113,6 +113,8 @@ export class Stretched implements Samples {
   private ready: Stereo[] = [];
   private used = 0;
   private done = false;
+  /** Where the source is over, once that is known. */
+  private endsAt = Number.POSITIVE_INFINITY;
 
   constructor(source: Samples, speed: number) {
     this.source = source;
@@ -160,6 +162,7 @@ export class Stretched implements Samples {
     }
     this.last = at;
     this.slice++;
+    this.done = this.slice * HOP * this.speed >= this.endsAt;
     return out;
   }
 
@@ -192,8 +195,9 @@ export class Stretched implements Samples {
     if (missing <= 0) return;
     // At high speeds the next slice may start past everything read so far.
     const count = Math.max(missing, RATE / 5);
-    const more = await this.source.read(count);
-    if (!more) this.done = true;
+    const more = this.endsAt < Number.POSITIVE_INFINITY ? null : await this.source.read(count);
+    // What was read before is still to be played, with silence after it.
+    if (!more) this.endsAt = Math.min(this.endsAt, this.keptAt + this.kept[0].length);
     const left = this.kept[0].length - drop;
     const joined = silence(left + count);
     for (const c of [0, 1] as const) {

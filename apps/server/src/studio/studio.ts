@@ -8,8 +8,11 @@ import {
   type ProjectDoc,
   SOUNDS,
   type Sound,
+  UNTITLED,
 } from "@picassio/core";
 import { TEMPLATES, THEMES } from "@picassio/graphics";
+import { PLACES } from "@picassio/graphics/scenery";
+import { THING_NAMES } from "@picassio/graphics/things";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
 import { type Asset, Assets } from "../assets/service.ts";
@@ -30,7 +33,7 @@ import {
   replaceScenes,
   timingOf,
   type Voiced,
-  varyArt,
+  varyLooks,
   withHits,
 } from "./assemble.ts";
 import {
@@ -157,7 +160,7 @@ export class Studio {
 
   /** Saves a script that a person edited, before the scenes are made. */
   async savePlan(runId: string, ownerId: string, plan: Plan) {
-    checkEdited(plan, inputOf(await this.deps.runs.get(runId, ownerId)).request, MENU);
+    checkEdited(plan, inputOf(await this.deps.runs.get(runId, ownerId, "edit")).request, MENU);
     return this.deps.runs.savePlan(runId, ownerId, (now) => {
       if (plan.version !== Plan.parse(now).version)
         throw new AppError(409, "changed_meanwhile", "The script changed. Load it again.");
@@ -172,7 +175,7 @@ export class Studio {
     options: { version?: number; budgetUsd?: number } = {},
   ) {
     const { runs } = this.deps;
-    const input = isAssembled(await runs.get(runId, ownerId)) ? SEEN : undefined;
+    const input = isAssembled(await runs.get(runId, ownerId, "edit")) ? SEEN : undefined;
     return runs.resume(runId, ownerId, { ...options, input });
   }
 
@@ -185,7 +188,7 @@ export class Studio {
     otherVoice: string[] = [],
   ) {
     const { projects, runs } = this.deps;
-    const run = await runs.get(runId, ownerId);
+    const run = await runs.get(runId, ownerId, "edit");
     if (!isAssembled(run))
       throw new AppError(409, "not_finished", "Wait until this video is finished.");
     const plan = Plan.parse(run.plan);
@@ -248,7 +251,7 @@ export class Studio {
     { tasks: keys, budgetUsd }: { tasks: string[]; budgetUsd?: number },
   ) {
     const { projects, runs } = this.deps;
-    const run = await runs.get(runId, ownerId);
+    const run = await runs.get(runId, ownerId, "edit");
     if (!isAssembled(run)) return runs.redo(runId, ownerId, { tasks: keys, budgetUsd });
     const chosen = keys.map((key) => {
       const task = run.tasks.find((t) => t.key === key);
@@ -571,7 +574,7 @@ export class Studio {
       // One that could not be made leaves the one from before.
       pictures.set(id, { ...pictures.get(id), failed: undefined, ...output });
     }
-    const varied: Piece[] = varyArt(
+    const varied: Piece[] = varyLooks(
       plan.scenes.map((scene) => ({
         scene,
         graphic: drawn.get(scene.id)!.graphic,
@@ -594,6 +597,7 @@ export class Studio {
     const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
     const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
+    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, UNTITLED);
     const revision = await this.commitOnce(
       ctx,
       () => run.id,
@@ -756,7 +760,13 @@ const updateTask = (
 const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter"];
 const CHOICE = Object.values(TEMPLATES).filter((t) => !NEED_FILES.includes(t.id));
 const MENU: Menu = {
-  templates: CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n"),
+  templates: `${CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n")}
+
+# What can be drawn
+- "travel" moves one of these and nothing else: ${THING_NAMES.join(", ")}.
+- "fill" has water or coins in a jar. "crowd" and "dialogue" have people.
+- The places behind them are ${PLACES.join(", ")}, and a room for "dialogue".
+- The others draw words, figures, and boxes, some with a small icon.`,
   templateIds: new Set(CHOICE.map((t) => t.id)),
   themes: Object.values(THEMES)
     .map((t) => `- ${t.name}: ${t.goodFor}`)

@@ -1,6 +1,6 @@
 import { ContextMenu as Radix } from "radix-ui";
 import type { ReactNode } from "react";
-import { type MenuEntry, MenuItems, menuSurface, useAfterClose } from "./menu-items.tsx";
+import { LateItems, type MenuEntry, menuSurface, useAfterClose } from "./menu-items.tsx";
 
 interface Props {
   /** The area to right-click: one element that can hold a ref. */
@@ -25,16 +25,9 @@ export function ContextMenu({ children, items, onOpenChange, disabled }: Props) 
           onCloseAutoFocus={onCloseAutoFocus}
           className={menuSurface}
         >
-          <LateItems items={items} later={later} />
+          <LateItems parts={Radix} items={items} later={later} />
         </Radix.Content>
       </Radix.Portal>
     </Radix.Root>
   );
 }
-
-interface LateProps extends Pick<Props, "items"> {
-  later(run?: () => void): void;
-}
-const LateItems = ({ items, later }: LateProps) => (
-  <MenuItems parts={Radix} items={items()} later={later} />
-);

@@ -154,6 +154,7 @@ export const revisions = pgTable(
   (t) => [
     primaryKey({ columns: [t.projectId, t.revision] }),
     uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+    index("revisions_user").on(t.userId),
   ],
 );
 
@@ -431,6 +432,24 @@ export const shares = pgTable(
     createdAt,
   },
   (t) => [uniqueIndex("shares_asset").on(t.assetId)],
+);
+
+/** What people say about a moment of a project. */
+export const comments = pgTable(
+  "comments",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    atMs: integer("at_ms").notNull(),
+    text: text("text").notNull(),
+    done: boolean("done").notNull().default(false),
+    /** Who wrote it. Null means the owner: from before others could, or their account is gone. */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt,
+  },
+  (t) => [index("comments_project").on(t.projectId, t.atMs), index("comments_user").on(t.userId)],
 );
 
 // Chat ----------------------------------------------------------------------------------------

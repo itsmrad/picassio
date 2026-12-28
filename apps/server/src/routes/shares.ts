@@ -16,7 +16,7 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
     ...{ id, assetId, title },
     url: `${config.SHARE_URL ?? `${config.APP_URL}/s`}/${id}`,
   });
-  /** Whoever may see the video may see its link, and whoever may edit it may end it. */
+  /** Whoever may see the video may see its link. */
   const find = async (assetId: string, userId: string) => {
     if (!(await assets.getMany([assetId], userId)).length) return;
     const [share] = await db.select().from(shares).where(eq(shares.assetId, assetId));
@@ -38,7 +38,8 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
       valid("json", z.object({ assetId: z.string(), title: z.string().trim().min(1).max(200) })),
       async (c) => {
         const { assetId, title } = c.req.valid("json");
-        const asset = await assets.getToEdit(assetId, c.get("userId"));
+        const asset = await assets.get(assetId, c.get("userId"));
+        await assets.checkMayPublish(asset, c.get("userId"));
         if (asset.status !== "ready" || asset.kind !== "video") {
           throw new AppError(422, "not_shareable", "Only a finished video can be shared.");
         }
@@ -65,7 +66,7 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
         .where(eq(shares.id, c.req.param("id")));
       const [asset] = share ? await assets.getMany([share.assetId], c.get("userId")) : [];
       if (!share || !asset) throw notFound("Link");
-      await assets.checkMayChange(asset, c.get("userId"));
+      await assets.checkMayPublish(asset, c.get("userId"));
       await db.delete(shares).where(eq(shares.id, share.id));
       return c.json({ ok: true });
     });

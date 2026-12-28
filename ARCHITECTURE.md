@@ -20,7 +20,8 @@ can lie between two, so that cutting a fast or slow clip does not move its pictu
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
-Nothing else writes to a document.
+Nothing else writes to a document. An edit after which the project could not be read again, such as one
+with too many clips, is refused.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
@@ -41,6 +42,8 @@ differs, the content is read again. So nothing may write to `projects.doc` witho
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
+A graphic that this version cannot read is drawn as nothing. `lostGraphics(doc)` names those, and the
+editor and the export window warn about them.
 For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
 same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
 
@@ -70,6 +73,12 @@ The side panels follow once the project is open, so import a panel in `dock.tsx`
 `npm run size --workspace @picassio/web` fails when a page is more than a tenth over
 `apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
 
+## Help
+
+The guides in `docs/*.md` and their pictures are built into the app (`apps/web/src/help`), so their
+text has one home. A link from one guide to another stays in the app; a link to a source file is
+shown as plain text.
+
 ## Sound library
 
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
@@ -82,8 +91,7 @@ the video needs.
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
-A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
-and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
+`stopped` cleans up after a job that failed or was cancelled.
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
@@ -164,6 +172,11 @@ up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. Exports of one person run one after the other. The result is an asset with the source `export`.
 
+A PNG with a `cover` is drawn from `withCover(doc, title, atMs)`: no captions, and the title graphic on
+top. The export window draws its preview from the same. The text to publish with is a `publish.write` job
+(`smart/publish.ts`). The model names lines of what is said, never times, and `chaptersFrom` in
+`packages/core` keeps only chapters that video sites accept.
+
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
 document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
@@ -219,6 +232,9 @@ A project has one owner. Others join it by an invitation, as an editor or a view
 - A file can be read by those who can see the project it was added in. A file from elsewhere is shared
   through `project_assets`, only by its owner. The id of a file in a project's document opens nothing,
   and a member can only add files of their own or ones that are in the project already.
+- A viewer only reads, comments too. An editor deletes their own comments, and the owner any.
+- Only the owner of a project makes, changes, or ends a public link to a file in it.
+- The clean-up (`Assets.usedBy`) keeps a removed file while a project of anyone who can use it does.
 - Without a role, a project answers 404. A viewer who edits gets 403 `view_only`, and anyone but the
   owner gets 403 `owner_only` for the owner's things. A project in the bin is there only for its owner.
 - Removing a person cancels their jobs and runs in the project and closes their pages. What they added
@@ -245,8 +261,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 
 - Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
-- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit.
-  To propose instead, the same tools build on a draft, and the edits wait for a yes.
+- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit
+  or undo. To propose instead, the same tools build on a draft, and the edits wait for a yes.
 - When somebody else changes the project during an answer, further edits are refused until the agent
   has read it again, even if the change had nothing to do with the edit before.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
@@ -256,8 +272,9 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   takes its edits back but keeps what was paid for. The new try is told to use that, and has a budget of
   its own.
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
-  marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
-  video can at worst spoil the open project, and spend what one message may.
+  marked part it sees only short ids. All of it is cut to a length, because a project can come from
+  anybody. Tools take no project, owner, address, or command, so a hostile video can at worst spoil the
+  open project, and spend what one message may.
 - `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
   job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key

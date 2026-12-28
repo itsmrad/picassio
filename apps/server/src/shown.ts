@@ -1,4 +1,5 @@
-import type { assets, jobs, usage } from "./db/schema.ts";
+import type { Role } from "./access/project.ts";
+import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
@@ -43,6 +44,16 @@ export function shownAsset(asset: typeof assets.$inferSelect, userId: string | n
     /** Who made it, for stock media. */
     attribution: asset.attribution,
   };
+}
+
+/** For a person with this role in the project. */
+export function shownComment(
+  comment: typeof comments.$inferSelect,
+  { userId, role }: { userId: string; role: Role },
+) {
+  const { id, atMs, text, done, createdAt } = comment;
+  const mayDelete = role === "owner" || (role === "editor" && comment.userId === userId);
+  return { id, atMs, text, done, createdAt, mayDelete };
 }
 
 export function shownJob(job: typeof jobs.$inferSelect) {
