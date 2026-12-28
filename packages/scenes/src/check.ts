@@ -5,6 +5,7 @@ import { personBetween, propBetween, propBounds, type View, viewAt } from "./cam
 import { type FilmPlan, FPS, type PlannedDeed, type PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import { PROPS } from "./ready.ts";
+import { seenOf } from "./seen.ts";
 import { SHAPES } from "./shapes.ts";
 import { radians } from "./sums.ts";
 
@@ -26,6 +27,16 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
     const refuse = (what: string) => faults!.push(`shot ${shot.id}: ${what}`);
     const acting = new Acting(shot);
     checkFaces(shot, acting, shape, refuse, say);
+    // What the camera itself finds, unless the faces told it already.
+    const { wrong, isHidden, before, who } = seenOf(shot, shape);
+    const isTold = faults!.some(
+      (one) => one.startsWith(`shot ${shot.id}:`) && one.includes(" hides "),
+    );
+    if (isHidden && !isTold)
+      refuse(
+        `${before.join(" and ")} hides the face of ${who}. Move one of them, lower the arm, or look from another angle.`,
+      );
+    for (const one of isHidden ? wrong.slice(1) : wrong) say(one);
     checkRoom(shot, acting, refuse);
     checkLife(shot, acting, shape, refuse);
     if (i > 0 && i === shots.length - 1 && !endsOnFace(shot, acting, shape))

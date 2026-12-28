@@ -175,6 +175,8 @@ export const MOODS = [
     "neon",
     "red",
     "underground",
+    "evening",
+    "warm",
   ] as const),
 ] as const;
 export const GROUNDS = [
@@ -187,6 +189,8 @@ export const GROUNDS = [
   "wood",
   "tiles",
   "water",
+  "paving",
+  "cobbles",
 ] as const;
 export const WEATHER = ["none", "snow", "rain", "fog", "leaves", "embers", "dust"] as const;
 
@@ -281,6 +285,10 @@ export const Place = z.strictObject({
     .default([]),
   /** Where everybody is, unless a shot says otherwise. */
   people: z.record(Name, Standing).default({}),
+  /** How many others are there and do what one does in this place. 0 is an empty place. */
+  crowd: z.number().int().min(0).max(24).optional(),
+  /** What is written on the signs, boards, and screens of the ready place, by their names. */
+  words: z.record(z.string().max(31), z.string().max(40)).optional(),
 });
 export type Place = z.infer<typeof Place>;
 

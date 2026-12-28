@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Acting } from "../act.ts";
 import { isFourLegged } from "../animals.ts";
-import { group, mesh, paint, partMesh } from "../parts.ts";
+import { group, mesh, paint } from "../parts.ts";
 import type { PlannedDeed } from "../plan.ts";
 import type { Way } from "../pose.ts";
 import { PROPS } from "../ready.ts";
@@ -9,6 +9,7 @@ import type { GROUNDS, Place, Prop } from "../schema.ts";
 import { buildProp, type PropBody } from "../set.ts";
 import { clamp, ease, mix, seeded } from "../sums.ts";
 import { HOLES, light } from "../toy.ts";
+import { pieceMesh } from "../worlds/build.ts";
 import { aim, sheetAt } from "./aims.ts";
 import { digAt, shovelAt, strokeAt } from "./dig.ts";
 import { add, beside, between } from "./limbs.ts";
@@ -340,7 +341,9 @@ export function buildDeeds(acting: Acting, props: Map<string, PropBody>) {
         for (const child of whole) child.visible = now.left > 0.99;
         if (now.left <= 0.99 && !eaten.has(key)) {
           const rest = group(
-            ...eatenParts(one.prop.prop, partsOf(one.prop), now.left).map(partMesh),
+            ...eatenParts(one.prop.prop, partsOf(one.prop), now.left).map((part) =>
+              pieceMesh(part),
+            ),
           );
           eaten.set(key, rest);
           it.add(rest);

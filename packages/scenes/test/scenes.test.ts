@@ -207,3 +207,35 @@ test("a model can send every example that it is shown", () => {
   for (const [i, example] of examples.entries())
     expect(schemas[i]!.safeParse(JSON.parse(example)).error?.message, example).toBeUndefined();
 });
+
+test("somebody can look at a person whom the shot leaves out", () => {
+  const people = { ivy: { facing: "tom" } };
+  const does = [{ who: "ivy", do: "point" as const, to: "tom" }];
+  const { plan: film, problems } = plan({
+    cast: { ivy: { kind: "person" }, tom: { kind: "person" } },
+    places: { here: { from: "hut", people: { ivy: { at: [0, 1] }, tom: { at: [2, 1] } } } },
+    shots: [{ id: "a", place: "here", seconds: 2, only: ["ivy"], people, does }],
+  });
+  expect(problems).toEqual([]);
+  expect(film.shots[0]!.people.ivy!.facing).toBe(90);
+  expect(film.shots[0]!.does[0]!.to).toEqual([2, 2.3, 1]);
+});
+
+test("an arm before a face is a fault, unless they cover it on purpose", () => {
+  const faultsOf = (deed: "raise-arms" | "point" | "cover-face", angle: number) =>
+    checkFilm(
+      plan({
+        cast: { ivy: { kind: "person" }, tom: { kind: "person" } },
+        places: { here: { ground: "grass", people: { ivy: { at: [0, 0] }, tom: { at: [0.9, 1.1] } } } },
+        shots: [
+          {
+            ...{ id: "a", place: "here", seconds: 2 },
+            does: [{ who: deed === "cover-face" ? "ivy" : "tom", do: deed, to: [-3, 2.2, 1.1], for: 2 }],
+            camera: { on: "ivy", size: "medium", angle, height: "eye" },
+          },
+        ],
+      }).plan,
+    ).faults.join();
+  expect(faultsOf("point", 0)).toContain("the arm of tom hides the face of ivy");
+  expect(faultsOf("cover-face", 0)).not.toContain("arm");
+});

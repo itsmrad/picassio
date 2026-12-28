@@ -6,6 +6,8 @@ import type { Pose } from "../pose.ts";
 import { PROPS } from "../ready.ts";
 import type { GROUNDS, Place, Prop } from "../schema.ts";
 import { clamp, seeded } from "../sums.ts";
+import { WORLDS } from "../worlds/all.ts";
+import type { Piece } from "../worlds/blocks.ts";
 import type { Stuff } from "./make.ts";
 import type { SoundName } from "./sounds.ts";
 
@@ -31,7 +33,7 @@ type Touch = Partial<Contact> & Pick<Contact, "at" | "sound">;
 
 const FLOOR: Record<(typeof GROUNDS)[number], Stuff> = {
   ...{ grass: "grass", snow: "snow", sand: "sand", dirt: "earth", road: "stone", stone: "stone" },
-  ...{ wood: "wood", tiles: "stone", water: "water" },
+  ...{ wood: "wood", tiles: "stone", water: "water", paving: "stone", cobbles: "stone" },
 };
 const MATTER: Record<string, Stuff> = {
   ...{ wood: "wood", cloth: "cloth", metal: "metal", glass: "glass", stone: "stone" },
@@ -75,7 +77,21 @@ function under(place: Place, x: number, z: number): Stuff {
       Math.abs(p.at[0] - x) < 1.8 * p.size &&
       Math.abs(p.at[2] - z) < 1.3 * p.size,
   );
-  return rug ? "cloth" : floorOf(place);
+  return rug || isOnCarpet(place, x, z) ? "cloth" : floorOf(place);
+}
+
+/** Ready places have carpets that no scene can name. */
+const carpets = new Map<string, Piece[]>();
+function isOnCarpet({ from = "" }: Place, x: number, z: number) {
+  const world = Object.hasOwn(WORLDS, from) ? WORLDS[from] : undefined;
+  if (!world) return false;
+  const known = carpets.get(from);
+  const all =
+    known ?? (world.around(false).floor ?? []).filter(({ material }) => material === "cloth");
+  if (!known) carpets.set(from, all);
+  return all.some(
+    ({ at, size }) => Math.abs(at[0] - x) < size[0] / 2 && Math.abs(at[2] - z) < size[2] / 2,
+  );
 }
 
 /** How far both arms point inwards when the palms touch, by the shoulders and arms in classic.ts. */

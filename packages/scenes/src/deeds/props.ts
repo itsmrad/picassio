@@ -1,5 +1,6 @@
 import type { ReadyProp } from "../ready.ts";
 import type { MATERIALS, Part } from "../schema.ts";
+import type { Piece } from "../worlds/blocks.ts";
 
 /** Small things that people eat, drink, dig, and write with. `ready.ts` lists them with the others. */
 
@@ -105,7 +106,7 @@ export const HAND_PROPS: Record<string, ReadyProp> = {
 
 const FLESH: Record<string, string> = { apple: "#fff3cf", carrot: "#ffb066", meat: "#e6a07c" };
 /** What is left of food: `left` is 1 before the first bite and 0 after the last. */
-export function eatenParts(name: string, parts: Part[], left: number): Part[] {
+export function eatenParts(name: string, parts: Piece[], left: number): Piece[] {
   if (left > 0.99) return parts;
   // A cup stays, and only what was in it is gone.
   if (/cup|bowl|jug/.test(name))
@@ -113,7 +114,7 @@ export function eatenParts(name: string, parts: Part[], left: number): Part[] {
   if (left < 0.01) return [];
   if (name === "apple")
     // Bitten all around: only its middle is as thin as the core.
-    return parts.flatMap((p, i): Part[] =>
+    return parts.flatMap((p, i): Piece[] =>
       i > 0
         ? [p]
         : [
@@ -128,7 +129,7 @@ export function eatenParts(name: string, parts: Part[], left: number): Part[] {
   if (high - low < 0.5) {
     const wide = Math.max(...parts.map((p) => p.size[0]));
     const cut = -wide / 2 + wide * left;
-    return parts.flatMap((p): Part[] => {
+    return parts.flatMap((p): Piece[] => {
       const from = p.at[0] - p.size[0] / 2;
       const to = Math.min(cut, p.at[0] + p.size[0] / 2);
       if (to - from < 0.03) return [];

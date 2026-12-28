@@ -168,11 +168,19 @@ export type Air = Partial<Record<Layer | Times, number>>;
 
 const has = (shot: PlannedShot, like: RegExp) => shot.place.props.some((p) => like.test(p.prop));
 
+/** Of ready places, what is heard there beside what follows from their ground and their things. */
+const OWN: Record<string, Air> = {
+  ...{ bakery: { fire: 0.15, hum: 0.2 }, shop: { hum: 0.35 }, hospital: { hum: 0.5 } },
+  ...{ office: { hum: 0.25, clock: 0.3 }, "bus-stop": { town: 0.9, birds: 0.1 } },
+  ...{ stage: { air: 0.4, hum: 0.12 }, park: { birds: 0.5, leaves: 0.45 } },
+  ...{ square: { town: 0.4, birds: 0.25 }, playground: { town: 0.25, birds: 0.4 } },
+};
+
 /** What is heard at a place, by what is there and by the hour. */
 export function airOf(shot: PlannedShot): Air {
   const { place, mood, weather } = shot;
   const air: Air = {};
-  const isDay = mood === "day" || mood === "golden" || mood === "grey" || mood === "cosy";
+  const isDay = ["day", "golden", "grey", "cosy", "warm"].includes(mood);
   if (place.inside) {
     if (mood === "underground" || place.wall === "stone")
       Object.assign(air, { cave: 0.7, drips: 0.35 });
@@ -181,7 +189,9 @@ export function airOf(shot: PlannedShot): Air {
     if (has(shot, /^clock$/)) air.clock = 0.3;
     if (has(shot, /^window$/) && isDay) air.birds = 0.06;
   } else {
-    const hasTown = has(shot, /^(house|tower|streetlight|car)$/) || place.ground === "road";
+    const hasTown =
+      has(shot, /^(house|tower|streetlight|car)$/) ||
+      ["road", "paving", "cobbles"].includes(place.ground ?? "");
     if (hasTown) air.town = 0.7;
     if (mood === "scary" || mood === "red" || weather === "fog") air.wind = 0.7;
     else if (!hasTown) air.wind = 0.35;
@@ -198,6 +208,7 @@ export function airOf(shot: PlannedShot): Air {
   if (has(shot, /^(fireplace|campfire)$/)) Object.assign(air, { fire: 0.5, sparks: 0.6 });
   else if (has(shot, /^torch$/)) Object.assign(air, { fire: 0.25, sparks: 0.25 });
   // Inside, it falls on the roof.
+  if (place.from && Object.hasOwn(OWN, place.from)) Object.assign(air, OWN[place.from]);
   if (weather === "rain")
     Object.assign(air, place.inside ? { rain: 0.25 } : { rain: 1, drops: 0.6 });
   return air;

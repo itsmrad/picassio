@@ -211,7 +211,12 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
       at: timeOf(`sound ${noise.sound}`, { at: noise.at, on }),
     }));
     for (const { at, ...noise } of sounds) noises.push({ ...noise, from: from / FPS + at });
-    const people = peopleOf(place, shot);
+    const people = towardsAbsent(peopleOf(place, shot), place, shot);
+    for (const deed of does) {
+      const at = typeof deed.to === "string" && !people[deed.to] && spotOf(deed.to, place, shot);
+      if (at && TOWARDS.includes(deed.do)) deed.to = [at[0], EYES, at[1]];
+      else if (at && ["walk", "run"].includes(deed.do)) deed.to = at;
+    }
     const known = new Set([...Object.keys(people), ...place.props.flatMap((p) => p.id ?? [])]);
     const target = (what: string, name: unknown) => {
       if (typeof name !== "string" || name === "camera" || name === "away" || known.has(name))
@@ -344,6 +349,28 @@ function mergePlace(base: Place | undefined, own: Place): Place {
     props: [...kept, ...own.props],
     scatter: own.scatter.length ? own.scatter : base.scatter,
   };
+}
+
+/** Deeds that only go towards somebody. The other need not be in the picture. */
+const TOWARDS: Deed["do"][] = ["look", "turn", "point", "wave", "reach"];
+/** About how high the eyes of somebody are who is not in the picture. */
+const EYES = 2.3;
+/** Where somebody stands whom the shot leaves out. */
+const spotOf = (id: string, place: Place, shot: Shot) =>
+  shot.people[id]?.at ?? place.people[id]?.at;
+
+/** Whoever looks at somebody whom the shot leaves out still looks to where they stand. */
+function towardsAbsent(people: Record<string, Standing>, place: Place, shot: Shot) {
+  return Object.fromEntries(
+    Object.entries(people).map(([id, one]) => {
+      const { facing, at = [0, 0] } = one;
+      const to =
+        typeof facing === "string" && !people[facing] ? spotOf(facing, place, shot) : undefined;
+      if (!to) return [id, one];
+      const turned = (Math.atan2(to[0] - at[0], to[1] - at[1]) * 180) / Math.PI;
+      return [id, { ...one, facing: Math.round(turned) }];
+    }),
+  );
 }
 
 function peopleOf(place: Place, shot: Shot): Record<string, Standing> {
