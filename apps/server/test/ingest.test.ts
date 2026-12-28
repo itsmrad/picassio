@@ -498,8 +498,10 @@ test("a file that works says why it has no preview, in every project that uses i
         : run(args, options),
     );
   const heard: unknown[] = [];
+  const work: unknown[] = [];
   const stop = events.subscribe((event) => {
     if (event.projectId === projectId && event.type === "asset") heard.push(event.data);
+    if (event.projectId === projectId && event.type === "job") work.push(event.data);
   });
   const clip = await make("no-copy.mp4", "V", "-pix_fmt", "yuv420p");
   const asset = await ingest(clip, "video/mp4", "video", projectId);
@@ -509,6 +511,8 @@ test("a file that works says why it has no preview, in every project that uses i
   expect(asset.files.proxy).toBeUndefined();
   await until(async () => heard.some((data) => (data as { error: string | null }).error));
   expect(heard.at(-1)).toMatchObject({ ...why, id: asset.id });
+  await until(async () => work.some((data) => (data as { status: string }).status === "failed"));
+  expect(work.at(-1)).toMatchObject({ status: "failed", assetId: asset.id });
   stop();
 
   const { id, kind, name, durationMs, width, height, hasAudio } = asset;
