@@ -64,6 +64,22 @@ in between. Choose only the other parts to keep them.
 - How much is speech, how fast, and the pauses; music and loudness
 - How the video opens, how its story goes, and how its drawings look
 
+## What kind of video it is
+
+A program can also ask for a **recipe**: the kind of video, its characters, places, look, story, and every shot
+with who says what. It is for videos of up to three minutes. Add the video with `recipe`:
+
+```sh
+curl -s $API/styles/$STYLE/examples -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"url":"https://youtu.be/VIDEO","recipe":true}' | jq -r .id
+```
+
+When its status is `ready`, read `analysis.recipe` of the example. `sure` says for each part how sure Picassio is
+and what it could not tell. Send a corrected part to `PATCH /styles/:id/examples/:exampleId/recipe`.
+
+Nobody listens to voices, music, or sounds: their kind is guessed from the pictures. Without a key for
+transcripts the words are heard as English, so say `"language":"en"` or add a key for other languages.
+
 ## What it does not learn
 
 It describes how a video is made, not who or what is in it. It is asked never to name a person, channel,
@@ -73,7 +89,8 @@ or brand. It does not copy the videos' pictures, words, or music into your work.
 
 Most measuring happens on your server and is free. To describe the look, one sheet of small pictures
 from each video goes to an AI model at Anthropic. This **costs money**: up to $0.10 a video, counting
-every try. It needs a [key for Anthropic](keys-and-limits.md#keys-for-ai-providers). Without one, the
+every try. A recipe sends several pictures of every shot and the words, and costs up to $0.80, mostly a few
+cents. It needs a [key for Anthropic](keys-and-limits.md#keys-for-ai-providers). Without one, the
 layout and story are left out.
 
 ## Whose videos you may use

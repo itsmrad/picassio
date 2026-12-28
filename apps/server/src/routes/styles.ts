@@ -6,6 +6,8 @@ import { shownExample, shownJob, shownStyle } from "../shown.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { PARTS, partsOf } from "../style/parts.ts";
 import { PRESETS } from "../style/presets.ts";
+import { MEDIUMS, RecipeChange } from "../style/recipe.ts";
+import { MAX_RECIPE_USD } from "../style/service.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
@@ -17,6 +19,23 @@ const FIELD_LIST = FIELD_KEYS.map((key) => {
   return { key, label: FIELDS[key].label, accepts };
 });
 
+/** What an editor needs to show a recipe and to let a person correct it. */
+const RECIPE_ABOUT = (() => {
+  const { $schema, ...accepts } = z.toJSONSchema(RecipeChange, { io: "input" });
+  return { mediums: MEDIUMS, accepts, mostUsd: MAX_RECIPE_USD };
+})();
+
+/** `recipe` also reads what kind of video it is, so that one like it can be made. */
+const HowToRead = z.strictObject({
+  keep: z.boolean().default(false),
+  recipe: z.boolean().default(false),
+  /** Two-letter code of what is spoken. Only needed without a key for transcripts. */
+  language: z
+    .string()
+    .regex(/^[a-z]{2,3}$/)
+    .optional(),
+});
+
 const PRESET_LIST = PRESETS.map((p) => ({ ...p, parts: partsOf(p.values, {}) }));
 const PresetId = z.enum(PRESETS.map((p) => p.id));
 
@@ -25,6 +44,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     .get("/", requireScope("read"), async (c) => c.json(await styles.list(c.get("userId"))))
     .get("/fields", requireScope("read"), (c) => c.json(FIELD_LIST))
     .get("/presets", requireScope("read"), (c) => c.json(PRESET_LIST))
+    .get("/recipe", requireScope("read"), (c) => c.json(RECIPE_ABOUT))
     .post(
       "/",
       requireScope("edit"),
@@ -106,8 +126,8 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       valid(
         "json",
         z.union([
-          z.strictObject({ assetId: z.string(), keep: z.boolean().default(false) }),
-          z.strictObject({ url: z.string().max(2000), keep: z.boolean().default(false) }),
+          HowToRead.extend({ assetId: z.string() }),
+          HowToRead.extend({ url: z.string().max(2000) }),
         ]),
       ),
       async (c) => {
@@ -126,10 +146,25 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       const [example] = await styles.withCosts([
         await styles.example(id, exampleId, c.get("userId")),
       ]);
-      // The sheet for the model is large, and only the server needs it.
-      const analysis = example!.analysis && { ...example!.analysis, unseen: undefined };
+      // The sheets for the model are large, and only the server needs them.
+      const analysis = example!.analysis && {
+        ...example!.analysis,
+        ...{ unseen: undefined, unread: undefined },
+      };
       return c.json({ ...shownExample(example!), analysis });
     })
+    /** Each part that is sent replaces that whole part. */
+    .patch(
+      "/:id/examples/:exampleId/recipe",
+      requireScope("edit"),
+      valid("json", RecipeChange),
+      async (c) => {
+        const { id, exampleId } = c.req.param();
+        return c.json(
+          await styles.correctRecipe(id, exampleId, c.get("userId"), c.req.valid("json")),
+        );
+      },
+    )
     .delete("/:id/examples/:exampleId", requireScope("edit"), async (c) => {
       const { id, exampleId } = c.req.param();
       await styles.removeExample(id, exampleId, c.get("userId"));

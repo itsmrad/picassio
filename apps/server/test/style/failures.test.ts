@@ -8,11 +8,16 @@ import { assets, jobs, styleExamples, usage } from "../../src/db/schema.ts";
 import { AppError } from "../../src/errors.ts";
 import { PermanentError } from "../../src/jobs/queue.ts";
 import { type Look, readLook } from "../../src/style/measure/look.ts";
+import { lookAtShots, type Seen } from "../../src/style/read-recipe.ts";
 import { testServer, until } from "../helpers.ts";
 import { INK, makeReference } from "./references.ts";
 
 /** What happens when something goes wrong while a video is measured. No real model is called. */
 
+vi.mock("../../src/style/read-recipe.ts", async (real) => ({
+  ...(await real()),
+  lookAtShots: vi.fn(),
+}));
 vi.mock("../../src/style/measure/look.ts", async (real) => ({
   ...(await real()),
   readLook: vi.fn(),
@@ -395,3 +400,70 @@ test("one person's videos are watched one at a time, so that others get their tu
   const { examples } = await settled(style, 2);
   expect(examples.map((e: { status: string }) => e.status)).toEqual(["ready", "ready"]);
 }, 90_000);
+
+test("a recipe that could not be read is read later without the video, and can be corrected", async () => {
+  const sure = { sure: 0.9, shot: "s01", unclear: "" };
+  const seen: Seen = {
+    cast: [{ id: "ball", role: "Rolls", look: "A red ball", voice: "", bestShot: "s01" }],
+    places: [{ id: "desk", look: "A white desk", bestShot: "s01" }],
+    shots: [
+      {
+        ...{ id: "s01", framing: "All of it", camera: "Still", moves: true, cast: ["ball"] },
+        ...{ place: "desk", action: "It rolls", text: "", sound: "", layout: "full", beside: "" },
+      },
+    ],
+    ...{ speakers: [], wordsFit: true, medium: "cartoon-2d", kind: "A drawn ball rolls." },
+    look: {
+      ...{ rendering: "Flat", lighting: "", lens: "", colours: "", background: "" },
+      imperfections: "",
+    },
+    format: {
+      ...{ hook: "It moves", turn: "", ending: "It stops", loops: false },
+      beats: [{ name: "rolling", startsAtSecond: 0 }],
+    },
+    ...{ narratorManner: "", musicMood: "" },
+    sure: {
+      ...{ kind: sure, medium: sure, look: sure, cast: sure, places: sure, format: sure },
+      ...{ shots: sure, speakers: sure },
+    },
+  };
+  vi.mocked(lookAtShots).mockRejectedValueOnce(new AppError(402, "run_limit", "Too much."));
+  const style = await newStyle();
+  const { body } = await add(style, { assetId: await upload(), recipe: true, language: "en" });
+  const url = `/api/styles/${style}/examples/${body.id}`;
+  const shown = async () => (await ann("GET", url)).body;
+  await settled(style);
+  const before = await shown();
+  expect(before).toMatchObject({ status: "ready", canRetry: true, hasRecipe: false });
+  expect(before.notes.join()).toContain("no recipe yet");
+  expect(before.analysis.unread).toBeUndefined();
+  expect(await references()).toHaveLength(0);
+
+  vi.mocked(lookAtShots).mockResolvedValue(seen);
+  await ann("POST", `${url}/retry`);
+  const after = await until(async () => {
+    const now = await shown();
+    return now.hasRecipe && now;
+  }, 20_000);
+  expect(after).toMatchObject({ canRetry: false, notes: before.notes.slice(0, -1) });
+  const { recipe, shotPictures } = after.analysis;
+  expect(recipe).toMatchObject({ medium: "cartoon-2d", cast: [{ id: "ball" }] });
+  expect(shotPictures.map((p: { shot: string }) => p.shot)).toEqual(
+    recipe.shots.map((s: { id: string }) => s.id),
+  );
+  // The first try and this one share one limit, which is higher than for a style alone.
+  const [, context, material] = vi.mocked(lookAtShots).mock.lastCall!;
+  expect(context).toMatchObject({ runId: body.id, runLimitUsd: 0.8 });
+  expect(material.sheets.length).toBe(recipe.shots.length);
+
+  const wrong = await ann("PATCH", `${url}/recipe`, { places: [], medium: "steam" });
+  expect(wrong.status).toBe(422);
+  const gone = await ann("PATCH", `${url}/recipe`, { kind: "A ball.", cast: [] });
+  expect(gone.body.shots[0].cast).toEqual([]);
+  expect((await shown()).analysis.recipe).toMatchObject({
+    ...{ kind: "A ball.", cast: [], sure: { kind: { sure: 1 }, places: { sure: 0.9 } } },
+  });
+  const bob = await server.signUp("bob-recipe");
+  expect((await bob("PATCH", `${url}/recipe`, { kind: "Mine" })).status).toBe(404);
+  await ann("DELETE", `/api/styles/${style}`);
+}, 60_000);
