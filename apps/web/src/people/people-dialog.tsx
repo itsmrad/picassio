@@ -38,7 +38,7 @@ export function PeopleDialog({ project: { id, name }, onClose, onLeft }: Props) 
   const isOwner = people.data?.role === "owner";
   return (
     <Dialog open onClose={onClose} title={`People in "${name}"`}>
-      <div className="grid gap-5">
+      <div className="grid grid-cols-1 gap-5">
         {isOwner && <InviteForm projectId={id} invites={people.data?.invites ?? []} />}
         <Loaded query={people} what="list of people">
           {(data) => (
