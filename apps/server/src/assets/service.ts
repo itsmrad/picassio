@@ -8,7 +8,7 @@ import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@pi
 import { and, desc, eq, ilike, inArray, isNull, lt, ne, not, or, sql } from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { type AssetFiles, assets } from "../db/schema.ts";
+import { type AssetFiles, assets, projects } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -94,11 +94,18 @@ export class Assets {
     return { id, kind, name, durationMs, width, height, hasAudio };
   }
 
+  /** With a project: what was added in it, and what it uses from elsewhere. */
   async list(
     ownerId: string,
     filter: { projectId?: string; kind?: AssetKind; search?: string; before?: string },
   ) {
     const pattern = filter.search && `%${filter.search.replace(/[\\%_]/g, "\\$&")}%`;
+    const { projectId } = filter;
+    // Read once for the whole list, because a project can be large.
+    const used = this.db
+      .select({ id: sql<string>`jsonb_object_keys(${projects.doc}->'assets')` })
+      .from(projects)
+      .where(and(eq(projects.id, projectId ?? ""), eq(projects.ownerId, ownerId)));
     return this.db
       .select()
       .from(assets)
@@ -107,7 +114,7 @@ export class Assets {
           eq(assets.ownerId, ownerId),
           isNull(assets.deletedAt),
           ne(assets.source, "reference"),
-          filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
+          projectId ? or(eq(assets.projectId, projectId), inArray(assets.id, used)) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
           await olderThan(this.db, assets, ownerId, filter.before),
