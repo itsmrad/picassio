@@ -1,4 +1,5 @@
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { type Database, openDatabase } from "../src/db/client.ts";
 import { events as rows } from "../src/db/schema.ts";
@@ -115,17 +116,21 @@ test("lets go of a browser that stopped reading, which then catches up", async (
   await again.stop();
 });
 
-test("a stream that fails to start leaves no listener behind", async () => {
+test("a stream that fails to start leaves no listener behind, and prints nothing past the log", async () => {
   const { events } = server.services;
   const { listeners } = events as unknown as { listeners: Set<unknown> };
   const before = listeners.size;
-  vi.spyOn(console, "error").mockImplementationOnce(() => {});
+  // Not filtered like the log, and a failed query holds the person's session.
+  const printed = vi.spyOn(console, "error");
   vi.spyOn(events, "latestId").mockImplementationOnce(async () => {
     expect(listeners.size).toBe(before + 1);
     throw new Error("The database is away.");
   });
   await listen(ana);
   await until(async () => listeners.size === before);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(printed).not.toHaveBeenCalled();
+  printed.mockRestore();
 });
 
 test("passes events on in order, and survives a failed read", async () => {
@@ -227,3 +232,55 @@ test.runIf(url)(
   },
   30_000,
 );
+
+test.skipIf(!process.env.TEST_DATABASE_URL)(
+  "a connection lost in the middle of a change fails that change, not the server",
+  async () => {
+    const { db } = server.services.database;
+    const change = db.transaction(async (tx) => {
+      const { rows } = (await tx.execute(sql`select pg_backend_pid() as pid`)) as unknown as {
+        rows: { pid: number }[];
+      };
+      await db.execute(sql`select pg_terminate_backend(${rows[0]!.pid})`);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await tx.execute(sql`select 1`);
+    });
+    await expect(change).rejects.toThrow();
+    await db.execute(sql`select 1`);
+  },
+);
+
+test.runIf(url)("connections lost just as a change begins do not use up the pool", async () => {
+  const target = new URL(url!);
+  let losing = false;
+  let lost = 0;
+  const proxy = createServer((client) => {
+    const upstream = connect(Number(target.port), target.hostname);
+    client.on("data", (data) => {
+      if (!losing || !data.includes("begin")) return upstream.write(data);
+      lost++;
+      client.destroy();
+    });
+    upstream.pipe(client);
+    for (const [one, other] of [
+      [client, upstream],
+      [upstream, client],
+    ] as const) {
+      one.on("error", () => {});
+      one.on("close", () => other.destroy());
+    }
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, resolve));
+  const address = new URL(url!);
+  address.host = `localhost:${(proxy.address() as AddressInfo).port}`;
+  const database = await openDatabase({ url: address.href });
+  const change = () => database.db.transaction((tx) => tx.execute(sql`select 1`));
+
+  losing = true;
+  for (let n = 0; n < 12; n++) await expect(change()).rejects.toThrow();
+  expect(lost).toBe(12);
+  losing = false;
+  await change();
+  await database.close();
+  proxy.close();
+});

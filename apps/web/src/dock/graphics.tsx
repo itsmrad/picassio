@@ -26,11 +26,10 @@ export function Graphics({ onAdded }: { onAdded(): void }) {
 
   const add = (template: GraphicTemplate, spec: GraphicSpec) => {
     const { doc, commit, select } = editor.getState();
-    const captions = doc.tracks.some((t) => t.role === "captions" && t.clips.length > 0);
     const durationMs = snapToFrame(template.idealMs(spec.content), doc.canvas);
     const { ops, clipId } = placeClip(
       doc,
-      { type: "graphic", name: template.title, durationMs, graphic: { ...spec, captions } },
+      { type: "graphic", name: template.title, durationMs, graphic: { ...spec } },
       goesOver(template.id) ? "overlay" : "main",
       playback.getState().timeMs,
     );

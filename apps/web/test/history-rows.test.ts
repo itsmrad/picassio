@@ -26,7 +26,7 @@ it("shows an agent turn and a repeated edit as one row each", () => {
   expect(rows.map((r) => [r.key, r.label, r.count, r.undone])).toEqual([
     [7, "Trim clip", 1, true],
     [6, "Trim clip", 2, false],
-    [4, "Cut pauses", 2, false],
+    [4, "Add captions", 2, false],
     [2, "Split clip", 1, false],
   ]);
 });

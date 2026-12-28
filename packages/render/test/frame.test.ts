@@ -1,11 +1,20 @@
 import { createCanvas } from "@napi-rs/canvas";
-import { applyOps, Op, type ProjectDoc, TextStyle } from "@picassio/core";
+import {
+  applyOps,
+  CaptionLook,
+  captionLook,
+  Op,
+  type ProjectDoc,
+  SAFE,
+  TextStyle,
+} from "@picassio/core";
 import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
 import { FONTS } from "../src/fonts.ts";
 import {
   breakLines,
   type Ctx,
+  clipBox,
   contrast,
   drawFrame,
   fontsUsed,
@@ -413,11 +422,13 @@ describe("graphics", () => {
     const words = caption("hello there", { startMs: 5000, durationMs: 900 });
     const without = project({ trk_overlay: [clip] });
     const withCaptions = project({ trk_overlay: [clip], trk_captions: [words] });
-    const asked = project({
-      trk_overlay: [{ ...clip, graphic: { ...clip.graphic, captions: true } }],
-    });
     expect(frame(withCaptions, 4000).equals(frame(without, 4000))).toBe(false);
-    expect(frame(withCaptions, 4000).equals(frame(asked, 4000))).toBe(true);
+    // What a clip once saved about captions does not matter. They may have come or gone since.
+    const saved = (captions: boolean) => ({ ...clip, graphic: { ...clip.graphic, captions } });
+    const added = project({ trk_overlay: [saved(false)], trk_captions: [words] });
+    expect(frame(added, 4000).equals(frame(withCaptions, 4000))).toBe(true);
+    const removed = project({ trk_overlay: [saved(true)] });
+    expect(frame(removed, 4000).equals(frame(without, 4000))).toBe(true);
   });
 });
 
@@ -483,6 +494,23 @@ describe("a picture that fills the frame", () => {
     const { opaque, ...unknown } = plain("#0000c8", true);
     expect(draw(crossfade, 1500, { a: plain("#c80000", true), b: unknown }).direct).toBe(0);
   });
+});
+
+it.each(
+  CaptionLook.options.flatMap((look) => ["water", "गरम"].map((word) => [look, word] as const)),
+)("keeps two lines of %s captions clear of what phone apps show: %s", (look, word) => {
+  const canvas = { width: 1080, height: 1920 };
+  const style = captionStyle({ ...captionLook({ canvas }, look), wordsPerCue: 12 });
+  const boxOf = (count: number) => {
+    const words = Array(count).fill(word).join(" ");
+    const doc = project({ trk_captions: [caption(words)] }, canvas, [style]);
+    const [clip] = doc.tracks.find((t) => t.id === "trk_captions")!.clips;
+    return clipBox(ctx, doc, clip!, 300)!;
+  };
+  const counts = Array.from({ length: 12 }, (_, i) => i + 1);
+  const box = counts.map(boxOf).find(({ height }) => height > boxOf(1).height * 1.2)!;
+  expect(box.y + box.height / 2).toBeLessThanOrEqual(SAFE.bottom * canvas.height + 1);
+  expect(box.x + box.width / 2).toBeLessThanOrEqual(SAFE.right * canvas.width + 1);
 });
 
 // A font file with one weight must say 900 inside, or the Node canvas draws it fatter from 600 on.
