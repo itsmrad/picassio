@@ -33,17 +33,21 @@ export function withRevision(session: EditSession, tool: AgentTool, result: Tool
   return { ...result, text: `${result.text}\nRevision: ${session.revision}` };
 }
 
+/** Before anything that costs money or leaves the project. */
+export function refuseInReview({ options }: EditSession) {
+  if (!options.propose) return;
+  const text =
+    "The user wants to review first, so nothing is made or exported now. Say what you suggest.";
+  throw new AppError(409, "review_first", text);
+}
+
 /**
  * Keeps the input's type while writing a tool, then forgets it so tools fit in one list. An edit
  * that moves main clips also answers with where they are now.
  */
 export function defineTool<Input extends z.ZodObject>(tool: AgentTool<Input>): AgentTool {
   const run: typeof tool.run = async (session, input, signal) => {
-    if (session.options.propose && (tool.does === "generate" || tool.does === "export")) {
-      const text =
-        "The user wants to review first, so nothing is made or exported now. Say what you suggest.";
-      throw new AppError(409, "review_first", text);
-    }
+    if (tool.does === "generate" || tool.does === "export") refuseInReview(session);
     const before = mainTrack(session);
     const result = await tool.run(session, input, signal);
     if (tool.does !== "edit") return result;

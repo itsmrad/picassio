@@ -106,8 +106,8 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       valid(
         "json",
         z.union([
-          z.object({ assetId: z.string(), keep: z.boolean().default(false) }),
-          z.object({ url: z.string().max(2000), keep: z.boolean().default(false) }),
+          z.strictObject({ assetId: z.string(), keep: z.boolean().default(false) }),
+          z.strictObject({ url: z.string().max(2000), keep: z.boolean().default(false) }),
         ]),
       ),
       async (c) => {

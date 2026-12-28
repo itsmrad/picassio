@@ -59,12 +59,12 @@ export const MAX_OPS = 10_000;
 export const TOO_MANY_OPS = "That is too much for one edit. Do it in smaller parts.";
 
 export const Op = z.discriminatedUnion("type", [
-  z.object({
+  z.strictObject({
     type: z.literal("project.update"),
-    canvas: Canvas.partial().optional(),
+    canvas: Canvas.partial().strict().optional(),
     masterGainDb: z.number().min(-60).max(24).optional(),
     ducking: z
-      .object({
+      .strictObject({
         enabled: z.boolean(),
         amountDb: Ducking.shape.amountDb.unwrap(),
         attackMs: Ducking.shape.attackMs.unwrap(),
@@ -73,18 +73,18 @@ export const Op = z.discriminatedUnion("type", [
       .partial()
       .optional(),
   }),
-  z.object({ type: z.literal("asset.add"), asset: AssetRef }),
-  z.object({ type: z.literal("asset.remove"), assetId: id }),
-  z.object({
+  z.strictObject({ type: z.literal("asset.add"), asset: AssetRef }),
+  z.strictObject({ type: z.literal("asset.remove"), assetId: id }),
+  z.strictObject({
     type: z.literal("track.add"),
     track: Track,
     index: z.number().int().min(0).optional(),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("track.update"),
     trackId: id,
     patch: z
-      .object({
+      .strictObject({
         name: z.string().max(100),
         role: TrackRole,
         muted: z.boolean(),
@@ -95,64 +95,68 @@ export const Op = z.discriminatedUnion("type", [
       })
       .partial(),
   }),
-  z.object({ type: z.literal("track.move"), trackId: id, index: z.number().int().min(0) }),
-  z.object({ type: z.literal("track.remove"), trackId: id }),
-  z.object({
+  z.strictObject({ type: z.literal("track.move"), trackId: id, index: z.number().int().min(0) }),
+  z.strictObject({ type: z.literal("track.remove"), trackId: id }),
+  z.strictObject({
     type: z.literal("clip.add"),
     trackId: id,
     clip: Clip,
     ripple: Ripple,
     overwrite: Overwrite,
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.update"),
     clipId: id,
     /** Fields of the clip to change. Nested objects are merged, arrays are replaced. */
     patch: z.record(z.string(), z.unknown()),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.move"),
     moves: z
-      .array(z.object({ clipId: id, trackId: id, startMs: at }))
+      .array(z.strictObject({ clipId: id, trackId: id, startMs: at }))
       .min(1)
       .max(5000),
     overwrite: Overwrite,
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.reorder"),
     clipId: id,
     index: z.number().int().min(0),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.trim"),
     clipId: id,
     edge: z.enum(["start", "end"]),
     toMs: at,
     ripple: Ripple,
   }),
-  z.object({ type: z.literal("clip.split"), clipId: id, atMs: at, newClipId: id }),
-  z.object({
+  z.strictObject({ type: z.literal("clip.split"), clipId: id, atMs: at, newClipId: id }),
+  z.strictObject({
     type: z.literal("clip.duplicate"),
     clipId: id,
     newClipId: id,
     trackId: id.optional(),
     startMs: at.optional(),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.detachAudio"),
     clipId: id,
     newClipId: id,
     trackId: id,
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("clip.remove"),
     clipIds: z.array(id).min(1).max(5000),
     ripple: Ripple,
   }),
-  z.object({ type: z.literal("range.delete"), startMs: at, endMs: at }),
-  z.object({ type: z.literal("captions.set"), trackId: id, clips: z.array(CaptionClip).max(5000) }),
-  z.object({ type: z.literal("markers.set"), markers: z.array(Marker).max(MAX_MARKERS) }),
-  z.object({ type: z.literal("doc.restore"), doc: ProjectDoc }),
+  z.strictObject({ type: z.literal("range.delete"), startMs: at, endMs: at }),
+  z.strictObject({
+    type: z.literal("captions.set"),
+    trackId: id,
+    clips: z.array(CaptionClip).max(5000),
+  }),
+  z.strictObject({ type: z.literal("markers.set"), markers: z.array(Marker).max(MAX_MARKERS) }),
+  z.strictObject({ type: z.literal("doc.restore"), doc: ProjectDoc }),
 ]);
 export type Op = z.infer<typeof Op>;
 export type OpInput = z.input<typeof Op>;

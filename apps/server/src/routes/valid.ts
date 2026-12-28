@@ -1,4 +1,4 @@
-import type { MiddlewareHandler, ValidationTargets } from "hono";
+import type { Context, MiddlewareHandler, ValidationTargets } from "hono";
 import { validator } from "hono/validator";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
@@ -19,12 +19,41 @@ const checks = new WeakMap<object, { target: keyof ValidationTargets; schema: z.
 /** What a handler made by `valid` checks, for the API reference. */
 export const checkedBy = (handler: object) => checks.get(handler);
 
-/** Checks a request part. A mistake answers like every other error, so clients need one path. */
+const KEY_LENGTH = 200;
+/** The same for every attempt at one request, so that it is done and paid for once. */
+export function idempotencyKey(c: Context): string | undefined {
+  const key = c.req.header("idempotency-key");
+  if (key === undefined || (key && key.length <= KEY_LENGTH)) return key;
+  throw new AppError(400, "invalid", `An Idempotency-Key has 1 to ${KEY_LENGTH} characters.`);
+}
+
+/** Without this, a misspelled field would be dropped in silence, and with it a limit or a check. */
+const strict = <Schema extends z.ZodType>(schema: Schema): Schema =>
+  schema instanceof z.ZodObject && !schema.def.catchall
+    ? (schema.strict() as unknown as Schema)
+    : schema;
+
+const IS_JSON = /^application\/([\w.-]+\+)?json\b/i;
+/** Hono reads a body with another type as if it were empty. */
+function missesType(c: Context) {
+  const type = c.req.header("content-type");
+  const hasBody = !!type || Number(c.req.header("content-length")) > 0;
+  return hasBody && !IS_JSON.test(type ?? "");
+}
+
+/**
+ * Checks a request part, and refuses JSON with fields it does not know. A mistake answers like
+ * every other error, so clients need one path.
+ */
 export const valid = <Target extends keyof ValidationTargets, Schema extends z.ZodType>(
   target: Target,
-  schema: Schema,
+  loose: Schema,
 ) => {
-  const check = validator(target, (value) => {
+  const schema = target === "json" ? strict(loose) : loose;
+  const check = validator(target, (value, c) => {
+    if (target === "json" && missesType(c)) {
+      throw new AppError(400, "invalid", "Send the header Content-Type: application/json.");
+    }
     const result = schema.safeParse(value);
     if (!result.success) throw new AppError(400, "invalid", z.prettifyError(result.error));
     if (holdsZero(result.data)) {

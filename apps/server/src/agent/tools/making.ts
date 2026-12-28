@@ -7,13 +7,10 @@ import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
 import { ExportSettings, FORMATS } from "../../media/export-settings.ts";
-import { type EditSession, mediaRun } from "../session.ts";
+import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
-
-/** Most that media may cost for one message, besides the answer itself. */
-const MEDIA_LIMIT_USD = 1;
 
 /** Programs give up on a tool after a minute. The chat waits longer, which saves steps. */
 const PATIENCE_MS = { program: 45_000, chat: 100_000 };
@@ -93,7 +90,7 @@ export const transcribe = defineTool({
       await session.reloadFiles();
       return { text: `${name} has a transcript already.` };
     }
-    const { usd, seconds } = await speech.estimate(id, ownerId, language);
+    const { usd, seconds } = await speech.estimate(id, ownerId, { language });
     if (usd > MEDIA_LIMIT_USD) {
       const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to transcribe it in the editor.`;
       throw new AppError(402, "too_expensive", text);
