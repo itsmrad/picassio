@@ -87,10 +87,8 @@ function pen(s: Stage, count: number, ms = s.realMs): number {
   return at + BEYOND * (1 - Math.exp(-rest / 900));
 }
 
-/** Over captions a tall frame has only as much room as a square one, so everything is sized as in one. */
-const tight = (s: Stage) => s.shape === "tall" && s.captions;
 const pick = (s: Stage, wide: number, tall: number, square = tall) =>
-  s.pick(wide, tight(s) ? square : tall, square);
+  s.pick(wide, s.tight ? square : tall, square);
 
 function draw(s: Stage, c: Content) {
   backdrop(s, "plain");
@@ -98,13 +96,13 @@ function draw(s: Stage, c: Content) {
   const place = thing.floats ? "sea" : (c.place ?? HOME[c.thing] ?? "meadow");
   const land = landOf(s, place);
   const { ctx, u, w, h, safe } = s;
-  const deep = tight(s) ? w : h;
+  const deep = s.tight ? w : h;
   const count = c.stops.length;
   const at = pen(s, count);
   const last = count - 1;
   // Water is flat, whatever moves over it.
   const way = place === "sea" || s.variant === "along" ? 0 : s.variant === "up" ? -1 : 1;
-  const steep = way * pick(s, 0.23, 0.36, 0.28);
+  const steep = way * (s.tight ? 0.15 : s.pick(0.23, 0.36, 0.28));
 
   const spacing = s.w * pick(s, 0.46, 0.62, 0.56);
   const ends = { first: w * pick(s, 0.13, 0.12, 0.12), last: w * pick(s, 0.74, 0.76, 0.77) };

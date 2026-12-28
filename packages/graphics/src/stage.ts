@@ -151,6 +151,11 @@ export class Stage {
     };
   }
 
+  /** Over captions a tall frame leaves words as little height as a square one. */
+  get tight(): boolean {
+    return this.shape === "tall" && this.captions;
+  }
+
   pick<T>(wide: T, tall: T, square: T = tall): T {
     return this.shape === "wide" ? wide : this.shape === "tall" ? tall : square;
   }

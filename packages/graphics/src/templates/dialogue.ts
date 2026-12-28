@@ -116,7 +116,8 @@ function draw(s: Stage, c: Content) {
 
   // Seen from the waist or the knees up, so that the faces are large.
   const size = Math.min(h * s.pick(1.42, 0.86, 1.02), w * s.pick(1, 1.12, 1.02));
-  const feet = h + size * s.pick(0.42, 0.17, 0.45);
+  // Captions lie on their clothes, not on their faces.
+  const feet = h + size * s.pick(0.42, 0.17, 0.45) - (s.tight ? h * 0.075 : 0);
   // A wheelchair is wide, and has to fit beside the other one.
   const seat = s.pick(1, 0.83, 0.88);
   const places = c.people.map((one, i) => {
