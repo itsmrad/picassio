@@ -3,7 +3,7 @@ import { Film, type FilmInput, planFilm, type SaidWord, type Voices } from "@pic
 import { expect, test } from "vitest";
 import { Draft } from "../src/agent/draft.ts";
 import type { Asset } from "../src/assets/service.ts";
-import { captionStyle, filmCaptions, groupWords } from "../src/scenes/captions.ts";
+import { captionStyle, filmCaptions, groupWords, stressed } from "../src/scenes/captions.ts";
 import { changed, check } from "../src/scenes/change.ts";
 import { arrange } from "../src/scenes/place.ts";
 import { wordTimes } from "../src/scenes/voices.ts";
@@ -26,6 +26,18 @@ test("captions are read in small groups that end where the sentence or the pictu
     i < 2 ? w : { ...w, from: w.from + 1, to: w.to + 1 },
   );
   expect(read(groupWords(late, []))).toEqual(["he never", "wears hats"]);
+});
+
+test("each sentence has a word that counts", () => {
+  const counting = (words: SaidWord[]) =>
+    stressed(words).flatMap(({ text, stress }) => (stress ? text : []));
+  expect(counting(said("The sun takes coins. Nobody gave it to him. No."))).toEqual([
+    "coins.",
+    "gave",
+  ]);
+  const marked = said("Every hat is new. Big hats");
+  marked[0]!.stress = true;
+  expect(counting(marked)).toEqual(["Every", "hats"]);
 });
 
 const FILM: FilmInput = {
@@ -63,7 +75,8 @@ test("captions stand on the spoken word, and a stressed one is in colour", () =>
       const one = words.find((w) => w.text === word.text)!;
       expect(Math.abs(clip.startMs + word.startMs - 5000 - one.from * 1000)).toBeLessThan(2);
     }
-  expect(clips.flatMap((c) => c.words).filter((w) => w.emphasis)).toMatchObject([{ text: "Gus." }]);
+  const counting = clips.flatMap((c) => c.words).filter((w) => w.emphasis);
+  expect(counting.map(({ text }) => text)).toEqual(["hat.", "Gus."]);
   for (const [i, clip] of clips.entries())
     expect(clip.startMs + clip.durationMs).toBeLessThanOrEqual(clips[i + 1]?.startMs ?? 1e9);
   expect(style).toMatchObject({ highlight: "none", wordsPerCue: 3 });
@@ -94,6 +107,39 @@ test("a voice that is played faster keeps its whole length on the timeline", () 
   const [voice] = applyOps(doc, draft.ops).tracks.find((t) => t.role === "voice")!.clips;
   // 4 words in 2 seconds are 120 a minute, and nobody is hurried by more than a quarter.
   expect(voice).toMatchObject({ speed: 1.25, durationMs: 1680, startMs: 100 });
+});
+
+test("a large word is never written over a caption or the label", () => {
+  const film = Film.parse({
+    ...FILM,
+    shots: FILM.shots.map((shot) => ({
+      ...{ ...shot, camera: { on: "gus", size: "full" } },
+      sounds: [{ sound: "pop", word: "nine days" }],
+    })),
+  });
+  const { plan } = planFilm(film, voices);
+  const draft = new Draft(emptyProject({ width: 1080, height: 1920 }));
+  const asset = { id: "film", kind: "video", name: "film", durationMs: 9000, hasAudio: false };
+  arrange(draft, {
+    ...{ asset: { ...asset, width: 1080, height: 1920 } as Asset, plan, title: "Hats" },
+    ...{ label: "PART 1", loudness: {}, files: new Map(), replaces: [] },
+  });
+  const all = draft.doc.tracks.flatMap((t) => t.clips.map((clip) => ({ clip, track: t })));
+  const texts = all.flatMap(({ clip }) => (clip.type === "text" ? clip : []));
+  const label = texts.find(({ text }) => text === "PART 1")!;
+  const words = texts.filter((text) => text !== label);
+  expect(words).toHaveLength(2);
+  for (const word of words) {
+    expect(word.transform.y - label.transform.y).toBeGreaterThan(0.06);
+    for (const { clip, track } of all) {
+      if (clip.type !== "caption") continue;
+      const isWith =
+        clip.startMs < word.startMs + word.durationMs &&
+        clip.startMs + clip.durationMs > word.startMs;
+      const y = clip.y ?? track.captionStyle!.y;
+      if (isWith) expect(Math.abs(y - word.transform.y)).toBeGreaterThan(0.08);
+    }
+  }
 });
 
 test("the words of a voice get their times, also with a name that was misheard", () => {

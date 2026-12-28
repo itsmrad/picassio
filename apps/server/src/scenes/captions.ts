@@ -8,20 +8,21 @@ import {
   newId,
   SAFE,
 } from "@picassio/core";
-import { type FilmPlan, FPS, type PlannedSound, type SaidWord } from "@picassio/scenes";
+import { type FilmPlan, FPS, type SaidWord } from "@picassio/scenes";
 import { clearOfFaces } from "@picassio/scenes/check";
 
 const MOST_WORDS = 3;
 /** So that a group is one line, or two short ones. */
-const MOST_LETTERS = 18;
+const MOST_LETTERS = 16;
 /** A longer silence ends a group. In seconds. */
 const REST = 0.25;
 /** Words stay a moment after they are said, so that short ones can be read. */
 const LINGER = 0.3;
 const MARK = /[.,!?…:;।–—]["'”’)]*$/;
+const SENTENCE = /[.!?…।]["'”’)]*$/;
 /** Words that say little by themselves, and so do not end a group. */
 const LEANS =
-  /^(a|an|the|and|or|but|to|of|in|on|at|by|for|from|with|is|was|are|his|her|its|my|your|their|our|no|so|as|if|than)$/i;
+  /^(a|an|the|and|or|but|to|of|in|on|at|by|for|from|with|is|was|are|his|her|its|my|your|their|our|no|so|as|if|than|it|he|she|we|they|you|me|him|them|us|i)$/i;
 
 /** One to three words that are read at once. Never over a rest, a comma, or a cut of the picture. */
 export function groupWords(words: SaidWord[], cuts: number[]): SaidWord[][] {
@@ -52,6 +53,24 @@ export function groupWords(words: SaidWord[], cuts: number[]): SaidWord[][] {
   return groups;
 }
 
+/**
+ * The words that count: those the story marks, and in a sentence without any its last word that says
+ * something, because that is where a voice puts the weight.
+ */
+export function stressed(words: SaidWord[]): SaidWord[] {
+  const all = words.map((word) => ({ ...word }));
+  let first = 0;
+  for (const [i, { text }] of all.entries()) {
+    if (i < all.length - 1 && !SENTENCE.test(text)) continue;
+    const sentence = all.slice(first, i + 1);
+    first = i + 1;
+    if (sentence.some(({ stress }) => stress)) continue;
+    const last = sentence.findLast((word) => !LEANS.test(word.text.replace(/\P{L}/gu, "")));
+    if (last && sentence.length > 1) last.stress = true;
+  }
+  return all;
+}
+
 /** Large, and only the words that count are in colour. */
 export function captionStyle(canvas: Canvas): CaptionStyle {
   const { text, ...style } = captionLook({ canvas }, "bold");
@@ -73,11 +92,13 @@ export function filmCaptions(
   style: CaptionStyle,
   canvas: Canvas,
   startMs: number,
+  /** The highest that they may stand. */
+  top: number = SAFE.top,
 ): ClipOf<"caption">[] {
   const cuts = plan.shots.map(({ from }) => from / FPS);
-  const groups = plan.sound.lines.flatMap(({ words }) => groupWords(words, cuts));
+  const groups = plan.sound.lines.flatMap(({ words }) => groupWords(stressed(words), cuts));
   groups.sort((a, b) => a[0]!.from - b[0]!.from);
-  const heights = heightsOf(plan, groups, style, canvas);
+  const heights = heightsOf(plan, groups, style, canvas, top);
   const ms = (seconds: number) => Math.round(seconds * 1000);
   return groups.flatMap((group, i): ClipOf<"caption">[] => {
     const from = group[0]!.from;
@@ -110,17 +131,20 @@ const shotAt = (cuts: number[], time: number) =>
     cuts.findLastIndex((cut) => cut <= time + 0.51 / FPS),
   );
 
+/** How many moments of a shot are looked at, because people move. */
+const LOOKS = 8;
 /** For each shot one height, so that words do not jump while a picture stands. */
 function heightsOf(
   plan: FilmPlan,
   groups: SaidWord[][],
   style: CaptionStyle,
   canvas: Canvas,
+  top: number,
 ): number[] {
   const cuts = plan.shots.map(({ from }) => from / FPS);
   const { size, maxWidth } = style.text;
   const tall = isTall(canvas);
-  const others = tall ? [0.5, SAFE.top + size, 0.32] : [0.14];
+  const others = tall ? [0.5, top + size, 0.32] : [0.14];
   return plan.shots.map((_, i) => {
     const here = groups.filter((group) => shotAt(cuts, group[0]!.from) === i);
     if (!here.length) return style.y;
@@ -133,7 +157,8 @@ function heightsOf(
       ...{ x: 0.5, wide: Math.min(widest, maxWidth) },
       high: size * LINE * Math.ceil(widest / maxWidth),
     };
-    const times = here.flatMap((group) => [group[0]!.from + 0.05, group.at(-1)!.to]);
+    const [from, to] = [here[0]![0]!.from, here.at(-1)!.at(-1)!.to];
+    const times = Array.from({ length: LOOKS }, (_, k) => from + ((k + 0.5) / LOOKS) * (to - from));
     return clearOfFaces(
       plan,
       times,
@@ -141,7 +166,3 @@ function heightsOf(
     ).y;
   });
 }
-
-/** Whether something is said at a moment, so that other words keep away from the captions. */
-export const isSaidIn = ({ lines }: PlannedSound, from: number, to: number) =>
-  lines.some((line) => from < line.from + line.seconds && to > line.from);

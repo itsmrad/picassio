@@ -11,7 +11,7 @@ import { type FilmPlan, FPS, SHAPES } from "@picassio/scenes";
 import { clearOfFaces } from "@picassio/scenes/check";
 import type { Draft } from "../agent/draft.ts";
 import { type Asset, Assets } from "../assets/service.ts";
-import { captionStyle, filmCaptions, isSaidIn } from "./captions.ts";
+import { captionStyle, filmCaptions } from "./captions.ts";
 
 /** What voices are brought to, in LUFS, and how far below them music stays. */
 const VOICE_LUFS = -15;
@@ -100,7 +100,9 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
       },
     });
   }
-  addCaptions(draft, plan, at, own);
+  const tall = isTall(canvas);
+  const labelled = { y: tall ? SAFE.top + 0.02 : 0.06, size: tall ? 0.02 : 0.035 };
+  const taken = addCaptions(draft, plan, at, own, label ? labelled : undefined);
 
   const add = (role: "music" | "sfx", file: Asset, startMs: number, gainDb: number) => {
     const durationMs = Math.min(file.durationMs ?? 0, at + length - startMs);
@@ -132,11 +134,10 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
     const wanted = speaks ? VOICE_LUFS - MUSIC_BELOW : ALONE_LUFS;
     add("music", music, at, wanted + ducked - (loudness[music.id] ?? wanted));
   }
-  addWords(draft, canvas, plan, ms, own);
+  addWords(draft, canvas, plan, ms, own, taken);
   if (label)
     addText(draft, canvas, label, at, length, own, {
-      y: isTall(canvas) ? SAFE.top + 0.02 : 0.06,
-      size: isTall(canvas) ? 0.02 : 0.035,
+      ...labelled,
       weight: 700,
     });
   return placed;
@@ -160,19 +161,44 @@ function removeOld(draft: Draft, mainId: string, replaces: string[]): number {
   return last ? clipEnd(last) : 0;
 }
 
-function addCaptions(draft: Draft, plan: FilmPlan, at: number, own: (id: string) => string) {
+/** A part of the height of the picture where something is written already. */
+interface Taken {
+  y: number;
+  /** From its middle to its edge. */
+  half: number;
+  from: number;
+  to: number;
+}
+
+/** Answers with where they stand, so that nothing else is written over them. */
+function addCaptions(
+  draft: Draft,
+  plan: FilmPlan,
+  at: number,
+  own: (id: string) => string,
+  label?: { y: number; size: number },
+): Taken[] {
   const { canvas } = draft.doc;
   const style = captionStyle(canvas);
-  const clips = filmCaptions(plan, style, canvas, at);
-  if (!clips.length) return;
+  const end = at + Math.round(plan.seconds * 1000);
+  const under = label && label.y + label.size;
+  const clips = filmCaptions(plan, style, canvas, at, under);
+  const taken = clips.map(({ y = style.y, startMs, durationMs, words }) => ({
+    y,
+    half: style.text.size * (words.length > 1 ? 1.15 : 0.6),
+    ...{ from: startMs, to: startMs + durationMs },
+  }));
+  if (label) taken.push({ y: label.y, half: label.size / 2, from: at, to: end });
+  if (!clips.length) return taken;
   const from = clips[0]!.startMs;
-  const track = draft.trackFor("captions", from, at + Math.round(plan.seconds * 1000) - from);
+  const track = draft.trackFor("captions", from, end - from);
   if (!track.clips.length)
     draft.do({ type: "track.update", trackId: track.id, patch: { captionStyle: style } });
   for (const clip of clips) {
     own(clip.id);
     draft.do({ type: "clip.add", trackId: track.id, clip });
   }
+  return taken;
 }
 
 const SHOWN_MS = 750;
@@ -183,6 +209,7 @@ function addWords(
   plan: FilmPlan,
   ms: (time: number) => number,
   own: () => string,
+  taken: Taken[],
 ) {
   const { noises } = plan.sound;
   const shown = noises.filter((n) => n.word);
@@ -191,14 +218,16 @@ function addWords(
   for (const [i, { word, from }] of shown.entries()) {
     const next = shown[i + 1];
     const long = Math.min(SHOWN_MS, next ? Math.max(200, ms(next.from) - ms(from)) : SHOWN_MS);
-    const isSaid = isSaidIn(plan.sound, from, from + long / 1000);
     const usual = tall ? [0.2, 0.26, 0.23][i % 3]! : 0.2;
-    // Where the captions are is free while nobody speaks.
-    const heights = tall ? [0.17, 0.33, 0.4, 0.47] : [0.12, 0.35, 0.5, 0.62];
+    const heights = tall ? [0.17, 0.33, 0.4, 0.47, 0.6] : [0.12, 0.35, 0.5, 0.62, 0.8];
+    const near = taken.filter((one) => ms(from) < one.to && ms(from) + long > one.from);
+    // It leans, so it takes more than its size.
+    const isFree = (y: number) => near.every((one) => Math.abs(one.y - y) > one.half + size * 0.75);
+    const free = [usual, ...heights].filter(isFree);
     const { x, y } = clearOfFaces(
       plan,
       [0, 0.1, 0.2, 0.3, 0.5, 0.7].map((k) => from + k),
-      [usual, ...heights, ...(isSaid ? [] : [tall ? 0.6 : 0.8])].map((y) => ({
+      (free.length ? free : heights).map((y) => ({
         x: [0.38, 0.6, 0.48][i % 3]!,
         y,
         wide: Math.min(0.9, (word!.length * 0.62 * size * canvas.height) / canvas.width),
