@@ -2,9 +2,10 @@ import {
   applyEffects,
   applyOps,
   type Effect,
-  Op,
+  type Op,
   type OpInput,
   type ProjectDoc,
+  readOps,
 } from "@picassio/core";
 
 export interface CommitResult {
@@ -73,7 +74,7 @@ export class ProjectSync {
 
   /** Throws OpError, and changes nothing, when the edit is not possible. */
   commit(shown: ProjectDoc, label: string, input: readonly OpInput[]) {
-    const ops = input.map((op) => Op.parse(op));
+    const ops = readOps(input);
     const doc = applyOps(shown, ops);
     const edit = { ops, label, commitId: crypto.randomUUID() };
     this.waiting.push(edit);
