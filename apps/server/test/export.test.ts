@@ -1002,6 +1002,38 @@ test("a cancelled export can run again, until its saved project is swept away", 
   expect([late.status, late.error]).toEqual(["failed", "This export is too old. Start a new one."]);
 }, 60_000);
 
+test("an export that was finished when the server stopped is not made again", async () => {
+  const { storage, jobs, ffmpeg, database, config } = server.services;
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const enqueue = jobs.enqueue.bind(jobs);
+  let tries = 0;
+  const queueing = vi.spyOn(jobs, "enqueue").mockImplementation(async (input, tx) => {
+    // The asset is there, and the job is not done yet. With `tx` it is the same call, further in.
+    if (!tx && input.type === "asset.ingest" && ++tries === 1) throw new Error("It stopped here.");
+    return enqueue(input, tx);
+  });
+  const storing = vi.spyOn(storage, "putFile");
+  const probing = vi.spyOn(ffmpeg, "probe");
+  try {
+    const { jobId, asset, path } = await exported(id, { format: "png" });
+    expect(tries).toBe(2);
+    const stored = storing.mock.calls.map(([key]) => key);
+    expect(stored.filter((key) => key === `exports/${jobId}/original`)).toHaveLength(1);
+    const results = probing.mock.calls.filter(([file]) => file.endsWith("result.png"));
+    expect(results).toHaveLength(1);
+    expect(statSync(path).size).toBe(asset.sizeBytes);
+    const made = (await server.services.assets.list(ana.userId, {})).filter(
+      (a) => a.files.original === asset.files.original,
+    );
+    expect(made).toHaveLength(1);
+    const previews = { type: "asset.ingest", ownerId: ana.userId, payload: { assetId: asset.id } };
+    await until(async () => !(await jobs.unfinished(previews, database.db)), 30_000);
+    expect(existsSync(join(config.DATA_DIR, "work", `export-${jobId}`))).toBe(false);
+  } finally {
+    for (const spy of [queueing, storing, probing]) spy.mockRestore();
+  }
+}, 60_000);
+
 test("a file that was stored but never became an asset goes, and a finished export stays", async () => {
   const { services } = server;
   const { storage, projects, jobs } = services;
