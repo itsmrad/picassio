@@ -1,4 +1,4 @@
-import { Clapperboard, Ellipsis, Film } from "lucide-react";
+import { Clapperboard, Ellipsis, Film, Scissors } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
@@ -6,6 +6,7 @@ import { ACCEPT } from "../dock/uploads.ts";
 import { projectDownloads } from "../export/project-downloads.ts";
 import { ago, length } from "../lib/format.ts";
 import { inkOn, onBlack } from "../lib/ink.ts";
+import { People } from "../people/people.tsx";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
@@ -16,14 +17,8 @@ import { Menu, type MenuEntry, menuItem } from "../ui/menu.tsx";
 import { useActions } from "../ui/shortcuts.ts";
 import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
-import {
-  FORMATS,
-  MATCH_FIRST,
-  type ProjectItem,
-  useCreateProject,
-  useProjectActions,
-  useProjects,
-} from "./use-projects.ts";
+import { type ProjectItem, useProjects } from "./project-list.ts";
+import { FORMATS, MATCH_FIRST, useCreateProject, useProjectActions } from "./use-projects.ts";
 
 const OpenProjectDialog = lazy(async () => ({
   default: (await import("./open-project-dialog.tsx")).OpenProjectDialog,
@@ -175,6 +170,18 @@ export function ProjectsPage() {
           </Link>
         </li>
       </ul>
+      <Link
+        href="/clips"
+        className="mb-6 flex items-center gap-3 rounded-control bg-bg-2 px-4 py-3 hover:bg-bg-3"
+      >
+        <Scissors aria-hidden className="size-4 shrink-0 text-text-2" />
+        <span className="min-w-0">
+          <span className="block font-medium">Make clips from a long video</span>
+          <span className="block text-sm text-text-2">
+            Turn a talk or a stream into short clips with captions.
+          </span>
+        </span>
+      </Link>
 
       {projects.error && !projects.data && (
         <EmptyState
@@ -238,14 +245,21 @@ function ProjectCell({ project }: { project: ProjectItem }) {
   const actions = useProjectActions();
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [people, setPeople] = useState(false);
   const options = useRef<HTMLButtonElement>(null);
+  const { role } = project;
   const items: MenuEntry[] = [
-    { label: "Rename", movesFocus: true, onSelect: () => setRenaming(true) },
+    role !== "viewer" && {
+      label: "Rename",
+      movesFocus: true,
+      onSelect: () => setRenaming(true),
+    },
+    { label: "People", onSelect: () => setPeople(true) },
     { label: "Duplicate", onSelect: () => void actions.duplicate(project.id) },
     "separator",
     ...projectDownloads(project),
-    "separator",
-    { label: "Move to bin", danger: true, onSelect: () => setRemoving(true) },
+    role === "owner" && "separator",
+    role === "owner" && { label: "Move to bin", danger: true, onSelect: () => setRemoving(true) },
   ];
   const href = `/project/${project.id}`;
   return (
@@ -278,6 +292,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
                 </Link>
               )}
               <p className="truncate text-sm text-text-2">
+                {role !== "owner" && (role === "viewer" ? "View only, " : "Shared, ")}
                 {project.durationMs > 0 && `${length(project.durationMs)}, `}
                 {ago(project.updatedAt)}
               </p>
@@ -295,6 +310,16 @@ function ProjectCell({ project }: { project: ProjectItem }) {
           </div>
         </li>
       </ContextMenu>
+      {people && (
+        <People
+          project={project}
+          onClose={() => setPeople(false)}
+          onLeft={() => {
+            setPeople(false);
+            void actions.refresh();
+          }}
+        />
+      )}
       <Dialog
         open={removing}
         onClose={() => setRemoving(false)}

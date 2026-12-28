@@ -4,7 +4,7 @@ type Handlers = Record<string, (event: ServerEvent) => void>;
 
 interface Channel {
   source: EventSource;
-  listeners: Set<{ on: Handlers; onOpen?: () => void }>;
+  listeners: Set<{ on: Handlers; onOpen?: () => void; onRefused?: () => void }>;
   /** Event types the source already forwards. */
   types: Set<string>;
   lastId: string;
@@ -16,12 +16,18 @@ const RETRY_MS = 3000;
 /**
  * Calls a handler for each event of its type, until the returned function is called. Missed events
  * arrive after a reconnect. `onOpen` is called whenever the connection opens, also the first time:
- * what changed between reading something and listening sends no event, so read it again.
+ * what changed between reading something and listening sends no event, so read it again. `onRefused`
+ * is called each time the server refuses the connection, which may be because access has ended.
  */
-export function listen(projectId: string | null, on: Handlers, onOpen?: () => void): () => void {
+export function listen(
+  projectId: string | null,
+  on: Handlers,
+  onOpen?: () => void,
+  onRefused?: () => void,
+): () => void {
   const key = projectId ?? "";
   const channel = channels.get(key) ?? open(key);
-  const listener = { on, onOpen };
+  const listener = { on, onOpen, onRefused };
   channel.listeners.add(listener);
   for (const type of Object.keys(on)) forward(channel, type);
   return () => {
@@ -59,6 +65,9 @@ function watch(channel: Channel, projectId: string) {
   source.onerror = () => {
     // The browser retries a dropped connection, but gives up when a restarting server answers 502.
     if (source.readyState !== EventSource.CLOSED) return;
+    for (const listener of [...channel.listeners]) listener.onRefused?.();
+    // One of them may have stopped listening.
+    if (!channel.listeners.size) return;
     channel.retry = setTimeout(() => {
       const types = [...channel.types];
       channel.types.clear();

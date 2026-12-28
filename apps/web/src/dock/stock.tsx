@@ -1,9 +1,7 @@
 import type { AssetKind } from "@picassio/core";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import type { InferResponseType } from "hono/client";
 import { Image, Pause, Play, Search } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { create } from "zustand";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
 import { KeyMessage, providerName, useProviders } from "../settings/key-link.tsx";
@@ -17,9 +15,7 @@ import { applyStarted, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
 import { useAddToTimeline } from "./library.tsx";
 import { Listen } from "./listen.tsx";
-
-type Item = InferResponseType<typeof api.stock.$get, 200>["items"][number];
-type Source = Item["source"];
+import { ANY, type Asked, type Item, type Source, useAsked } from "./stock-search.ts";
 
 const KINDS: Option<AssetKind>[] = [
   { value: "image", label: "Pictures" },
@@ -34,18 +30,7 @@ const SOURCES: Record<AssetKind, Source[]> = {
 };
 /** Openverse needs no key, so it is not among the providers. */
 const nameOf = (id: Source) => (id === "openverse" ? "Openverse" : providerName(id));
-const ANY = "any";
 const LAST_PAGE = 20;
-
-interface Asked {
-  query: string;
-  kind: AssetKind;
-  source: Source | typeof ANY;
-}
-const NOTHING: Asked = { query: "", kind: "image", source: ANY };
-/** Kept while another tab is open. */
-const useAsked = create(() => NOTHING);
-export const forgetStock = () => useAsked.setState(NOTHING);
 
 /** Without a source, the server asks the first one that this person can use. */
 function useFound({ query, kind, source }: Asked) {

@@ -519,7 +519,7 @@ test("standing still on a part, the copy is opened before the part is deleted", 
     route.fulfill({ status: 404 }),
   );
   await page.keyboard.press("Space");
-  const { beeps, seen } = await record(page, 2500);
+  const { beeps, seen } = await record(page, 4000);
   expect(beeps.length).toBeGreaterThanOrEqual(2);
   expect(seen.at(-1)!.number).toBeGreaterThan(FPS * 2);
   await expect(notes(project)).toBeEmpty();

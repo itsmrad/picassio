@@ -1,6 +1,6 @@
 import { type AssetRef, type Clip, clipEnd, type Track } from "@picassio/core";
 import { memo } from "react";
-import { useEditorStore } from "../editor/store.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
 import { Menu } from "../ui/menu.tsx";
 import { ClipView, clipName } from "./clip.tsx";
 import { transitionMenu } from "./clip-menu.ts";
@@ -79,6 +79,7 @@ export const Lane = memo(function Lane(props: {
   const zooming = useView((s) => s.zooming);
   const focused = useView((s) => s.focused);
   const phone = useView((s) => s.phone);
+  const isViewer = useEditor((s) => s.role === "viewer");
   const { shown, runs } = sortOut(track.clips, focused, fromMs, toMs, pxPerMs, selected);
   return (
     <>
@@ -113,6 +114,7 @@ export const Lane = memo(function Lane(props: {
       {track.kind === "visual" &&
         track.role !== "captions" &&
         !track.locked &&
+        !isViewer &&
         !zooming &&
         // Nothing would show it to a finger, which would only meet it by accident.
         !phone &&

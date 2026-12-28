@@ -1,5 +1,5 @@
 import { findsNobody, streamed } from "../../server/test/provider.ts";
-import { answerForStudio } from "./script-studio.ts";
+import { answerForStudio, HEARD } from "./script-studio.ts";
 
 type Block = string | { tool: string; input: unknown };
 interface Message {
@@ -60,6 +60,12 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 export function scriptModel() {
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://api.elevenlabs.io/")) {
+      if (String(url).endsWith("/user/subscription"))
+        return Response.json({ tier: "free", character_count: 0, character_limit: 10_000 });
+      await wait(1500);
+      return Response.json({ language_code: "en", words: HEARD });
+    }
     if (!String(url).startsWith("https://api.anthropic.com/")) return real(url, init);
     const checked = findsNobody(String(url), init);
     if (checked) return checked;

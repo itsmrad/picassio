@@ -1,6 +1,6 @@
 import { freeze, produce } from "immer";
 import { z } from "zod";
-import { isTall, newCaptionStyle } from "./captions.ts";
+import { isTall, newCaptionStyle } from "./caption-style.ts";
 import {
   AssetRef,
   Canvas,

@@ -30,22 +30,8 @@ test("comments are listed by their time, marked as done, and deleted", async () 
   const later = (await write(project, 4000, "Too loud")).body;
   const first = (await write(project, 1500, "  Shorter\nplease ")).body;
   expect(await list(project)).toEqual([
-    {
-      id: first.id,
-      name: null,
-      atMs: 1500,
-      text: "Shorter\nplease",
-      done: false,
-      createdAt: first.createdAt,
-    },
-    {
-      id: later.id,
-      name: null,
-      atMs: 4000,
-      text: "Too loud",
-      done: false,
-      createdAt: later.createdAt,
-    },
+    { ...first, atMs: 1500, text: "Shorter\nplease", done: false, name: null, mayDelete: true },
+    { ...later, atMs: 4000, text: "Too loud", done: false, name: null, mayDelete: true },
   ]);
   const one = `/api/projects/${project}/comments/${first.id}`;
   expect((await ana("PATCH", one, { done: true })).body.done).toBe(true);

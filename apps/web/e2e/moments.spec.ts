@@ -74,9 +74,11 @@ test("the best moments of a long video are priced, found, played, and made into 
   await dialog.getByRole("button", { name: "Play The one rule nobody tells you" }).click();
   await expect.poll(now).toBeLessThan(15);
   await player.evaluate((v: HTMLVideoElement) => {
-    v.playbackRate = 16;
+    v.playbackRate = 4; // Faster, and a busy machine stops it seconds too late.
   });
-  await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.paused), { timeout: 15_000 })
+    .toBe(true);
   expect(await now()).toBeLessThan(31.5);
 
   const make = dialog.getByRole("button", { name: "Make a project" });

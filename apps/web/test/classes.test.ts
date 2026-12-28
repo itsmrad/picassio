@@ -24,7 +24,8 @@ test("every class for a colour, a text size, or a corner makes a style", () => {
   for (const file of readdirSync(SRC, { recursive: true, encoding: "utf8" })) {
     if (!/\.tsx?$/.test(file)) continue;
     for (const word of readFileSync(join(SRC, file), "utf8").split(/[\s"'`{}]+/)) {
-      if (THEMED.test(word)) places.set(word, file);
+      // "from-link" is an address of the server, not the start of a colour change.
+      if (THEMED.test(word) && word !== "from-link") places.set(word, file);
     }
   }
   const words = [...places.keys()];

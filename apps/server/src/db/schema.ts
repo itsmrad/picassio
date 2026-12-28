@@ -15,6 +15,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { InvitedRole } from "../access/project.ts";
 import type { Scope } from "../access/service.ts";
 import type { Analysis } from "../style/analyse.ts";
 import type { StyleReport } from "../style/apply.ts";
@@ -123,7 +124,10 @@ export const projects = pgTable(
     createdAt,
     updatedAt,
   },
-  (t) => [index("projects_owner").on(t.ownerId, t.updatedAt)],
+  (t) => [
+    index("projects_owner").on(t.ownerId, t.updatedAt),
+    index("projects_removed").on(t.deletedAt).where(sql`${t.deletedAt} is not null`),
+  ],
 );
 
 export type RevisionAuthor = "user" | "agent" | "system";
@@ -139,6 +143,11 @@ export const revisions = pgTable(
     kind: text("kind").$type<"edit" | "undo" | "redo">().notNull(),
     author: text("author").$type<RevisionAuthor>().notNull(),
     label: text("label").notNull(),
+    /**
+     * Whose edit it is, also when their agent made it. null counts as the owner's: it is from before
+     * others could join, or its person deleted their account.
+     */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     /** Edits that belong together, such as one agent turn, are undone together. */
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */
@@ -157,6 +166,7 @@ export const revisions = pgTable(
   (t) => [
     primaryKey({ columns: [t.projectId, t.revision] }),
     uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+    index("revisions_user").on(t.userId),
   ],
 );
 
@@ -281,6 +291,66 @@ export const assets = pgTable(
   (t) => [
     index("assets_owner").on(t.ownerId, t.createdAt),
     index("assets_project").on(t.projectId, t.createdAt),
+    index("assets_unfinished").on(t.createdAt).where(sql`${t.status} = 'uploading'`),
+  ],
+);
+
+// Working together ------------------------------------------------------------------------------
+
+/** People who work on somebody else's project. Its owner is `projects.ownerId`, and never here. */
+export const projectMembers = pgTable(
+  "project_members",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: text("role").$type<InvitedRole>().notNull(),
+    createdAt,
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.userId] }),
+    index("project_members_user").on(t.userId),
+  ],
+);
+
+export const projectInvites = pgTable(
+  "project_invites",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** In small letters. Only an account with this address can accept. */
+    email: text("email").notNull(),
+    role: text("role").$type<InvitedRole>().notNull(),
+    /** SHA-256 of the secret in the link. */
+    hash: text("hash").notNull().unique(),
+    expiresAt: time("expires_at").notNull(),
+    createdAt,
+  },
+  (t) => [uniqueIndex("project_invites_email").on(t.projectId, t.email)],
+);
+
+/**
+ * Files from elsewhere in a person's library that they put into a shared project. This, and not
+ * the document, lets the others read them: a document can name any id. See `shareFiles`.
+ */
+export const projectAssets = pgTable(
+  "project_assets",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.assetId] }),
+    index("project_assets_asset").on(t.assetId),
   ],
 );
 
@@ -456,9 +526,15 @@ export const comments = pgTable(
     atMs: integer("at_ms").notNull(),
     text: text("text").notNull(),
     done: boolean("done").notNull().default(false),
+    /** Who wrote it. Null means the owner: from before others could, or their account is gone. */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt,
   },
-  (t) => [index("comments_project").on(t.projectId, t.atMs), index("comments_share").on(t.shareId)],
+  (t) => [
+    index("comments_project").on(t.projectId, t.atMs),
+    index("comments_share").on(t.shareId),
+    index("comments_user").on(t.userId),
+  ],
 );
 
 // Chat ----------------------------------------------------------------------------------------
@@ -585,6 +661,10 @@ export const jobs = pgTable(
   (t) => [
     index("jobs_ready").on(t.priority, t.runAt).where(sql`${t.status} in ('queued', 'running')`),
     index("jobs_project").on(t.projectId, t.createdAt),
+    index("jobs_sent").on(t.finishedAt).where(sql`${t.type} = 'webhook.send'`),
+    index("jobs_snapshots")
+      .on(t.finishedAt)
+      .where(sql`${t.type} = 'export' and jsonb_exists(${t.payload}, 'snapshot')`),
     uniqueIndex("jobs_idempotency").on(t.ownerId, t.idempotencyKey),
   ],
 );
@@ -702,11 +782,12 @@ export const usage = pgTable(
   },
   (t) => [
     index("usage_owner").on(t.ownerId, t.createdAt),
-    index("usage_run").on(t.runId),
+    // With the cost, so that adding it up does not read the table.
+    index("usage_run").on(t.runId, t.costUsd),
     index("usage_project").on(t.projectId).where(sql`${t.projectId} is not null`),
     index("usage_open").on(t.jobId).where(sql`${t.status} in ('reserved', 'sent')`),
     index("usage_key").on(t.keyId, t.createdAt),
-    index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
+    index("usage_platform").on(t.provider, t.costUsd).where(sql`${t.paidBy} = 'platform'`),
   ],
 );
 
@@ -757,5 +838,9 @@ export const events = pgTable(
     data: jsonb("data").$type<Record<string, unknown>>().notNull(),
     createdAt,
   },
-  (t) => [index("events_owner").on(t.ownerId, t.id), index("events_project").on(t.projectId, t.id)],
+  (t) => [
+    index("events_owner").on(t.ownerId, t.id),
+    index("events_project").on(t.projectId, t.id),
+    index("events_created").on(t.createdAt),
+  ],
 );

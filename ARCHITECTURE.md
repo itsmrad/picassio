@@ -76,8 +76,10 @@ are kerned share a slice, because a browser does not kern across two files.
 
 The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
 Files in `/assets` have their content in their name and are kept for a year; the page is asked for each
-time. `index.html` asks for the session, and at a project's address for the editor, before the app runs.
-The side panels follow once the project is open, so import a panel in `dock.tsx` as the others are.
+time. `index.html` asks for the session, and for the page at this address, before the app runs: see
+`PAGES` in `vite.config.ts`. The side panels follow once the project is open, so import a panel in
+`dock.tsx` as the others are. Anything else that shows only after a press loads with `part` from
+`ui/part.tsx`.
 
 `npm run size --workspace @picassio/web` fails when a page is more than a tenth over
 `apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
@@ -219,6 +221,15 @@ top. The export window draws its preview from the same. The text to publish with
 (`smart/publish.ts`). The model names lines of what is said, never times, and `chaptersFrom` in
 `packages/core` keeps only chapters that video sites accept.
 
+A `clips.make` job (`smart/clips.ts`) turns one long video into short projects. It waits for the
+transcript, picks the clips (`smart/highlights.ts`), and starts one `smart.highlight` job for each. What is
+done is kept in the job's payload, so a worker that takes over does not start or pay for a finished step
+again. The model gives four scores for each clip, and `score` is our sum of them. It then reads every clip
+once more alone, and those that are not clear without the rest are dropped.
+
+An `asset.link` job (`assets/from-link.ts`) fetches a video from a link into the library, through the same
+gate as style examples (`style/import-link.ts`), and hands it over like the end of an upload.
+
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
 document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
@@ -271,6 +282,40 @@ holds the event itself when it fits, so that no process has to read it. Browsers
 `/api/events` (server-sent events) and catch up after a disconnect. On Neon, the job list is also a
 live query through Neon Realtime.
 
+Others in a shared project hear only of the types in `FOR_ALL`. Add a new type there if it is for
+everyone in the project. `project.access` makes open pages check again who may be there.
+
+## Working together
+
+A project has one owner. Others join it by an invitation, as an editor or a viewer
+(`services.people`). `access/project.ts` is the only place that decides what a person may do:
+`may(userId, "read" | "edit" | "own", projectId)` in a query, `requireRight` before a write.
+
+- In a service, `ownerId` as an argument is the person who asks. In `projects` it is the owner of the
+  project; in `jobs`, `runs`, `chats`, and `usage`, whoever started it; in `assets`, whoever added it.
+- Chats, runs, jobs, and money stay with whoever started them. Nobody can spend another person's money:
+  only the person who made a file can try it again.
+- Undo and redo go through one's own edits (`revisions.user_id`). Another person's can be taken back
+  only by choosing it in the history.
+- A file can be read by those who can see the project it was added in. A file from elsewhere is shared
+  through `project_assets`, only by its owner. The id of a file in a project's document opens nothing,
+  and a member can only add files of their own or ones that are in the project already.
+- A viewer only reads, comments too. An editor deletes their own comments and files, and the owner any.
+- Only the owner of a project makes, changes, or ends a public link to a file in it.
+- The clean-up (`Assets.usedBy`) keeps a removed file while a project of anyone who can use it does.
+- `Projects.purge` empties the bin. Files go back to whoever added them, and `keepForOwner` first lets
+  the owner's other projects go on using those of others.
+- Without a role, a project answers 404. A viewer who edits gets 403 `view_only`, and anyone but the
+  owner gets 403 `owner_only` for the owner's things. A project in the bin is there only for its owner.
+- Removing a person cancels their jobs and runs in the project and closes their pages. What they added
+  goes to the owner, and their own projects keep the files of theirs that they use. If the server stops
+  halfway, `assets.rehome` finishes it within the hour.
+- A write to a project holds the member's row, so a request held open cannot outlast the removal.
+  Changing a file's name or tags, making a public link, and sending a part of an upload look only
+  before they start.
+- The page hides what a viewer cannot do (`useEditor((s) => s.role)`), and the editor's store refuses
+  their edits before they are sent. The server decides all the same.
+
 ## AI and money
 
 `services.ai.model(context, "provider/model")` returns a model for the AI SDK. `services.spending`
@@ -308,6 +353,10 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   is what holds it back.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same $1.
+- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same $1. Clips
+  become projects of their own, so a key needs `generate` and `edit`, and may not be limited to one
+  project. A long video takes many minutes, so an answer waits only briefly, and
+  gives the links when it is asked again. A connected program can wait with `progress`.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
@@ -441,16 +490,21 @@ passwords, API keys, saved provider keys, webhooks, and public links, and takes 
 the `user` row. That row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web
 server goes on with such rows, so a crash or a storage that is away only delays it:
 
-1. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
+1. The person leaves the projects of others. What they added there, or lent from their own library,
+   gets the owner of that project. Their own projects close at once for everyone else in them, whose
+   files go back to their own libraries.
+2. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
    `spending` refuses every call for them. Nothing is deleted while a job runs or is about to,
    because it may store a file.
-2. Files go before the rows that name them.
-3. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
+3. Files go before the rows that name them.
+4. Edits and comments that the person made in projects of others stay. They have no name any more and
+   count as the owner's, so the owner's undo can take them back.
+5. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
    Postgres then deletes every row that belongs to it.
 
 | What | How it goes |
 |---|---|
-| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `generation_records`, `reports` | With the `user` row |
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
@@ -491,9 +545,13 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 ## Security
 
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
-- Every query for a user's data filters by owner. Another person's object answers 404.
+- Every query for a user's data filters by owner, or by role with `may`. An object that a person may not
+  see answers 404.
+- An invitation works once, for seven days, and only for the address it was sent to, which must be
+  confirmed. A server without `SMTP_URL` cannot confirm addresses, so there whoever has the link can sign
+  up with that address and use it. Only the hash of the link is stored. API keys cannot see or invite people.
 - Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
-  session and API key, pauses webhooks, removes an AI service at an address of their own, and cancels work
+  session, API key, and open invitation, pauses webhooks, removes an AI service at an address of their own, and cancels work
   that may spend money. Public links to videos stay. Whatever outlives a request, such as a new key or a
   paid job, is saved under `lockAsker`, because a request can be held open until after the reset. Opening a confirm link changes nothing until its button is
   pressed, because programs that check email open links. Google never joins an account that has a password,
