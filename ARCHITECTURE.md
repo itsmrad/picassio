@@ -70,6 +70,12 @@ The side panels follow once the project is open, so import a panel in `dock.tsx`
 `npm run size --workspace @picassio/web` fails when a page is more than a tenth over
 `apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
 
+## Help
+
+The guides in `docs/*.md` and their pictures are built into the app (`apps/web/src/help`), so their
+text has one home. A link from one guide to another stays in the app; a link to a source file is
+shown as plain text.
+
 ## Sound library
 
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
