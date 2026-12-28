@@ -30,6 +30,8 @@ const LISTENERS: Partial<Record<ProviderId, Listener>> = {
 };
 interface Wish {
   language?: string;
+  /** When nobody named a language, the free model finds out whether it is English. */
+  guess?: boolean;
   /** Listen even though the words are known. */
   again?: boolean;
 }
@@ -131,7 +133,7 @@ export class Speech {
     const { assets, database, jobs } = this.deps;
     // The right comes first, so that nobody is asked for a language they may not choose.
     const projectId = await assets.placeToEdit(await assets.get(assetId, ownerId), ownerId);
-    const { provider } = await this.checkSound(assetId, ownerId, options.language);
+    const { provider } = await this.checkSound(assetId, ownerId, options);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
@@ -179,7 +181,7 @@ export class Speech {
     path: string,
     { language, signal }: { language?: string; signal: AbortSignal },
   ): Promise<Transcript & { languageGuessed: boolean }> {
-    const { provider } = await this.chooseListener(context.ownerId, language).catch((error) => {
+    const { provider } = await this.chooseListener(context.ownerId, { language }).catch((error) => {
       if (error instanceof AppError && error.code === "choose_language") return { provider: null };
       throw error;
     });
@@ -190,7 +192,10 @@ export class Speech {
       await convert(this.deps.ffmpeg, ["-i", path, ...format], signal);
       const sound = await openRecording(plain, RATE);
       if (provider === null)
-        return { ...(await this.listenHere(sound, { signal })), languageGuessed: !language };
+        return {
+          ...(await this.listenHere(sound, { language: "en", signal })),
+          languageGuessed: !language,
+        };
       const listener = LISTENERS[provider]!;
       const { key, paidBy } = await this.deps.ai.keyFor(context.ownerId, provider);
       const seconds = sound.samples / sound.rate;
@@ -213,7 +218,7 @@ export class Speech {
 
   /** What `hear` would cost. Nothing when the words are heard here, or cannot be heard at all. */
   async hearingUsd(ownerId: string, durationMs: number, language?: string): Promise<number> {
-    const { provider } = await this.chooseListener(ownerId, language).catch((error) => {
+    const { provider } = await this.chooseListener(ownerId, { language }).catch((error) => {
       if (error instanceof AppError) return { provider: null };
       throw error;
     });
@@ -233,7 +238,7 @@ export class Speech {
 
   /** What a transcript would cost, and about how long it takes. No provider: here, for free. */
   async estimate(assetId: string, ownerId: string, wish: Wish = {}) {
-    const { asset, provider } = await this.checkSound(assetId, ownerId, wish.language);
+    const { asset, provider } = await this.checkSound(assetId, ownerId, wish);
     const listener = provider ? LISTENERS[provider]! : this.local!;
     if (isWritten(asset, wish)) return { provider, model: listener.model, usd: 0, seconds: 1 };
     // Only the sound is paid for, and it can end before the picture does. The waveform knows its length.
@@ -271,7 +276,7 @@ export class Speech {
   }
 
   /** Refuses what cannot be written down, and finds who would do it. */
-  private async checkSound(assetId: string, ownerId: string, language?: string) {
+  private async checkSound(assetId: string, ownerId: string, wish: Wish) {
     const asset = await this.deps.assets.get(assetId, ownerId);
     if (asset.status !== "ready") {
       throw new AppError(409, "not_ready", "Wait until the file is ready, then try again.");
@@ -282,7 +287,7 @@ export class Speech {
     if ((asset.durationMs ?? 0) > LONGEST_MS) {
       throw new AppError(422, "too_long", "Transcripts can cover up to three hours.");
     }
-    return { asset, ...(await this.chooseListener(ownerId, language)) };
+    return { asset, ...(await this.chooseListener(ownerId, wish)) };
   }
 
   private async runJob({ job, signal, progress }: JobContext) {
@@ -354,7 +359,7 @@ export class Speech {
     if (provider === null) {
       const say = (message: string, done = 0) => progress(done, message);
       // Free, so there is nothing to set aside or to count.
-      return done(await this.listenHere(sound, { signal, say }));
+      return done(await this.listenHere(sound, { language, signal, say }));
     }
     const changed = () =>
       new AppError(409, "key_changed", "The key for transcripts changed. Start it again.");
@@ -416,12 +421,12 @@ export class Speech {
 
   /**
    * ElevenLabs, except for Indian languages, which Sarvam knows better. Without a key for either,
-   * English is written down on this machine. It has to be chosen, because other languages would come
-   * out as made-up English.
+   * English is written down on this machine. It has to be chosen or looked for, because other
+   * languages would come out as made-up English.
    */
   private async chooseListener(
     ownerId: string,
-    language?: string,
+    { language, guess }: Wish,
   ): Promise<{ provider: ProviderId | null }> {
     const indian = language && language !== "en" && SARVAM_LANGUAGES.includes(language);
     const order: ProviderId[] = indian ? ["sarvam", "elevenlabs"] : ["elevenlabs", "sarvam"];
@@ -431,7 +436,7 @@ export class Speech {
         return { provider };
       }
     }
-    if (this.local && language === "en") return { provider: null };
+    if (this.local && (language === "en" || (guess && !language))) return { provider: null };
     if (this.local && !language) {
       const message =
         "Free transcripts are only for English. If this is English, choose it and try again. For other languages, add a key for ElevenLabs or Sarvam in Settings.";

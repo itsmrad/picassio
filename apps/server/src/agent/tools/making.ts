@@ -96,13 +96,15 @@ export const transcribe = defineTool({
       await session.reloadFiles();
       return { text: `${name} has a transcript already.` };
     }
-    const { usd, seconds } = await speech.estimate(id, ownerId, { language });
+    const { usd, seconds } = await speech.estimate(id, ownerId, { language, guess: true });
     if (usd > MEDIA_LIMIT_USD) {
       const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to transcribe it in the editor.`;
       throw new AppError(402, "too_expensive", text);
     }
     const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
-    const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...run });
+    const { id: jobId } = await speech.transcribe(id, ownerId, {
+      ...{ language, guess: true, ...run },
+    });
     const job = await waitFor(session, jobId, signal);
     await session.reloadFiles();
     const price = usd ? `It costs about ${dollars(usd)}.` : "It is free.";

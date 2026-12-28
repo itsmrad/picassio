@@ -31,10 +31,21 @@ import type { Services } from "../services.ts";
 import { ask, type Effort } from "../studio/ask.ts";
 import { appErrorIn } from "../studio/runs.ts";
 import type { Look } from "./look.ts";
-import { tighten, titleOps } from "./short.ts";
+import {
+  type Busy,
+  captionBand,
+  captionPlace,
+  headsIn,
+  LEAVE_MS,
+  loudIn,
+  movingIn,
+  PAUSE_MS,
+  tighten,
+  titleOps,
+} from "./short.ts";
 
 const MODEL = "anthropic/claude-haiku-5-5";
-const MOST = 8;
+export const MOST = 8;
 /** With fewer clips than this, weaker ones are shown too. */
 const FEW = 2;
 /** The editor would not post a clip below this. */
@@ -169,6 +180,15 @@ export function checkLength({ durationMs }: Asset): void {
   throw new AppError(422, "too_short", "This video is already short. Pick one over a minute.");
 }
 
+/** Refuses what has no parts to pick, whether or not somebody has written down its words. */
+export function mustHaveParts(asset: Asset): void {
+  mustBeVideo(asset);
+  checkLength(asset);
+  if (asset.transcript && !asset.transcript.words.length) {
+    throw new AppError(422, "no_words", NOTHING_FOUND);
+  }
+}
+
 /** Says what is missing before anything is started or paid for. */
 export async function checkTalk({ jobs }: Services, asset: Asset): Promise<void> {
   mustBeVideo(asset);
@@ -186,7 +206,7 @@ export async function checkTalk({ jobs }: Services, asset: Asset): Promise<void>
 
 const AROUND = { before: 10, after: 10 };
 /** Each clip between its neighbours, for the editor, who has to see what would be missed. */
-export function drafts(picks: Pick[], lines: Phrase[]): string {
+export function drafts(picks: Pick[], lines: Phrase[], isLoud?: Busy): string {
   return picks
     .map((pick) => {
       const { title, firstLine, lastLine } = pick;
@@ -195,7 +215,7 @@ export function drafts(picks: Pick[], lines: Phrase[]): string {
         const i = from + n;
         return `${isKept(pick, i) ? "> " : ""}${numbered(line, i)}`;
       });
-      return `Clip: ${title}, ${secondsOf(pick, lines)} s\n${near.join("")}`;
+      return `Clip: ${title}, ${secondsOf(pick, lines, isLoud)} s\n${near.join("")}`;
     })
     .join("\n");
 }
@@ -245,6 +265,7 @@ export async function findHighlights(
   // Not the project of the file, which may be one that this person cannot see.
   const { ownerId, projectId, id: jobId, workerId } = job;
   const peaks = await loudness(services, asset, signal);
+  const isLoud = loudIn(peaks);
   const lines = sentences(asset.transcript!.words);
   if (!lines.length) throw new PermanentError(NOTHING_FOUND);
   const { about } = wishes;
@@ -254,13 +275,13 @@ export async function findHighlights(
       ...{ ai: services.ai, spend, model: MODEL, effort, signal },
       ...{ rules, context: `<transcript>\n${contained(context)}\n</transcript>`, request },
       schema: Picks,
-      check: ({ clips }) => clips.flatMap((clip) => problemsWith(clip, lines, wishes)),
+      check: ({ clips }) => clips.flatMap((clip) => problemsWith(clip, lines, wishes, isLoud)),
       // Most of it is thinking.
       maxOutputTokens: 16_000,
     }).catch(failForGood(signal, DECLINED));
     if (!value) throw new PermanentError(UNUSABLE);
     // What is still wrong after a second try is left out.
-    return value.clips.filter((clip) => !problemsWith(clip, lines, wishes).length);
+    return value.clips.filter((clip) => !problemsWith(clip, lines, wishes, isLoud).length);
   };
   const subject =
     about && ` The subject, as the person typed it:\n<subject>\n${contained(about)}\n</subject>`;
@@ -270,7 +291,7 @@ export async function findHighlights(
   }
   // Read again on their own, because whoever has just read the whole talk misses what a clip leaves out.
   const edited = found.length
-    ? await pick("high", editorRules(wishes), drafts(found, lines), "Edit the clips.")
+    ? await pick("high", editorRules(wishes), drafts(found, lines, isLoud), "Edit the clips.")
     : [];
   const good = edited.filter((clip) => !clip.unclear?.trim() && scoreOf(clip.scores) >= GOOD);
   // Whoever asked for a number gets it, with the better ones first.
@@ -309,11 +330,21 @@ export function sentences(words: TranscriptWord[]): Phrase[] {
 export const numbered = ({ startMs, text }: Phrase, i: number) =>
   `${i} [${clock(startMs)}] ${text}\n`;
 
-export function parts(lines: Phrase[], most = PART_CHARACTERS): string[] {
+/** The lines in parts of up to `most`, which counts characters unless `size` says otherwise. */
+export function parts(
+  lines: Phrase[],
+  most = PART_CHARACTERS,
+  size = (text: string) => text.length,
+): string[] {
   const texts = [""];
+  let filled = 0;
   for (const [i, phrase] of lines.entries()) {
     const line = numbered(phrase, i);
-    if (texts.at(-1)!.length + line.length > most) texts.push("");
+    filled += size(line);
+    if (filled > most) {
+      texts.push("");
+      filled = size(line);
+    }
     texts[texts.length - 1] += line;
   }
   return texts;
@@ -329,20 +360,35 @@ const isKept = ({ firstLine, lastLine, leaveOut }: Pick, line: number) =>
 const openingOf = (first: Phrase, { firstWords }: Pick) =>
   findWords(first.words, firstWords)[0]?.[0];
 
-/** How long it plays. Its lines exist. */
-function secondsOf(pick: Pick, lines: Phrase[]) {
-  const from = openingOf(lines[pick.firstLine]!, pick)?.startMs ?? lines[pick.firstLine]!.startMs;
-  const all = lines[pick.lastLine]!.endMs - from;
-  // With the pause after it, which goes too.
-  const gone = lines.map((line, i) =>
-    i > pick.firstLine && i < pick.lastLine && !isKept(pick, i)
-      ? lines[i + 1]!.startMs - line.startMs
-      : 0,
-  );
-  return Math.round((all - gone.reduce((sum, ms) => sum + ms, 0)) / 1000);
+/** How long it plays, once what is left out and the empty pauses are gone. Its lines exist. */
+function secondsOf(pick: Pick, lines: Phrase[], isLoud: Busy = () => false) {
+  const opening = openingOf(lines[pick.firstLine]!, pick);
+  let ms = 0;
+  let until: number | undefined;
+  let line = pick.firstLine;
+  for (let i = pick.firstLine; i <= pick.lastLine; i++) {
+    if (!isKept(pick, i)) continue;
+    for (const word of lines[i]!.words) {
+      if (opening && word.startMs < opening.startMs) continue;
+      if (until !== undefined) {
+        const pause = Math.max(0, word.startMs - until);
+        const isCut = i > line + 1 || (pause > PAUSE_MS && !isLoud(until, word.startMs));
+        ms += isCut ? Math.min(pause, LEAVE_MS) : pause;
+      }
+      line = i;
+      ms += Math.max(0, word.endMs - Math.max(word.startMs, until ?? 0));
+      until = Math.max(word.endMs, until ?? 0);
+    }
+  }
+  return Math.round(ms / 1000);
 }
 
-export function problemsWith(pick: Pick, lines: Phrase[], { length }: Wishes): string[] {
+export function problemsWith(
+  pick: Pick,
+  lines: Phrase[],
+  { length }: Wishes,
+  isLoud?: Busy,
+): string[] {
   const { title, firstLine, lastLine, firstWords } = pick;
   const first = lines[firstLine];
   const last = lines[lastLine];
@@ -354,10 +400,12 @@ export function problemsWith(pick: Pick, lines: Phrase[], { length }: Wishes): s
   if (!isKept(pick, firstLine) || !isKept(pick, lastLine)) {
     return [`"${title}" leaves out its own first or last line. Start or end it elsewhere.`];
   }
-  const seconds = secondsOf(pick, lines);
+  const seconds = secondsOf(pick, lines, isLoud);
   const { ask, least, most } = LENGTHS[length];
   if (seconds >= least && seconds < most) return [];
-  return [`"${title}" is ${seconds} seconds long. Make it ${ask}, or leave it out.`];
+  return [
+    `"${title}" is ${seconds} seconds long without its pauses. Make it ${ask}, or leave it out.`,
+  ];
 }
 
 /** Turns the model's picks into exact times, and drops those that are too short, long, or repeated. */
@@ -369,6 +417,7 @@ export function chooseHighlights(
   { length, count }: Wishes = ANY,
 ): Highlight[] {
   const { least, most } = LENGTHS[length];
+  const isLoud = loudIn(peaks);
   const words = lines.flatMap((line) => line.words);
   const chosen: Highlight[] = [];
   const scored = picks.map((pick) => ({ ...pick, score: scoreOf(pick.scores) }));
@@ -382,9 +431,8 @@ export function chooseHighlights(
     const opening = first.words.slice(said).find((word) => !isEmpty(word)) ?? first.words[said]!;
     const range = cutPoints(words, opening, last.words.at(-1)!, durationMs, peaks);
     const without = leftOut(pick, lines, words, durationMs, peaks);
-    const gone = without.reduce((sum, { startMs, endMs }) => sum + endMs - startMs, 0);
-    const seconds = (range.endMs - range.startMs - gone) / 1000;
-    if (seconds < least || seconds > most) continue;
+    const seconds = secondsOf(pick, lines, isLoud);
+    if (seconds < least || seconds >= most) continue;
     if (chosen.some((c) => c.startMs < range.endMs && range.startMs < c.endMs)) continue;
     const from = words.indexOf(opening);
     chosen.push({
@@ -534,13 +582,19 @@ export async function makeHighlightProject(
       Math.min(clip.durationMs, endMs - cut.startMs),
     ],
   );
-  const tightening = tighten(shaped, spokenWords(shaped, said), gone);
+  const look = await options.look();
+  const isLoud = loudIn(await loudness(services, asset, options.signal));
+  const isMoving = movingIn(look);
+  const isBusy: Busy = (from, to) =>
+    [isLoud, isMoving].some((goesOn) => goesOn(cut.startMs + from, cut.startMs + to));
+  const tightening = tighten(shaped, spokenWords(shaped, said), { gone, isBusy });
   const tight = applyOps(shaped, tightening);
   const words = spokenWords(tight, said);
+  captionStyle.y = captionPlace(captionStyle, headsIn(tight, look, projectDurationMs(tight)));
   ops.push(
     ...reshaping,
     ...tightening,
-    ...titleOps(tight, cut.title, await options.look()),
+    ...titleOps(tight, cut.title, look, captionBand(captionStyle)),
     { type: "track.update", trackId: "trk_captions", patch: { captionStyle } },
     {
       type: "captions.set",

@@ -45,8 +45,11 @@ export const HEARD = ["Hello", "Nobody", "Always", "So", "Here", "Two", "It", "T
 /** The lines are those of the talk in `moments.spec.ts`. The last one is only in `HEARD`. */
 const MOMENTS = [
   { firstLine: 1, lastLine: 2, firstWords: "Nobody", title: "The one rule nobody tells you" },
-  { firstLine: 4, lastLine: 5, firstWords: "Here", title: "Two pans are enough" },
-  { firstLine: 7, lastLine: 8, firstWords: "That", title: UNREADABLE },
+  {
+    ...{ firstLine: 3, lastLine: 5, leaveOut: [4], firstWords: "So" },
+    title: "Two pans are enough",
+  },
+  { firstLine: 6, lastLine: 8, leaveOut: [7], firstWords: "It", title: UNREADABLE },
 ].map((clip, i) => ({
   ...{ ...clip, unclear: "", reason: "It opens on a surprising claim." },
   scores: { hook: 96 - i, flow: 90 - i, value: 88 - i, share: 84 - i },

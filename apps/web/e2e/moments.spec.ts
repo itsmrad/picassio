@@ -66,11 +66,13 @@ test("the best moments of a long video are priced, found, played, and made into 
   await expect(moments.first()).toContainText("The one rule nobody tells you");
   await expect(moments.first()).toContainText("It opens on a surprising claim.");
   await expect(moments.first()).toContainText("0:20 long, from 0:10");
+  // Without the line in the middle that is left out.
+  await expect(moments.nth(1)).toContainText(/0:(19|20) long, from 0:31/);
   const player = dialog.locator("video");
   const now = () => player.evaluate((v: HTMLVideoElement) => v.currentTime);
   await dialog.getByRole("button", { name: "Play Two pans are enough" }).click();
-  await expect.poll(now).toBeGreaterThan(40.2);
-  expect(await now()).toBeLessThan(45);
+  await expect.poll(now).toBeGreaterThan(31);
+  expect(await now()).toBeLessThan(36);
   await dialog.getByRole("button", { name: "Play The one rule nobody tells you" }).click();
   await expect.poll(now).toBeLessThan(15);
   await player.evaluate((v: HTMLVideoElement) => {
@@ -102,7 +104,11 @@ test("the best moments of a long video are priced, found, played, and made into 
   await expect(dialog).toBeHidden();
   const made = await (await request.get(`/api/projects/${page.url().split("/").pop()}`)).json();
   expect(made.doc.canvas).toMatchObject({ width: 1080, height: 1920 });
-  expect(made.doc.tracks[0].clips[0]).toMatchObject({ assetId: id });
+  const parts: { assetId: string; inMs: number; durationMs: number }[] = made.doc.tracks[0].clips;
+  expect(parts[0]).toMatchObject({ assetId: id });
+  const plays = (ms: number) =>
+    parts.some(({ inMs, durationMs }) => inMs <= ms && ms < inMs + durationMs);
+  expect([35_000, 45_000, 55_000].map(plays)).toEqual([true, false, true]);
 });
 
 /** In the library, also files of other projects and of none. */

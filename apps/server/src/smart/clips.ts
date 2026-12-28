@@ -8,12 +8,10 @@ import { allUnlessFinished, type Job, type JobContext, PermanentError } from "..
 import type { Services } from "../services.ts";
 import {
   Cut,
-  checkLength,
   findHighlights,
   type Highlight,
   highlightsEstimate,
-  mustBeVideo,
-  NOTHING_FOUND,
+  mustHaveParts,
   Wishes,
 } from "./highlights.ts";
 import { ASPECTS, type Aspect } from "./reframe.ts";
@@ -73,14 +71,10 @@ export async function estimateClips(services: Services, ownerId: string, request
 async function check({ assets, speech }: Services, ownerId: string, request: ClipsRequest) {
   const { assetId, language } = request;
   const asset = await assets.get(assetId, ownerId);
-  mustBeVideo(asset);
-  checkLength(asset);
-  if (asset.transcript && !asset.transcript.words.length) {
-    throw new AppError(422, "no_words", NOTHING_FOUND);
-  }
+  mustHaveParts(asset);
   const listening = asset.transcript
     ? undefined
-    : await speech.estimate(assetId, ownerId, { language: language ?? undefined });
+    : await speech.estimate(assetId, ownerId, { language: language ?? undefined, guess: true });
   return { asset, listening };
 }
 
@@ -152,7 +146,7 @@ async function listen(services: Services, { job, signal, progress }: JobContext)
   const started =
     known ??
     (await speech.transcribe(assetId, ownerId, {
-      language: language ?? undefined,
+      ...{ language: language ?? undefined, guess: true },
       ...{ runId, runLimitUsd },
     }));
   if (!known) await remember(services, job, { listening: started.id });

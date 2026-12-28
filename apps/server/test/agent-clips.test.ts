@@ -198,11 +198,11 @@ test("a linked program picks the clips itself, without a key and for free", asyn
 
   const picks = [pick(1, "Second best", 60), pick(0, "The best", 90)];
   const drafts = await use("make_clips", { ...ask, picks });
-  expect(drafts.text).toContain("Clip: The best\n> 0 [0:00] word0");
+  expect(drafts.text).toContain("Clip: The best, 23 s\n> 0 [0:00] word0");
   expect(drafts.text).toContain("edited true");
 
   const { text } = await use("make_clips", { ...ask, picks, edited: true });
-  expect(text).toContain("It is free.");
+  expect(text).toContain("Picking and making them is free.");
   expect(text.indexOf("[The best]")).toBeLessThan(text.indexOf("[Second best]"));
   expect(model).not.toHaveBeenCalled();
   const [, id] = text.match(/\/project\/(prj_\w+)\)/)!;
@@ -217,4 +217,18 @@ test("picks that lie over each other are sent back", async () => {
   await expect(use("make_clips", { file: "talk.mp4", picks, edited: true })).rejects.toThrow(
     '"The same": overlaps',
   );
+});
+
+test("a video that has no parts to pick is refused in plain words", async () => {
+  const { session, talk, use } = await longTalk({ isProgram: true });
+  const { assets } = server.services;
+  const refusal = async (change: object, input = {}) => {
+    await assets.update(talk.id, change);
+    await session.reloadFiles();
+    return expect(use("make_clips", { file: "talk.mp4", ...input })).rejects;
+  };
+  await (await refusal({}, { part: 2 })).toThrow("The talk has only one part.");
+  const silent = { transcript: { language: "en", words: [] } };
+  await (await refusal(silent)).toThrow("We found no part that works as a short clip.");
+  await (await refusal({ durationMs: 20_000, transcript: null })).toThrow("already short");
 });

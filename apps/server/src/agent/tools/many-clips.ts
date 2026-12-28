@@ -11,6 +11,7 @@ import {
   FIELDS,
   highlightsFrom,
   linesToPickFrom,
+  mustHaveParts,
   newestClips,
   Pick,
   picksToEdit,
@@ -38,7 +39,7 @@ export const makeClips = defineTool({
   name: "make_clips",
   title: "Making clips from a long video",
   description:
-    'Pick the best short parts of a long video by what is said, and make each one a new project of its own, with captions and in its new shape. For requests such as "make 5 clips about pricing from this video". The open project stays as it is, so to make this video itself shorter use cut. It writes down what is said first if needed. It can cost the user money: call it only when they ask for clips, and tell them the price. When it answers with the lines of the talk, you pick the parts: follow the rules in its answer and call it again with picks. The score compares the clips with each other. Never promise that one will be popular.',
+    'Make shorts, clips, or reels out of a long video: pick its best parts by what is said, and make each one a new project of its own, with a title, captions, and in its new shape. For requests such as "make 3 shorts out of this" or "5 clips about pricing from this video". The open project stays as it is, so to make this video itself shorter use cut. It writes down what is said first if needed. It can cost the user money: call it only when they ask for shorts or clips, and tell them the price. When it answers with the lines of the talk, you pick the parts: follow the rules in its answer and call it again with picks. The score compares the clips with each other. Never promise that one will be popular.',
   input: z.object({
     file: z.string().describe("The long video"),
     aspect,
@@ -73,7 +74,10 @@ export const makeClips = defineTool({
     const video = await session.file(file);
     const request = ClipsRequest.parse({ ...wish, captionStyle: captions, assetId: video.id });
     const name = quoted(video.name);
+    const stop = signal ?? new AbortController().signal;
     if (await picksItself(session)) {
+      // Before anybody listens to a video that has no parts to pick.
+      mustHaveParts(video);
       if (!video.transcript) {
         const { language } = request;
         const { text, said } = await transcribe.run(session, {
@@ -84,11 +88,8 @@ export const makeClips = defineTool({
         return { text: `${text} ${next}`, said };
       }
       if (!picks) return linesFor(video, request, part);
-      if (!edited) return draftsFor(video, request, picks);
-      const found = await highlightsFrom(
-        ...([session.services, video, request, picks] as const),
-        signal ?? new AbortController().signal,
-      );
+      if (!edited) return draftsFor(session, video, request, picks, stop);
+      const found = await highlightsFrom(session.services, video, request, picks, stop);
       return begun(session, name, 0, signal, request, found);
     }
     const { usd } = await estimateClips(session.services, ownerId, request);
@@ -114,7 +115,9 @@ async function begun(
   const { id } = await startClips(session.services, ownerId, request, run, found);
   const job = await waitFor(session, id, signal);
   await session.reloadFiles();
-  const price = usd ? `It costs about ${dollars(usd)}.` : "It is free.";
+  // Writing down the words may have cost something. Its own answer told that.
+  const free = found ? "Picking and making them is free." : "It is free.";
+  const price = usd ? `It costs about ${dollars(usd)}.` : free;
   if (job.status === "succeeded") {
     const made = clipsOf(job).filter((clip) => clip.projectId).length;
     const said = `Made ${made === 1 ? "1 clip" : `${made} clips`} from ${name}`;
@@ -145,8 +148,14 @@ function linesFor(video: Asset, request: ClipsRequest, part: number) {
   };
 }
 
-function draftsFor(video: Asset, request: ClipsRequest, picks: Pick[]) {
-  const { rules, lines } = picksToEdit(video, request, picks);
+async function draftsFor(
+  { services }: EditSession,
+  video: Asset,
+  request: ClipsRequest,
+  picks: Pick[],
+  signal: AbortSignal,
+) {
+  const { rules, lines } = await picksToEdit(services, video, request, picks, signal);
   return {
     text: `Now give each pick its last cut.\n\n${rules}\n\n${spoken(lines)}\n\nCall make_clips again the same way, with the picks as they are now and edited true.`,
     said: "Read each clip again as a stranger",

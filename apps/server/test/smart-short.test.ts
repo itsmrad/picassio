@@ -1,5 +1,6 @@
 import {
   applyOps,
+  captionLook,
   emptyProject,
   Op,
   type ProjectDoc,
@@ -8,7 +9,16 @@ import {
   wordsOf,
 } from "@picassio/core";
 import { expect, test } from "vitest";
-import { headsIn, quietPlace, tighten, titleOps } from "../src/smart/short.ts";
+import {
+  captionBand,
+  captionPlace,
+  headsIn,
+  loudIn,
+  movingIn,
+  tighten,
+  titleOps,
+  titlePlace,
+} from "../src/smart/short.ts";
 
 const word = (text: string, startMs: number) => ({ text, startMs, endMs: startMs + 300 });
 /** A wide talk of 20 seconds that fills a tall frame. */
@@ -84,7 +94,7 @@ test("heads are measured as the frame shows them", () => {
 
 test("where every place hides a head, the title takes the one that hides the fewest", () => {
   expect(
-    quietPlace(
+    titlePlace(
       [
         [0.1, 0.5],
         [0.1, 0.35],
@@ -103,7 +113,73 @@ test("a line that was left out goes, also when it was said before", () => {
     word("Truly.", 14_000),
   ];
   const said = new Map([["ast_1", wordsOf({ language: "en", words })]]);
-  const tight = applyOps(doc, tighten(doc, spokenWords(doc, said), [[1950, 3900]]));
+  const tight = applyOps(doc, tighten(doc, spokenWords(doc, said), { gone: [[1950, 3900]] }));
   const kept = spokenWords(tight, said).map((w) => w.text);
   expect(kept).toEqual(["We", "love", "the", "moon.", "Truly."]);
+});
+
+/** What is still heard of these words, one every 350 ms from the start of the clip. */
+function kept(text: string) {
+  const doc = talk();
+  const words = text.split(" ").map((t, i) => word(t, 10_100 + i * 350));
+  const said = new Map([["ast_1", wordsOf({ language: "en", words })]]);
+  const tight = applyOps(doc, tighten(doc, spokenWords(doc, said)));
+  return spokenWords(tight, said)
+    .map((w) => w.text)
+    .join(" ");
+}
+
+test("what a speaker says again on purpose stays, and only a stutter goes", () => {
+  for (const speech of [
+    "We shall fight on the beaches. We shall fight on the landing grounds.",
+    "You need to learn sales. You need to learn code. You need to learn patience.",
+    "Never give up. Never give up.",
+    "That is what it is. Is it hard?",
+  ]) {
+    expect(kept(speech)).toBe(speech);
+  }
+  expect(kept("We we should go to to the moon.")).toBe("we should go to the moon.");
+});
+
+test("a pause stays while something is heard or shown, and goes when nothing is", () => {
+  const doc = talk();
+  const words = [word("Listen.", 10_100), word("Great.", 20_000)];
+  const spoken = spokenWords(doc, new Map([["ast_1", wordsOf({ language: "en", words })]]));
+  const lengthWith = (isBusy?: (from: number, to: number) => boolean) =>
+    projectDurationMs(applyOps(doc, tighten(doc, spoken, { isBusy })));
+  // The end of the clip is a pause too.
+  expect(lengthWith()).toBeLessThan(2000);
+  expect(lengthWith((from) => from < 5000)).toBeGreaterThan(10_000);
+
+  // Talk, then six seconds of laughter, and then a quiet room with one cough.
+  const peaks = new Uint8Array(3000).fill(150, 0, 1000).fill(5, 1000);
+  for (let i = 1000; i < 1600; i++) peaks[i] = i % 2 ? 90 : 10;
+  peaks.fill(200, 2200, 2220);
+  expect(loudIn(peaks)(10_000, 16_000)).toBe(true);
+  expect(loudIn(peaks)(17_000, 29_000)).toBe(false);
+  expect(loudIn(undefined)(0, 1000)).toBe(false);
+
+  const sights = Array.from({ length: 80 }, (_, i) => ({
+    ...{ atMs: i * 125, faces: [], things: [] },
+    // Hands show something for five seconds. Then nothing moves, but there is one cut.
+    moved: i < 40 ? 0.1 : i === 60 ? 0.9 : 0.01,
+  }));
+  expect(movingIn({ sights, cuts: [] })(0, 5000)).toBe(true);
+  expect(movingIn({ sights, cuts: [] })(5000, 10_000)).toBe(false);
+});
+
+test("captions keep off faces, and the title keeps off the captions", () => {
+  const style = captionLook({ canvas: { width: 1080, height: 1920 } }, "bold");
+  const isFree = ([from, to]: [number, number], y: number) => {
+    const [top, bottom] = captionBand({ ...style, y });
+    return bottom <= from || top >= to;
+  };
+  expect(captionPlace(style, [[0.15, 0.4]])).toBe(style.y);
+  const low: [number, number] = [0.42, 0.8];
+  const y = captionPlace(style, [low]);
+  expect(isFree(low, y)).toBe(true);
+  const title = titlePlace([low], 0.06, captionBand({ ...style, y }));
+  expect(isFree([title - 0.03, title + 0.03], y)).toBe(true);
+  // A face that fills the picture is under them wherever they stand.
+  expect(captionPlace(style, [[0, 1]])).toBe(style.y);
 });

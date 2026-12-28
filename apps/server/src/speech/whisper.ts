@@ -9,9 +9,10 @@ import type { TranscriptWord } from "@picassio/core";
 import { hashOf } from "../assets/service.ts";
 import { saveTo } from "../download.ts";
 import { AppError, PlainError } from "../errors.ts";
-import { findParts, lengthMs, readPart } from "./pcm.ts";
+import { findParts, lengthMs, type Pcm, type Recording, readPart } from "./pcm.ts";
 import { leaveOutQuiet } from "./quiet.ts";
 import type { Listener, ListenOptions } from "./types.ts";
+import type { Question } from "./whisper-child.ts";
 
 const MODEL = "onnx-community/whisper-base_timestamped";
 /** Fixed, together with every file, so that nobody can change what we run. */
@@ -102,24 +103,29 @@ export function localWhisper(folder: string): Listener {
   return {
     model: "whisper-base",
     usdPerMinute: 0,
-    async listen(_key, sound, { signal = new AbortController().signal, say }) {
+    async listen(_key, sound, { language, signal = new AbortController().signal, say }) {
       clearTimeout(idle);
       const words: TranscriptWord[] = [];
       try {
         child ??= await start(signal, say);
         const engine = child;
+        const parts = await findParts(sound, LONGEST_SECONDS);
+        if (!language) {
+          say?.("Finding out which language it is");
+          await refuseUnlessEnglish(engine, sound, parts, signal);
+        }
         say?.("Listening in English");
-        for (const { start, end } of await findParts(sound, LONGEST_SECONDS)) {
+        for (const { start, end } of parts) {
           say?.("Listening in English", start / sound.samples);
           const part = await readPart(sound, start, end);
           // Whisper invents words for silence.
-          if (part.samples.every((s) => Math.abs(s) < 100)) continue;
-          const samples = Float32Array.from(part.samples, (s) => s / 32_768);
+          if (isSilent(part)) continue;
+          const samples = forModel(part);
           const offset = (start / sound.rate) * 1000;
           const longest = lengthMs(part);
           const at = (seconds: number | null) =>
             Math.max(0, Math.min(longest, (seconds ?? longest) * 1000) - LATE_MS);
-          const heard = (await hear(engine, samples, signal)).map(
+          const heard = (await ask<Chunk[]>(engine, { samples }, signal)).map(
             ({ text, timestamp: [from, to] }) => ({
               text: text.trim(),
               startMs: at(from),
@@ -144,7 +150,47 @@ export function localWhisper(folder: string): Listener {
   };
 }
 
-async function hear(child: ChildProcess, samples: Float32Array, stop: AbortSignal) {
+const isSilent = ({ samples }: Pcm) => samples.every((s) => Math.abs(s) < 100);
+const forModel = ({ samples }: Pcm) => Float32Array.from(samples, (s) => s / 32_768);
+
+/** Enough to get past a song at the start, and few enough to take only seconds. */
+const PLACES = 4;
+
+/** Any other language would come out as made-up English. */
+async function refuseUnlessEnglish(
+  child: ChildProcess,
+  sound: Recording,
+  parts: { start: number; end: number }[],
+  signal: AbortSignal,
+) {
+  const step = Math.max(1, parts.length / PLACES);
+  const heard: Record<string, number>[] = [];
+  for (let at = 0; at < parts.length; at += step) {
+    const { start, end } = parts[Math.floor(at)]!;
+    const part = await readPart(sound, start, end);
+    if (isSilent(part)) continue;
+    heard.push(await ask(child, { samples: forModel(part), languages: true }, signal));
+  }
+  const language = likeliest(heard);
+  if (!language || language === "en") return;
+  const name = new Intl.DisplayNames("en", { type: "language" }).of(language) ?? language;
+  throw new AppError(
+    422,
+    "not_english",
+    `This sounds like ${name}. Free transcripts are only for English. If it is English, choose it and try again. For other languages, add a key for ElevenLabs or Sarvam in Settings.`,
+  );
+}
+
+/** The language that fits all places together best. A place with music says little about any. */
+export function likeliest(heard: Record<string, number>[]): string | undefined {
+  const sums = new Map<string, number>();
+  for (const place of heard)
+    for (const [language, share] of Object.entries(place))
+      sums.set(language, (sums.get(language) ?? 0) + share);
+  return [...sums].sort(([, a], [, b]) => b - a)[0]?.[0];
+}
+
+async function ask<T>(child: ChildProcess, question: Question, stop: AbortSignal): Promise<T> {
   const done = new AbortController();
   const signal = AbortSignal.any([stop, done.signal]);
   try {
@@ -152,9 +198,9 @@ async function hear(child: ChildProcess, samples: Float32Array, stop: AbortSigna
     const died = once(child, "exit", { signal }).then(() => {
       throw new Error("exit");
     });
-    child.send(samples);
-    const [chunks] = await Promise.race([answer, died]);
-    return chunks as Chunk[];
+    child.send(question);
+    const [reply] = await Promise.race([answer, died]);
+    return reply as T;
   } catch (cause) {
     stop.throwIfAborted();
     throw new PlainError("The speech model stopped. Try again.", { cause });

@@ -215,7 +215,8 @@ export interface CleanUp {
   /** How much of a shortened pause stays. */
   leaveMs?: number;
   fillers?: boolean;
-  repeats?: boolean;
+  /** `stutters` takes out only small words said twice, and no sentence that is said again on purpose. */
+  repeats?: boolean | "stutters";
 }
 
 /** Finds pauses, filler words, and repeated takes. The same project always gives the same list. */
@@ -227,7 +228,8 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
     for (const track of doc.tracks) {
       const clipIds = new Set(track.clips.map((clip) => clip.id));
       const own = words.filter((w) => clipIds.has(w.clipId));
-      for (const said of repeatedWords(own)) parts.push({ reason: "repeat", words: said });
+      for (const said of repeatedWords(own, options.repeats === "stutters"))
+        parts.push({ reason: "repeat", words: said });
     }
   }
   if (options.fillers)
@@ -308,18 +310,21 @@ function trimmed([start, end]: Range, keep: number, before: boolean, after: bool
  * Earlier attempts at something said again right away: the same words twice in a row, or a phrase
  * whose next phrase starts the same way. A word may be in more than one.
  */
-function repeatedWords(words: SpokenWord[]): SpokenWord[][] {
+function repeatedWords(words: SpokenWord[], onlyStutters: boolean): SpokenWord[][] {
   const said = words.map((w) => plain(w.text));
   const found: SpokenWord[][] = [];
-  for (let size = 8; size >= 1; size--) {
+  for (let size = onlyStutters ? 1 : 8; size >= 1; size--) {
     for (let i = 0; i + size * 2 <= said.length; i++) {
       const same = said.slice(i, i + size).every((w, n) => w && w === said[i + size + n]);
-      if (same && (size > 1 || STUTTERS.has(said[i]!))) {
+      // "That is what it is. Is it true?" is not a stutter.
+      const isStutter = STUTTERS.has(said[i]!) && !SENTENCE_END.test(words[i]!.text);
+      if (same && (size > 1 || isStutter)) {
         found.push(words.slice(i, i + size));
         i += size - 1;
       }
     }
   }
+  if (onlyStutters) return found;
   const lines = phrases(words, 350);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.words.filter((w) => !isFiller(w)).map((w) => plain(w.text));

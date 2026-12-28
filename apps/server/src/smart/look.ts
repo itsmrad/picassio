@@ -20,6 +20,8 @@ export interface Sight {
   things: Thing[];
   /** A drawing, title card, slide, or screen: mostly one colour, or nothing in it moves. */
   plain?: boolean;
+  /** How much of the picture changed since the sight before, from 0 to 1. Not in older ones. */
+  moved?: number;
 }
 export interface Look {
   sights: Sight[];
@@ -133,7 +135,8 @@ export async function examine(
           const shades = shadesOf(picture);
           const things = faces.length || n % THINGS_EVERY ? [] : await findThings(models, picture);
           if (!(n % THINGS_EVERY)) someone = things.some((thing) => thing.person);
-          const still = !someone && !!lastShades && isStill(shades, lastShades);
+          const moved = lastShades && changed(shades, lastShades);
+          const still = !someone && moved !== undefined && moved < STILL;
           const plain = isPlain(shades) || still;
           lastShades = shades;
           sights.push({
@@ -141,6 +144,7 @@ export async function examine(
             faces: now.map((seen) => ({ ...tidy(seen.face), talk: talking(seen, last) })),
             things: things.map((t) => ({ ...tidy(t), person: t.person, animal: t.animal })),
             ...(!faces.length && plain && { plain: true }),
+            ...(moved !== undefined && { moved: round(moved) }),
           });
           last = now;
         }
@@ -173,11 +177,13 @@ function isPlain(shades: Uint8Array): boolean {
   return most / shades.length > 0.85;
 }
 
-/** True for a slide or a screen. Filmed things change by at least a few times as much. */
-function isStill(shades: Uint8Array, before: Uint8Array): boolean {
-  let changed = 0;
-  for (const [i, shade] of shades.entries()) if (Math.abs(shade - before[i]!) > 16) changed++;
-  return changed / shades.length < 0.005;
+/** Less than this changes in a slide or a screen. Filmed things change by at least a few times as much. */
+const STILL = 0.005;
+/** The share of the picture that is clearly brighter or darker than before. */
+function changed(shades: Uint8Array, before: Uint8Array): number {
+  let count = 0;
+  for (const [i, shade] of shades.entries()) if (Math.abs(shade - before[i]!) > 16) count++;
+  return count / shades.length;
 }
 
 const round = (value: number) => Math.round(value * 1e4) / 1e4;

@@ -100,6 +100,8 @@ test("the price of a transcript is read out, and that it is there", async ({ pag
   await page.getByRole("tab", { name: "Captions" }).click();
   const files = region(page, "Files to write down");
   await files.getByRole("combobox", { name: "Spoken language" }).press("Enter");
+  // A key pressed before the list has the focus is lost, and the list stays open over the button.
+  await expect(page.getByRole("option", { name: "Detect the language" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(files.getByRole("status")).toHaveText("Free. Takes about 40 seconds.");
   await button(page, "Transcribe").press("Enter");
