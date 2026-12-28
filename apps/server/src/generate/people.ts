@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type Ai, estimateTokens } from "../ai/ai.ts";
-import { LANGUAGE_MODELS, tokenCost } from "../ai/catalog.ts";
+import { LANGUAGE_MODELS, type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext } from "../ai/spending.ts";
 import { AppError } from "../errors.ts";
@@ -50,39 +50,39 @@ who: the person as the request calls them, or empty.`;
 const wordsOf = ({ kind, prompt, params }: FinalRequest) =>
   JSON.stringify({ kind, words: prompt, lyrics: params.lyrics });
 
-/** The first of the cheap models that this person can use. */
-async function findChecker(ai: Ai, ownerId?: string) {
-  for (const model of ownerId ? CHECKERS : []) {
-    if (await ai.hasKey(ownerId!, model.id.split("/")[0] as ProviderId)) return model;
-  }
-  return null;
+/** The cheap models that this person can use, at least one. Each is tried when those before it cannot answer. */
+export async function findCheckers(ai: Ai, ownerId: string): Promise<LanguageModelInfo[]> {
+  const usable = await Promise.all(
+    CHECKERS.map((model) => ai.hasKey(ownerId, model.id.split("/")[0] as ProviderId)),
+  );
+  const found = CHECKERS.filter((_, i) => usable[i]);
+  if (found.length) return found;
+  throw new AppError(
+    422,
+    "no_key",
+    "Everything is checked first, so that no real person is imitated. Add a key for Anthropic, OpenAI, or Google Gemini in Settings for this check.",
+  );
 }
 
-/** The most that checking a request can cost. */
+/** The most that one check can cost, by the dearest model that may do it. */
 export async function priceOfCheck(ai: Ai, request: FinalRequest, ownerId?: string) {
-  const model = (await findChecker(ai, ownerId)) ?? CHECKERS[0]!;
+  const models = ownerId ? await findCheckers(ai, ownerId) : CHECKERS.slice(0, 1);
   const cacheWrite = estimateTokens({
     prompt: [
       { role: "system", content: RULES, providerOptions: CACHED },
       { role: "user", content: [{ type: "text", text: wordsOf(request) }] },
     ],
   });
-  return tokenCost(model, { input: 0, cacheRead: 0, cacheWrite, output: MAX_OUTPUT_TOKENS });
+  const tokens = { input: 0, cacheRead: 0, cacheWrite, output: MAX_OUTPUT_TOKENS };
+  return Math.max(...models.map((model) => tokenCost(model, tokens)));
 }
 
 /** Refuses a request for a real person. When nobody can tell, it is refused too. */
 export async function refuseRealPeople(ai: Ai, context: SpendContext, request: FinalRequest) {
-  const model = await findChecker(ai, context.ownerId);
-  if (!model) {
-    throw new AppError(
-      422,
-      "no_key",
-      "Everything is checked first, so that no real person is imitated. Add a key for Anthropic, OpenAI, or Google Gemini in Settings for this check.",
-    );
-  }
+  const [model, ...fallbacks] = (await findCheckers(ai, context.ownerId)).map((m) => m.id);
   const verdict = await ask(
     {
-      ...{ ai, model: model.id, fallbacks: false, effort: "low", rules: RULES },
+      ...{ ai, model: model!, fallbacks, effort: "low", rules: RULES },
       spend: { ...context, purpose: "check" },
       request: wordsOf(request),
       schema: Verdict,

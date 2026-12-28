@@ -306,10 +306,12 @@ A voice must be on our list, or, with a person's own key, be a professional clon
 is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
 
 Before each paid try, a cheap model reads the words of the request (`generate/people.ts`) and refuses
-those that ask to show, or speak as, a real person. Only Anthropic, OpenAI, or Google may answer, never
-a service of the person's own or a fallback, and without a clear answer nothing is made. `estimate`
-includes the most that this can cost. Faces in the pictures a request starts from are not looked at yet;
-that check belongs in `refuseRealPeople`.
+those that ask to show, or speak as, a real person. Only Anthropic, OpenAI, or Google may answer, each
+when the one before it cannot, never a service of the person's own or one of their fallback models.
+Without a clear answer nothing is made. `estimate` includes the most that one answer can cost. Without a
+key for the check it refuses, and so does a run with a voice or media, before its script is paid for.
+Faces in the pictures a request starts from are not looked at yet; that check belongs in
+`refuseRealPeople`.
 
 `generate/records.ts` writes a row in `generation_records` before anything is sent, and for each refusal
 that protects a person: who asked, when, the model, the words, the voice, and SHA-256 of the files it

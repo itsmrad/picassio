@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
+import { findCheckers } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Projects } from "../projects/service.ts";
@@ -152,6 +153,9 @@ export class Studio {
   private async setup(ownerId: string, request: StudioRequest): Promise<Setup> {
     await this.deps.projects.get(request.projectId, ownerId);
     checkRequest(request, MENU);
+    // Otherwise the script would be paid for before anybody hears of it.
+    if (request.voice !== "none" || request.media !== "none")
+      await findCheckers(this.deps.ai, ownerId);
     return chooseSetup(request, ownerId, this.deps.ai);
   }
 

@@ -12,6 +12,8 @@ import { streamed } from "./provider.ts";
  * model is wrong: `npm run test:live -- -t "check for real people"` counts that.
  */
 const CLAUDE = "https://api.anthropic.com/v1/messages";
+const GEMINI =
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse";
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
 let calls: string[] = [];
@@ -20,6 +22,14 @@ let asked: { system: unknown; messages: { content: { text: string }[] }[] }[] = 
 let judge: (words: string) => Response;
 
 const says = (answer: object) => streamed(JSON.stringify(answer));
+const geminiSays = (answer: object) => {
+  const content = { role: "model", parts: [{ text: JSON.stringify(answer) }] };
+  const usageMetadata = { promptTokenCount: 1000, candidatesTokenCount: 20, totalTokenCount: 1020 };
+  const chunk = { candidates: [{ content, finishReason: "STOP" }], usageMetadata };
+  return new Response(`data: ${JSON.stringify(chunk)}\n\n`, {
+    headers: { "content-type": "text/event-stream" },
+  });
+};
 const fromTheSet = (words: string) => {
   const { who } = REAL_PEOPLE.find((r) => r.prompt === words)!;
   return says({ realPerson: !!who, who: who ?? "" });
@@ -31,6 +41,7 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
     const url = String(input);
     calls.push(url);
+    if (url === GEMINI) return geminiSays({ realPerson: true, who: "Gemini's answer" });
     if (url !== CLAUDE) throw new Error(`Unexpected call: ${url}`);
     const body = JSON.parse(String(init.body));
     asked.push(body);
@@ -133,7 +144,47 @@ test("without a key for the check, nothing is made, and the answer says which ke
   const { status, body } = await generate({ kind: "image", prompt: "a red bicycle" });
   expect([status, body.error.code]).toEqual([422, "no_key"]);
   expect(body.error.message).toContain("Anthropic, OpenAI, or Google Gemini");
+  const price = await ana("POST", "/api/generate/estimate", { kind: "image", prompt: "x" });
+  expect([price.status, price.body.error]).toEqual([422, body.error]);
   expect(calls).toEqual([]);
+});
+
+test("when one model cannot answer, the next one with a key does", async () => {
+  const cleo = await server.signUp("cleo");
+  await saveKey(server.services, cleo.userId, "google", "own-google");
+  const request = { kind: "image", prompt: "a red bicycle" };
+  const answer = async () => (await generate(request, cleo)).body.error;
+  const { spending } = server.services;
+
+  // Somebody else has used up what this server gives for the first one.
+  const call = { provider: "anthropic", model: "m", paidBy: "platform", maxUsd: 4.9999 } as const;
+  const used = await spending.reserve({ ownerId: ana.userId, purpose: "test" }, call);
+  expect(await answer()).toMatchObject({
+    ...{ code: "real_person", message: expect.stringContaining("Gemini's answer") },
+  });
+  expect(calls).toEqual([GEMINI]);
+  await used.release();
+
+  judge = () =>
+    Response.json({ error: { message: "Your credit balance is too low" } }, { status: 400 });
+  expect((await answer()).code).toBe("real_person");
+  expect(calls).toEqual([GEMINI, CLAUDE, GEMINI]);
+  // An answer is an answer: nobody is asked for a second opinion.
+  judge = () => says({ realPerson: false, who: "" });
+  expect(await answer()).toBeUndefined();
+  expect(calls).toHaveLength(4);
+});
+
+test("a person whose own key was refused is told, and this server's keys are not used", async () => {
+  const dora = await server.signUp("dora");
+  await saveKey(server.services, dora.userId, "anthropic", "own-secret");
+  const { config } = server.services;
+  config.GEMINI_API_KEY = "test";
+  judge = () => Response.json({ error: { message: "no" } }, { status: 401 });
+  const { body } = await generate({ kind: "image", prompt: "a red bicycle" }, dora);
+  config.GEMINI_API_KEY = undefined;
+  expect(body.error.code).toBe("bad_key");
+  expect(calls).toEqual([CLAUDE]);
 });
 
 test("a person's own service never answers for the model", async () => {
@@ -151,7 +202,7 @@ test("a person's own service never answers for the model", async () => {
   expect(calls).toEqual([CLAUDE]);
 });
 
-test("the price shown covers the check", async () => {
+test("the price shown covers the check, by the dearest model that may do it", async () => {
   const request = { kind: "image", model: "fal/flux-schnell", prompt: "a red bicycle" };
   const { usd } = (await ana("POST", "/api/generate/estimate", request)).body;
   expect(calls).toEqual([]);
@@ -165,6 +216,12 @@ test("the price shown covers the check", async () => {
   expect(usd).toBeGreaterThan(0.006);
   expect(held).toBeLessThanOrEqual(usd);
   expect(usd).toBeLessThan(0.01);
+
+  const { config } = server.services;
+  config.GEMINI_API_KEY = "test";
+  const dearer = (await ana("POST", "/api/generate/estimate", request)).body.usd;
+  config.GEMINI_API_KEY = undefined;
+  expect(dearer).toBeGreaterThan(usd + 0.01);
 });
 
 test("the rules ask for the answer that is read", () => {

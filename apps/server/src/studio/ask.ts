@@ -13,8 +13,8 @@ export interface Question<T> {
   ai: Ai;
   spend: SpendContext;
   model: string;
-  /** False: nobody else may answer. */
-  fallbacks?: boolean;
+  /** The only others that may answer. Left out: the ones that the person chose. */
+  fallbacks?: string[];
   effort: Effort;
   /** The same for every call of its kind, so providers can cache it. Nothing about one scene. */
   rules: string;
