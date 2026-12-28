@@ -39,7 +39,62 @@ async function hasPlainPictures(video: InputVideoTrack) {
   if (width !== (await video.getDisplayWidth()) || height !== (await video.getDisplayHeight())) {
     return false;
   }
-  return !(await video.hasHighDynamicRange()) && !(await video.canBeTransparent());
+  if ((await video.hasHighDynamicRange()) || (await video.canBeTransparent())) return false;
+  const header = (await video.getDecoderConfig())?.description;
+  return (
+    !!header && !isInterlaced(header) && (await hasPlainColours(video, Math.min(width, height)))
+  );
+}
+
+/** The copy has the colours of ordinary HD video, whatever the original has. */
+async function hasPlainColours(video: InputVideoTrack, shortSide: number) {
+  const { primaries, transfer, matrix, fullRange } = await video.getColorSpace();
+  if (fullRange || [primaries, transfer, matrix].some((name) => name && name !== "bt709")) {
+    return false;
+  }
+  // Without a name, small pictures count as having the colours of old television.
+  return !!matrix || shortSide >= 720;
+}
+
+/**
+ * Whether pictures can come in two halves, which every browser joins in its own way. Reads the start
+ * of the first H.264 "sequence parameter set", up to `frame_mbs_only_flag`. When it cannot, it says yes.
+ */
+function isInterlaced(description: AllowSharedBufferSource): boolean {
+  const bytes = ArrayBuffer.isView(description)
+    ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength)
+    : new Uint8Array(description);
+  // After 8 bytes of lengths and counts, and one that says what follows.
+  const set = [...bytes.subarray(9, 9 + 64)];
+  // A 3 after two zeros is only there so that no start code appears by accident.
+  const data = set.filter((byte, i) => !(byte === 3 && !set[i - 1] && !set[i - 2] && i > 1));
+  let at = 24;
+  const bit = () => ((data[at >> 3] ?? 0) >> (7 - (at++ & 7))) & 1;
+  const number = () => {
+    let zeros = 0;
+    while (!bit()) if (++zeros > 31) return Number.NaN;
+    let value = 1;
+    for (let i = 0; i < zeros; i++) value = value * 2 + bit();
+    return value - 1;
+  };
+  number(); // The number of this set.
+  if (data[0] === 100) {
+    // One colour value for four pixels, and 8 bits each.
+    if (number() !== 1 || number() || number()) return true;
+    bit();
+    // Tables of its own.
+    if (bit()) return true;
+  }
+  number(); // Digits of a frame's number.
+  const order = number();
+  // Order 1 has a list of its own, and nobody writes it.
+  if (order === 0) number();
+  else if (order !== 2) return true;
+  number(); // Frames to refer to.
+  bit();
+  number(); // Width.
+  number(); // Height.
+  return !bit();
 }
 
 /** Phones and screen recorders vary their frame rate. The copy and the export do not. */

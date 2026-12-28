@@ -295,11 +295,28 @@ test("a video plays from the original until its copy is made", async ({ project 
   expect(asked).toContain("original");
   expect(asked).not.toContain("proxy");
 
+  const goTo20 = async () => {
+    await page.keyboard.press("Home");
+    for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 20);
+    return page.getByTestId("picture").evaluate((canvas: HTMLCanvasElement) => {
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      return [...data];
+    });
+  };
+  const original = await goTo20();
   await made();
-  await page.keyboard.press("Home");
-  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
-  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 20);
+  await goTo20();
   await expect.poll(() => asked).toContain("proxy");
+  // The copy is compressed once more, so its pixels are a little different, but not its colours.
+  const difference = async () => {
+    const copy = await goTo20();
+    return copy.reduce((sum, value, i) => sum + Math.abs(value - original[i]!), 0) / copy.length;
+  };
+  await expect.poll(difference).toBeGreaterThan(0);
+  const off = await difference();
+  console.log(`the copy differs by ${off.toFixed(2)} of 255`);
+  expect(off).toBeLessThan(2);
   await page.keyboard.press("ArrowRight");
   await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 21);
 });
