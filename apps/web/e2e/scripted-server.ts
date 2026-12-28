@@ -33,6 +33,7 @@ const services = await createServices(
     ...(process.env.FFPROBE_PATH && { FFPROBE_PATH: process.env.FFPROBE_PATH }),
   }),
 );
+services.styleUse.registerJobs();
 if (!liveKey) scriptModel();
 services.styles.registerJobs();
 await services.jobs.start(2);

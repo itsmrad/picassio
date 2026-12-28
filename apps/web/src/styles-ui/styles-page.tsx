@@ -5,18 +5,17 @@ import { Page } from "../pages/page.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { toast } from "../ui/toast.tsx";
-import type { Values } from "./fields.ts";
-import { PRESETS } from "./presets.ts";
 import { CaptionSample } from "./samples.tsx";
-import { createStyle, useStyles } from "./server.ts";
+import { createStyle, usePresets, useStyles } from "./server.ts";
 
 export function StylesPage() {
   const [, go] = useLocation();
   const queries = useQueryClient();
   const styles = useStyles();
+  const presets = usePresets();
   const create = useMutation({
-    mutationFn: ({ name, values }: { name: string; values?: Values }) => createStyle(name, values),
-    onSuccess: (id) => {
+    mutationFn: createStyle,
+    onSuccess: ({ id }) => {
       void queries.invalidateQueries({ queryKey: ["styles"] });
       go(`/styles/${id}`);
     },
@@ -70,14 +69,22 @@ export function StylesPage() {
           <h2 id="presets" className="mb-2 font-semibold text-lg">
             Or start from one of these
           </h2>
-          <ul className="-mx-2 flex flex-wrap gap-4">
-            {PRESETS.map(({ name, about, values }) => (
-              <li key={name}>
+          {presets.error && (
+            <p role="alert" className="flex items-center gap-2 text-text-2">
+              They did not load. {presets.error.message}
+              <Button size="sm" onClick={() => presets.refetch()}>
+                Try again
+              </Button>
+            </p>
+          )}
+          <ul className="-mx-2 grid gap-4 md:grid-cols-2">
+            {presets.data?.map(({ id, name, about, values }) => (
+              <li key={id}>
                 <button
                   type="button"
                   disabled={create.isPending}
                   className="flex h-full flex-col gap-2 rounded-dialog p-2 text-left hover:bg-bg-2"
-                  onClick={() => create.mutate({ name, values })}
+                  onClick={() => create.mutate({ name, preset: id })}
                 >
                   <CaptionSample values={values} height={150} />
                   <span>
