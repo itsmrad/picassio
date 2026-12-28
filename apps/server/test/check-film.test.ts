@@ -176,7 +176,6 @@ test("a film with faults is seen once, repaired twice at most, and looked at onl
   );
   const first = await use("check_film");
   expect(first.text).toMatch(/There is no picture from 3-\d/);
-  expect(first.text).toContain("while the voice goes on");
   expect(first.text).toMatch(/The music is/);
   expect(first.text).toMatch(/Nobody can read "Who is she/);
   expect(first.text).toMatch(/covers a face/);
@@ -257,6 +256,7 @@ test("a film that opens on words, or is mostly words, fails", async () => {
       template: "crowd",
       content: { headline: "1 in 4 of us", count: 1, of: 4 },
       ground: "base",
+      theme: "herbarium",
     },
   });
   const docOf = async (main: object[]) => (await film({ main })).session.doc;

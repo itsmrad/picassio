@@ -65,7 +65,9 @@ export const WAYS: Way[] = [
     now: (now) => {
       const some = spoken(now).filter(isLong);
       return some.length
-        ? { yes: `${now.named(some)}${lengthOf(some[0]!)}` }
+        ? {
+            yes: `${now.named(some)}${lengthOf(some[0]!)}${now.tools.has("script") ? '. The kind for script is "talk"' : ""}`,
+          }
         : { no: "it needs a recording of three minutes or more" };
     },
   },

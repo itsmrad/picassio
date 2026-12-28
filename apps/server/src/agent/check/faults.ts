@@ -212,10 +212,12 @@ export function framesIn(pixels: Buffer, size: number): Frame[] {
   return all;
 }
 
+export const isEmpty = ({ lit, spread }: Pick<Frame, "lit" | "spread">) =>
+  lit < LEAST_LIT || spread < PLAIN;
+
 /** Where nothing is seen, and where the picture stands still. `words` say whether somebody speaks then. */
 export function pictureFaults(frames: Frame[], fps: number, words: SpokenWord[]): Fault[] {
   const at = (i: number) => Math.round((i * 1000) / fps);
-  const isEmpty = ({ lit, spread }: Frame) => lit < LEAST_LIT || spread < PLAIN;
   const empty = runs(frames.map(isEmpty))
     .filter(([from, to]) => {
       const isEnd = to === frames.length;

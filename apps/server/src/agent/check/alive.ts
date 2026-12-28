@@ -1,7 +1,7 @@
 import { type Clip, clipEnd, type ProjectDoc, projectDurationMs, type Range } from "@picassio/core";
 import { TEMPLATES } from "@picassio/graphics";
 import { sec, span } from "../time.ts";
-import { type Fault, type Frame, runs, shownClips } from "./faults.ts";
+import { type Fault, type Frame, isEmpty, runs, shownClips } from "./faults.ts";
 import { isOver } from "./moments.ts";
 
 /** Whether somebody speaks in a film, and whether enough happens in it. */
@@ -75,7 +75,7 @@ function framingOf(clip: Clip): string {
     // A drawing is another picture each time.
     return template === "drawing" ? clip.id : `${template} ${variant ?? ""}`;
   }
-  if (!("assetId" in clip)) return clip.id;
+  if (clip.type !== "video" && clip.type !== "image") return clip.id;
   const { x, y, scale } = clip.transform;
   const from = clip.type === "video" ? clip.inMs : 0;
   return [clip.assetId, from, x, y, scale].join(" ");
@@ -134,7 +134,10 @@ const REST_MS = 1000;
 export function movementFaults(frames: Frame[], fps: number, doc: ProjectDoc): Fault[] {
   const at = (i: number) => Math.round((i * 1000) / fps);
   const clips = shownClips(doc);
-  const rests = runs(frames.map((frame, i) => i > 0 && frame.moved < LEAST_MOVED))
+  // Where there is no picture at all, that is what is wrong.
+  const rests = runs(
+    frames.map((frame, i) => i > 0 && !isEmpty(frame) && frame.moved < LEAST_MOVED),
+  )
     .map(([from, to]): Range => [at(from - 1), at(to)])
     // Somebody who only moves their lips moves little of a small picture.
     .filter(([a]) => !clips.some((c) => c.type === "video" && isOver(c, a)))
@@ -144,7 +147,7 @@ export function movementFaults(frames: Frame[], fps: number, doc: ProjectDoc): F
     {
       atMs: rests[0]![0],
       what: `Nothing moves: ${listOf(rests)}.`,
-      fix: "Let the thing itself move there, not only the words, or end the shot sooner.",
+      fix: "Let the thing itself move there, not only the words, or end the shot sooner. A photo can have a slow_zoom.",
       isSure: true,
     },
   ];
