@@ -9,7 +9,16 @@ import { arrange } from "../src/scenes/place.ts";
 
 /** What lies over the picture of the films whose shots are chosen by code. */
 
-const asset = { id: "asset_film", kind: "video", name: "Film", mime: "video/mp4", durationMs: 60_000, width: 1080, height: 1920, hasAudio: false } as Asset;
+const asset = {
+  id: "asset_film",
+  kind: "video",
+  name: "Film",
+  mime: "video/mp4",
+  durationMs: 60_000,
+  width: 1080,
+  height: 1920,
+  hasAudio: false,
+} as Asset;
 function placed(film: Parameters<typeof check>[0]) {
   const { plan } = check(film);
   const draft = new Draft(emptyProject({ width: 1080, height: 1920, fps: 24 }));
