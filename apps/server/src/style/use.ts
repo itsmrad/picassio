@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Transcripts } from "@picassio/core";
 import { and, asc, eq } from "drizzle-orm";
@@ -12,6 +12,7 @@ import { type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import type { Storage } from "../storage.ts";
+import { newWork } from "../work.ts";
 import { analyse } from "./analyse.ts";
 import { planStyleInTurns } from "./apply.ts";
 import { readCorrections } from "./corrections.ts";
@@ -214,9 +215,9 @@ export class StyleUse {
     signal: AbortSignal,
     use: (asset: Asset, open: () => Promise<string>) => Promise<void>,
   ) {
+    if (!assets[0]) return;
     const { config, storage } = this.needs;
-    await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-    const work = await mkdtemp(join(config.DATA_DIR, "work", "style-"));
+    const work = await newWork(config.DATA_DIR, "style", assets[0].ownerId);
     const waiting = [...assets];
     const next = async () => {
       for (let asset = waiting.shift(); asset; asset = waiting.shift()) {

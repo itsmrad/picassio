@@ -18,6 +18,7 @@ import { AppError } from "../errors.ts";
 import { keptSince } from "../keep.ts";
 import { eraseExport } from "../media/export.ts";
 import type { Services } from "../services.ts";
+import { removeWork } from "../work.ts";
 import { type Asker, lockAsker } from "./asker.ts";
 
 /** For people without a password: how long after signing in they can delete their account. */
@@ -170,6 +171,7 @@ export class Accounts {
     const exported = and(eq(jobs.ownerId, userId), eq(jobs.type, "export"));
     for (const job of await this.db.select().from(jobs).where(exported))
       await eraseExport(this.services, job);
+    await removeWork(this.services.config.DATA_DIR, userId);
 
     await this.db.transaction(async (tx) => {
       // From here on nothing can be added. A request that was under way may have done so until now.
