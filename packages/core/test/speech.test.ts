@@ -1,9 +1,19 @@
 import { expect, it } from "vitest";
-import { applyOps, emptyProject, findCleanUp, Op, spokenWords, wordsOf } from "../src/index.ts";
+import {
+  applyOps,
+  type CleanUp,
+  emptyProject,
+  findCleanUp,
+  Op,
+  phrases,
+  spokenWords,
+  wordsOf,
+} from "../src/index.ts";
 
 /** Two people, each recorded on a track of their own. Words are [text, startMs, endMs]. */
 type Said = [text: string, startMs: number, endMs: number][];
-function cuts(ana: Said, ben: Said, language = "en") {
+const usual: CleanUp = { pausesOverMs: 500, leaveMs: 200, fillers: true };
+function cuts(ana: Said, ben: Said, options = usual, language = "en") {
   const people = { ana, ben };
   const ops = Object.keys(people).flatMap((id) => [
     {
@@ -28,7 +38,6 @@ function cuts(ana: Said, ben: Said, language = "en") {
     const words = said.map(([text, startMs, endMs]) => ({ text, startMs, endMs }));
     return [id, wordsOf({ language, words })] as const;
   });
-  const options = { pausesOverMs: 500, leaveMs: 200, fillers: true };
   return findCleanUp(doc, spokenWords(doc, new Map(heard)), options)
     .filter((cut) => cut.endMs < 4000)
     .map((cut) => [cut.reason, cut.startMs, cut.endMs]);
@@ -60,15 +69,69 @@ it("still cuts a filler that nobody talks over", () => {
   expect(cuts(ana, [["yes", 100, 400]])).toEqual([["filler", 975, 1325]]);
 });
 
+it("cuts a repeated take, but not what the other person says in between", () => {
+  const ana: Said = [
+    ["I", 0, 100],
+    ["like", 100, 300],
+    ["the", 300, 400],
+    ["red", 400, 600],
+    ["one.", 600, 900],
+    ["I", 2000, 2100],
+    ["like", 2100, 2300],
+    ["the", 2300, 2400],
+    ["red", 2400, 2600],
+    ["car.", 2600, 4900],
+  ];
+  const found = cuts(ana, [["Why?", 1200, 1600]], { repeats: true });
+  expect(found.map(([reason]) => reason)).toEqual(["repeat"]);
+  expect(found[0]![2]).toBeLessThanOrEqual(1200);
+});
+
+it("leaves a whole repeated take when the other person talks over one word of it", () => {
+  const ana: Said = [
+    ["I", 0, 100],
+    ["like", 100, 300],
+    ["the", 300, 400],
+    ["red", 400, 600],
+    ["one.", 600, 900],
+    ["I", 2000, 2100],
+    ["like", 2100, 2300],
+    ["the", 2300, 2400],
+    ["red", 2400, 2600],
+    ["car.", 2600, 4900],
+  ];
+  expect(cuts(ana, [["yeah", 650, 850]], { repeats: true })).toEqual([]);
+});
+
+/** Words said one after the other without a pause. The last one goes on to the end. */
+function inOneBreath(text: string): Said {
+  const words = text.split(" ");
+  return words.map((word, i) => [word, i * 200, i + 1 < words.length ? (i + 1) * 200 : 4900]);
+}
+
+it("cuts the first of two attempts and keeps the whole second one", () => {
+  const ana = inOneBreath("I think I think I know");
+  expect(cuts(ana, [], { repeats: true })).toEqual([["repeat", 0, 400]]);
+});
+
+it("cuts whole attempts when the other person talks over the first of three", () => {
+  const ana = inOneBreath("I like the I like the I like the red");
+  expect(cuts(ana, [["yeah", 50, 150]], { repeats: true })).toEqual([["repeat", 600, 1200]]);
+});
+
+it("ends a sentence at a full-width mark", () => {
+  const words = ["你好。", "真的？", "好！", "再见"].map((text, i) => ({
+    ...{ text, startMs: i * 400, endMs: i * 400 + 390 },
+    ...{ clipId: "a", clipEndMs: 2000 },
+  }));
+  expect(phrases(words).map((p) => p.text)).toEqual(["你好。", "真的？", "好！", "再见"]);
+});
+
 it("leaves words that are fillers only in English", () => {
-  const inOneBreath = (text: string): Said => {
-    const words = text.split(" ");
-    return words.map((word, i) => [word, i * 300, i + 1 < words.length ? (i + 1) * 300 : 4900]);
-  };
   const german = inOneBreath("Dann sagte er um neun Uhr dass er kommt");
-  expect(cuts(german, [], "de")).toEqual([]);
-  expect(cuts(inOneBreath("Eu tenho um carro e um gato"), [], "pt")).toEqual([]);
-  expect(cuts(inOneBreath("Er ist uh hier"), [], "de")).toEqual([["filler", 600, 900]]);
+  expect(cuts(german, [], usual, "de")).toEqual([]);
+  expect(cuts(inOneBreath("Eu tenho um carro e um gato"), [], usual, "pt")).toEqual([]);
+  expect(cuts(inOneBreath("Er ist uh hier"), [], usual, "de")).toEqual([["filler", 400, 600]]);
   expect(cuts(inOneBreath("Water um goes er in"), []).map(([reason]) => reason)).toEqual([
     "filler",
     "filler",

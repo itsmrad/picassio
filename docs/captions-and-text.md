@@ -1,12 +1,16 @@
 # Captions and text
 
-The panel on the right has four tabs: **Inspect**, **Library**, **Captions**, and **Graphics**.
+The panel on the right has five tabs: **Inspect**, **Library**, **Captions**, **Graphics**, and **Generate**.
 
 ## Titles and graphics
 
 Open **Graphics** and click a card: a title, a lower third (a name over the picture), a number, a
 list, a chart, a map, and more. It is added at the playhead. **Theme** changes its colours and fonts.
 It holds example words: change them in **Inspect**, which opens next.
+
+A clip that says **Can't be shown** is a graphic this version cannot draw, for example one made with a newer
+version. It will be missing from the video. Reload the page, or replace it. The export window warns you too.
+An export started through the API does not.
 
 Titles, captions, and graphics can be written in Simplified and Traditional Chinese, Japanese, and
 Korean; you do not have to choose a font. A rare letter that no font has is reported. In a Chinese or
