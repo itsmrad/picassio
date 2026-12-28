@@ -285,6 +285,15 @@ test("a file that is gone, or is a page, fails with a reason", async () => {
   const path = assets.uploadPath(refused);
   expect(await readdir(dirname(path))).not.toContain(basename(path));
 
+  // Nor of one for which there is no space left.
+  const { config } = server.services;
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 1e-9;
+  const full = await get(() => new Response(PNG, { headers: { "content-type": "image/png" } }));
+  config.STORAGE_LIMIT_GB = usual;
+  expect(full).toMatchObject({ status: "failed", error: expect.stringContaining("does not fit") });
+  expect(await readdir(dirname(path))).not.toContain(full.id);
+
   // "Try again" on the job works.
   const { jobs, database } = server.services;
   const [failed] = await database.db.select().from(jobTable).where(eq(jobTable.status, "failed"));
