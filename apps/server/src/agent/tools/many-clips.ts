@@ -2,17 +2,17 @@ import { z } from "zod";
 import { currentKeyId } from "../../access/current.ts";
 import { AppError } from "../../errors.ts";
 import type { Job } from "../../jobs/queue.ts";
-import { CLIPS, ClipsRequest, estimateClips, startClips } from "../../smart/index.ts";
+import { ClipsRequest, estimateClips, newestClips, startClips } from "../../smart/index.ts";
 import { type EditSession, mediaRun } from "../session.ts";
 import { clock } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
 import { dollars, isUnfinished, MEDIA_LIMIT_USD, waitFor } from "./waiting.ts";
 
-/** How many times clips were made from a file that `progress` tells about. */
+/** How many times clips were made that `progress` tells about. */
 const MAX_TOLD = 3;
 
-const { aspect, about, length, count } = ClipsRequest.shape;
+const { aspect, about, length, count, language, captionStyle } = ClipsRequest.shape;
 
 /** Clips become projects of their own, which a key for one project may neither make nor see. */
 async function mayMakeProjects({ services }: EditSession) {
@@ -33,17 +33,21 @@ export const makeClips = defineTool({
       "Of each clip. short: under 30 s, medium: 30 to 60 s, long: 60 to 90 s. Leave out if the user did not say",
     ),
     count: count.describe("How many. Leave out if the user did not say"),
+    captions: captionStyle.describe("How the captions look"),
+    language: language.describe('What is spoken, such as "en". Leave out if you do not know'),
   }),
   does: "generate",
   makesProjects: true,
-  async run(session, { file, ...wish }, signal) {
+  async run(session, { file, captions, ...wish }, signal) {
     const { ownerId, groupId } = session.options;
     if (!(await mayMakeProjects(session))) {
       const text =
         "The API key in use may not make projects, which clips need. Tell the user to use a key that may edit in all projects.";
       throw new AppError(403, "missing_scope", text);
     }
-    const request = ClipsRequest.parse({ ...wish, assetId: session.assets.find(file) });
+    const request = ClipsRequest.parse({
+      ...{ ...wish, captionStyle: captions, assetId: session.assets.find(file) },
+    });
     const name = quoted(session.library.find((a) => a.id === request.assetId)!.name);
     const { usd } = await estimateClips(session.services, ownerId, request);
     if (usd > MEDIA_LIMIT_USD) {
@@ -71,10 +75,25 @@ export const makeClips = defineTool({
 /** The newest times that clips were made from these files. */
 export async function clipsFrom(session: EditSession, assetIds: string[]): Promise<Job[]> {
   if (!assetIds.length || !(await mayMakeProjects(session))) return [];
-  const { jobs } = session.services;
-  const { ownerId } = session.options;
-  const found = await Promise.all(assetIds.map((id) => jobs.ofAsset(ownerId, id, { type: CLIPS })));
-  return found.flatMap((of) => of.slice(0, MAX_TOLD));
+  const jobs = await newestClips(session.services, session.options.ownerId);
+  return jobs.filter((job) => assetIds.includes(job.payload.assetId as string)).slice(0, MAX_TOLD);
+}
+
+/** Clips that these answers paid for, in words for the model. */
+export async function clipsPaidIn(
+  { services, options, assets, library }: EditSession,
+  groupIds: string[],
+) {
+  const runs = groupIds.map(mediaRun);
+  const jobs = runs.length ? await newestClips(services, options.ownerId) : [];
+  return jobs
+    .filter((job) => runs.includes(job.payload.runId as string))
+    .filter((job) => job.status === "succeeded" || isUnfinished(job))
+    .filter((job) => library.some((a) => a.id === job.payload.assetId))
+    .map(
+      (job) =>
+        `${whatOf(library, job)}: call progress with file ${assets.of(job.payload.assetId as string)} for the links`,
+    );
 }
 
 type Clip = {
@@ -91,10 +110,14 @@ const clipsOf = (job: Job) => (job.result as { clips: Clip[] }).clips;
 /** Titles come from a model that read the video, so they must not end or change a link. */
 const inLink = (title: string) => quoted(title.replace(/[[\]\\<>`]/g, "")).slice(1, -1);
 
+function whatOf(library: EditSession["library"], { payload }: Job) {
+  const { assetId, about } = payload as { assetId: string; about?: string };
+  const name = library.find((a) => a.id === assetId)?.name ?? "a file";
+  return `clips from ${quoted(name)}${about ? ` about ${quoted(about)}` : ""}`;
+}
+
 export function clipsState({ services, library }: EditSession, job: Job) {
-  const { assetId, about } = job.payload as { assetId: string; about?: string };
-  const name = quoted(library.find((a) => a.id === assetId)?.name ?? "a file");
-  const what = `clips from ${name}${about ? ` about ${quoted(about)}` : ""}`;
+  const what = whatOf(library, job);
   if (isUnfinished(job)) return `Still making ${what}, ${Math.round(job.progress * 100)}% done.`;
   if (job.status !== "succeeded") return `Making ${what}: ${job.status}. ${job.error ?? ""}`;
   const lines = clipsOf(job).map(({ title, startMs, endMs, score, reason, projectId, problem }) =>
