@@ -55,8 +55,11 @@ If a call is cut off and nobody knows whether it was charged, Picassio counts it
 
 AI work, such as writing down speech, uses a provider's key and **costs money** at that provider. The
 person who runs the server adds keys to `.env.local` (`npm run dev`) or `.env` (Docker Compose), then
-restarts. There is no screen for them, and you cannot add your own key, although some error messages
-say "in Settings". [Which keys do what](../CREDENTIALS_REQUIRED.md).
+restarts. [Which keys do what](../CREDENTIALS_REQUIRED.md).
+
+A signed-in person can also save their own key, which is then used for them: send
+`PUT /api/providers/anthropic/key` (or another provider's name) with `{"key":"..."}`. There is no screen
+for this yet, although some error messages say "in Settings".
 
 ```
 ELEVENLABS_API_KEY=
@@ -65,5 +68,5 @@ FAL_KEY=
 PLATFORM_LIMIT_USD=5
 ```
 
-These keys serve everyone who can sign in. To try the generate calls, see
+The keys in the file serve everyone who can sign in. To try the generate calls, see
 [making media with AI](generate.md).
