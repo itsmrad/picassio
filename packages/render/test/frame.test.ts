@@ -204,6 +204,16 @@ it("draws the same frame every time, in any order", () => {
   expect(render(doc, 200).toBuffer("image/png").equals(first)).toBe(true);
 });
 
+it("a see-through background does not build up when a frame is drawn again", () => {
+  const doc = project({}, { background: "#ff000080" });
+  const canvas = createCanvas(16, 9);
+  const draw = () => {
+    drawFrame(canvas.getContext("2d") as unknown as Ctx, doc, 0, { picture: () => null });
+    return pixel(canvas, 4, 4);
+  };
+  expect(draw()).toEqual(draw());
+});
+
 it("fills the sides of tall footage only when asked to", () => {
   const plain = project({ trk_main: [video("tall")] }, { background: "#000000" });
   const filled = project({ trk_main: [video("tall", { transform: { backdrop: "blur" } })] });

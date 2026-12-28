@@ -9,18 +9,16 @@ import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
 import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
-import { Menu } from "../ui/menu.tsx";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { Menu, menuItem } from "../ui/menu.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { Spinner } from "../ui/spinner.tsx";
 import { Handles } from "./handles.tsx";
-import { shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
+import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
 import { usePreparing } from "./preparing.ts";
 
 const MARGIN = 16;
-const SPEEDS = [0.5, 1, 1.5, 2];
-const ZOOMS = [0.5, 1, 2];
 const LEAST_ZOOM = 0.1;
 const MOST_ZOOM = 8;
 
@@ -34,7 +32,7 @@ export function Preview() {
   const space = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const player = useRef<Player | null>(null);
-  const keys = useMemo(() => shortcuts(editor), [editor]);
+  useActions(useMemo(() => shortcuts(editor), [editor]));
   const [room, setRoom] = useState({ width: 0, height: 0 });
   const [full, setFull] = useState(false);
 
@@ -84,9 +82,6 @@ export function Preview() {
 
   return (
     <div ref={root} data-preview className="flex h-full flex-col bg-bg-0">
-      {keys.map(([combo, label, run]) => (
-        <Shortcut key={combo} combo={combo} label={label} run={run} />
-      ))}
       <div className="relative min-h-0 flex-1">
         <div
           ref={space}
@@ -195,18 +190,15 @@ function Notes() {
   );
 }
 
-function Shortcut(props: { combo: string; label: string; run(): void }) {
-  useShortcut(props.combo, props.label, props.run, { group: "Preview" });
-  return null;
-}
-
 function Transport(props: { vertical: boolean; full: boolean }) {
   const editor = useEditorStore();
   const playing = usePlayback((s) => s.playing);
   const speed = usePlayback((s) => s.speed);
-  const { loop, guides, zoom } = useOptions((s) => s);
-  const { toggle, setSpeed } = playback.getState();
-  const zoomTo = (to: number | null) => options.setState({ zoom: to });
+  // All of them, so that the menus show what is on.
+  const { loop, zoom } = useOptions((s) => s);
+  const { toggle } = playback.getState();
+  const { speeds, zooms, guides } = useMemo(() => previewChoices(editor), [editor]);
+  useActions([...speeds, ...zooms, guides]);
   const size = zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`;
   return (
     <div
@@ -227,15 +219,7 @@ function Transport(props: { vertical: boolean; full: boolean }) {
         </IconButton>
       </div>
       <div className="flex items-center justify-end gap-1">
-        <Menu
-          side="top"
-          align="end"
-          items={SPEEDS.map((s) => ({
-            label: `${s}×`,
-            checked: s === speed,
-            onSelect: () => setSpeed(s),
-          }))}
-        >
+        <Menu side="top" align="end" items={speeds.map(menuItem)}>
           <Button look="quiet" size="sm" className="px-1.5!" aria-label={`Speed: ${speed}×`}>
             {speed}×
           </Button>
@@ -245,18 +229,10 @@ function Transport(props: { vertical: boolean; full: boolean }) {
             side="top"
             align="end"
             items={[
-              { label: "Fit", shortcut: "z", checked: zoom === null, onSelect: () => zoomTo(null) },
-              ...ZOOMS.map((z) => ({
-                label: `${z * 100}%`,
-                checked: z === zoom,
-                onSelect: () => zoomTo(z),
-              })),
+              { ...menuItem(zooms[0]!), shortcut: "z" },
+              ...zooms.slice(1).map(menuItem),
               props.vertical && "separator",
-              props.vertical && {
-                label: "Show the area that apps leave free",
-                checked: guides,
-                onSelect: () => options.setState({ guides: !guides }),
-              },
+              props.vertical && menuItem(guides),
             ]}
           >
             <Button

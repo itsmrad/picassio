@@ -171,8 +171,8 @@ export class Files {
     );
     this.stills = new Shelf(
       {
-        made: (id) => madeFile(this.known, id, ["original"]),
-        open: open(readStill),
+        made: (id) => madeFile(this.known, id, [this.isVideo(id) ? "proxy" : "original"]),
+        open: open((id) => (this.isVideo(id) ? firstPicture(id) : readStill(id))),
         size: ({ image }) => image.width * image.height,
         most: MOST_PIXELS,
         close: ({ image }) => image.close(),
@@ -180,6 +180,11 @@ export class Files {
       },
       explain,
     );
+  }
+
+  /** A graphic can hold a video where a picture belongs. */
+  private isVideo(assetId: string) {
+    return this.known.data?.find((a) => a.id === assetId)?.kind === "video";
   }
 
   /** Why a file cannot be shown or heard, for people. */
@@ -209,6 +214,20 @@ function unfinished(asset: Asset, preparing?: number | string): string | null {
   if (typeof preparing === "string") return `"${name}" has no preview. ${preparing}`;
   const share = preparing ? `, ${preparing}% done` : "";
   return `"${name}" is getting ready${share}. It plays here as soon as it is.`;
+}
+
+/** A video inside a graphic stands still at its start, as in the export. */
+async function firstPicture(assetId: string) {
+  const file = await openFile(fileUrl(assetId, "proxy"), () => {});
+  try {
+    await file.load(0);
+    const picture = file.held(0);
+    if (!picture) throw new UnplayableError();
+    const image = await createImageBitmap(picture.image as ImageBitmapSource);
+    return { image, width: image.width, height: image.height, opaque: true };
+  } finally {
+    file.close();
+  }
 }
 
 async function readStill(assetId: string) {
