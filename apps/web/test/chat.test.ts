@@ -1,11 +1,11 @@
 import { emptyProject } from "@picassio/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { failedFilms } from "../src/chat/film-problem.tsx";
 import { addStep, addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts";
 import { type ChatRemote, type Message, toTurns } from "../src/chat/server.ts";
 import { createChat, type Request } from "../src/chat/store.ts";
 import { suggestions } from "../src/chat/suggestions.ts";
 import { clock, dollars, readClock, tooLong, tooMany } from "../src/chat/words.ts";
+import { failedFilms } from "../src/dock/assets.ts";
 import { timecode } from "../src/timeline/view.ts";
 
 afterEach(() => vi.unstubAllGlobals());

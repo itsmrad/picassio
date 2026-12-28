@@ -65,6 +65,15 @@ export const isBeingFetched = ({
 }: Pick<Asset, "status" | "source" | "sizeBytes">) =>
   status === "processing" && source === "upload" && !sizeBytes;
 
+/** Films that are on the timeline and will not get any better by themselves. */
+export function failedFilms(
+  assets: Asset[],
+  tracks: { clips: { type: string; assetId?: string }[] }[],
+): Asset[] {
+  const used = new Set(tracks.flatMap((t) => t.clips.map((clip) => clip.assetId)));
+  return assets.filter((a) => a.film && a.error && used.has(a.id));
+}
+
 /** Puts a new or changed asset into every list it belongs to. */
 export function applyAsset(queries: QueryClient, asset: Asset) {
   for (const [key, list] of queries.getQueriesData<Asset[]>({ queryKey: ["assets"] })) {

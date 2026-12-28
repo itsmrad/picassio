@@ -1,7 +1,7 @@
 import { CircleAlert } from "lucide-react";
 import { useMemo } from "react";
 import { FilmAgain } from "../dock/asset-card.tsx";
-import { type Asset, useAssets } from "../dock/assets.ts";
+import { failedFilms, useAssets } from "../dock/assets.ts";
 import { useEditor } from "../editor/store.ts";
 
 /** Says in the chat that a film on the timeline was not finished, why, and what to do. */
@@ -25,13 +25,4 @@ export function FilmProblem() {
       </div>
     </section>
   ));
-}
-
-/** Films that are on the timeline and will not get any better by themselves. */
-export function failedFilms(
-  assets: Asset[],
-  tracks: { clips: { type: string; assetId?: string }[] }[],
-): Asset[] {
-  const used = new Set(tracks.flatMap((t) => t.clips.map((clip) => clip.assetId)));
-  return assets.filter((a) => a.film && a.error && used.has(a.id));
 }
