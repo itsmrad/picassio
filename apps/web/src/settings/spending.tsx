@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { Loading } from "../ui/loading.tsx";
 import { Select } from "../ui/select.tsx";
 import { providerName } from "./key-link.tsx";
 
@@ -49,9 +50,7 @@ export function Spending() {
           action={<Button onClick={() => refetch()}>Try again</Button>}
         />
       ) : (
-        <p role="status" className="text-text-2">
-          Loading your spending
-        </p>
+        <Loading what="your spending" />
       )}
     </section>
   );

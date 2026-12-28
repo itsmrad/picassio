@@ -47,7 +47,7 @@ function ProgramRow({ program: { name, command, after } }: { program: Program })
   return (
     <li className="flex items-center gap-4 py-3">
       <p className="flex-1 font-medium">{name}</p>
-      <Button size="sm" onClick={start} aria-label={`Connect ${name}`}>
+      <Button onClick={start} aria-label={`Connect ${name}`}>
         Connect
       </Button>
       <Dialog

@@ -69,10 +69,14 @@ retry-after: 29
 {"error":{"code":"too_many","message":"Too many requests. Try again in 29 seconds."}}
 ```
 
+One person can have 100 [event streams](events.md) open at once. The next one gets `429` without
+`retry-after`: close another one first.
+
 ## Sizes
 
 - JSON body: 10 MB. Upload part: 16 MB (`partBytes`). File: 4 GB.
 - One commit: 2000 operations.
+- One project: 100 tracks, 5000 clips on a track, and 24 hours. An edit that goes past this is refused.
 
 ## Pages of a list
 

@@ -27,7 +27,7 @@ id: 19
 ```
 
 `author` is `agent` for edits made with a key, and `user` for edits in the app. Other events you will
-see are `asset` (media changed) and `job` (slow work moved on). Lines starting with `:` only keep the
+see are `asset` (media changed), `job` (slow work moved on), and `comments` (read the list again). Lines starting with `:` only keep the
 connection open.
 
 ## With fetch
