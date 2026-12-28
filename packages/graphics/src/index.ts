@@ -164,11 +164,44 @@ export function parseGraphic(
 
 const read = new WeakMap<object, GraphicSpec | null>();
 
+/**
+ * Limits may become stricter after a graphic was saved. Its long texts are then drawn as they are:
+ * small words are better than an empty clip.
+ */
+function parseSaved(graphic: Record<string, unknown>) {
+  const { template, content } = graphic;
+  const known = typeof template === "string" && Object.hasOwn(TEMPLATES, template);
+  const checked = known ? TEMPLATES[template]!.content.safeParse(content) : undefined;
+  if (!checked?.error) return parseGraphic(graphic);
+  const short = structuredClone(content);
+  const swapped: { path: PropertyKey[]; full: string; cut: string }[] = [];
+  for (const issue of checked.error.issues) {
+    const most = issue.code === "custom" && issue.params?.mostLetters;
+    if (!most) continue;
+    const full = at(content, issue.path) as string;
+    const cut = full.replaceAll("*", "").trim().slice(0, most).trim();
+    put(short, issue.path, cut);
+    swapped.push({ path: issue.path, full: full.trim(), cut });
+  }
+  const parsed = parseGraphic({ ...graphic, content: short });
+  if (parsed.ok)
+    for (const { path, full, cut } of swapped)
+      if (at(parsed.spec.content, path) === cut) put(parsed.spec.content, path, full);
+  return parsed;
+}
+
+const at = (value: unknown, path: PropertyKey[]) =>
+  path.reduce<unknown>((inner, key) => (inner as Record<PropertyKey, unknown>)?.[key], value);
+
+function put(value: unknown, path: PropertyKey[], text: string) {
+  (at(value, path.slice(0, -1)) as Record<PropertyKey, unknown>)[path.at(-1)!] = text;
+}
+
 /** A graphic from a project, checked once and remembered. null when it cannot be drawn. */
 export function readGraphic(graphic: Record<string, unknown>): GraphicSpec | null {
   let spec = read.get(graphic);
   if (spec === undefined) {
-    const parsed = parseGraphic(graphic);
+    const parsed = parseSaved(graphic);
     spec = parsed.ok ? parsed.spec : null;
     read.set(graphic, spec);
   }
