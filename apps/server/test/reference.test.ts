@@ -97,6 +97,12 @@ test("real answers match what the reference says", async () => {
     `/projects/${id}/versions/${version.id}/restore`,
     {},
   );
+  const comments = `/projects/${id}/comments`;
+  const comment = await matches("POST /projects/:id/comments", comments, { atMs: 0, text: "Hi" });
+  await matches("GET /projects/:id/comments", comments);
+  const one = `${comments}/${comment.id}`;
+  await matches("PATCH /projects/:id/comments/:commentId", one, { done: true });
+  await matches("DELETE /projects/:id/comments/:commentId", one);
   const { asset } = await matches("POST /assets", "/assets", {
     ...{ name: "a.mp4", mime: "video/mp4", sizeBytes: 3, projectId: id },
   });
