@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError } from "../lib/api.ts";
 import { Page } from "../pages/page.tsx";
@@ -18,49 +18,102 @@ import { CaptionSample, CutStrip, shapeOf, styleStrip } from "./samples.tsx";
 import {
   type Change,
   changeStyle,
+  createStyle,
+  draftOf,
+  isSaved,
   removeStyle,
+  type Saved,
   type Style,
   useAnalyses,
   useFieldList,
+  usePresets,
   useStyle,
 } from "./server.ts";
 import { Videos } from "./videos.tsx";
 
 export function StylePage({ id }: { id: string }) {
   const [, go] = useLocation();
-  const style = useStyle(id);
-  if (style.error && !style.data) {
-    const missing = style.error instanceof ApiError && style.error.status === 404;
+  const saved = useStyle(id);
+  const presets = usePresets();
+  const { onSaved, madeHere } = useSaving(id);
+  const { error, refetch, data } = isSaved(id) ? saved : presets;
+  const style = isSaved(id) ? saved.data : draftOf(id, presets.data);
+  if (!style && (error || data)) {
+    const missing = !error || (error instanceof ApiError && error.status === 404);
     return (
       <Page>
         <EmptyState
           className="py-24"
           title={missing ? "This style does not exist" : "The style did not open"}
-          hint={missing ? "It may have been deleted." : style.error.message}
+          hint={missing ? "It may have been deleted." : error.message}
           action={
             missing ? (
               <Button onClick={() => go("/styles")}>All styles</Button>
             ) : (
-              <Button onClick={() => style.refetch()}>Try again</Button>
+              <Button onClick={() => refetch()}>Try again</Button>
             )
           }
         />
       </Page>
     );
   }
-  return style.data ? <Profile style={style.data} /> : <Page>{null}</Page>;
+  if (!style) return <Page>{null}</Page>;
+  // Saving changes the id. The page stays, with its uploads and what is being typed.
+  return <Profile key={madeHere ? "made here" : id} style={style} onSaved={onSaved} />;
 }
 
-function Profile({ style }: { style: Style }) {
+/** Looking at a style that is not saved keeps nothing. Its first change or use saves it. */
+function useSaving(id: string) {
+  const [, go] = useLocation();
+  const queries = useQueryClient();
+  const presets = usePresets();
+  const made = useRef<string | null>(isSaved(id) ? null : id);
+  const saving = useRef<Promise<string | null> | null>(null);
+  const onSaved: Saved = async (work) => {
+    if (isSaved(id)) return work(id);
+    while (saving.current) {
+      const first = await saving.current;
+      if (first) return work(first);
+    }
+    let end!: (id: string | null) => void;
+    saving.current = new Promise((done) => {
+      end = done;
+    });
+    const { name, preset } = draftOf(id, presets.data)!;
+    let style: Awaited<ReturnType<typeof createStyle>> | undefined;
+    try {
+      style = await createStyle({ name, ...(preset && { preset }) });
+      const result = await work(style.id);
+      made.current = style.id;
+      queries.setQueryData<Style>(["style", style.id], { ...style, examples: [] });
+      // Unless another page was opened meanwhile.
+      if (location.pathname === `/styles/${id}`) go(`/styles/${style.id}`, { replace: true });
+      end(style.id);
+      return result;
+    } catch (error) {
+      // An empty style would be left behind.
+      if (style) await removeStyle(style.id).catch(() => {});
+      saving.current = null;
+      end(null);
+      throw error;
+    } finally {
+      void queries.invalidateQueries({ queryKey: ["styles"] });
+    }
+  };
+  return { onSaved, madeHere: made.current === id };
+}
+
+function Profile({ style, onSaved }: { style: Style; onSaved: Saved }) {
   const [, go] = useLocation();
   const queries = useQueryClient();
   const analyses = useAnalyses(style);
   const [removing, setRemoving] = useState(false);
   const [applying, setApplying] = useState(false);
   const change = useMutation({
-    mutationFn: (what: Change) => changeStyle(style.id, what),
+    mutationFn: (what: Change) => onSaved((id) => changeStyle(id, what)),
     onSuccess(saved) {
-      queries.setQueryData<Style>(["style", style.id], (old) => old && { ...old, ...saved });
+      const key = ["style", saved.id];
+      queries.setQueryData<Style>(key, (old) => old && { ...old, ...saved });
       void queries.invalidateQueries({ queryKey: ["styles"] });
     },
     onError: (error) => toast(error.message, { kind: "error" }),
@@ -96,17 +149,26 @@ function Profile({ style }: { style: Style }) {
               else if (name !== style.name) change.mutate({ name });
             }}
           />
-          <Button look="quiet" onClick={() => setRemoving(true)}>
-            Delete
-          </Button>
-          <Button look="primary" onClick={() => setApplying(true)}>
-            Use on a project
-          </Button>
+          {isSaved(style.id) && (
+            <Button look="quiet" onClick={() => setRemoving(true)}>
+              Delete
+            </Button>
+          )}
+          {Object.keys(style.values).length > 0 && (
+            <Button look="primary" onClick={() => setApplying(true)}>
+              Use on a project
+            </Button>
+          )}
         </header>
-        <Videos style={style} analyses={analyses} />
+        <Videos style={style} analyses={analyses} onSaved={onSaved} />
         <Measured style={style} analyses={analyses} onChange={(what) => change.mutate(what)} />
       </div>
-      <ApplyDialog style={style} open={applying} onClose={() => setApplying(false)} />
+      <ApplyDialog
+        style={style}
+        open={applying}
+        onClose={() => setApplying(false)}
+        onSaved={onSaved}
+      />
       <Dialog
         open={removing}
         onClose={() => setRemoving(false)}

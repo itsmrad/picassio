@@ -7,16 +7,25 @@ import { Dialog } from "../ui/dialog.tsx";
 import { Field } from "../ui/field.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { Select } from "../ui/select.tsx";
-import { applyStyle, type Part, type PartReport, type Style, stopJob, useApply } from "./server.ts";
+import {
+  applyStyle,
+  type Part,
+  type PartReport,
+  type Saved,
+  type Style,
+  stopJob,
+  useApply,
+} from "./server.ts";
 
 interface Props {
   style: Style;
   open: boolean;
   onClose(): void;
+  onSaved: Saved;
 }
 
 /** Edits a project in this style, then says what became of each part. */
-export function ApplyDialog({ style, open, onClose }: Props) {
+export function ApplyDialog({ style, open, onClose, onSaved }: Props) {
   const [, go] = useLocation();
   const { data: projects, error: noProjects, refetch } = useProjects(open);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -44,7 +53,7 @@ export function ApplyDialog({ style, open, onClose }: Props) {
   };
   const start = () =>
     attempt(async () => {
-      const { id } = await applyStyle(style.id, project!.id, parts);
+      const { id } = await onSaved((id) => applyStyle(id, project!.id, parts));
       setWork({ jobId: id, projectId: project!.id });
     });
   const problem = refused && (

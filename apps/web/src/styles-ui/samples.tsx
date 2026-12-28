@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { cx } from "../ui/cx.ts";
 import { nameOf, rhythm, sharesOf, type Values } from "./fields.ts";
+import { Scene } from "./scene.tsx";
 
 const FACES: Record<string, string> = {
   rounded: "ui-rounded, 'Arial Rounded MT Bold', var(--font-sans)",
@@ -13,6 +14,7 @@ const FACES: Record<string, string> = {
 const WORDS = "This is how every word of your captions will look on the screen".split(" ");
 /** Letters are measured by their capitals, which are about this part of the font size. */
 const CAPITAL = 0.7;
+const HEIGHT = 260;
 
 /** Width and height of the picture, such as 9 and 16. */
 export function shapeOf(values: Values): [number, number] {
@@ -22,8 +24,14 @@ export function shapeOf(values: Values): [number, number] {
   return w > 0 && h > 0 ? [w, h] : [1, 1];
 }
 
-/** Captions drawn as the style says: place, size, colours, words at a time, and the spoken word. */
-export function CaptionSample({ values, height = 260 }: { values: Values; height?: number }) {
+/** On a card the picture is so small that letters of the true size could not be read. */
+const CARD_LETTERS = 2;
+
+/**
+ * A picture in this style with its captions: place, size, colours, words at a time, and the spoken
+ * word. As a `card` it fills the height of the box around it, and its letters are larger.
+ */
+export function CaptionSample({ values, card }: { values: Values; card?: boolean }) {
   const shown = Math.round(Number(values["captions.wordsPerCue"] ?? 5));
   const [spoken, setSpoken] = useState(0);
   useEffect(() => {
@@ -35,21 +43,29 @@ export function CaptionSample({ values, height = 260 }: { values: Values; height
   const first = Math.floor(spoken / shown) * shown;
   const outline = values["captions.outline"] as string | null | undefined;
   // In parts of the picture's height, because a narrow screen makes the picture smaller.
-  const size = `${(Number(values["captions.size"] ?? 0.03) / CAPITAL) * 100}cqh`;
+  const letters = Number(values["captions.size"] ?? 0.03) * (card ? CARD_LETTERS : 1);
+  const size = `${(letters / CAPITAL) * 100}cqh`;
   const highlight = values["captions.highlight"];
   const mark = String(values["captions.highlightColor"] ?? values["captions.color"] ?? "#ffffff");
+  const none = values["captions.on"] === false;
   return (
     <div
       role="img"
-      aria-label="Captions in this style"
-      className="relative max-w-full shrink-0 overflow-hidden rounded-clip bg-[#4a4d50]"
-      style={{ width: (height * w) / h, aspectRatio: `${w} / ${h}`, containerType: "size" }}
+      aria-label={none ? "No captions in this style" : "Captions in this style"}
+      className={cx(
+        "overflow-hidden",
+        card
+          ? "-translate-x-1/2 absolute left-1/2 h-full"
+          : "relative max-w-full shrink-0 rounded-clip",
+      )}
+      style={{
+        ...(!card && { width: (HEIGHT * w) / h }),
+        aspectRatio: `${w} / ${h}`,
+        containerType: "size",
+      }}
     >
-      {values["captions.on"] === false ? (
-        <p className="grid h-full place-items-center p-2 text-center text-[#ededed] text-sm">
-          No captions
-        </p>
-      ) : (
+      <Scene values={values} />
+      {!none && (
         <p
           className="absolute inset-x-[5%] -translate-y-1/2 text-center font-bold leading-tight"
           style={{

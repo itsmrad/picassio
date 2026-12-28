@@ -29,6 +29,22 @@ interface Preset {
   name: string;
   about: string;
   values: Values;
+  parts: Style["parts"];
+}
+
+/** Stands in the address for the id of a style that has no videos and values yet. */
+export const NEW_STYLE = "new";
+export const isSaved = (id: string) => id.startsWith("sty_");
+
+/** What the page of a style shows before it is saved: an empty one, or a ready-made one. */
+export function draftOf(id: string, presets: Preset[] = []): Style | null {
+  const preset = presets.find((p) => p.id === id);
+  if (!preset && id !== NEW_STYLE) return null;
+  const { name, values, parts } = preset ?? { name: "My style", values: {}, parts: [] };
+  return {
+    ...{ id, name, values, parts, preset: preset?.id ?? null },
+    ...{ measured: {}, chosen: {}, examples: [], createdAt: "", updatedAt: "" },
+  };
 }
 
 export const useFieldList = () =>
@@ -63,6 +79,7 @@ export function useStyle(id: string) {
   }, [queries, id]);
   return useQuery({
     queryKey: ["style", id],
+    enabled: isSaved(id),
     queryFn: async () => (await read(one.$get({ param: { id } }))) as Style,
   });
 }
@@ -92,6 +109,8 @@ export function useAnalyses(style: Style): Map<string, Analysis> {
   });
 }
 
+/** Does some work with the id of a style, which is saved first when it is not yet. */
+export type Saved = <T>(work: (id: string) => Promise<T>) => Promise<T>;
 export const createStyle = (json: { name: string; preset?: string }) =>
   read(api.styles.$post({ json }));
 export const changeStyle = (id: string, json: Change) => read(one.$patch({ param: { id }, json }));
