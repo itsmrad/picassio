@@ -151,6 +151,8 @@ test.describe("with a finger", () => {
       await touch("touchStart", [from]);
       for (let i = 1; i <= 8; i++)
         await touch("touchMove", [{ x: from.x + (x * i) / 8, y: from.y + (y * i) / 8 }]);
+      // A finger that lets go while it moves leaves the page gliding, which would take the next touch.
+      await page.waitForTimeout(100);
       await touch("touchEnd", []);
     };
     const scrolled = () => page.evaluate(() => window.scrollY);

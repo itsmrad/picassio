@@ -4,6 +4,7 @@ import { playback } from "../src/editor/playback.ts";
 import { createEditor } from "../src/editor/store.ts";
 import { timelineActions, trackActions } from "../src/timeline/actions.ts";
 import { clipMenu } from "../src/timeline/clip-menu.ts";
+import { view } from "../src/timeline/view.ts";
 
 // The side panel reads its last tab as soon as it is imported.
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem() {} }));
@@ -57,6 +58,42 @@ test("says why an action cannot run now, and stops saying it once it can", () =>
   expect(can.speeds[0]!.blocked?.()).toBe("Select a video or a sound.");
   expect(can.moves[0]!.blocked?.()).toBe("It is already first.");
   expect(can.moves[1]!.blocked?.()).toBeFalsy();
+});
+
+test("a move by one frame never swaps main clips, and says why", () => {
+  const editor = open();
+  const twin = {
+    type: "video",
+    id: "w",
+    assetId: "film",
+    startMs: 2000,
+    durationMs: 2000,
+  } as const;
+  editor.getState().commit("Add", [{ type: "clip.add", trackId: "trk_main", clip: twin }]);
+  const starts = () =>
+    editor
+      .getState()
+      .doc.tracks.find((t) => t.id === "trk_main")!
+      .clips.map((c) => `${c.id} ${c.startMs}`);
+  const can = timelineActions(editor);
+  editor.getState().select(["v"]);
+  expect(can.frameLater.blocked?.()).toMatch(/^These clips stay together/);
+  editor.getState().select(["w"]);
+  expect(can.frameEarlier.blocked?.()).toMatch(/^These clips stay together/);
+  can.frameEarlier.run({} as KeyboardEvent);
+  expect(starts(), "a key runs it without asking first").toEqual(["v 0", "w 2000"]);
+  expect(editor.getState().notice?.text).toMatch(/^These clips stay together/);
+
+  view.setState({ closeGaps: false });
+  try {
+    can.frameEarlier.run({} as KeyboardEvent);
+    expect(starts(), "its neighbour is in the way").toEqual(["v 0", "w 2000"]);
+    expect(can.frameLater.blocked?.()).toBeFalsy();
+    can.frameLater.run({} as KeyboardEvent);
+    expect(starts()).toEqual(["v 0", "w 2033"]);
+  } finally {
+    view.setState({ closeGaps: true });
+  }
 });
 
 test("a right-click never splits or trims another clip than the one clicked on", () => {

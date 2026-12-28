@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { AppError } from "../errors.ts";
 import type { AppEnv } from "../routes/context.ts";
 import { startsWork } from "./scope.ts";
+import type { Scope } from "./service.ts";
 
 /** Requests a minute. High enough for a busy editor, which reads many small media files. */
 export const PER_MINUTE = { address: 6000, person: 3000, key: 600, generate: 60, export: 20 };
@@ -42,10 +43,20 @@ export class Limits {
   }
 }
 
+type Work = "generate" | "export";
+const isWork = (scope: Scope): scope is Work => scope === "generate" || scope === "export";
+
+/** Counts one piece of heavy or paid work of a person. Returns the seconds to wait, or 0. */
+export const takeWork = (limits: Limits, userId: string, scope: Scope) =>
+  isWork(scope) ? limits.take(`${scope}:${userId}`, PER_MINUTE[scope]) : 0;
+
+export const tooMany = (seconds: number) =>
+  new AppError(429, "too_many", `Too many requests. Try again in ${seconds} seconds.`);
+
 function hold(c: Context, seconds: number) {
   if (!seconds) return;
   c.header("retry-after", String(seconds));
-  throw new AppError(429, "too_many", `Too many requests. Try again in ${seconds} seconds.`);
+  throw tooMany(seconds);
 }
 
 /** For everyone, signed in or not. */
@@ -62,11 +73,7 @@ export const limitCaller = (limits: Limits) =>
     // First, so that a busy key does not use up what the person may do on the website.
     if (grant) hold(c, limits.take(`key:${grant.keyId}`, PER_MINUTE.key));
     hold(c, limits.take(`person:${userId}`, PER_MINUTE.person));
-    for (const scope of await startsWork(c)) {
-      if (scope === "generate" || scope === "export") {
-        hold(c, limits.take(`${scope}:${userId}`, PER_MINUTE[scope]));
-      }
-    }
+    for (const scope of await startsWork(c)) hold(c, takeWork(limits, userId, scope));
     await next();
   });
 

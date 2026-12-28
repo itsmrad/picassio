@@ -3,6 +3,8 @@ import { addMedia, text } from "./adding.ts";
 import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
 import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
+import { graphic, graphicTemplates } from "./graphics.ts";
+import { exportVideo, generateMedia, look, progress } from "./making.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { librarySound } from "./sounds.ts";
 import type { AgentTool } from "./tool.ts";
@@ -12,6 +14,7 @@ export function agentTools(_services: Services): AgentTool[] {
   return [
     readProject,
     readTranscript,
+    look,
     cut,
     cleanUpSpeech,
     setLength,
@@ -20,11 +23,16 @@ export function agentTools(_services: Services): AgentTool[] {
     addMedia,
     librarySound,
     text,
+    graphicTemplates,
+    graphic,
     captions,
     transitions,
     sound,
     projectSettings,
     markers,
+    generateMedia,
+    progress,
+    exportVideo,
     undo,
   ];
 }
