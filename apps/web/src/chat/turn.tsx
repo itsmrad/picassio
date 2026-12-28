@@ -209,7 +209,7 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
       <button
         type="button"
         aria-expanded={shown}
-        className="flex items-center gap-2 self-start rounded-control text-sm text-text-2 hover:text-text-1"
+        className="flex touch:min-h-11 items-center gap-2 self-start rounded-control text-sm text-text-2 hover:text-text-1"
         onClick={() => setShown(!shown)}
       >
         <ChevronRight size={14} className={shown ? "rotate-90" : ""} aria-hidden />
@@ -258,7 +258,7 @@ function Summary({ turn, edits, actions }: Props) {
               <button
                 type="button"
                 title="Show on the timeline"
-                className="-mx-1.5 w-[calc(100%+12px)] rounded-control px-1.5 py-0.5 text-left hover:bg-bg-3 hover:text-text-1"
+                className="-mx-1.5 w-[calc(100%+12px)] rounded-control px-1.5 py-0.5 touch:min-h-11 text-left hover:bg-bg-3 hover:text-text-1"
                 onClick={() => mark(edit)}
               >
                 {edit.label}

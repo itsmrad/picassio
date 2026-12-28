@@ -110,7 +110,7 @@ const Frame = () => (
         "--timeline": `${sizes().timeline}px`,
       } as CSSProperties
     }
-    className="grid h-full grid-rows-[44px_45%_1fr] gap-px *:bg-bg-1 lg:grid-cols-[var(--chat)_1fr_var(--dock)] lg:grid-rows-[44px_1fr_var(--timeline)]"
+    className="grid h-full grid-rows-[44px_40%_1fr] gap-px *:bg-bg-1 lg:grid-cols-[var(--chat)_1fr_var(--dock)] lg:grid-rows-[44px_1fr_var(--timeline)]"
   >
     <div className="lg:col-span-3" />
     <div className="max-lg:order-last lg:row-span-2" />
@@ -128,18 +128,14 @@ function Workspace() {
   useNotices();
   useRetryAfterSignIn();
   useDroppedFiles();
-  const name = useEditor((s) => s.name);
   const told = useEditor((s) => s.told);
   return (
-    <main className="flex h-full flex-col gap-px">
-      <h1 tabIndex={-1} className="sr-only">
-        {name}
-      </h1>
+    <div className="flex h-full flex-col gap-px">
       <p aria-live="polite" data-told className="sr-only">
         <span key={told.count}>{told.text}</span>
       </p>
       {wide ? <WideLayout /> : <NarrowLayout />}
-    </main>
+    </div>
   );
 }
 
@@ -158,8 +154,8 @@ interface Layout extends Partial<Sizes> {
   hidden?: Partial<Record<keyof Sizes, boolean>>;
 }
 const savedLayout = (): Layout => JSON.parse(localStorage.getItem(LAYOUT) ?? "{}");
-/** The timeline keeps its toolbar when hidden. */
-const HIDDEN = { chat: 0, dock: 0, timeline: 36 };
+/** The timeline keeps its toolbar when hidden. It is higher for a finger. */
+const HIDDEN = { chat: 0, dock: 0, timeline: matchMedia("(pointer: coarse)").matches ? 44 : 36 };
 const remember =
   (panel: keyof Sizes) =>
   ({ inPixels }: PanelSize) => {
@@ -220,13 +216,13 @@ function WideLayout() {
   ]);
   const showDock = () => {
     if (dock.current?.isCollapsed()) toggle("dock")();
-    document.querySelector<HTMLElement>("[data-region][aria-label='Side panel']")?.focus();
+    focusDock();
   };
 
   return (
     <>
       <TopBar view={view} />
-      <Group className="min-h-0 flex-1">
+      <Group role="main" className="min-h-0 flex-1">
         <Panel
           id="chat"
           panelRef={chat}
@@ -295,16 +291,28 @@ function WideLayout() {
   );
 }
 
-/** On a phone: watch, and ask for changes in chat. */
+/** Also scrolls to it. */
+const focusDock = () =>
+  document.querySelector<HTMLElement>("[data-region][aria-label='Side panel']")?.focus();
+
+/**
+ * On a phone the preview stays, and every other panel is a tab below it. A wider window is most
+ * often a computer zoomed in to 200%, so it scrolls and has the timeline as well.
+ */
 const NarrowLayout = () => (
   <>
     <TopBar />
-    <Region name="Preview" className="h-[45%] shrink-0 bg-bg-0">
-      <Preview />
-    </Region>
-    <Region name="Chat" className="flex-1 bg-bg-1">
-      <ChatPanel />
-    </Region>
+    <main className="flex min-h-0 flex-1 flex-col gap-px sm:overflow-y-auto">
+      <Region name="Preview" className="h-[40%] shrink-0 bg-bg-0 sm:h-60">
+        <Preview />
+      </Region>
+      <Region name="Timeline" className="h-72 shrink-0 bg-bg-1 max-sm:hidden">
+        <Timeline />
+      </Region>
+      <Region name="Side panel" className="flex-1 bg-bg-1 sm:min-h-96 sm:shrink-0">
+        <Dock chat={<ChatPanel />} onShow={focusDock} />
+      </Region>
+    </main>
   </>
 );
 
