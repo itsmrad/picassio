@@ -591,6 +591,15 @@ describe("looking for clips", () => {
     expect((await make([{ ...clip, startMs: 64_999, endMs: 70_000 }])).status).toBe(400);
   });
 
+  it.runIf(process.env.TEST_DATABASE_URL)("can start while the video is shared", async () => {
+    for (let i = 0; i < 20; i++) {
+      const { asset, find } = await talk(() => says('{"clips": []}'));
+      const share = ana("POST", "/api/shares", { assetId: asset.id, title: "Talk" });
+      const [job, { status }] = await Promise.all([find(), share]);
+      expect([job.status, status]).toEqual(["queued", 201]);
+    }
+  });
+
   it.each(["asset.transcribe", "asset.transcribe.local"])(
     "says when the transcript is still being made (%s)",
     async (type) => {
