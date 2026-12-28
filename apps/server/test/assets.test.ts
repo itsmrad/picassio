@@ -294,3 +294,30 @@ test("a shared video is public until its owner stops sharing it", async () => {
   expect(gone.body).toContain("This video is not available");
   expect((await server.anonymous("GET", `${path}/video`)).status).toBe(404);
 });
+
+test("a project lists the files it uses from elsewhere, and only its owner's", async () => {
+  const make = async (person: typeof ana, name: string) =>
+    (await person("POST", "/api/projects", { name })).body.id as string;
+  const [first, second] = [await make(ana, "First"), await make(ana, "Second")];
+  const used = (await start({ projectId: first })).body.asset;
+  const other = (await start({ projectId: first })).body.asset;
+  const own = (await start({ projectId: second })).body.asset;
+  const { id, kind, name, durationMs, width, height, hasAudio } = used;
+  const asset = { id, kind, name, durationMs, width, height, hasAudio };
+  const added = await ana("POST", `/api/projects/${second}/commits`, {
+    label: "Add",
+    ops: [{ type: "asset.add", asset }],
+  });
+  expect(added.status).toBe(200);
+  const listed = async (person: typeof ana, projectId: string) =>
+    (await person("GET", `/api/assets?projectId=${projectId}`)).body.map(
+      (a: { id: string }) => a.id,
+    );
+  expect((await listed(ana, second)).sort()).toEqual([own.id, used.id].sort());
+  expect(await listed(ana, first)).toEqual([other.id, used.id]);
+  const ben = await server.signUp("ben");
+  expect(await listed(ben, second)).toEqual([]);
+
+  await ana("DELETE", `/api/assets/${used.id}`);
+  expect(await listed(ana, second)).toEqual([own.id]);
+});
