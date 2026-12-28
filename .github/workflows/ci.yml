@@ -29,6 +29,7 @@ jobs:
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
       - run: npm run check
       - run: npm run build
+      - run: npm run size --workspace @picassio/web
       # One test compares frames drawn by Node and by a real browser.
       - run: npx playwright install --with-deps --only-shell chromium
         working-directory: packages/render

@@ -10,6 +10,7 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
+import { History } from "./editor-history.tsx";
 import { useLeave } from "./use-leave.ts";
 
 export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
@@ -57,6 +58,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
       <IconButton label="Redo" shortcut="mod+shift+z" onClick={() => redo()}>
         <Redo2 />
       </IconButton>
+      <History />
       <span className="flex-1" />
       <ExportButton />
     </header>
