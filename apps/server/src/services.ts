@@ -26,6 +26,7 @@ import { Stock } from "./stock/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Studio } from "./studio/studio.ts";
+import { registerExamples } from "./style/example.ts";
 import { Styles } from "./style/service.ts";
 import { StyleUse } from "./style/use.ts";
 import { Webhooks } from "./webhooks/service.ts";
@@ -165,6 +166,7 @@ export async function createServices(
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
   // Waits for a model and for files being made. `Chats` limits how many a person has.
+  registerExamples(services);
   jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waitsForJobs: true });
   return services;
 }

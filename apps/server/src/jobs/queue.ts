@@ -75,6 +75,7 @@ const MAX_SERVED = 1000;
 const CHANNEL = "picassio_jobs";
 /** Beginnings of the types that use no AI service. All others may spend money. */
 const FREE = [
+  "asset.example",
   "asset.ingest",
   "asset.link",
   "asset.stock",
