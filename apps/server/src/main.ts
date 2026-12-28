@@ -11,7 +11,7 @@ import { webApp } from "./web-app.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, runs, events, accounts, assets, webhooks, database } = services;
+const { log, jobs, runs, events, accounts, assets, projects, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
@@ -43,6 +43,7 @@ if (config.ROLE !== "worker") {
       assets.removeAbandoned(),
       assets.removeUnusedCopies(),
       assets.purge(),
+      projects.purge(),
       webhooks.removeOld(),
     ]) {
       clean.catch((err) => log.warn({ err }, "cleaning up failed"));
