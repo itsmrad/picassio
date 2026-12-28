@@ -47,7 +47,12 @@ This is free. In **Captions**, choose **Import subtitles** and pick an `.srt` or
 In **Captions**, under **Words**:
 
 - Double-click a word (or press Enter) to correct its spelling.
-- Select words and press **Delete**, or **Cut**, to cut them **from the video**. Undo brings them back.
+- Select words and press **Delete**, or **Cut**, to cut them **from the video**, with picture, sound,
+  and captions. They stay in the text, crossed out: press them to bring them back, also much later. With
+  the keyboard, choose the word beside them, then **Bring back**. Captions then show the words as they
+  were transcribed.
+- **Find words** marks every place where something is said. **Enter** goes to the next one. **Cut all**
+  lists them, such as every "you know": untick what should stay, then cut.
 - **Split** starts a new caption at a word. **Join** joins a caption to the one before it.
 - **Cut pauses** lists long pauses, filler words such as "uh", and repeats. Tick what to remove. It
   needs words from **Transcribe**.
