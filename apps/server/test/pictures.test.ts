@@ -76,3 +76,54 @@ test("a see-through video inside a graphic stays see-through", async () => {
   const [red, green] = at(0.1, 0.3);
   expect(green! - red!, `${at(0.1, 0.3)}`).toBeLessThan(60);
 });
+
+test("removing a colour leaves the picture alone for another clip, and for the frames after", async () => {
+  // A gray square moves over green. One clip of it loses the green, the other keeps it.
+  const film = join(dir, "moving.mp4");
+  const square = "color=0x828282:s=60x60:r=30:d=1";
+  await ffmpeg.run([
+    ...["-f", "lavfi", "-i", "color=0x12a53d:s=320x180:r=30:d=1", "-f", "lavfi", "-i", square],
+    ...["-filter_complex", "overlay=x=n*8:y=60:shortest=1,format=yuv420p", "-crf", "10", film],
+  ]);
+  const still = join(dir, "moving.png");
+  await ffmpeg.run(["-i", film, "-frames:v", "1", still]);
+  const size = { width: 320, height: 180 };
+  for (const [type, path] of Object.entries({ video: film, image: still })) {
+    const info = await ffmpeg.probe(path);
+    const file = { id: "file", kind: type, name: type, ...size, durationMs: 1000, hasAudio: false };
+    const track = (id: string, role: string, clip: object) => ({
+      ...{ id, kind: "visual", role, name: id },
+      clips: [{ id: `${id}-clip`, type, assetId: "file", startMs: 0, durationMs: 1000, ...clip }],
+    });
+    const doc = ProjectDoc.parse({
+      schema: 1,
+      canvas: { ...size, fps: 30, background: "#0000ff" },
+      assets: { file },
+      tracks: [
+        track("without", "main", {
+          transform: { scale: 0.5, x: 0.25 },
+          removeColor: { color: "#12a53d" },
+        }),
+        track("with", "overlay", { transform: { scale: 0.5, x: 0.75 } }),
+      ],
+      markers: [],
+      audio: { masterGainDb: 0, ducking: {} },
+    });
+    const { signal } = new AbortController();
+    const start = () =>
+      new FrameRenderer({ ffmpeg, doc, files: { file: { path, info } }, size, fps: 30, signal });
+    const goingOn = start();
+    for (let frame = 0; frame < 12; frame++) {
+      const timeMs = (frame * 1000) / 30;
+      const pixels = Buffer.from(await goingOn.render(timeMs));
+      const at = (x: number, y: number) => [...pixels.subarray((y * 320 + x) * 4).subarray(0, 3)];
+      near(at(150, 60), [0, 0, 255]);
+      near(at(310, 60), [0x12, 0xa5, 0x3d]);
+      // The same frame from memory that nothing has used before.
+      const fresh = start();
+      expect(pixels.equals(await fresh.render(timeMs)), `${type}, frame ${frame}`).toBe(true);
+      await fresh.close();
+    }
+    await goingOn.close();
+  }
+}, 60_000);

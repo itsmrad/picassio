@@ -140,6 +140,12 @@ export function clipLine(session: EditSession, clip: Clip): string {
     if (Object.keys(keyframes).length) parts.push(`animated ${Object.keys(keyframes).join(",")}`);
     const looks = Object.entries(clip.color).filter(([, v]) => v !== 0);
     if (looks.length) parts.push(looks.map(([k, v]) => `${k} ${v}`).join(", "));
+    if ("removeColor" in clip && clip.removeColor) {
+      const { color, amount, softness, spill } = clip.removeColor;
+      parts.push(
+        `${color} is see-through (amount ${amount}, softness ${softness}, spill ${spill})`,
+      );
+    }
   }
   return parts.join(" ");
 }
