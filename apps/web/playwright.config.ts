@@ -37,7 +37,8 @@ export default defineConfig({
       fullyParallel: true,
       use: { baseURL: scripted, viewport: { width: 1440, height: 900 } },
     },
-    // Watch and listen in real time, so they run last, one by one, and nothing disturbs them.
+    // Every test that presses play. They watch and listen in real time, so they run last, one by
+    // one, and nothing disturbs them.
     {
       name: "realtime",
       grep: /@realtime/,

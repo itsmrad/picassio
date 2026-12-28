@@ -237,7 +237,9 @@ test("a title can be dragged, resized, turned, and typed on the picture", async 
   await expect.poll(async () => (await title()).transform.x).toBeCloseTo(0.5 + 10 / 1920, 4);
 });
 
-test("a drag ends when playing starts, and a deleted clip says so", async ({ project }) => {
+test("a drag ends when playing starts, and a deleted clip says so", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open, saved, elsewhere } = project;
   await open([
     ...onMain(project, pieces(8)),

@@ -145,9 +145,9 @@ test("a file that does not load is named, and shows once it does", async ({ proj
   await expect(notes(project)).toBeEmpty();
 });
 
-test("a file still being made is not asked for, and shows as soon as it is made", async ({
-  project,
-}) => {
+test("a file still being made is not asked for, and shows as soon as it is made", {
+  tag: "@realtime",
+}, async ({ project }) => {
   const { page, assets, open } = project;
   const { id } = assets.counter;
   const asset = await (await page.request.get(`/api/assets/${id}`)).json();
@@ -191,7 +191,9 @@ test("a deleted file and one the browser cannot play say so", async ({ project }
   await expect(notes(project)).toContainText("was deleted", { timeout: 15_000 });
 });
 
-test("a file that is broken in the middle says so on the picture", async ({ project }) => {
+test("a file that is broken in the middle says so on the picture", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   await page.addInitScript(() => {
     const { decode } = VideoDecoder.prototype;
