@@ -1,15 +1,25 @@
-import { type Cut, findCleanUp, type ProjectDoc, type SpokenWord, totalMs } from "@picassio/core";
+import {
+  type Clip,
+  type Cut,
+  findCleanUp,
+  type OpInput,
+  type ProjectDoc,
+  type SpokenWord,
+  totalMs,
+} from "@picassio/core";
 import { ArrowLeft } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
+import { type Editor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
+import { cx } from "../ui/cx.ts";
 import { NumberField } from "../ui/number-field.tsx";
 import { clock } from "./clock.ts";
-import { cutOps } from "./transcript.ts";
+import { cutName, cutOps, cutsIn, staysBehind } from "./transcript.ts";
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-const keyOf = (cut: Cut) => `${cut.reason} ${cut.startMs}`;
+const unlock = (name: string) => `${name} is locked. Unlock it in the timeline, then cut.`;
 
 function describe(cut: Cut) {
   const { startMs, endMs, pauseMs } = cut;
@@ -18,25 +28,42 @@ function describe(cut: Cut) {
   return cut.reason === "filler" ? `"${cut.text}"` : `Said again: "${cut.text}"`;
 }
 
+/** Cuts the video, unless a part of it is locked and would get out of step. */
+export function cutVideo(editor: Editor, label: string, ops: OpInput[]) {
+  const { doc, commit, say } = editor.getState();
+  const starts = ops.flatMap((op) => (op.type === "range.delete" ? [op.startMs] : []));
+  const locked = staysBehind(doc, Math.min(...starts));
+  if (!locked) return commit(label, ops);
+  say(unlock(locked.name), "error");
+  return false;
+}
+
 /** Finds pauses, filler words, and repeated takes, and cuts the ones that stay ticked. */
 export function CleanUp({
   doc,
   words,
-  onCut,
+  clips,
+  back,
   onBack,
 }: {
   doc: ProjectDoc;
   words: SpokenWord[];
-  onCut(ops: ReturnType<typeof cutOps>, count: number): void;
+  /** Looks only in these. Left out: in the whole video. */
+  clips?: Clip[];
+  /** Where `onBack` goes. It is called after a cut too. */
+  back: string;
   onBack(): void;
 }) {
+  const editor = useEditorStore();
+  const backButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => backButton.current?.focus(), []);
   const [pauses, setPauses] = useState(true);
   const [longest, setLongest] = useState(0.6);
   const [fillers, setFillers] = useState(true);
   const [repeats, setRepeats] = useState(false);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
 
-  const found = useMemo(
+  const everywhere = useMemo(
     () =>
       findCleanUp(doc, words, {
         pausesOverMs: pauses ? longest * 1000 : undefined,
@@ -46,14 +73,23 @@ export function CleanUp({
       }),
     [doc, words, pauses, longest, fillers, repeats],
   );
-  const chosen = found.filter((cut) => !kept.has(keyOf(cut)));
+  const found = clips ? cutsIn(clips, everywhere) : everywhere;
+  const chosen = found.filter((cut) => !kept.has(cutName(doc, cut)));
+  const label = `Cut ${chosen.length === 1 ? "1 part" : `${chosen.length} parts`}`;
   const ranges = chosen.map((c): [number, number] => [c.startMs, c.endMs]);
+  const locked = staysBehind(doc, Math.min(...ranges.map(([start]) => start)));
 
   return (
     <div className="flex min-h-full flex-col">
       <div className="flex flex-col gap-1 px-4 pt-1 pb-2">
-        <Button size="sm" look="quiet" className="-ml-2 self-start" onClick={onBack}>
-          <ArrowLeft /> Transcript
+        <Button
+          ref={backButton}
+          size="sm"
+          look="quiet"
+          className="-ml-2 self-start"
+          onClick={onBack}
+        >
+          <ArrowLeft /> {back}
         </Button>
         <div className="flex items-center gap-2">
           <Checkbox label="Pauses longer than" checked={pauses} onChange={setPauses} />
@@ -74,7 +110,7 @@ export function CleanUp({
       </div>
       <ul aria-label="Parts to cut" className="flex-1 border-line border-t py-1">
         {found.map((cut) => {
-          const key = keyOf(cut);
+          const key = cutName(doc, cut);
           return (
             <li key={key} className="flex items-center gap-2 px-4 hover:bg-bg-2">
               <Checkbox
@@ -105,14 +141,16 @@ export function CleanUp({
       </ul>
       {found.length > 0 && (
         <div className="sticky bottom-0 flex items-center gap-2 border-line border-t bg-bg-1 px-4 py-2">
-          <span className="flex-1 text-sm text-text-2">{seconds(totalMs(ranges))} shorter</span>
+          <span className={cx("flex-1 text-sm", locked ? "text-warn" : "text-text-2")}>
+            {locked ? unlock(locked.name) : `${seconds(totalMs(ranges))} shorter`}
+          </span>
           <Button
             size="sm"
             look="primary"
-            disabled={!chosen.length}
-            onClick={() => onCut(cutOps(ranges), chosen.length)}
+            disabled={!chosen.length || !!locked}
+            onClick={() => cutVideo(editor, label, cutOps(ranges)) && onBack()}
           >
-            Cut {chosen.length} {chosen.length === 1 ? "part" : "parts"}
+            {label}
           </Button>
         </div>
       )}

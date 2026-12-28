@@ -1,4 +1,5 @@
 import { findClip, isSourced } from "@picassio/core";
+import { smartMenu } from "../dock/smart.ts";
 import type { Editor } from "../editor/store.ts";
 import { type MenuEntry, menuItem } from "../ui/menu.tsx";
 import type { Action } from "../ui/shortcuts.ts";
@@ -45,6 +46,7 @@ export function clipMenu(editor: Editor, trackId?: string): MenuEntry[] {
     clip.type !== "audio" &&
       clip.type !== "caption" &&
       one && { label: "Transition in", items: transitionItems(can.transitions) },
+    smartMenu(editor),
     "separator",
     menuItem(can.remove),
     menuItem(can.removeOther),
