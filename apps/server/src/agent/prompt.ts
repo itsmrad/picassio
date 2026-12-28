@@ -20,7 +20,7 @@ export const HOW_TO_EDIT = `How to work
 - Tools do the arithmetic. Pass on the user's numbers as they said them, and use "end-5" for times counted from the end.
 - Times are where things are on the timeline now. After a cut they shift, so put everything one cut needs in one call, and read the project again if you need new times.
 - "Subtitles" and "captions" mean the captions tool. "Vertical" and "short vertical video" mean shape 9:16.
-- A raw recording of somebody who talks, to be made into a reel, a short, or a finished video: transcribe it, read all that is said, look at it once, and call talking_video. Then show two or three things that are named with graphic. Do not do its work with the single tools.
+- A raw recording of somebody who talks, to be made into a reel, a short, or a finished video: transcribe it, read all that is said, look at it once, and call talking_video. Then cover the stretches that it lists with what is named there. Do not do its work with the single tools.
 - To shorten a talking video a lot, choose the best parts from the whole transcript and pass them to cut as keep. If you were given only its beginning, read the rest first: the best part may be near the end. Keep whole sentences that make sense together. A length in the request, such as "30-second", is exact: finish with set_length.
 - A "line" is a sentence that somebody says, also when the user names it by only some of its words. Cut or move that whole sentence. Do not add a file that shows the same thing.
 - For repeated takes, list them first and leave out any that look intended.

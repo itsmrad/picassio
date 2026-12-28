@@ -20,9 +20,10 @@ import { z } from "zod";
 import { AppError } from "../../errors.ts";
 import { loudnessOf } from "../../smart/highlights.ts";
 import { SMART_EDITS } from "../../smart/index.ts";
-import { lookAt } from "../../smart/look.ts";
+import { lookAt, SIGHTS_PER_SECOND } from "../../smart/look.ts";
 import { sourceRange } from "../../smart/reframe.ts";
 import { closer, type FaceSpot } from "../closer.ts";
+import { placesToCover } from "../cover.ts";
 import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { afterCut, between, findTakes, type Loudness } from "../takes.ts";
@@ -45,20 +46,23 @@ const LONGEST_SHOT_MS = 5500;
 /** Hides the click where two pieces of sound meet. */
 const SOFT_CUT_MS = 12;
 const TITLE_MS = 3200;
+/** Eyes that are this much brighter than this person's usual are shut. Measured: 1.4 to 1.8, open up to 1.2. */
+const SHUT = 1.35;
+const SIGHT_MS = 1000 / SIGHTS_PER_SECOND;
 
 const music = CHOSEN_SOUNDS.filter((s) => s.kind === "music");
 
 export const talkingVideo = defineTool({
   name: "talking_video",
   title: "Editing the talk",
-  description: `Turns a raw recording of somebody who talks into a finished reel, in one call. Use it, and not the single tools, when the user wants a reel, a short, or a finished video from a recording of a person talking. You choose what is said and in which order. It does the rest by itself: cleans the voice, keeps the face in the frame, cuts pauses, "um", and first tries without cutting a word, moves closer at cuts, adds captions with the key words marked, a title, and quiet music. Afterwards add a graphic or a picture where a thing, a number, or a place is named. Call it once, on the raw recording.`,
+  description: `Turns a raw recording of somebody who talks into a finished reel, in one call. Use it, and not the single tools, when the user wants a reel, a short, or a finished video from a recording of a person talking. You choose what is said and in which order. It does the rest by itself: cleans the voice, keeps the face in the frame, cuts pauses, "um", and first tries without cutting a word, moves closer at cuts, adds captions with the key words marked, a title, and quiet music. Its answer lists the stretches to cover with pictures or graphics afterwards. Call it once, on the raw recording.`,
   input: z.object({
     parts: z
       .array(z.object({ from: Time, to: Time }))
       .min(1)
       .max(40)
       .describe(
-        "What stays, by the times in the transcript, in the order it is heard. The first is the strongest sentence of all, wherever it was said: a claim, a surprise, or a problem. Never a greeting. Whole sentences only, each once. Leave out what is weak, said twice, or not clear without the rest. A reel is 20 to 45 seconds, and as short as the idea allows",
+        "What stays, by the times in the transcript, in the order it is heard. The first is the strongest sentence of all, wherever it was said: a claim, a surprise, or a problem that touches the viewer. Never a greeting. Whole sentences only, each once. Leave out what is weak, said twice, or not clear without the rest. A reel is 20 to 45 seconds, and as short as the idea allows",
       ),
     key_words: z
       .array(z.string().min(1).max(60))
@@ -78,7 +82,7 @@ export const talkingVideo = defineTool({
       .max(60)
       .optional()
       .describe(
-        "3 to 7 words over the first seconds that make a stranger stay. Only what the talk really says",
+        "3 to 7 words over the first seconds that make a stranger stay: what is at stake, in everyday words, without a name or a short form that only insiders know. Only what the talk really says",
       ),
     corrections: z
       .array(z.object({ heard: z.string().min(1).max(100), write: z.string().min(1).max(100) }))
@@ -136,7 +140,11 @@ export const talkingVideo = defineTool({
       return found;
     };
     const points = input.close_on.flatMap((quote) => find(quote)?.[0] ?? []);
-    moveCamera(draft, said, points, await facesIn(session, signal));
+    const faces = await facesIn(session, signal);
+    const close = moveCamera(draft, said, points, faces);
+    const [opening] = mainOf(draft.doc);
+    const startsShut =
+      !!opening && !!faces.get(opening.assetId)?.shutAt(sourceRange(opening).startMs);
     soften(draft);
 
     const key = new Set(
@@ -155,7 +163,10 @@ export const talkingVideo = defineTool({
               signal,
             )
           ).text;
-    return { text: report(session, change, heard, missing), said: "Edited the talk" };
+    return {
+      text: report(session, change, heard, missing, { close, startsShut }),
+      said: "Edited the talk",
+    };
   },
 });
 
@@ -173,7 +184,7 @@ async function listen(session: EditSession, signal = new AbortController().signa
 /** Where the face usually is in each recording. `reframe` has looked already, so this is quick. */
 async function facesIn(session: EditSession, signal = new AbortController().signal) {
   const { services, options, doc } = session;
-  const faces = new Map<string, FaceSpot>();
+  const faces = new Map<string, FaceSpot & { shutAt: (ms: number) => boolean }>();
   const clips = mainOf(doc);
   for (const asset of session.library.filter((a) => a.kind === "video")) {
     const shown = clips.filter((clip) => clip.assetId === asset.id).map(sourceRange);
@@ -189,14 +200,17 @@ async function facesIn(session: EditSession, signal = new AbortController().sign
     });
     // Without a face, the picture still comes closer at the cuts.
     if (!look) continue;
-    const largest = look.sights.flatMap(
-      ({ faces }) => faces.toSorted((a, b) => b.h - a.h)[0] ?? [],
-    );
+    const seen = look.sights.flatMap(({ atMs, faces }) => {
+      const [face] = faces.toSorted((a, b) => b.h - a.h);
+      return face ? [{ ...face, atMs }] : [];
+    });
     // Seen now and then, it can be a picture on the wall.
-    if (largest.length < look.sights.length / 3) continue;
-    const usual = (key: "x" | "y" | "h") =>
-      largest.map((face) => face[key]).sort((a, b) => a - b)[Math.floor(largest.length / 2)]!;
-    faces.set(asset.id, { x: usual("x"), y: usual("y"), h: usual("h") });
+    if (seen.length < look.sights.length / 3) continue;
+    const usual = (key: "x" | "y" | "h" | "eyes") =>
+      seen.map((face) => face[key]).sort((a, b) => a - b)[Math.floor(seen.length / 2)]!;
+    const shutAt = (ms: number) =>
+      seen.some((f) => Math.abs(f.atMs - ms) <= SIGHT_MS && f.eyes > usual("eyes") * SHUT);
+    faces.set(asset.id, { x: usual("x"), y: usual("y"), h: usual("h"), shutAt });
   }
   return faces;
 }
@@ -206,13 +220,16 @@ const isPicture = (clip: Clip): clip is ClipOf<"video"> | ClipOf<"image"> =>
 const mainOf = (doc: ProjectDoc) =>
   doc.tracks.find((t) => t.role === "main")!.clips.filter(isPicture);
 
-/** Splits what stands still for too long, and changes how close the picture is at the cuts. */
+/**
+ * Splits what stands still for too long, and changes how close the picture is at the cuts. Answers with
+ * the times where it is closest.
+ */
 function moveCamera(
   draft: Draft,
   said: SpokenWord[],
   points: SpokenWord[],
   faces: Map<string, FaceSpot>,
-) {
+): Range[] {
   const onMain = new Set(mainOf(draft.doc).map((clip) => clip.id));
   const split = (atMs: number) => {
     draft.splitAt(atMs, (clip) => onMain.has(clip.id));
@@ -259,6 +276,7 @@ function moveCamera(
     changes.push(closer(clip, by, size, draft.doc.canvas, faces.get(clip.assetId)));
   }
   draft.do(...changes);
+  return [...closeUntil];
 }
 
 /** Between two words, best after a sentence or a comma, and about in the middle of what is left. */
@@ -337,18 +355,32 @@ function writeTitle(draft: Draft, title: string) {
   });
 }
 
-function report(session: EditSession, change: string, sound: string, missing: string[]) {
-  const lines = phrases(session.words()).map(
-    (l) => `[${span(l.startMs, l.endMs)}] ${oneLine(l.text)}`,
-  );
+function report(
+  session: EditSession,
+  change: string,
+  sound: string,
+  missing: string[],
+  shots: { close: Range[]; startsShut: boolean },
+) {
+  const said = session.words();
+  const lines = phrases(said, 250);
   const lost = missing.length
     ? ` Not said in what stayed, so not marked: ${missing
         .slice(0, 8)
         .map((m) => quoted(m, 80))
         .join(", ")}.`
     : "";
+  const cover = placesToCover(lines, { ...shots, endMs: session.durationMs }).map(([from, to]) => {
+    const heard = said.filter((word) => word.endMs > from && word.startMs < to);
+    return `[${span(from, to)}] ${oneLine(heard.map((word) => word.text).join(" "))}`;
+  });
+  const next = cover.length
+    ? `Next: one face for the whole time is dull. Cover each of these stretches, from its first to its last second, with what is said in it, and leave the rest to the face.${shots.startsShut ? " The first one is needed most, because the eyes are shut there. The title stays on top of it." : ""}
+${spoken(cover.join("\n"))}
+For what a camera could see, use a real picture: find_pictures if you have it, or the user's own files. For a number, a list, a cause, or a comparison, use graphic with how "over", all in one theme. When a name or a short form is said that a stranger does not know, write in a few words what it is on the first picture of it. `
+    : "";
   return `The talk is ${sec(session.durationMs)}s long now, with a clean voice, the face in the frame, captions, and closer shots at the cuts. ${change}${sound ? ` ${sound}` : ""}${lost}
 What is said now:
-${spoken(lines.join("\n"))}
-Next: where a thing, a number, a place, or a list is named, show it with graphic (how "over") or a picture for 2.5 to 5 seconds, starting when it is said. Two or three in a reel, never over the first 3 seconds or the last sentence. Do not cut, reframe, or caption again. Then use look once, at the first second and in each graphic.`;
+${spoken(lines.map((l) => `[${span(l.startMs, l.endMs)}] ${oneLine(l.text)}`).join("\n"))}
+${next}Do not cut, reframe, or caption again, and leave the captions where they are. Then use look once, at the first second and in each stretch.`;
 }

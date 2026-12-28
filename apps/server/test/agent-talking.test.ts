@@ -1,5 +1,6 @@
 import { AssetRef, clipEnd, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+import { Draft } from "../src/agent/draft.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { Assets } from "../src/assets/service.ts";
@@ -118,6 +119,14 @@ test("a raw recording becomes a reel in one call", async () => {
   expect(shown.map((w) => w.text).join(" ")).toContain("forty bulbs at home.");
   expect(shown.filter((w) => w.emphasis).map((w) => w.text)).toEqual(["forty", "cheapest"]);
   expect(track("overlay").clips[0]).toMatchObject({ type: "text", startMs: 0 });
+
+  // A picture over the opening leaves the title to be read. Later nothing lies over that track.
+  const draft = new Draft(session.doc);
+  const place = (id: string) => draft.doc.tracks.findIndex((t) => t.id === id);
+  const under = draft.trackForPicture(0, 2400);
+  expect(place(under.id)).toBe(place(track("overlay").id) - 1);
+  expect(draft.trackForPicture(500, 1000).id).toBe(under.id);
+  expect(draft.trackForPicture(4000, 1000).id).toBe(under.id);
 
   await session.undo();
   expect(projectDurationMs(session.doc)).toBe(30_000);

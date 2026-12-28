@@ -28,18 +28,18 @@ const seen = ({ x, y, scale }: Transform, spot: { x: number; y: number }) => ({
 test("somebody small at the side is brought to the middle, large, and a little above it", () => {
   const face = { x: 0.8, y: 0.3, h: 0.11 };
   const now = after(closer(clip(), 1, WIDE, TALL, face));
-  expect(now.scale).toBeCloseTo(0.19 / 0.11);
+  expect(now.scale).toBeCloseTo(0.23 / 0.11);
   expect(seen(now, face).x).toBeCloseTo(0.5, 2);
-  expect(seen(now, face).y).toBeCloseTo(0.36, 2);
+  expect(seen(now, face).y).toBeCloseTo(0.385, 2);
   // At a cut it is closer still, on the same spot.
   const near = after(closer(clip(), 1.12, WIDE, TALL, face));
-  expect(near.scale).toBeCloseTo((0.19 / 0.11) * 1.12);
+  expect(near.scale).toBeCloseTo((0.23 / 0.11) * 1.12);
   expect(seen(near, face).x).toBeCloseTo(0.5, 2);
 });
 
 test("the edge of the picture never shows, and a tiny face is not made a blur", () => {
   const now = after(closer(clip(), 1.25, WIDE, TALL, { x: 0.99, y: 0.02, h: 0.03 }));
-  expect(now.scale).toBe(2.1);
+  expect(now.scale).toBe(2.6);
   expect(now.x + (ACROSS * now.scale) / 2).toBeGreaterThanOrEqual(0.999);
   expect(now.y - now.scale / 2).toBeLessThanOrEqual(0.001);
 });

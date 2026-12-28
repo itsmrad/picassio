@@ -9,11 +9,14 @@ export interface FaceSpot {
   h: number;
 }
 
-/** Head and shoulders: the face is this part of the frame's height, and its middle lies here. */
-const FACE_HEIGHT = 0.19;
-const AT = { x: 0.5, y: 0.36 };
+/**
+ * Head and shoulders: the face is this part of the frame's height, and its middle lies here, which
+ * leaves room for a title above the hair.
+ */
+const FACE_HEIGHT = 0.23;
+const AT = { x: 0.5, y: 0.385 };
 /** Closer than this, an ordinary recording is too soft to look at. */
-const MOST = 2.1;
+const MOST = 2.6;
 
 type Picture = Extract<Clip, { type: "video" | "image" }>;
 const round = (value: number) => Math.round(value * 1e4) / 1e4;
