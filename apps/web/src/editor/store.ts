@@ -2,6 +2,7 @@ import { applyOps, Op, OpError, type OpInput, type ProjectDoc } from "@picassio/
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
 import { ApiError, api, auth, read } from "../lib/api.ts";
+import { toast } from "../ui/toast.tsx";
 import { ProjectSync, type Remote, type SyncStatus } from "./sync.ts";
 
 export interface EditorState {
@@ -70,8 +71,10 @@ export function createEditor(
         }));
       },
       onStatus: (status) => set({ status }),
-      onRefused: (error, label) =>
-        get().say(`"${label}" was not saved. ${isGone(error) ? GONE : error.message}`, "error"),
+      onRefused(error, label, more) {
+        const what = more ? `"${label}" and ${more} more were` : `"${label}" was`;
+        get().say(`${what} not saved. ${isGone(error) ? GONE : error.message}`, "error");
+      },
       onRemoved(clipIds) {
         // Whoever has a clip selected was working on it.
         const mine = get().selection.filter((id) => clipIds.includes(id)).length;
@@ -167,7 +170,12 @@ export function createEditor(
       setName: (name) => set({ name }),
       catchUp: (revision) => sync.catchUp(revision),
       retry: sync.retry,
-      close: () => sync.close(),
+      async close() {
+        await sync.close();
+        // The editor that would show it is gone.
+        const { name, notice } = get();
+        if (notice?.kind === "error") toast(`${name}: ${notice.text}`, { kind: "error" });
+      },
     };
   });
 }

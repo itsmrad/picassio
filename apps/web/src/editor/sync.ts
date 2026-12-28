@@ -38,11 +38,30 @@ export type SyncStatus = "saved" | "saving" | "offline" | "signed-out";
 interface Handlers {
   onDoc(doc: ProjectDoc, revision: number): void;
   onStatus(status: SyncStatus): void;
-  /** An edit was refused. The document has already gone back. */
-  onRefused(error: Error, label: string): void;
+  /** An edit was refused, or given up with `more` after it. The document has already gone back. */
+  onRefused(error: Error, label: string, more: number): void;
   /** Another window of this project removed clips. They are still in the document last given. */
   onRemoved(clipIds: string[]): void;
 }
+
+interface Edit {
+  ops: Op[];
+  label: string;
+  commitId: string;
+  /** It never reached the project. */
+  lost?: boolean;
+  /** An undo that waits behind it is about this one. */
+  undoing?: boolean;
+}
+
+const statusOf = (error: unknown) => (error as { status?: number }).status;
+/** A lost connection, a restarting server, or an ended session. */
+const isTemporary = (error: unknown) => {
+  const status = statusOf(error);
+  return status === 0 || status === 401 || status === 429 || (status ?? 0) >= 500;
+};
+/** After leaving, waits that would be longer than this are given up: about 15 seconds in all. */
+const LONGEST_WAIT_AFTER_LEAVING_MS = 8000;
 
 /** Tells windows from agents and programs, which also save edits. */
 const WINDOW = "window:";
@@ -55,13 +74,17 @@ export class ProjectSync {
   readonly clientId = `${WINDOW}${crypto.randomUUID()}`;
   private confirmed: ProjectDoc;
   private revision: number;
-  private readonly waiting: { ops: Op[]; label: string; commitId: string }[] = [];
+  private readonly waiting: Edit[] = [];
   /** Saved edits whose revision could not be read yet. They show until it is. */
   private unread: { ops: Op[]; revision: number }[] = [];
   private readonly remote: Remote;
   private readonly handlers: Handlers;
   private work: Promise<unknown> = Promise.resolve();
+  /** Why nothing can be saved now, or null. */
+  private stuck: "offline" | "signed-out" | null = null;
   private closed = false;
+  /** Someone chose to leave without the edits that wait. */
+  private discarded = false;
   private wake = () => {};
 
   constructor(start: { doc: ProjectDoc; revision: number }, remote: Remote, handlers: Handlers) {
@@ -75,15 +98,16 @@ export class ProjectSync {
   commit(shown: ProjectDoc, label: string, input: readonly OpInput[]) {
     const ops = input.map((op) => Op.parse(op));
     const doc = applyOps(shown, ops);
-    const edit = { ops, label, commitId: crypto.randomUUID() };
+    const commitId = crypto.randomUUID();
+    const edit: Edit = { ops, label, commitId };
     this.waiting.push(edit);
     this.handlers.onDoc(doc, this.revision);
-    this.handlers.onStatus("saving");
+    this.handlers.onStatus(this.stuck ?? "saving");
     void this.inOrder(async () => {
-      if (!this.waiting.includes(edit)) return;
+      if (edit.lost) return;
       let refused: Error | undefined;
       const result = await this.retrying(() =>
-        this.remote.commit({ ...edit, clientId: this.clientId }),
+        this.remote.commit({ ops, label, commitId, clientId: this.clientId }),
       ).catch((error) => {
         refused = error;
       });
@@ -92,21 +116,28 @@ export class ProjectSync {
           this.unread.push({ ops, revision: result.revision });
         });
       }
+      edit.lost = !!refused;
       this.waiting.shift();
+      const more = this.closed && refused && isTemporary(refused) ? this.drop() : 0;
       this.show();
-      if (refused) this.handlers.onRefused(refused, label);
-      if (!this.waiting.length) this.handlers.onStatus("saved");
+      if (refused && !this.discarded) this.handlers.onRefused(refused, label, more);
+      this.handlers.onStatus(this.waiting.length ? "saving" : "saved");
     });
   }
 
   /** `skip` passes over edits that later ones are in the way of. */
-  undo = (groupId?: string, skip?: boolean) =>
-    this.inOrder(async () => {
+  undo = (groupId?: string, skip?: boolean) => {
+    const edit = groupId ? undefined : this.waiting.findLast((e) => !e.undoing);
+    if (edit) edit.undoing = true;
+    return this.inOrder<CommitResult>(async () => {
+      // It is gone already. The server would undo the edit before it.
+      if (edit?.lost) return { revision: this.revision, effects: [] };
       const result = await this.remote.undo({ clientId: this.clientId, groupId, skip });
       await this.accept(result);
       this.show();
       return result;
     });
+  };
 
   redo = () =>
     this.inOrder(async () => {
@@ -148,10 +179,24 @@ export class ProjectSync {
   /** Tries a waiting edit again now, for when the reason it waited is gone. */
   retry = () => this.wake();
 
-  /** Resolves when the edits that were on their way have arrived or been given up. */
+  /**
+   * Resolves when the edits that were on their way have arrived or been given up. Those that were
+   * stuck are dropped, because whoever leaves then has been told so.
+   */
   close() {
     this.closed = true;
+    if (this.stuck) {
+      this.discarded = true;
+      this.drop();
+      this.wake();
+    }
     return this.work;
+  }
+
+  private drop(): number {
+    const dropped = this.waiting.splice(0);
+    for (const edit of dropped) edit.lost = true;
+    return dropped.length;
   }
 
   get unsaved() {
@@ -183,27 +228,26 @@ export class ProjectSync {
     return next;
   }
 
-  /** Waits out a lost connection, a restarting server, or an ended session. Other errors are final. */
+  /** Waits out temporary errors. Other errors are final. */
   private async retrying<T>(request: () => Promise<T>): Promise<T> {
     for (let wait = 500; ; wait = Math.min(wait * 2, 10_000)) {
       try {
         const result = await request();
+        this.stuck = null;
         return result;
       } catch (error) {
-        const status = (error as { status?: number }).status;
-        const signedOut = status === 401;
-        const temporary = signedOut || status === 0 || status === 429 || (status ?? 0) >= 500;
-        if (!temporary || this.closed) throw error;
-        if (this.waiting.length) this.handlers.onStatus(signedOut ? "signed-out" : "offline");
+        const tooLong = this.closed && wait > LONGEST_WAIT_AFTER_LEAVING_MS;
+        if (!isTemporary(error) || tooLong || this.discarded) {
+          this.stuck = null;
+          throw error;
+        }
+        this.stuck = statusOf(error) === 401 ? "signed-out" : "offline";
+        if (this.waiting.length) this.handlers.onStatus(this.stuck);
         await new Promise<void>((resolve) => {
           this.wake = resolve;
           setTimeout(resolve, wait);
         });
-        // Someone chose to leave without these edits.
-        if (this.closed) {
-          this.waiting.length = 0;
-          throw error;
-        }
+        if (this.discarded) throw error;
       }
     }
   }

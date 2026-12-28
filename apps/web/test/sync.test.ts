@@ -314,3 +314,75 @@ test("says so when another window removes the clip someone works on", async () =
     '"Trim clip" was not saved. This clip or track was just deleted.',
   );
 });
+
+const offline = () => Object.assign(new Error("Offline."), { status: 0 });
+
+test("an edit made while others wait for the connection does not hide that they wait", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  editor.getState().commit("Add", [text("b", 2000)]);
+  expect(editor.getState().status).toBe("offline");
+  await saved(editor);
+  expect(ids(server.doc())).toEqual(["a", "b"]);
+});
+
+test("edits on their way are saved after leaving, also when the first try fails", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  editor.getState().commit("Add", [text("b", 2000)]);
+  await editor.getState().close();
+  expect(ids(server.doc())).toEqual(["a", "b"]);
+});
+
+test("says which edits were lost when the server stays away after leaving", async () => {
+  vi.useFakeTimers();
+  try {
+    const server = fakeServer();
+    const editor = createEditor(server.start, server.remote);
+    server.failures.push(...Array.from({ length: 50 }, offline));
+    editor.getState().commit("Add", [text("a", 0)]);
+    editor.getState().commit("Trim", [text("b", 2000)]);
+    const closed = vi.fn();
+    void editor.getState().close().then(closed);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(closed).toHaveBeenCalled();
+    expect(ids(server.doc())).toEqual([]);
+    expect(editor.getState().notice?.text).toBe('"Add" and 1 more were not saved. Offline.');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("undo of an edit that is then refused leaves the edit before it alone", async () => {
+  const server = fakeServer();
+  const undo = vi.spyOn(server.remote, "undo");
+  const editor = createEditor(server.start, server.remote);
+  editor.getState().commit("Add", [text("a", 0)]);
+  await saved(editor);
+  server.failures.push(Object.assign(new Error("Track is locked."), { status: 422 }));
+  editor.getState().commit("Add", [text("b", 2000)]);
+  await editor.getState().undo();
+  expect(undo).not.toHaveBeenCalled();
+  expect(ids(editor.getState().doc)).toEqual(["a"]);
+  // The next one is about the edit before.
+  await editor.getState().undo();
+  expect(undo).toHaveBeenCalledTimes(1);
+});
+
+test("undo of an edit that someone left behind does not reach an older one", async () => {
+  const server = fakeServer();
+  const undo = vi.spyOn(server.remote, "undo");
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  void editor.getState().undo();
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  await editor.getState().close();
+  expect(undo).not.toHaveBeenCalled();
+  expect(editor.getState().notice).toBeNull();
+});

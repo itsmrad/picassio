@@ -115,3 +115,15 @@ test.each([0.25, 0.5, 0.75, 1.25, 1.5, 2])(
     expect(Math.abs(average)).toBeLessThan(20);
   },
 );
+
+test.each([2000, 2050, 2100, 2150, 2190])(
+  "a slowed file of %s ms is heard to its end",
+  async (lengthMs) => {
+    const speed = 0.25;
+    const sound = tone(440, lengthMs / 1000);
+    const joined = new Joined(pieces(sound, 1024), -earlierMs(speed));
+    const played = await readAll(new Stretched(joined, speed));
+    const endsAt = played.findLastIndex((v) => Math.abs(v) > 0.3) / (RATE / 1000);
+    expect(Math.abs(endsAt - lengthMs / speed)).toBeLessThan(50);
+  },
+);
