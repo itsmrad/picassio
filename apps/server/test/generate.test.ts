@@ -1021,7 +1021,12 @@ test("one person's slow videos do not hold up what others wait for", async () =>
     Array.from({ length: 18 }, () => generate({ kind: "image", prompt: "x" })),
   );
   expect(made.map(({ status }) => status)).toEqual(Array(18).fill(201));
-  await until(async () => calls.filter((c) => c.url === ticket.status_url).length > 8);
+  const busy = and(eq(jobTable.type, "generate"), eq(jobTable.status, "running"));
+  const { db } = server.services.database;
+  await until(async () => (await db.$count(jobTable, busy)) >= 8);
+  // Time to start more, if it were allowed.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  expect(await db.$count(jobTable, busy)).toBe(8);
   await jobs.enqueue({ type: "test.urgent", ownerId: bob.userId, payload: {}, priority: 20 });
   await until(async () => ran, 5000);
   answers = falPicture();
