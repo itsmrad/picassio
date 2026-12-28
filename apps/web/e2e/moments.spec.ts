@@ -44,7 +44,7 @@ test("the best moments of a long video are priced, found, played, and made into 
   page.on("request", (r) => {
     if (r.method() === "POST" && r.url().endsWith("/smart/highlights")) asked++;
   });
-  const find = dialog.getByRole("button", { name: "Find moments $0.01" });
+  const find = dialog.getByRole("button", { name: "Find moments under $0.01" });
   await expect(find).toBeEnabled();
   expect(asked).toBe(0);
   await find.click();

@@ -100,9 +100,12 @@ export function Moments({ video }: { video: Video }) {
       return (
         <>
           <p className="mb-3">
-            Moments are picked by what is said, so this video needs a transcript.
+            Moments are picked by what is said, so this video needs a transcript first. Choose the
+            language to see the price.
           </p>
-          <ToWriteDown said={said} name={video.name} />
+          <div className="-mx-4 -mb-3">
+            <ToWriteDown said={said} name={video.name} />
+          </div>
         </>
       );
     if (!words?.length)
