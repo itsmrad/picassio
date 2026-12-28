@@ -2,10 +2,12 @@ import { setImmediate } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   applyOps,
+  CaptionStyle,
   type Clip,
   captionCues,
   captionWords,
   clipEnd,
+  Ducking,
   findCleanUp,
   frameMs,
   type Keyframe,
@@ -16,6 +18,7 @@ import {
   type SpokenWord,
   snapToFrame,
   spokenWords,
+  TextStyle,
   type Track,
   type Transcripts,
   TransitionType,
@@ -25,8 +28,12 @@ import { gradeFor, type PictureLook } from "./grade.ts";
 import {
   byHand,
   isShot,
+  type Look,
   type Made,
+  madeAny,
+  madeLook,
   remember,
+  rememberLook,
   type Setting,
   sizeBefore,
   untouched,
@@ -215,13 +222,15 @@ function whatChanged(before: ProjectDoc, after: ProjectDoc): string {
     .join(", ");
 }
 
-type Kept = Exclude<Setting, "framing"> | "piece";
+type Kept = Exclude<Setting, "framing"> | "piece" | Look;
 const KEPT: Record<Kept, string> = {
   ...{ color: "colour", transition: "transition", zoom: "zoom" },
   piece: "piece of a take",
+  ...{ captions: "caption look", hidden: "hidden caption track", title: "title", theme: "graphic" },
+  ...{ muted: "muted music track", level: "music level", ducking: "level of music under speech" },
 };
 const many = (n: number, what: string) =>
-  `${n} ${n === 1 ? what : what.startsWith("piece") ? what.replace("piece", "pieces") : `${what}s`}`;
+  `${n} ${n === 1 ? what : /^(piece|level) /.test(what) ? what.replace(" ", "s ") : `${what}s`}`;
 const update = (clip: Clip, patch: Record<string, unknown>): Op => ({
   ...{ type: "clip.update", clipId: clip.id, patch },
 });
@@ -267,6 +276,12 @@ class Edit {
   keeps(clip: Clip, setting: Exclude<Setting, "framing">): boolean {
     if (!isShot(clip) || !byHand(this.made, clip, setting)) return false;
     this.kept.add(`${setting} ${clip.id}`);
+    return true;
+  }
+  /** The same for a look: it is by hand when it is neither as it was at the start nor a style's. */
+  keepsLook(look: Look, value: unknown, atStart: unknown, id = ""): boolean {
+    if (isDeepStrictEqual(value, atStart) || madeLook(this.made, look, value)) return false;
+    this.kept.add(`${look} ${id}`);
     return true;
   }
   tracks(...roles: Track["role"][]) {
@@ -591,9 +606,11 @@ function setCaptions(edit: Edit) {
   const on = style["captions.on"];
   if (on === undefined) return;
   let track = edit.tracks("captions")[0];
+  const yours = (look: CaptionStyle | null) =>
+    !!look && edit.keepsLook("captions", look, CaptionStyle.parse({}));
   if (!on) {
-    if (!track) return;
-    if (!track.hidden) hide(edit, track, true);
+    if (!track || track.hidden || (track.clips.length && yours(track.captionStyle))) return;
+    hide(edit, track, true);
     return;
   }
   if (!track) {
@@ -611,9 +628,19 @@ function setCaptions(edit: Edit) {
     });
     track = edit.tracks("captions")[0]!;
   }
-  if (track.hidden) hide(edit, track, false);
-  const captionStyle = captionStyleFor(style, edit.doc.canvas, track.captionStyle ?? undefined);
-  edit.do({ type: "track.update", trackId: track.id, patch: { captionStyle } });
+  if (track.hidden) {
+    if (edit.keepsLook("hidden", true, false)) return;
+    hide(edit, track, false);
+  }
+  const keep = yours(track.captionStyle);
+  if (keep && track.clips.length) return;
+  const captionStyle = keep
+    ? track.captionStyle!
+    : captionStyleFor(style, edit.doc.canvas, track.captionStyle ?? undefined);
+  if (!keep) {
+    edit.do({ type: "track.update", trackId: track.id, patch: { captionStyle } });
+    rememberLook(edit.made, "captions", edit.tracks("captions")[0]!.captionStyle);
+  }
   // Captions that are there may have been corrected by hand, so their words are kept.
   const written = captionWords(edit.doc, track.id);
   const words = written.length ? written : edit.words;
@@ -635,8 +662,10 @@ function setCaptions(edit: Edit) {
 /** As many as one operation takes. */
 const MOST_CAPTIONS = 5000;
 
-const hide = (edit: Edit, track: Track, hidden: boolean) =>
+function hide(edit: Edit, track: Track, hidden: boolean) {
   edit.do({ type: "track.update", trackId: track.id, patch: { hidden } });
+  if (hidden) rememberLook(edit.made, "hidden", true);
+}
 
 /** Titles take the style's lettering, and graphics its whole theme. */
 function setTitles(edit: Edit) {
@@ -645,13 +674,25 @@ function setTitles(edit: Edit) {
   const theme = themeFor(style);
   const { family, weight } = lettering(style).title;
   const clips = edit.tracks("main", "overlay").flatMap((t) => t.clips);
-  edit.do(
-    ...clips.flatMap((clip) => {
-      if (clip.type === "graphic") return [update(clip, { graphic: { ...clip.graphic, theme } })];
-      const letters = clip.type === "text" && style["text.face"];
-      return letters ? [update(clip, { style: { font: family, weight } })] : [];
-    }),
-  );
+  const plain = TextStyle.parse({});
+  // New graphics take the theme of the others. So after a style, a built-in theme was chosen by hand.
+  const themed = madeAny(edit.made, "theme");
+  const ops = clips.flatMap((clip) => {
+    if (clip.type === "graphic") {
+      const now = clip.graphic.theme;
+      const atStart = typeof now === "string" && !themed ? now : null;
+      if (edit.keepsLook("theme", now, atStart, clip.id)) return [];
+      return [update(clip, { graphic: { ...clip.graphic, theme } })];
+    }
+    if (clip.type !== "text" || !style["text.face"]) return [];
+    const now = [clip.style.font, clip.style.weight];
+    if (edit.keepsLook("title", now, [plain.font, plain.weight], clip.id)) return [];
+    return [update(clip, { style: { font: family, weight } })];
+  });
+  edit.do(...ops);
+  rememberLook(edit.made, "title", [family, weight]);
+  if (ops.some((op) => op.type === "clip.update" && "graphic" in op.patch))
+    rememberLook(edit.made, "theme", theme);
 }
 
 // Sound ---------------------------------------------------------------------------------------
@@ -668,16 +709,20 @@ function setMusic(edit: Edit) {
       edit.notes.push(`This style has music${tempo(style)}. Add a track to get its sound.`);
     return;
   }
-  for (const track of tracks) {
-    if (track.muted === on) {
-      edit.do({ type: "track.update", trackId: track.id, patch: { muted: !on } });
-    }
+  for (const { id, muted } of tracks) {
+    if (muted !== on || edit.keepsLook("muted", muted && id, false, id)) continue;
+    edit.do({ type: "track.update", trackId: id, patch: { muted: !on } });
+    if (!on) rememberLook(edit.made, "muted", id);
   }
-  if (!on) return;
+  const heard = edit.tracks("music").filter((t) => t.clips.length && !t.muted);
+  if (!on || !heard.length) return;
   const dip = style["music.duckDb"];
-  if (dip !== undefined) {
+  const ducks = ({ enabled, amountDb }: Ducking) => [enabled, amountDb];
+  const now = ducks(edit.doc.audio.ducking);
+  if (dip !== undefined && !edit.keepsLook("ducking", now, ducks(Ducking.parse({})))) {
     const amountDb = -round(clamp(dip, 0, 40), 1);
     edit.do({ type: "project.update", ducking: { enabled: dip >= 1, amountDb } });
+    rememberLook(edit.made, "ducking", [dip >= 1, amountDb]);
     // Captions tell the renderer when to lower the music, also when nobody sees them.
     const [captions] = edit.tracks("captions");
     if (dip >= 1 && captions && !captions.clips.length && edit.words.length) {
@@ -689,7 +734,8 @@ function setMusic(edit: Edit) {
   const below = style["music.underVoiceDb"];
   if (below === undefined) return;
   const voice = usualLevel(edit.doc, edit.words, ["voice", "main"], context.levels);
-  for (const track of tracks) {
+  for (const track of heard) {
+    if (edit.keepsLook("level", track.gainDb, 0, track.id)) continue;
     const music = usualLevel(edit.doc, edit.words, ["music"], context.levels, track);
     if (voice === null || music === null) {
       edit.notes.push("The music's level was not changed, because the sound was not measured.");
@@ -699,6 +745,7 @@ function setMusic(edit: Edit) {
     const lowered = enabled ? amountDb : 0;
     const gainDb = round(clamp(voice - below - music - lowered, -50, 12), 1);
     edit.do({ type: "track.update", trackId: track.id, patch: { gainDb } });
+    rememberLook(edit.made, "level", gainDb);
   }
 }
 

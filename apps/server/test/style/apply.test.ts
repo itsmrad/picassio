@@ -269,6 +269,72 @@ describe("applying a style", () => {
     }
   });
 
+  test("captions, titles, graphics, and music someone changed stay, and are named", () => {
+    const styled = planStyle(project(), fast, context);
+    const starts = [
+      { doc: project(), made: {} },
+      // As the database gives it back, with the fields in another order.
+      { doc: styled.doc, made: JSON.parse(JSON.stringify(styled.made)) },
+    ];
+    for (const { doc, made } of starts) {
+      const { captionStyle } = track(doc, "trk_captions");
+      const edited = applyOps(doc, [
+        {
+          ...{ type: "track.update", trackId: "trk_captions" },
+          patch: { captionStyle: { ...captionStyle!, y: 0.33 } },
+        },
+        { type: "clip.update", clipId: "t", patch: { style: { font: "Caveat", weight: 400 } } },
+        {
+          ...{ type: "clip.update", clipId: "g" },
+          patch: { graphic: { template: "title", theme: { ...themeFor(calm), name: "Mine" } } },
+        },
+        { type: "track.update", trackId: "trk_music", patch: { gainDb: -21 } },
+        { type: "project.update", ducking: { amountDb: -3 } },
+      ]);
+      const clip = (doc: ProjectDoc, id: string) =>
+        track(doc, "trk_overlay").clips.find((c) => c.id === id);
+      for (const { id, values } of PRESETS) {
+        const { doc: after, notes } = planStyle(edited, values, { ...context, made });
+        expect(track(after, "trk_captions").captionStyle!.y, id).toBe(0.33);
+        expect(clip(after, "t"), id).toMatchObject({ style: { font: "Caveat", weight: 400 } });
+        expect(clip(after, "g"), id).toMatchObject({ graphic: { theme: { name: "Mine" } } });
+        // A pause cut under the graphic has made two pieces of it.
+        expect(notes.join(" "), id).toMatch(/1 title, [12] graphic/);
+        if (!values["music.on"]) continue;
+        expect(track(after, "trk_music").gainDb, id).toBe(-21);
+        expect(after.audio.ducking.amountDb, id).toBe(-3);
+        expect(notes.join(" "), id).toContain("1 music level");
+      }
+
+      const off = applyOps(doc, [
+        { type: "track.update", trackId: "trk_music", patch: { muted: true } },
+        { type: "track.update", trackId: "trk_captions", patch: { hidden: true } },
+      ]);
+      const { doc: after, notes } = planStyle(off, fast, { ...context, made });
+      expect(track(after, "trk_music").muted).toBe(true);
+      expect(track(after, "trk_captions").hidden).toBe(true);
+      expect(notes.join(" ")).toMatch(/1 hidden caption track, .*1 muted music track/);
+    }
+  });
+
+  test("another style replaces the captions, titles, graphics, and music of the one before", () => {
+    const { doc, made } = planStyle(project(), fast, context);
+    const shuffled = JSON.parse(JSON.stringify(doc), (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).reverse())
+        : value,
+    );
+    const next = planStyle(shuffled, loud, { ...context, made });
+    const direct = planStyle(project(), loud, context).doc;
+    const looks = ({ tracks, audio }: ProjectDoc) => [
+      tracks.map((t) => [t.muted, t.hidden, t.captionStyle?.highlight, t.captionStyle?.text.font]),
+      tracks.flatMap((t) => t.clips.map((c) => (c.type === "text" ? c.style.font : ""))).join(""),
+      audio.ducking.amountDb,
+    ];
+    expect(looks(next.doc)).toEqual(looks(direct));
+    expect(next.notes.join(" ")).not.toContain("by hand");
+  });
+
   test("zooms do not add up when a piece is cut by hand and the style comes again", () => {
     const parts = ["shots"] as const;
     const first = planStyle(project(), fast, { ...context, parts });

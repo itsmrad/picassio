@@ -39,8 +39,9 @@ Picassio does not invent footage, and says when there is too little.
 
 For each part you read what happened. **closer** goes by the project's settings. **changed** says what was
 done, such as "12 cuts added", without a promise that it is closer. **left** was not touched, and says why.
-Colours, zooms, and transitions that you set by hand stay. The look of captions, the lettering of titles,
-and the music's level are replaced.
+What you set by hand stays, and a note counts it: colours, zooms, transitions, muted or hidden tracks, the
+look of captions, titles, and graphics, and the music's level. Only a graphic's built-in theme is replaced
+the first time, because every graphic starts with one.
 
 ## What it learns
 
