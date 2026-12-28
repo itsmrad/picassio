@@ -191,8 +191,8 @@ export const scene = defineTool({
           `Two repairs did not help these shots, so the server chose another camera. Keep it:\n${lines(mended.told)}`,
         isOtherPace &&
           "The voices that are there keep their old pace. Call scene_voices with again: true for the new one, and tell the user the price.",
-        report(checked),
-        planText(checked),
+        report(session, checked),
+        planText(session, checked),
         !problems.length &&
           !checked.problems.length &&
           !checked.faults.length &&
@@ -301,7 +301,7 @@ export const sceneLook = defineTool({
     const heard = await voicesOf(session, film);
     const checked = check(film, heard.voices);
     const { plan } = checked;
-    if (!plan) throw new AppError(422, "bad_scene", report(checked));
+    if (!plan) throw new AppError(422, "bad_scene", report(session, checked));
     const kept = await keepAnswers(session, found, input.saw ?? [], plan);
     const toSee = shotsToSee(film, plan);
     const all = toLookAt(kept.seen, toSee, input.shots);
@@ -353,7 +353,7 @@ export const sceneLook = defineTool({
               .join(", ")}. Send saw for the shots above, then call scene_look again.`,
           'Judge each one as somebody without sound: {"shot","sees","tells","fix"} in saw. If tells is no, repair it with scene and look again.',
           drawn.notes.length && `The light:\n${lines(drawn.notes)}`,
-          report(checked),
+          report(session, checked),
         ]
           .filter(Boolean)
           .join("\n\n"),
@@ -400,7 +400,8 @@ export const filmScene = defineTool({
     const heard = await voicesOf(session, film);
     const checked = check(film, heard.voices);
     const { plan } = checked;
-    if (!plan || checked.faults.length) throw new AppError(422, "bad_scene", report(checked));
+    if (!plan || checked.faults.length)
+      throw new AppError(422, "bad_scene", report(session, checked));
     const seen = answers?.seen ?? found.seen;
     if (checked.pace.length && !seen[PACE_TOLD]) {
       await scenes.keepSeen(ownerId, projectId, name, { [PACE_TOLD]: { look: "" } });
@@ -739,20 +740,34 @@ const lines = (all: string[]) => all.map((one) => `- ${one}`).join("\n");
 const paceText = ({ pace }: Pick<Checked, "pace">) =>
   `The way that it is told needs this:\n${lines(pace)}`;
 
-function report({ problems, faults, flaws, pace }: Checked) {
+/** What was already told in an answer. All of it is read again at each step, and somebody pays for that. */
+const toldBefore = new WeakMap<EditSession, Set<string>>();
+function onlyNew(session: EditSession, all: string[]) {
+  const told = toldBefore.get(session) ?? new Set<string>();
+  toldBefore.set(session, new Set([...told, ...all]));
+  return all.filter((one) => !told.has(one));
+}
+
+/** What stops the film is said each time. The rest is said once, and filming waits once for the pace. */
+function report(session: EditSession, { problems, faults, ...rest }: Checked) {
   const stops = [...problems, ...faults];
+  const [pace, flaws] = [onlyNew(session, rest.pace), onlyNew(session, rest.flaws)];
   const told = [
     stops.length && `It cannot be filmed until this is right:\n${lines(stops)}`,
     pace.length && paceText({ pace }),
     flaws.length && `A viewer would notice this. Repair what is not meant:\n${lines(flaws)}`,
   ].filter(Boolean);
-  return told.join("\n\n") || "The checks found nothing wrong.";
+  const isRight = !rest.pace.length && !rest.flaws.length;
+  return (
+    told.join("\n\n") || (isRight ? "The checks found nothing wrong." : "Nothing new is wrong.")
+  );
 }
 
-function planText({ plan }: Checked) {
+function planText(session: EditSession, { plan }: Checked) {
   if (!plan) return "";
-  const shots = plan.shots.map(({ id, seconds }) => `${id} ${seconds.toFixed(1)}s`).join(", ");
-  return `${plan.shots.length} shots, ${plan.seconds.toFixed(1)}s: ${shots}`;
+  const shots = plan.shots.map(({ id, seconds }) => `${id} ${seconds.toFixed(1)}s`);
+  const now = onlyNew(session, shots).join(", ");
+  return `${plan.shots.length} shots, ${plan.seconds.toFixed(1)}s${now && `: ${now}`}`;
 }
 
 const silentLines = (film: FilmInput) => linesOf(film).filter((line) => !line.voice);
