@@ -14,7 +14,9 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const ADMIN_URL = process.env.LOAD_DATABASE_URL ?? "";
 if (!ADMIN_URL) throw new Error("Set LOAD_DATABASE_URL to a Postgres made for tests.");
 const PORT = Number(process.env.LOAD_PORT ?? 18_787);
-const ORIGIN = `http://127.0.0.1:${PORT}`;
+/** Where a web process listens. There can be several, on ports next to each other. */
+const originOf = (nth: number) => `http://127.0.0.1:${PORT + nth}`;
+const ORIGIN = originOf(0);
 const FFMPEG = join(homedir(), ".cache/picassio/bin/ffmpeg");
 const TICK_MS = 10; // Linux counts processor time in hundredths of a second.
 
@@ -36,7 +38,7 @@ export async function openLab(options: { dataDir?: string; proxy?: boolean } = {
   const settings = {
     ...{ NODE_ENV: "production", ENCRYPTION_KEY: randomBytes(32).toString("base64") },
     ...{ AUTH_SECRET: randomBytes(32).toString("base64"), TRUSTED_PROXY: "127.0.0.1" },
-    ...{ DATABASE_URL: url.href, DATA_DIR: dataDir, APP_URL: ORIGIN, PORT: String(PORT) },
+    ...{ DATABASE_URL: url.href, DATA_DIR: dataDir, APP_URL: ORIGIN },
   };
 
   return {
@@ -44,7 +46,7 @@ export async function openLab(options: { dataDir?: string; proxy?: boolean } = {
     name,
     dataDir,
     wire,
-    async start(role: "web" | "worker") {
+    async start(role: "web" | "worker", nth = 0) {
       const probe = fileURLToPath(new URL("probe.mjs", import.meta.url));
       const child = spawn(
         process.execPath,
@@ -52,7 +54,10 @@ export async function openLab(options: { dataDir?: string; proxy?: boolean } = {
         // Nothing from this shell, so that no provider can be paid.
         {
           cwd: root,
-          env: { PATH: process.env.PATH, HOME: process.env.HOME, ...settings, ROLE: role },
+          env: {
+            ...{ PATH: process.env.PATH, HOME: process.env.HOME, ...settings },
+            ...{ ROLE: role, PORT: String(PORT + nth) },
+          },
           stdio: ["ignore", log, log, "ipc"],
         },
       );
@@ -63,7 +68,7 @@ export async function openLab(options: { dataDir?: string; proxy?: boolean } = {
         if (child.exitCode !== null || tries > 300) throw new Error(`The ${role} did not start.`);
         const up =
           role === "web"
-            ? await fetch(`${ORIGIN}/api/health`).then(
+            ? await fetch(`${originOf(nth)}/api/health`).then(
                 (r) => r.ok,
                 () => false,
               )
@@ -136,19 +141,26 @@ export async function signUp(n: number) {
     origin: ORIGIN,
     "x-forwarded-for": `10.0.${n >> 8}.${n & 255}`,
   };
-  const call = async (method: string, path: string, body?: unknown, signal?: AbortSignal) => {
-    const file = body instanceof Uint8Array;
-    const response = await fetch(ORIGIN + path, {
-      method,
-      signal,
-      headers: { ...headers, ...(body && !file ? { "content-type": "application/json" } : {}) },
-      body: file ? (body as BodyInit) : body ? JSON.stringify(body) : undefined,
-    });
-    if (response.ok) return response;
-    throw new Refused(response.status, await response.text());
+  /** Asks one web process. */
+  const through = (nth: number) => {
+    const call = async (method: string, path: string, body?: unknown, signal?: AbortSignal) => {
+      const file = body instanceof Uint8Array;
+      const response = await fetch(originOf(nth) + path, {
+        method,
+        signal,
+        headers: { ...headers, ...(body && !file ? { "content-type": "application/json" } : {}) },
+        body: file ? (body as BodyInit) : body ? JSON.stringify(body) : undefined,
+      });
+      if (response.ok) return response;
+      throw new Refused(response.status, await response.text());
+    };
+    // biome-ignore lint/suspicious/noExplicitAny: each caller knows the answer it asked for
+    const json = async (method: string, path: string, body?: unknown): Promise<any> =>
+      (await call(method, path, body)).json();
+    return { call, json };
   };
   const account = { name: `Person ${n}`, email: `p${n}-${randomUUID()}@example.com` };
-  const response = await call("POST", "/api/auth/sign-up/email", {
+  const response = await through(0).call("POST", "/api/auth/sign-up/email", {
     ...account,
     password: "correct horse battery",
   });
@@ -157,12 +169,10 @@ export async function signUp(n: number) {
     .map((c) => c.split(";")[0])
     .join("; ");
   const { user } = (await response.json()) as { user: { id: string } };
-  // biome-ignore lint/suspicious/noExplicitAny: each caller knows the answer it asked for
-  const json = async (method: string, path: string, body?: unknown): Promise<any> =>
-    (await call(method, path, body)).json();
-  return { id: user.id, origin: ORIGIN, call, json };
+  return { id: user.id, origin: ORIGIN, ...through(0), through };
 }
 export type Person = Awaited<ReturnType<typeof signUp>>;
+type Line = ReturnType<Person["through"]>;
 
 /** About 300 KB of noise, which is as large as a small photo. */
 export const makePicture = () =>
@@ -183,7 +193,12 @@ export function makeMedia(source: string, output: string[]) {
   return bytes;
 }
 
-export async function upload(person: Person, file: Uint8Array, name: string, mime: string) {
+export async function upload(
+  person: Pick<Line, "json">,
+  file: Uint8Array,
+  name: string,
+  mime: string,
+) {
   const start = { name, mime, sizeBytes: file.length };
   const { asset, partBytes } = await person.json("POST", "/api/assets", start);
   for (let at = 0; at < file.length; at += partBytes) {
@@ -199,7 +214,7 @@ export async function upload(person: Person, file: Uint8Array, name: string, mim
  * ends, it connects again and asks for what came after the last event it saw.
  */
 export async function listen(
-  person: Person,
+  person: Pick<Line, "call">,
   projectId: string,
   onEvent: (type: string, data: string) => void,
   onDrop = () => {},
