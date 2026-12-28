@@ -93,7 +93,11 @@ export const scene = defineTool({
     scene: SceneName,
     title: z.string().max(80).optional(),
     label: z.string().max(40).optional().describe('Small at the top, such as "PART 1"'),
-    shape: z.string().max(5).optional().describe('"9:16" if not given'),
+    shape: z
+      .string()
+      .max(5)
+      .optional()
+      .describe('"9:16" if not given, whatever the project has now'),
     cast: parts.describe("By name. null takes one out"),
     places: parts.describe("By name. null takes one out"),
     shots: z.array(z.looseObject({})).max(80).optional(),
@@ -124,7 +128,9 @@ export const scene = defineTool({
           `These parts were NOT saved. Send them again, corrected:\n${lines(problems)}`,
         report(checked),
         planText(checked),
-        !problems.length && !checked.problems.length && `Next: ${next(saved)}`,
+        !problems.length &&
+          !checked.problems.length &&
+          `Next: ${next(saved, await canSpeak(session))}`,
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -276,7 +282,10 @@ export const filmScene = defineTool({
   title: "Filming the scene",
   description:
     "Film a scene and put it on the timeline with its voices, captions, effects, and music. After a change it takes the place of the last film, and only shots that changed are filmed again. Look at it with scene_look first. It goes on in the background: first a small draft, then full size.",
-  input: z.object({ scene: SceneName }),
+  input: z.object({
+    scene: SceneName,
+    captions_only: z.boolean().default(false).describe("Only if the user wants no voices"),
+  }),
   does: "edit",
   async run(session, input, signal = NEVER) {
     refuseInReview(session);
@@ -287,6 +296,11 @@ export const filmScene = defineTool({
     const { film, name } = found;
     if (scenes.seen.get(`${projectId}/${name}`) !== lookOf(film)) {
       throw new AppError(409, "look_first", "Look at it with scene_look first, and repair it.");
+    }
+    const mute = silentLines(film).length;
+    if (mute && !input.captions_only && (await canSpeak(session))) {
+      const text = `${mute} lines have no voice yet, and a voice service is connected. Make them with scene_voices.`;
+      throw new AppError(409, "no_voice", text);
     }
     if (!(await voicesReady(session, found, signal))) {
       return { text: "The voices are still being made. Call film_scene again." };
@@ -316,9 +330,7 @@ export const filmScene = defineTool({
     await scenes.filmed(projectId, name, asset.id, placed);
     await session.reloadFiles();
     const file = session.assets.of(asset.id);
-    const silent = film.shots.some((s) => s.says?.some((line) => !line.voice))
-      ? " Some lines have no voice, only captions."
-      : "";
+    const silent = mute ? " Some lines have no voice, only captions." : "";
     const text = isSame
       ? `Its pictures are the same as before, so only sound and words were changed.`
       : `Filming ${plan.shots.length} shots, ${sec(plan.seconds * 1000)}s, as file ${file}. It is on the timeline already, and shows its pictures as soon as they are there: a small draft first, all in about ${minutes(session, plan.seconds)}. progress with this file waits for the draft. Then check it with look.`;
@@ -464,7 +476,18 @@ function planText({ plan }: Checked) {
   return `${plan.shots.length} shots, ${plan.seconds.toFixed(1)}s: ${shots}`;
 }
 
-const next = ({ film }: Scene) =>
-  voiceIds(film).length || !film.shots.some((s) => s.says?.length)
-    ? "scene_look, then film_scene."
-    : "scene_look. Then scene_voices, if a voice service is connected, and film_scene.";
+const silentLines = (film: FilmInput) =>
+  film.shots.flatMap((shot) => (shot.says ?? []).filter((line) => !line.voice));
+
+async function canSpeak({ services, options }: EditSession) {
+  const providers = new Set(services.generate.models("voice").map((model) => model.provider));
+  const has = await Promise.all(
+    [...providers].map((p) => p !== "server" && services.ai.hasKey(options.ownerId, p)),
+  );
+  return has.includes(true);
+}
+
+const next = ({ film }: Scene, speaks: boolean) =>
+  speaks && silentLines(film).length
+    ? "scene_voices with {} for the list of voices, because a voice service is connected. Then scene_look and film_scene."
+    : "scene_look, then film_scene.";

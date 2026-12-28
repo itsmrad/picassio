@@ -32,7 +32,7 @@ CAST, by a short name such as ivy
 {"kind":"person","size":1.05,"skin":"#8d5a3b","hair":"curls","hairColour":"#2a1d18","outfit":"apron","top":"#2f8f83","trim":"#f2c14e","extras":["glasses"]}
 size 0.75 is a child. hair: ${list(HAIR)}. beard: ${list(BEARDS)}. hat (with hatColour): ${list(HATS)}. outfit: ${list(OUTFITS)}. extras: ${list(EXTRAS)}. Also legs, shoes, eyes: colours.
 {"kind":"animal","animal":"wolf","colour":"#5a6270","belly":"#b8bcc4"} animal: ${list(ANIMALS)}.
-{"kind":"built","parts":[{"shape":"sphere","size":[1,1.2,1],"at":[0,0.8,0],"colour":"#e87a1f"}],"face":{"at":[0,0.9,0.5],"eye":0.2,"apart":0.5}} for robots, ghosts, anything else. shape: box, cylinder, cone, sphere, ring. material: ${list(MATERIALS)}. The foot is at y 0.
+{"kind":"built","parts":[{"shape":"sphere","size":[1,1.2,1],"at":[0,0.8,0],"colour":"#e87a1f"}],"face":{"at":[0,0.9,0.5],"eye":0.2,"apart":0.5}} for robots, ghosts, anything else. Give it at least six parts, such as ears, arms, feet, and a belly, or it looks poor. A toy is a small figure: a teddy is a bear of size 0.4, a doll a person of size 0.35. shape: box, cylinder, cone, sphere, ring. material: ${list(MATERIALS)}. The foot is at y 0.
 Give each one a clear outline and colours of their own. Dress the same person the same way in every scene.
 
 PLACES, by a short name such as bakery
@@ -49,12 +49,12 @@ people: at [x,z], facing (degrees, 0 is to the viewer and 90 to the right, or a 
 
 SHOTS, in order
 {"id":"crash","place":"bakery","seconds":1.8,"only":["ivy"],"people":{"ivy":{"feeling":"surprised"}},"camera":{"on":"ivy","size":"close","angle":25,"move":"push"},"does":[{"who":"ivy","do":"look","to":"counter","at":0.4}],"says":[{"who":"ivy","text":"Not the cake.","at":0.6}],"sounds":[{"sound":"hit-deep","at":0.2,"word":"CRASH","hit":true}]}
-people, mood, weather, brightness here change only this shot. "only" names who is there; without it all of the place are. Without seconds it is as long as what is said.
-camera: on (a name, names, or a prop's id; without it everybody), size (${list(SIZES)}; close is head and chest, full is head to foot), angle (0 before the face, 90 at its left side, 180 behind), height (low, eye, high, top, or degrees), move (${list(MOVES)}), much (1 is usual), lens (24 to 85), lean, shake, blur. It finds a free view by itself.
+people, mood, weather, brightness here change only this shot. "only" names who is there; without it all of the place are. Leave seconds out where somebody speaks: the shot gets as long as their voice.
+camera: on (a name, names, or a prop's id; without it everybody), size (${list(SIZES)}; close is head and chest, full is head to foot), angle (0 before the face as they stand when the shot begins, 90 at its left side, 180 behind; for somebody who turns round to us, let them face "away" and use 180), height (low, eye, high, top, or degrees), move (${list(MOVES)}), much (1 is usual), lens (24 to 85), lean, shake, blur. It finds a free view by itself.
 does: do is ${list(DEEDS)}. walk and run need "to": [x,z] or a name. point, reach, look, turn take "to". feel takes "feeling". Doors: try-handle, open ("times":0.15 is a crack), close. Lamps: light, dark, flicker.
 says: who is one of the cast or narrator. unseen: true when they are heard but not there.
 sounds, one for each thing that touches or hits something: ${about(MADE).replaceAll("\n", "; ")}; whoosh-soft, whoosh-fast, riser, pop, click, tick, thud-soft, hit-deep, bell, chime, page-turn, paper; or a file. word is drawn large. hit makes the picture shake and everybody jump, and the music is silent before it: use it for the one or two big moments.
-film: title, label (small at the top, such as PART 1), shape (9:16, 16:9, 1:1, 4:5), score. At most ${MAX_SECONDS}s.
+film: title, label (small at the top, such as PART 1), shape (9:16, which is right for a short story; 16:9, 1:1, 4:5 when asked), score. At most ${MAX_SECONDS}s.
 
 SCORE, music that is played exactly to the pictures
 {"tempo":97,"parts":[{"shot":"start","play":["box","pluck"],"chords":"Dm Bb Gm A","tune":"D5 A5 F5 A5 E5 A5 F5 D5"},{"shot":"crash"},{"shot":"search","play":["strings","heart"],"chords":"Dm Bb","rise":true}]}

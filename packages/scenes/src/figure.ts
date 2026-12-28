@@ -802,6 +802,20 @@ function animal(a: Animal): Body {
   };
 }
 
+/** How far to the front the parts come at a point, so that a face lies on them and does not float. */
+function frontOf(parts: Built["parts"], x: number, y: number): number | undefined {
+  const fronts = parts.flatMap(({ shape, size: [w, h, d], at: [px, py, pz], turn }) => {
+    if (turn?.some(Boolean)) return [];
+    const [u, v] = [(x - px) / (w / 2), (y - py) / (h / 2)];
+    if (Math.abs(u) >= 1 || Math.abs(v) >= 1) return [];
+    const wide = shape === "sphere" ? 1 - v * v : shape === "cone" ? ((1 - v) / 2) ** 2 : 1;
+    const isRound = shape !== "box";
+    if (isRound && u * u >= wide) return [];
+    return [pz + (d / 2) * (isRound ? Math.sqrt(wide - u * u) : 1)];
+  });
+  return fronts.length ? Math.max(...fronts) : undefined;
+}
+
 function built(b: Built): Body {
   const [root, head] = [new THREE.Group(), new THREE.Group()];
   head.add(...b.parts.map(partMesh));
@@ -812,8 +826,10 @@ function built(b: Built): Body {
   const look = face && eyes(b.eyes, skin, face.eye, face.apart, null);
   const lips = face && mouth(face.eye * 1.6, false);
   if (face) {
-    at(look!.root, ...face.at);
-    at(lips!.root, face.at[0], face.at[1] - face.eye * 2, face.at[2] + face.eye * 0.1);
+    const [x, y, z] = face.at;
+    at(look!.root, x, y, frontOf(b.parts, x + face.apart / 2, y) ?? z);
+    const low = y - face.eye * 2;
+    at(lips!.root, x, low, (frontOf(b.parts, x, low) ?? z) + face.eye * 0.1);
     head.add(look!.root, lips!.root);
   }
   root.add(head);

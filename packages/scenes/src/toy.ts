@@ -108,12 +108,16 @@ const fragment = /* glsl */ `
     // It goes round the edge a little, as light from a large soft lamp does.
     got += key * lit * max((dot(n, l) + 0.18) / 1.18, 0.0) * open;
 
+    vec3 glow = vec3(0.0);
     for (int i = 0; i < ${LAMPS}; i++) {
       vec3 d = lampAt[i] - at;
       float r = length(d);
       float fall = clamp(1.0 - r / lampReach[i], 0.0, 1.0);
-      got += lamp[i] * (fall * fall / (1.0 + r * r * 0.55)) * max((dot(n, d / max(r, 0.001)) + 0.25) / 1.25, 0.0);
+      glow += lamp[i] * (fall * fall / (1.0 + r * r * 0.35)) * max((dot(n, d / max(r, 0.001)) + 0.25) / 1.25, 0.0);
     }
+    // Strong enough to be seen on a dark wall, and yet it never burns a face that is close.
+    float most = max(glow.r, max(glow.g, glow.b));
+    if (most > 0.0) got += glow / most * 0.95 * (1.0 - exp(-most * 1.05));
     // Nothing burns out: what is over full light comes closer and closer to twice of it.
     got = min(got, 1.0) + (1.0 - exp(-max(got - 1.0, 0.0) * 0.8)) * 0.75;
     vec3 c = base.rgb * got;

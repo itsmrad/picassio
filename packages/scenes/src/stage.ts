@@ -15,7 +15,7 @@ import { FEET, LAMPS, light, SHADOWS } from "./toy.ts";
 /** Draws shots in a browser without a window. Each picture depends only on its shot and its time. */
 
 /** What the powers of the moods are measured against. */
-const FULL = { key: 40, rim: 46, lamp: 9, sun: 2.4 };
+const FULL = { key: 40, rim: 46, lamp: 3.2, sun: 2.4 };
 const SHADE = 1024;
 const WHITE = new THREE.Color("#ffffff");
 const vector = ([x, y, z]: Way) => new THREE.Vector3(x, y, z);
