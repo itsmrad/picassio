@@ -18,7 +18,7 @@ import { code } from "./templates/code.ts";
 import { compare } from "./templates/compare.ts";
 import { crowd } from "./templates/crowd.ts";
 import { dialogue } from "./templates/dialogue.ts";
-import { drawing, stepsOf } from "./templates/drawing.ts";
+import { drawing, type Hit, hitsOf, stepsOf } from "./templates/drawing.ts";
 import { end } from "./templates/end.ts";
 import { fill } from "./templates/fill.ts";
 import { hook } from "./templates/hook.ts";
@@ -424,6 +424,10 @@ export const endsOfSteps = (spec: GraphicSpec, durationMs: number): number[] =>
   stepsOf(spec.content as never, durationMs, spec.beats)
     .slice(1)
     .map((end) => Math.max(0, end - 260));
+
+/** What can be heard in a drawing, for the sounds to it. */
+export const hitsIn = (spec: GraphicSpec, durationMs: number): Hit[] =>
+  hitsOf(spec.content as never, durationMs, spec.beats);
 
 /** Sets `beats` so that each item appears as the narrator says its cue. */
 export function timeToNarration(
