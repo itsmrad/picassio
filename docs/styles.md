@@ -4,8 +4,8 @@ Show Picassio videos you like. It measures how they are edited and keeps that as
 
 ## Make a style
 
-1. Choose **Styles** at the top of the start page, then **Copy a style**. Or start from a ready-made one:
-   **Fast and loud**, **Calm explainer**, or **Story**.
+1. Choose **Styles** at the top of the start page, then **Copy a style**. Or open a ready-made one, such as
+   **Fast talking head** or **Paper explainer**. It is saved as yours when you first change or use it.
 2. Add up to 10 videos: **Upload videos**, drop them onto the page, or paste a YouTube or Instagram link.
    A linked video can be up to 30 minutes and an uploaded one up to an hour. Sometimes a site does not
    let a server fetch a video: then download it yourself and upload the file.

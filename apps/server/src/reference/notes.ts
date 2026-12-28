@@ -823,7 +823,7 @@ export const NOTES: Record<string, Note> = {
   "GET /styles/presets": {
     title: "List built-in styles",
     answer: z.array(
-      z.strictObject({ id: z.string(), name: z.string(), about: z.string(), values: StyleValues }),
+      Style.pick({ id: true, name: true, values: true, parts: true }).extend({ about: z.string() }),
     ),
   },
   "POST /styles": {
