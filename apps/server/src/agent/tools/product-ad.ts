@@ -51,7 +51,7 @@ export const productAd = defineTool({
   name: "product_ad",
   title: "Making the ad",
   description:
-    'Make a whole short ad from 1 to 6 pictures of a product, a shop, or an app: large moving pictures in colours taken from them, one promise, true points, the price, what to do next, and music with every cut on its beat. Look at the pictures first (look with files), so that you can say where the product is. Calling it again makes the ad again with your changes. Write like the maker of the thing would, in the language of the user. Only what the user said or a picture clearly shows: no invented numbers, reviews, materials, offers, or deadlines. If they gave no price, leave it out. If they did not say where to buy, use an action such as "Message to order" and ask for the shop\'s name in your answer.',
+    'Make a whole short ad from 1 to 6 pictures of a product, a shop, or an app: large moving pictures in colours taken from them, one promise, true points, the price, what to do next, and music with every cut on its beat. Look at the pictures first (look with files), so that you can say where the product is. Calling it again makes the ad again with your changes. Write like the maker of the thing would, in the language of the user. Only what the user said or a picture clearly shows: no invented numbers, reviews, materials, offers, or deadlines. If a picture shows the name or label of another maker, keep it out of the boxes and tell the user. If they gave no price, leave it out. If they did not say where to buy, use an action such as "Message to order" and ask for the shop\'s name in your answer.',
   input: z.object({
     pictures: z
       .array(
