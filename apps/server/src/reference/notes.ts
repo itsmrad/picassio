@@ -317,6 +317,7 @@ const StyleExample = z.strictObject({
   durationMs: z.number().nullable(),
   costUsd: z.number().describe("What looking at it has cost so far."),
   notes: z.array(z.string()).describe("What could not be measured."),
+  canRetry: z.boolean().describe("Whether it failed, or its pictures are not described yet."),
   createdAt: date,
 });
 const Chat = z.strictObject({
@@ -723,8 +724,9 @@ export const NOTES: Record<string, Note> = {
     answer: StyleExample,
   },
   "POST /styles/:id/examples/:exampleId/retry": {
-    title: "Try a failed video again",
-    about: "The video keeps its place. This can cost money.",
+    title: "Try a video again",
+    about:
+      "After a failure, or to describe the pictures when canRetry is true. The video keeps its place. This can cost money.",
     answer: StyleExample,
   },
   "GET /styles/:id/examples/:exampleId": {

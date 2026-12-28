@@ -92,5 +92,6 @@ export function shownExample({ analysis, ...example }: Example & { costUsd: numb
     durationMs: analysis?.durationMs ?? null,
     costUsd: example.costUsd,
     notes: analysis?.notes ?? [],
+    canRetry: status === "failed" || !!analysis?.unseen,
   };
 }

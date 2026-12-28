@@ -15,7 +15,8 @@ packages/graphics  animated graphic templates, drawn by packages/render
 ## The project document
 
 A project is one JSON document (`ProjectDoc` in `packages/core/src/schema.ts`): canvas, tracks,
-clips, markers. Time is whole milliseconds.
+clips, markers. Time on the timeline is whole milliseconds. Where a clip starts in its file (`inMs`)
+can lie between two, so that cutting a fast or slow clip does not move its picture.
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
@@ -30,6 +31,10 @@ moved, added, or removed any clip, its commit is refused.
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
 after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
 the server's document.
+
+Each server process remembers the projects it used last (`projects/recent.ts`), because reading and
+checking a project costs far more than an edit. The locked row still decides: if its revision or time
+differs, the content is read again. So nothing may write to `projects.doc` without a new `updatedAt`.
 
 ## Drawing
 
@@ -68,6 +73,8 @@ row with `for update skip locked`, holds it with a lease, and renews the lease w
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
 A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
 and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
+
+Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
 use this machine, so `WORKER_CONCURRENCY` limits them.
@@ -135,7 +142,8 @@ how close edited footage comes to its reference.
 
 ## Events
 
-`Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read
+`Events.publish` stores an event and tells every server process with Postgres `notify`. The message
+holds the event itself when it fits, so that no process has to read it. Browsers read
 `/api/events` (server-sent events) and catch up after a disconnect. On Neon, the job list is also a
 live query through Neon Realtime.
 
