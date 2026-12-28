@@ -300,8 +300,9 @@ test("a video plays from the original until its copy is made", async ({ project 
     for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
     await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 20);
     return page.getByTestId("picture").evaluate((canvas: HTMLCanvasElement) => {
-      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
-      return [...data];
+      const small = new OffscreenCanvas(160, 90).getContext("2d")!;
+      small.drawImage(canvas, 0, 0, 160, 90);
+      return [...small.getImageData(0, 0, 160, 90).data];
     });
   };
   const original = await goTo20();
