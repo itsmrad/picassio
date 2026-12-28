@@ -83,6 +83,10 @@ When the machine has free processor cores:
 docker compose up --detach --wait --scale worker=3
 ```
 
+More web processes on the same machine hardly help: give the database its own machine, or add cores.
+Request limits count per web process, so three processes allow three times as many. See
+[how many people one server can serve](performance.md).
+
 ## Next
 
 Set up [backups](backup-and-restore.md) before people use it. See also [updating](updating.md).
