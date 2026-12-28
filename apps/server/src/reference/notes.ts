@@ -125,6 +125,10 @@ const Asset = z.strictObject({
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
     .nullable()
     .describe("How it was made here, or null."),
+  copyOf: z
+    .strictObject({ assetId: z.string(), edit: z.enum(["cleanVoice", "cutOut"]) })
+    .nullable()
+    .describe("The file that a one-click edit made this copy of, or null."),
   attribution: z
     .strictObject({
       source: z.string().optional(),
@@ -352,6 +356,11 @@ const Share = z.strictObject({
   title: z.string(),
   comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
+  hidden: z
+    .boolean()
+    .describe(
+      "Somebody reported the video, so nobody can watch it unless the server's owner allows it.",
+    ),
 });
 const StyleValues = z.strictObject(
   Object.fromEntries(

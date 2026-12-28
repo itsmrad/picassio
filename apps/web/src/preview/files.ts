@@ -265,7 +265,7 @@ async function firstPicture(assetId: string) {
     const picture = file.held(0);
     if (!picture) throw new UnplayableError();
     const image = await createImageBitmap(picture.image as ImageBitmapSource);
-    return { image, width: image.width, height: image.height, opaque: true };
+    return { image, width: image.width, height: image.height, opaque: picture.opaque };
   } finally {
     file.close();
   }

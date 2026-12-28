@@ -7,6 +7,7 @@ import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
 import { ExportSettings, FORMATS } from "../../media/export-settings.ts";
+import { stretchOf } from "../../smart/stored.ts";
 import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
@@ -74,13 +75,15 @@ export const transcribe = defineTool({
     const { ownerId, groupId, isProgram } = session.options;
     const wanted = session.assets.find(file);
     const chosen = session.library.find((a) => a.id === wanted)!;
-    // A copy with a cleaned voice says the same, and gets its words from the original.
+    // A copy gets its words from the original. One that has only a part of it is written down by
+    // itself, because the original can be hours long.
     const original =
       chosen.source === "edited" &&
       !chosen.transcript &&
       session.library.find(
         // A deleted one can still give its words, but nobody can write them down any more.
-        (a) => a.id === chosen.generation?.from && (a.transcript || !a.deletedAt),
+        (a) =>
+          a.id === chosen.generation?.from && (a.transcript || !(a.deletedAt || stretchOf(chosen))),
       );
     const asset = original || chosen;
     const { id } = asset;

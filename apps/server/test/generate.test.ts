@@ -1,10 +1,16 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { currentAsker } from "../src/access/current.ts";
 import { PER_MINUTE } from "../src/access/limits.ts";
-import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
+import {
+  assets as assetTable,
+  generationRecords,
+  jobs as jobTable,
+  usage,
+} from "../src/db/schema.ts";
 import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
@@ -805,6 +811,62 @@ describe("a voice that is not on our list", () => {
   });
 });
 
+const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+describe("the record of what was made", () => {
+  const recordsOf = (ownerId: string) =>
+    server.services.database.db
+      .select()
+      .from(generationRecords)
+      .where(eq(generationRecords.ownerId, ownerId))
+      .orderBy(desc(generationRecords.createdAt));
+
+  test("names the request and the file, and stays when the asset is gone", async () => {
+    answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ ...ticket, request_id: "fal-7" });
+    const { body } = await generate({ kind: "image", prompt: "a lamp for the record" });
+    await settled(body.id);
+    await server.services.assets.erase(await server.services.assets.get(body.id, ana.userId));
+    const [record] = await recordsOf(ana.userId);
+    expect(record).toMatchObject({
+      ...{ assetId: body.id, kind: "image", model: "fal/flux-schnell", outcome: "made" },
+      ...{ prompt: "a lamp for the record", requestId: "fal-7", madeSha256: sha(PNG) },
+      ...{ givenSha256: [], reason: null },
+    });
+  });
+
+  test("says why something failed", async () => {
+    answers[`GET ${ticket.status_url}`] = () =>
+      json({ status: "COMPLETED", error: "content_policy_violation", error_type: "invalid" });
+    const { body } = await generate({ kind: "image", prompt: "a lamp that is refused" });
+    await settled(body.id);
+    const [record] = await recordsOf(ana.userId);
+    expect(record).toMatchObject({ assetId: body.id, outcome: "failed", madeSha256: null });
+    expect(record!.reason).toContain("fal refused this content");
+  });
+
+  test("holds a voice that was made, and one that was refused", async () => {
+    const mia = await server.signUp("mia");
+    const say = { kind: "voice", prompt: "Hello" };
+    const spoken = json({ audio_base64: "c291bmQ=", alignment: null }, 200, {
+      "request-id": "eleven-7",
+    });
+    const voice = server.services.generate.models("voice").find((m) => m.provider === "elevenlabs")!
+      .voices![0]!.id;
+    answers[`POST https://api.elevenlabs.io/v1/text-to-speech/${voice}/with-timestamps`] = () =>
+      spoken;
+    const { body } = await mia("POST", "/api/generate", { ...say, voice });
+    await until(async () => stored[body.id]);
+    const refused = await mia("POST", "/api/generate", { ...say, voice: "someoneElse" });
+    expect(refused.body.error.code).toBe("voice_not_listed");
+    // Asking for the price is not asking for the voice.
+    await mia("POST", "/api/generate/estimate", { ...say, voice: "someoneElse" });
+    expect(await recordsOf(mia.userId)).toMatchObject([
+      { voice: "someoneElse", outcome: "refused", requestId: null },
+      { voice, outcome: "made", requestId: "eleven-7", madeSha256: sha(stored[body.id]!) },
+    ]);
+  });
+});
+
 test("a video cannot be the end picture, and only one clip can be changed", async () => {
   const add = async (kind: "video" | "image") => {
     const mime = `${kind}/x`;
@@ -1191,15 +1253,23 @@ const brokenAfter = (text: string) =>
     pull: (to) => to.error(new Error("cut")),
   });
 describe("pictures with a role, and a finished voice", () => {
+  const hashes: Record<string, string> = {};
+  const recordOf = async (asset: Awaited<ReturnType<typeof settled>>) => {
+    const { db } = server.services.database;
+    const id = String(asset.generation!.usageId);
+    return (await db.select().from(generationRecords).where(eq(generationRecords.id, id)))[0];
+  };
   const add = async (name: string, input: string[], row: object) => {
     const { assets, config, ffmpeg, storage } = server.services;
     const path = join(config.DATA_DIR, name);
     await ffmpeg.run([...input, path]);
+    const sha256 = sha(await readFile(path));
     await storage.putFile(`test/${name}`, path, "application/octet-stream");
     const { id } = await assets.create({
       ...{ ownerId: ana.userId, kind: "image", name, status: "ready", source: "upload" },
       ...{ mime: "image/png", files: { original: `test/${name}` }, ...row },
     });
+    hashes[id] = sha256;
     return id;
   };
   const drawn = (color: string, size: string) => {
@@ -1273,6 +1343,11 @@ describe("pictures with a role, and a finished voice", () => {
     expect((await booked(asset))!.costUsd).toBeCloseTo(2.5 * 0.08 + 0.02, 6);
     // The person's own words are kept, without what we added.
     expect(asset.generation!.request).toMatchObject({ prompt: "Mira sighs." });
+    // The record holds what was really sent: all the words, and every file.
+    expect(await recordOf(asset)).toMatchObject({
+      ...{ prompt: sent().prompt, outcome: "made" },
+      givenSha256: [voice, mira, bakery, opening].map((id) => hashes[id]),
+    });
 
     // "Make another" keeps the roles.
     calls = [];
@@ -1314,6 +1389,19 @@ describe("pictures with a role, and a finished voice", () => {
     ]);
     // Filled with silence to the length of the clip.
     expect(stdout.length / 16_000).toBeCloseTo(4, 0);
+
+    // Another first frame brings its own shape, unless the person asks for one.
+    const wide = await drawn("white", "64x36");
+    for (const [more, shape] of [
+      [{}, "16:9"],
+      [{ aspect: "1:1" }, "1:1"],
+    ] as const) {
+      calls = [];
+      const changes = { referenceAssetIds: [wide], ...more };
+      const { body } = await ana("POST", `/api/generate/${asset.id}/vary`, changes);
+      expect((await settled(body.id)).error).toBeNull();
+      expect(sent().aspect_ratio).toBe(shape);
+    }
   }, 30_000);
 
   test("Nano Banana 3 changes one picture to fit the others, and says what it cost", async () => {
@@ -1334,6 +1422,18 @@ describe("pictures with a role, and a finished voice", () => {
     expect((await booked(asset))!.costUsd).toBeCloseTo(0.0423, 6);
   }, 30_000);
 
+  test("the record holds the first and the last frame", async () => {
+    making("fal-ai/kling-video/v3/pro/image-to-video", clip);
+    const references = [
+      { assetId: opening, role: "firstFrame" },
+      { assetId: mira, role: "lastFrame" },
+    ];
+    const request = { kind: "video", model: "fal/kling-v3-pro", prompt: "A sigh.", references };
+    const asset = await settled((await generate(request)).body.id);
+    expect(asset.error).toBeNull();
+    expect((await recordOf(asset))!.givenSha256).toEqual([hashes[opening], hashes[mira]]);
+  }, 30_000);
+
   test("what does not fit is refused before anything is paid", async () => {
     const [first, character] = cast();
     const last = { assetId: mira, role: "lastFrame" };
@@ -1348,6 +1448,13 @@ describe("pictures with a role, and a finished voice", () => {
       [{ kind: "image", prompt: "x", references: [first] }, "Only a video has"],
       [{ ...h3, references: [last] }, "Add a picture to start from"],
       [{ ...h3, references: Array(10).fill(character) }, "up to 9 pictures"],
+      // Without a model, the one that can keep the most answers.
+      [{ ...video, references: Array(20).fill(character) }, "Muse Video 2 can keep up to 19"],
+      [{ ...video, references: [last] }, "Add a picture to start from"],
+      [
+        { kind: "image", prompt: "x", references: Array(15).fill(character) },
+        "Nano Banana 3 can keep up to 14",
+      ],
       [{ ...muse, references: [first, last] }, "cannot end on"],
       [{ ...kling, references: cast() }, "but not both"],
       [{ ...kling, params: { soundAssetId: voice } }, "cannot use a finished voice"],
@@ -1380,6 +1487,10 @@ describe("pictures with a role, and a finished voice", () => {
     const { generate: service } = server.services;
     const price = await service.price({ kind: "video", prompt: "x", references });
     expect(price).toMatchObject({ model: "fal/h3-max", usd: expect.closeTo(0.42752, 5) });
+    // Square ones that are there are known to be free.
+    const there = references.map((r) => ({ ...r, assetId: mira }));
+    const known = { kind: "video" as const, prompt: "x", references: there };
+    expect((await service.price(known, ana.userId)).usd).toBeCloseTo(0.4, 6);
   });
 });
 

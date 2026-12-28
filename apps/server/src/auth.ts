@@ -1,18 +1,27 @@
 import { BASE_ERROR_CODES, betterAuth, type GenericEndpointContext } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthEndpoint, verifyEmail } from "better-auth/api";
+import { APIError, createAuthEndpoint, createAuthMiddleware, verifyEmail } from "better-auth/api";
 import { and, eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { CLIENT_ADDRESS } from "./access/address.ts";
 import { slowGuessing } from "./access/guessing.ts";
+import { Limits } from "./access/limits.ts";
 import type { Db } from "./db/client.ts";
 import * as schema from "./db/schema.ts";
 import type { Config } from "./env.ts";
+import { databaseCode } from "./errors.ts";
 import { createMail } from "./mail.ts";
 
 /** In `account.scope`, which only accounts of other services use otherwise: no sign-in before confirming. */
 const CONFIRM_FIRST = "confirm-first";
+
+/** "You already have an account" emails to one address in any 15 minutes. */
+const TOLD = 3;
+
+/** The database refuses these characters or changes them, which would tell a new address from a known one. */
+const isPlain = (text: unknown) =>
+  typeof text !== "string" || (text.length <= 2000 && !/[\p{Cc}\p{Cs}]/u.test(text));
 
 /** `endAccess` ends what else can act for a person, after they reset their password. */
 export function createAuth(
@@ -26,6 +35,25 @@ export function createAuth(
   const mail = createMail(config, log);
   /** With a mail server, an answer never tells that an address has an account. Its owner gets an email. */
   const confirmFirst = !!config.SMTP_URL;
+  const told = new Limits();
+  const stored = drizzleAdapter(db, { provider: "pg", schema });
+  /** Two sign-ups at once can both find an address free. The second must get the answer for a known one. */
+  const database: typeof stored = (options) => {
+    const adapter = stored(options);
+    const create: typeof adapter.create = async (data) => {
+      try {
+        return await adapter.create(data);
+      } catch (err) {
+        if (data.model !== "user" || databaseCode(err) !== "23505") throw err;
+        // The library answers a 403 here as it answers a known address, when `autoSignIn` is off.
+        const { USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: taken } = BASE_ERROR_CODES;
+        throw APIError.from(confirmFirst ? "FORBIDDEN" : "UNPROCESSABLE_ENTITY", taken);
+      }
+    };
+    // The library's own "transaction" would go around this. It is none: each write stands alone.
+    const own: typeof adapter = { ...adapter, create, transaction: (run) => run(own) };
+    return own;
+  };
   const link = (path: string) => new URL(path, config.APP_URL).href;
   /** Sessions first, because `lockAsker` lets nobody in without one. */
   const signOutEverywhere = async (userId: string) => {
@@ -48,7 +76,7 @@ export function createAuth(
     baseURL: config.APP_URL,
     basePath: "/api/auth",
     secret: config.AUTH_SECRET,
-    database: drizzleAdapter(db, { provider: "pg", schema }),
+    database,
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 10,
@@ -56,7 +84,11 @@ export function createAuth(
       // Without signing in, a new address and a known one get the same answer.
       autoSignIn: !confirmFirst,
       onExistingUserSignUp:
-        mail && (async ({ user }) => mail(user.email, "exists", link("/forgot-password"))),
+        mail &&
+        (async ({ user }) => {
+          if (told.take(user.email, TOLD, 15 * 60_000)) return;
+          mail(user.email, "exists", link("/forgot-password"));
+        }),
       sendResetPassword:
         mail &&
         // Better Auth checks the link, then goes on to our page, with `error` when it is no longer good.
@@ -78,6 +110,13 @@ export function createAuth(
           .where(eq(schema.user.id, user.id));
         guessing.passwordReset(user.email, request);
       },
+    },
+    hooks: {
+      before: createAuthMiddleware(async ({ path, body }) => {
+        if (path !== "/sign-up/email") return;
+        if ([body?.name, body?.image, body?.callbackURL].every(isPlain)) return;
+        throw new APIError("BAD_REQUEST", { code: "INVALID_TEXT", message: "Use plain text." });
+      }),
     },
     databaseHooks: {
       verification: {

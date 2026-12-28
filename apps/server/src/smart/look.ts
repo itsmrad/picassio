@@ -184,7 +184,8 @@ const tidy = ({ x, y, w, h, score }: Box): Box => ({
   score: round(score),
 });
 
-async function* frames(stream: Readable, bytes: number): AsyncGenerator<Uint8Array> {
+/** Whole pictures from a stream of raw pixels. */
+export async function* frames(stream: Readable, bytes: number): AsyncGenerator<Uint8Array> {
   let frame = new Uint8Array(bytes);
   let filled = 0;
   for await (const chunk of stream as AsyncIterable<Buffer>) {
