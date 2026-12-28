@@ -123,6 +123,10 @@ test("a finished run is told once, also when it fails, and a stopped one is not"
     );
     const stopped = await start("waits");
     await runs.cancel(stopped.id, ana.userId);
+    // Nor is a change to a finished run that the person stops.
+    const again = [{ key: "b", kind: "waits", title: "Scene" }];
+    await runs.extend(good.id, ana.userId, { tasks: again });
+    expect((await runs.cancel(good.id, ana.userId)).status).toBe("succeeded");
     // Messages are written down in the same step that ends a run, so one would be here by now.
     const { db } = server.services.database;
     expect(await db.$count(jobRows, like(jobRows.idempotencyKey, `${id}:%`))).toBe(3);
