@@ -1,6 +1,7 @@
 import { generateText, type ModelMessage } from "ai";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { filmCost, filmLimit } from "../src/ai/catalog.ts";
+import type { ChatOffer } from "../src/db/schema.ts";
 import { fakeClaude, stream } from "./fake-claude.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
 
@@ -38,6 +39,9 @@ beforeAll(async () => {
         listed("some/toolless", ["text", "image"], []),
         listed("anthropic/claude-opus-5.6", ["text", "image"]),
         listed("anthropic/claude-haiku-5.5", ["text", "image"]),
+        listed("anthropic/claude-sonnet-4.5", ["text", "image"]),
+        listed("anthropic/claude-haiku-4.5", ["text", "image"]),
+        listed("anthropic/claude-opus-4.1", ["text", "image"]),
       ];
       return Response.json({ data });
     }
@@ -90,79 +94,214 @@ const story = {
 };
 const writes = { tool: "scene", input: story };
 
-async function newChat() {
-  const { body: project } = await ana("POST", "/api/projects", { name: "Story" });
-  const { body: chat } = await ana("POST", "/api/chats", { projectId: project.id });
+/** One person's chat about a new project, and the price that its newest answer shows. */
+async function chatOf(who: typeof ana, mode?: string) {
+  const { body: project } = await who("POST", "/api/projects", { name: "Story" });
+  const { body: chat } = await who("POST", "/api/chats", { projectId: project.id });
   const address = `/api/chats/${chat.id}`;
   const answered = () =>
     until(async () => {
-      const last = (await ana("GET", address)).body.messages.at(-1);
+      const last = (await who("GET", address)).body.messages.at(-1);
       return !["queued", "running"].includes(last.status) && last;
     }, 25_000);
   const ask = async (text: string, model?: string) => {
-    const sent = await ana("POST", `${address}/messages`, { text, model });
+    const sent = await who("POST", `${address}/messages`, { text, model, mode });
     expect(sent.status, JSON.stringify(sent.body)).toBe(201);
     return answered();
   };
-  const again = (id: string, how: object) => ana("POST", `${address}/messages/${id}/retry`, how);
-  const scenes = () => server.services.scenes.list(ana.userId, project.id);
-  return { address, ask, again, answered, scenes };
+  const priceIn = (answer: Answered) => answer.parts.findLast((p) => p.offer)!;
+  const press = (answer: Answered, more = {}) => {
+    const { id: partId, offer } = priceIn(answer);
+    const json = { accept: true, partId, upToUsd: offer!.upToUsd, ...more };
+    return who("POST", `${address}/messages/${answer.id}/offer`, json);
+  };
+  const scenes = () => server.services.scenes.list(who.userId, project.id);
+  const budget = async () => (await server.services.chats.work(chat.id, who.userId)).budget;
+  return { address, project, ask, press, priceIn, answered, scenes, budget };
 }
+type Part = { id: string; status: string; name?: string; text?: string; offer?: ChatOffer };
+type Answered = { id: string; parts: Part[] };
+/** Output tokens that cost this much with the model. */
+const worth = (usd: number, model: string) =>
+  Math.round((usd / server.services.ai.info(model).price.output) * 1_000_000);
+const FILM = "make a funny 3d story reel";
 
 test("a film that will pass the limit is made only after a yes to its price", async () => {
-  const { ask, again, answered, scenes } = await newChat();
-  claude.will([writes], ["This must not be asked."]);
-  const asks = await ask("make a funny 3d story reel", SONNET);
+  const { ask, press, priceIn, answered, scenes, budget } = await chatOf(ana);
+  claude.will([writes], [writes], ["Press the button."]);
+  const asks = await ask(FILM, SONNET);
   const info = server.services.ai.info(SONNET);
-  expect(asks).toMatchObject({ status: "failed", errorCode: "needs_agreement" });
-  expect(asks.error).toContain(`usually costs about $${filmCost(info).toFixed(2)}`);
-  expect(asks.error).toContain(`Agree to pay at most $${filmLimit(info).toFixed(2)}`);
-  expect(claude.requests).toHaveLength(1);
+  const { offer } = priceIn(asks);
+  expect(offer).toMatchObject({ kind: "plan", status: "open", upToUsd: filmLimit(info) });
+  expect(offer!.items).toEqual([
+    {
+      ...{ kind: "words", count: 1, model: SONNET, usd: filmCost(info) },
+      what: "Writing and checking a 3D film of about 40 s, with Claude Sonnet 5.6",
+    },
+  ]);
+  // Asked once, also when the model tries again.
+  expect(asks.parts.filter((p: Part) => p.offer)).toHaveLength(1);
   expect(await scenes()).toHaveLength(0);
 
-  // A yes is for the model that the price was for.
-  expect((await again(asks.id, { agree: true, model: SONNET })).status).toBe(400);
+  // Another amount, and a yes to an answer that named no price.
+  expect((await press(asks, { upToUsd: 1 })).status).toBe(409);
+  expect((await press(asks, { partId: "none" })).status).toBe(409);
 
-  // 60 cents, which is more than a message may cost without a yes.
-  claude.will({ blocks: [writes], outputTokens: 60_000 }, ["Written."]);
-  expect((await again(asks.id, { agree: true })).status).toBe(200);
-  expect(await answered()).toMatchObject({ status: "done", errorCode: null });
+  // The yes was for Sonnet, whatever is chosen in the other tab. 60 cents pass the usual limit.
+  claude.will({ blocks: [writes], outputTokens: worth(0.6, SONNET) }, ["Written."]);
+  const again = await press(asks, { model: "anthropic/claude-opus-5-6" });
+  expect(again.status).toBe(200);
+  const made = await answered();
+  expect(made).toMatchObject({ status: "done", errorCode: null, model: SONNET });
   expect(await scenes()).toHaveLength(1);
+  const { spending } = server.services;
+  expect(await spending.budgetTotal((await budget())!.id)).toBeGreaterThan(0.6);
+
+  // A yes counts once, and is not one for another model, nor for the next film.
+  const all = async () => (await ana("GET", `/api/chats/${made.chatId}`)).body.messages.length;
+  const before = await all();
+  await press(asks);
+  expect(await all()).toBe(before);
+  const second = { tool: "scene", input: { ...story, scene: "second" } };
+  claude.will([second], ["Press the button."]);
+  expect(priceIn(await ask("And another film", SONNET)).offer!.status).toBe("open");
+  const opus = "anthropic/claude-opus-5-6";
+  claude.will([second], ["Press the button."]);
+  expect(priceIn(await ask("With Opus then", opus))).toBeUndefined();
+  expect(await scenes()).toHaveLength(1);
+});
+
+test("what is agreed is the most that the whole film can cost, voices and words", async () => {
+  const { ask, press, priceIn, answered, budget } = await chatOf(ana);
+  claude.will([writes], ["Press the button."]);
+  const asks = await ask(FILM, SONNET);
+  const { upToUsd } = priceIn(asks).offer!;
+  // Voices took all but ten cents. Words must stop there, although this answer cost nothing yet.
+  claude.will(["Going on."]);
+  await press(asks);
+  await answered();
+  const { id } = (await budget())!;
+  const { spending } = server.services;
+  const voices = { ownerId: ana.userId, purpose: "voice", budgetId: id };
+  const call = { provider: "elevenlabs" as const, model: "v", paidBy: "user" as const };
+  const left = upToUsd - (await spending.budgetTotal(id));
+  const voice = await spending.reserve(voices, { ...call, maxUsd: left - 0.1 });
+  await voice.settle(left - 0.1, {});
+
+  claude.will([writes], ["Press the button."]);
+  const cut = await ask("go on", SONNET);
+  expect(await spending.budgetTotal(id)).toBeLessThanOrEqual(upToUsd);
+  const { offer } = priceIn(cut);
+  expect(offer).toMatchObject({ kind: "more", status: "open", budgetId: id });
+  // One more yes raises the same sum by the number on the button.
+  claude.will([writes], ["Written."]);
+  expect((await press(cut)).status).toBe(200);
+  expect((await answered()).parts[0]).toMatchObject({ name: "scene", status: "done" });
+  expect((await budget())!.limitUsd).toBeCloseTo(upToUsd + offer!.upToUsd);
+});
+
+test("the server's own key pays no more than 50 cents of what was agreed", async () => {
+  const { budget, ask, press, answered } = await chatOf(ana);
+  claude.will([writes], ["Press the button."], ["Going on."]);
+  await press(await ask(FILM, SONNET));
+  await answered();
+  const { spending } = server.services;
+  const { id } = (await budget())!;
+  const words = { ownerId: ana.userId, purpose: "chat", budgetId: id, sharedLimitUsd: 0.5 };
+  const call = { provider: "anthropic" as const, model: "m", paidBy: "platform" as const };
+  const first = await spending.reserve(words, { ...call, maxUsd: 0.4 });
+  await expect(spending.reserve(words, { ...call, maxUsd: 0.2 })).rejects.toThrow(
+    "This server pays at most $0.50 for this.",
+  );
+  await first.release();
+});
+
+test("an API key can agree to no price", async () => {
+  const { ask, address, priceIn, budget } = await chatOf(ana);
+  claude.will([writes], ["Press the button."]);
+  const asks = await ask(FILM, SONNET);
+  const scopes = ["read", "edit", "generate", "export"];
+  const { body: made } = await ana("POST", "/api/api-keys", { name: "robot", scopes });
+  const { id: partId, offer } = priceIn(asks);
+  const pressed = await server.app.request(`${address}/messages/${asks.id}/offer`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${made.key}`, "content-type": "application/json" },
+    body: JSON.stringify({ accept: true, partId, upToUsd: offer!.upToUsd }),
+  });
+  expect(pressed.status).toBe(403);
+  expect(await budget()).toBeUndefined();
+});
+
+test("in review the price also says that a yes edits the video", async () => {
+  const { ask, priceIn } = await chatOf(ana, "propose");
+  claude.will([writes], ["Press the button."]);
+  const { offer } = priceIn(await ask(FILM, SONNET));
+  expect(offer!.notes).toContain("After your yes I edit the video directly. You can undo it.");
+});
+
+test("a fallback answers when the chosen model has no key, and its own price counts", async () => {
+  const cy = await server.signUp("cy");
+  await saveKey(server.services, cy.userId, "anthropic", "sk-ant-cys-own-key-0123456789");
+  await cy("PUT", "/api/providers/fallbacks", { models: [SONNET] });
+  const { ask, priceIn } = await chatOf(cy);
+  claude.will(["Hello."]);
+  expect(await ask("hi", "openai/gpt-6-luna")).toMatchObject({ status: "done" });
+  claude.will([writes], ["Press the button."]);
+  const { offer } = priceIn(await ask(FILM, "openai/gpt-6-luna"));
+  expect(offer!.items[0]).toMatchObject({ kind: "words", model: SONNET });
 });
 
 test("what this server pays for cannot be agreed to", async () => {
   const eve = await server.signUp("eve");
   server.services.config.ANTHROPIC_API_KEY = "test";
   try {
-    const { body: project } = await eve("POST", "/api/projects", { name: "Story" });
-    const { body: chat } = await eve("POST", "/api/chats", { projectId: project.id });
-    claude.will([writes]);
-    await eve("POST", `/api/chats/${chat.id}/messages`, { text: "a 3d story", model: SONNET });
-    const answer = await until(async () => {
-      const last = (await eve("GET", `/api/chats/${chat.id}`)).body.messages.at(-1);
-      return last.status === "failed" && last;
-    });
-    expect(answer.errorCode).toBe("platform_limit");
-    expect(answer.error).toContain("this server pays at most $0.50 for one message");
+    const { ask, priceIn, scenes } = await chatOf(eve);
+    claude.will([writes], ["It costs too much here."]);
+    const answer = await ask(FILM, SONNET);
+    expect(priceIn(answer)).toBeUndefined();
+    expect(answer.parts[0]).toMatchObject({ status: "failed" });
+    expect(answer.parts[0].summary).toContain("this server pays at most $0.50 for one message");
+    expect(await scenes()).toHaveLength(0);
   } finally {
     server.services.config.ANTHROPIC_API_KEY = undefined;
   }
 });
 
 test("go on begins where the limit stopped the film", async () => {
-  const { ask } = await newChat();
+  const { ask, priceIn, project } = await chatOf(ana);
   // 49 cents on the cheapest model, so the next step does not fit.
   claude.will({ blocks: [writes], outputTokens: 980_000 }, ["Not reached."]);
-  const cut = await ask("make a funny 3d story reel");
+  const cut = await ask(FILM);
   expect(cut).toMatchObject({ status: "done", errorCode: "cut_off" });
+  // The film is there already, so the price is offered for the rest of it.
+  expect(priceIn(cut).offer).toMatchObject({ kind: "more", status: "open" });
+  // Newer, but not the one that was worked on.
+  const { scenes } = server.services;
+  const [mine] = await scenes.list(ana.userId, project.id);
+  const other = { ...mine!.film, title: "Another story" };
+  await scenes.save(ana.userId, project.id, "other", other, true);
+
+  // A "go on" that fails at once must not lose it.
+  claude.will({ blocks: [], status: 401 });
+  expect((await ask("go on")).status).toBe("failed");
   claude.will(["Going on."], ["Nothing to add."]);
   expect((await ask("go on")).status).toBe("done");
   const told = claude.lastRequest();
   expect(told).toContain("What scene_kit answered");
-  expect(told).toContain("The fox digs up a golden bone.");
+  expect(told).toContain('<scene name=\\"film\\">');
+  expect(told).not.toContain("Another story");
   // An answer that came to its end leaves nothing to go on with.
   await ask("thanks");
   expect(claude.lastRequest()).not.toContain("What scene_kit answered");
+});
+
+test("a provider that is busy in the middle of a film does not take it back", async () => {
+  const { ask, scenes } = await chatOf(ana);
+  claude.will([writes], { blocks: [], status: 500 });
+  const cut = await ask(FILM);
+  expect(cut.parts.at(-1).text).toContain("What is done is kept.");
+  expect(cut).toMatchObject({ status: "done", errorCode: "cut_off" });
+  expect(await scenes()).toHaveLength(1);
 });
 
 test("a model that cannot make a film says so before the work begins", async () => {
@@ -173,7 +312,7 @@ test("a model that cannot make a film says so before the work begins", async () 
   expect(film(BLIND)).toBe("some/blind cannot see pictures, so it cannot make 3D films.");
   expect(film("openrouter/some/toolless")).toBeUndefined();
 
-  const { address, ask, scenes } = await newChat();
+  const { address, ask, scenes } = await chatOf(ana);
   const args = JSON.stringify(story);
   says = [
     { tool_calls: [{ index: 0, id: "c1", function: { name: "scene", arguments: args } }] },
@@ -240,6 +379,19 @@ test("Claude through OpenRouter gets pictures, cache marks, and effort as with i
   const [result] = body.messages.at(-1).content;
   expect(result).toMatchObject({ type: "tool_result", cache_control: { type: "ephemeral" } });
   expect(result.content.at(-1)).toMatchObject({ type: "image", source: { data: PICTURE } });
+});
+
+test("older Claude models think inside what is set aside for them", async () => {
+  const reserve = vi.spyOn(server.services.spending, "reserve");
+  for (const name of ["claude-sonnet-4.5", "claude-haiku-4.5", "claude-opus-4.1"]) {
+    const { url, body } = await sentTo(`openrouter/anthropic/${name}`);
+    expect(url).toBe(`${OPENROUTER}/messages`);
+    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 4500 });
+    expect(body.max_tokens).toBe(9000);
+    // At $2 for a million tokens, the longest answer alone.
+    expect(reserve.mock.lastCall![1].maxUsd).toBeGreaterThan((body.max_tokens * 2) / 1e6);
+  }
+  reserve.mockRestore();
 });
 
 test("other models get pictures as pictures, not as letters", async () => {

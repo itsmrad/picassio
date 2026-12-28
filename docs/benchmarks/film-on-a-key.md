@@ -5,13 +5,14 @@ made for this and no model was asked.** The texts are measured. The tokens are t
 three, and the number of steps and the length of the answers are assumed. Expect the real price to
 differ, and measure it when a key may be used.
 
-| Per film | With the cache | Without | Limit a person agrees to |
+| Words of the model, per film | With the cache | Without | The most, in the price a person agrees to |
 |---|---|---|---|
 | Claude Opus 5.6 | $1.39 | $7.89 | $2.50 |
 | Claude Sonnet 5.6 | $0.69 | $3.95 | $1.50 |
 | Claude Haiku 5.5 | $0.04 | $0.20 | none needed, it stays below $0.50 |
 
-Voices are extra. Without a single repair a film takes about half the steps and costs about half.
+The price in the chat also counts the voices, when a voice service is connected. One sum, the number on
+the button, is then the most for all of it. Without a single repair a film takes about half the steps and costs about half.
 
 ## What was counted
 
