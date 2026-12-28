@@ -258,6 +258,39 @@ test("a cleaned copy gets words that are written down after it was made", async 
   expect((await assets.get(copy.id, ownerId)).transcript).toEqual(HELLO);
 }, 60_000);
 
+test("a cleaned copy is not written down apart from its original", async () => {
+  const { assets, projects, speech } = server.services;
+  const { id: projectId } = await projects.create(ownerId, "Voice");
+  const { original, copy } = await recorded();
+  const ops = parsed(
+    [original, copy].map((file) => ({
+      type: "asset.add",
+      asset: AssetRef.parse(Assets.ref(file)),
+    })),
+  );
+  await projects.commit({ projectId, ownerId, author: "user", label: "Set up", ops });
+  const groupId = crypto.randomUUID();
+  const session = await EditSession.open(server.services, { ownerId, projectId, groupId });
+  const input = { file: "copy.wav", language: "en" };
+  const real = speech.local;
+  const listen = vi.fn(async () => HELLO);
+  speech.local = { model: "stand-in", usdPerMinute: 0, listen } as NonNullable<typeof real>;
+  const asked = vi.spyOn(speech, "transcribe");
+  try {
+    expect(await use(session, "transcribe", input)).toContain('Wrote down 1 words of "voice.wav"');
+    expect(asked.mock.calls.map(([id]) => id)).toEqual([original.id]);
+    expect((await assets.get(copy.id, ownerId)).transcript).toEqual(HELLO);
+    // A copy made before copies got words later.
+    await assets.update(copy.id, { transcript: null });
+    await session.reloadFiles();
+    expect(await use(session, "transcribe", input)).toContain("already");
+    expect((await assets.get(copy.id, ownerId)).transcript).toEqual(HELLO);
+    expect(listen).toHaveBeenCalledTimes(1);
+  } finally {
+    speech.local = real;
+  }
+}, 60_000);
+
 test("a proposal whose file was tidied away is refused, and stays open", async () => {
   const { assets, chats, database } = server.services;
   const { open, saved, copy } = await talk();
