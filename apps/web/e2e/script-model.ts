@@ -72,15 +72,21 @@ const textOf = (content: Message["content"]) =>
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/** Answers for the service that writes down what is said. Every key is a good one. */
+export function scriptListening() {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith("https://api.elevenlabs.io/")) return real(url, init);
+    if (String(url).endsWith("/user/subscription"))
+      return Response.json({ tier: "free", character_count: 0, character_limit: 10_000 });
+    await wait(1500);
+    return Response.json({ language_code: "en", words: HEARD });
+  };
+}
+
 export function scriptModel() {
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
-    if (String(url).startsWith("https://api.elevenlabs.io/")) {
-      if (String(url).endsWith("/user/subscription"))
-        return Response.json({ tier: "free", character_count: 0, character_limit: 10_000 });
-      await wait(1500);
-      return Response.json({ language_code: "en", words: HEARD });
-    }
     if (!String(url).startsWith("https://api.anthropic.com/")) return real(url, init);
     const checked = findsNobody(String(url), init);
     if (checked) return checked;

@@ -20,7 +20,8 @@ import { createServices } from "../../server/src/services.ts";
 import { shownJob } from "../../server/src/shown.ts";
 import { registerSmartJobs } from "../../server/src/smart/index.ts";
 import { endListening, startListening } from "../../server/test/listening.ts";
-import { scriptModel } from "./script-model.ts";
+import { FFMPEG } from "./ffmpeg.ts";
+import { scriptListening, scriptModel } from "./script-model.ts";
 import { UNREADABLE } from "./script-studio.ts";
 
 const port = Number(process.env.PORT);
@@ -32,7 +33,7 @@ const fetchLinks = join(dataDir, "fetch-links");
 const film = "-f lavfi -i testsrc2=s=320x180:r=10:d=62 -f lavfi -i sine=220:d=62 -pix_fmt yuv420p";
 writeFileSync(
   fetchLinks,
-  `#!/bin/sh\n"${process.env.FFMPEG_PATH || "ffmpeg"}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
+  `#!/bin/sh\n"${FFMPEG}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
   { mode: 0o755 },
 );
 const services = await createServices(
@@ -50,6 +51,7 @@ const services = await createServices(
 );
 services.styleUse.registerJobs();
 if (!liveKey) scriptModel();
+scriptListening();
 registerMediaJobs(services);
 services.styles.registerJobs();
 registerSmartJobs(services);
