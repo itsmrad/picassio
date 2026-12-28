@@ -1,6 +1,7 @@
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -641,6 +642,47 @@ test("a worker that dies before or during the previews: another one makes them",
   await until(async () => (await file.job()).status === "succeeded", 40_000);
   expect(await file.asset()).toMatchObject({ status: "ready", error: null });
   expect((await file.asset()).files).toMatchObject({ proxy: expect.any(String) });
+}, 90_000);
+
+test("parts that are deleted are not listed any more: made again, or stopped", async () => {
+  const { assets, jobs } = server.services;
+  const { userId } = await server.signUp("kay");
+  const previews = "asset.ingest.previews";
+  const path = await make("parts.mp4", "V");
+  const free = await fillPlaces(server, userId, previews, previews);
+  // As a worker leaves it that dies once the first parts can be played.
+  const withParts = async () => {
+    const file = await add(path, userId);
+    await until(async () => (await file.job()).type === previews, 20_000);
+    const { id, files } = await file.asset();
+    const part = join(assets.partsPath(id), "old.m4s");
+    mkdirSync(assets.partsPath(id), { recursive: true });
+    writeFileSync(part, "");
+    await assets.update(id, { files: { ...files, parts: `assets/${id}/parts` } });
+    return { ...file, part };
+  };
+  const [again, stopped] = [await withParts(), await withParts()];
+  const listed: boolean[] = [];
+  const update = assets.update.bind(assets);
+  const spy = vi.spyOn(assets, "update").mockImplementation(async (id, change) => {
+    if (id === (await stopped.asset()).id) listed.push(existsSync(stopped.part));
+    return update(id, change);
+  });
+  const goOn = holdCopies();
+  try {
+    await jobs.cancel((await stopped.job()).id, userId);
+    // The first word about it came while the parts were still there.
+    expect(listed[0]).toBe(true);
+    expect((await stopped.asset()).files).not.toHaveProperty("parts");
+    await free();
+    await until(() => !existsSync(again.part), 20_000);
+    expect((await again.asset()).files).not.toHaveProperty("parts");
+    goOn();
+    await until(async () => (await again.job()).status === "succeeded", 40_000);
+  } finally {
+    goOn();
+    spy.mockRestore();
+  }
 }, 90_000);
 
 test("previews that take too long are not tried again, and the file still works", async () => {

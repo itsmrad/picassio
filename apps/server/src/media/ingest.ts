@@ -100,8 +100,8 @@ export const makePreviews = (services: Services, context: Context, limitMs: numb
     const info: Accepted = { ...(await ffmpeg.probe(path, { signal })), kind: asset.kind, limitMs };
     // Parts from an earlier try are made again.
     let files: AssetFiles = { ...asset.files, parts: undefined };
-    // What an earlier try said, unless it comes to the same end.
-    if (asset.error) await assets.update(assetId, { error: null, files });
+    // What an earlier try said, unless it comes to the same end, and its parts, which go now.
+    if (asset.error || asset.files.parts) await assets.update(assetId, { error: null, files });
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
       const key = `assets/${assetId}/${name}${ending}`;
       await storage.putFile(key, file, type, { finished: true });
@@ -243,14 +243,16 @@ export async function ingestStopped({ assets }: Services, job: Job) {
   const cancelled = job.status === "cancelled";
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
   if (!canRetry(job) || asset?.deletedAt) await rm(upload, { force: true });
+  // Nobody may be sent to parts that are gone.
+  if (asset?.files.parts)
+    await assets.update(assetId, { files: { ...asset.files, parts: undefined } });
   await rm(assets.partsPath(assetId), { recursive: true, force: true });
   if (asset?.status === "ready") {
-    const files = { ...asset.files, parts: undefined };
     if (asset.kind !== "image" && !asset.files.proxy) {
       // It works, so it stays usable without a preview, and says why it has none.
       const error = cancelled ? "Making it was cancelled." : job.error;
-      await assets.update(assetId, { error, files });
-    } else if (asset.files.parts) await assets.update(assetId, { files });
+      await assets.update(assetId, { error });
+    }
     return;
   }
   if (asset) {

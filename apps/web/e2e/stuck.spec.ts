@@ -43,6 +43,14 @@ test("a file that the server could not prepare says so, and can be tried again",
     await signUp(page);
     await newProject(page);
     server.begin("crash");
+    // The file is known to have failed before its job has ended: the server still cleans up.
+    let asked = 0;
+    await page.route(/\/jobs\?type=asset.ingest/, async (route) => {
+      const response = await route.fetch();
+      const jobs = await response.json();
+      if (!asked++) Object.assign(jobs[0], { status: "running", canRetry: false });
+      await route.fulfill({ response, json: jobs });
+    });
     await upload(page, clip());
     // It has tried three times by then.
     const said = page.getByText("We could not process this file. Please try again.");
