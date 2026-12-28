@@ -7,6 +7,7 @@ import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
 import { analyse } from "./analyse.ts";
 import type { Measures } from "./fields.ts";
+import { assertMayLearnFrom } from "./gate.ts";
 import { grid, takeStills } from "./measure/stills.ts";
 import { LONGEST_RECIPE_MS, type MeasuredShot, type RecipeFacts } from "./read-recipe.ts";
 
@@ -41,6 +42,7 @@ export async function readExample({ jobs }: Services, asset: Asset, projectId: s
     throw new AppError(422, "too_long", text);
   }
   const { ownerId, id: assetId } = asset;
+  await assertMayLearnFrom({ ownerId, kind: "upload" });
   const [last] = await jobs.ofAsset(ownerId, assetId, { type: EXAMPLE_JOB });
   const isOld = last?.status === "succeeded" && last.result?.version !== VERSION;
   if (last && !isOld && last.status !== "failed" && last.status !== "cancelled") return last;
