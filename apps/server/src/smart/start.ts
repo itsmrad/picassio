@@ -19,6 +19,9 @@ export function startOnce(
     // The same requests wait for each other here.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${same}, 0))`);
     const payload = { ...input.payload, ...more };
-    return (await jobs.unfinished(input, tx)) ?? jobs.enqueue({ ...input, payload }, tx);
+    const going = await jobs.unfinished(input, tx);
+    // In another project it is for others to see, and counts towards that one.
+    if (going?.projectId === (input.projectId ?? null)) return going;
+    return jobs.enqueue({ ...input, payload }, tx);
   });
 }

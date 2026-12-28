@@ -230,7 +230,7 @@ export async function clipsStopped(services: Services, job: Job) {
   await spending.closeJobs(job.id);
   const { listening } = workOf(job);
   const started = [listening, ...(await jobs.withKeys(job.ownerId, `${job.id}:`))];
-  await allUnlessFinished(started.flatMap((id) => (id ? jobs.cancel(id, job.ownerId) : [])));
+  await allUnlessFinished(started.flatMap((id) => (id ? jobs.cancelById(id) : [])));
   if (!listening) return;
   const { listening: _, ...payload } = job.payload;
   await database.db.update(jobTable).set({ payload }).where(eq(jobTable.id, job.id));

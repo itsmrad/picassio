@@ -156,15 +156,12 @@ const madeBy = (job: Pick<Job, "id">) => ({
   thumb: `exports/${job.id}/thumb`,
 });
 
-/** The asset of what an export made, once there is one. */
+/** The asset of what an export made, once there is one. It may belong to somebody else by now. */
 async function resultOf(db: Db | Tx, job: Job): Promise<Asset | undefined> {
-  const { original } = madeBy(job);
   const [asset] = await db
     .select()
     .from(assetTable)
-    .where(
-      sql`${eq(assetTable.ownerId, job.ownerId)} and ${assetTable.files}->>'original' = ${original}`,
-    );
+    .where(sql`${assetTable.files}->>'original' = ${madeBy(job).original}`);
   return asset;
 }
 
@@ -404,12 +401,7 @@ export async function eraseExport(
   const { database, storage } = services;
   const { snapshot } = job.payload as Partial<ExportPayload>;
   await rm(workFolder(services, job), { recursive: true, force: true });
-  // It may be in the library of somebody else by now.
-  const used = await database.db.$count(
-    assetTable,
-    sql`${assetTable.files}->>'original' = ${madeBy(job).original}`,
-  );
-  const made = used ? [] : Object.values(madeBy(job));
+  const made = (await resultOf(database.db, job)) ? [] : Object.values(madeBy(job));
   await storage.remove(snapshot ? [snapshot, ...made] : made);
   await database.db.delete(jobTable).where(eq(jobTable.id, job.id));
 }

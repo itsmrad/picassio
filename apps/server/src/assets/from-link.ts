@@ -47,15 +47,25 @@ export async function addFromLink(
   });
 }
 
+/** Whoever left the project left the file to its owner, whose space is not theirs to fill. */
+function stillTheirs(asset: Asset, ownerId: string) {
+  if (asset.ownerId === ownerId) return asset;
+  throw new PermanentError(
+    "This video belongs to the owner of the project now. Add its link again.",
+  );
+}
+
 /** Fetches the video and hands it to the media worker, as the end of an upload does. */
 export async function fetchLink(services: Services, { job, signal, progress }: JobContext) {
   const { assets, config, database } = services;
   const { ownerId } = job;
   const { assetId, url } = job.payload as { assetId: string; url: string };
-  const find = () =>
-    assets.get(assetId, ownerId).catch((error) => {
+  const find = async () => {
+    const asset = await assets.get(assetId, ownerId).catch((error) => {
       throw error instanceof AppError ? new PermanentError("This video was deleted.") : error;
     });
+    return stillTheirs(asset, ownerId);
+  };
   const asset = await find();
   // An earlier try got as far as handing it over.
   if (asset.sizeBytes) return { assetId };
@@ -77,7 +87,8 @@ export async function fetchLink(services: Services, { job, signal, progress }: J
       await lockOwner(tx, ownerId);
       await assets.checkRoom(ownerId, sizeBytes, tx);
       const mime = MIMES[extname(path)] ?? asset.mime;
-      const known = await assets.update(assetId, { name: plainName(title), mime, sizeBytes }, tx);
+      const change = { name: plainName(title), mime, sizeBytes };
+      const known = stillTheirs(await assets.update(assetId, change, tx), ownerId);
       await assets.ingest(known, upload, tx);
     });
     return { assetId };
@@ -92,7 +103,7 @@ export async function fetchLink(services: Services, { job, signal, progress }: J
 /** Says on the asset why there is no video, also when the job never started. */
 export async function linkStopped({ assets }: Services, job: Job) {
   const assetId = job.payload.assetId as string;
-  const [asset] = await assets.getMany([assetId], job.ownerId);
+  const asset = await assets.forCleanUp(assetId);
   if (!asset || asset.sizeBytes) return;
   await rm(assets.uploadPath(assetId), { force: true });
   const error = job.status === "cancelled" ? "Fetching this video was stopped." : job.error;
