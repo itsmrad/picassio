@@ -181,6 +181,7 @@ export class Stock {
         );
       }
       const { size } = await stat(path);
+      await assets.checkRoom(job.ownerId, size);
       await assets.update(assetId, { sizeBytes: size, ...(matches && { mime }) });
     } catch (error) {
       await rm(path, { force: true });

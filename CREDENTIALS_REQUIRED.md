@@ -35,5 +35,6 @@ There are two ways to add a key:
 | [Neon](https://console.neon.tech) | Database, private files, live updates, share pages | `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `AWS_*`, `S3_BUCKET`, `NEON_REALTIME_*`, `SHARE_URL`; `neon deploy` fills most in | One project | Free tier, then by use | Checked live |
 | None, make your own: `openssl rand -base64 32` | Sign-in and stored keys in production | `AUTH_SECRET`, `ENCRYPTION_KEY` (two different values) | | Free | Required in production. Losing `ENCRYPTION_KEY` loses the saved provider keys |
 | [Google sign-in](https://console.cloud.google.com/auth/clients) | "Continue with Google" | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `openid email profile` | Free | Not set up; email sign-in works |
+| Any mail server | Confirming email addresses, resetting passwords | `SMTP_URL`, `MAIL_FROM` | Sending only | By provider | Not set up; tested with a local one |
 
 Any Postgres and any storage that speaks the S3 protocol work in place of Neon.

@@ -1109,6 +1109,66 @@ test("a transcript that may have been made is counted, and never made twice", as
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
 }, 30_000);
 
+test("a stopped transcript is paid for, and does not take the place of the next one", async () => {
+  const { assets, config, database, ffmpeg, jobs, storage } = server.services;
+  const sound = join(config.DATA_DIR, "stopped.wav");
+  await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
+  await storage.putFile("test/stopped", sound, "audio/wav");
+  const { id } = await assets.create({
+    ownerId: ana.userId,
+    kind: "audio",
+    name: "Tone",
+    status: "ready",
+    source: "upload",
+    mime: "audio/wav",
+    durationMs: 1000,
+    files: { original: "test/stopped" },
+  });
+  const said = (language_code: string, text: string) =>
+    json({ language_code, words: [{ text, start: 0, end: 0.5, type: "word" }] });
+  const english = Promise.withResolvers<Response>();
+  const french = Promise.withResolvers<Response>();
+  const replies = [english.promise, french.promise];
+  answers["POST https://api.elevenlabs.io/v1/speech-to-text"] = () =>
+    replies.shift() as unknown as Response;
+  const ask = async (language: string): Promise<string> =>
+    (await ana("POST", `/api/generate/${id}/transcript`, { language })).body.id;
+  const ended = (jobId: string) =>
+    until(async () => {
+      const { status, error } = await jobs.get(jobId, ana.userId);
+      return ["succeeded", "failed", "cancelled"].includes(status) && { status, error };
+    }, 20_000);
+  await database.db.delete(usage);
+  calls = [];
+
+  const first = await ask("en");
+  await until(async () => calls.length === 1);
+  await jobs.cancel(first, ana.userId);
+  const second = await ask("fr");
+  await until(async () => calls.length === 2);
+  // An old one that is tried again meanwhile would be paid for as well.
+  const old = await jobs.enqueue({
+    type: "asset.transcribe",
+    ownerId: ana.userId,
+    createdAt: new Date(Date.now() - 60_000),
+    payload: { assetId: id, provider: "elevenlabs", paidBy: "platform" },
+  } as Parameters<typeof jobs.enqueue>[0]);
+  expect(await ended(old.id)).toEqual({
+    status: "failed",
+    error: "Another transcript of this file is being made.",
+  });
+  french.resolve(said("fra", "Bonjour"));
+  expect((await ended(second)).status).toBe("succeeded");
+  english.resolve(said("eng", "Hello"));
+  expect((await ended(first)).status).toBe("cancelled");
+
+  const { transcript } = await assets.get(id, ana.userId);
+  expect(transcript!.words.map((word) => word.text)).toEqual(["Bonjour"]);
+  expect(calls).toHaveLength(2);
+  const books = await database.db.select().from(usage);
+  expect(books.map((row) => row.status)).toEqual(["spent", "spent"]);
+}, 30_000);
+
 test.each(["before it is written down", "right before sending"])(
   "a transcript is sent once when a worker stands still %s",
   async (where) => {
