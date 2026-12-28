@@ -19,6 +19,16 @@ export interface Typing {
   text: string;
 }
 
+/** One step of an answer, when it began or ended. */
+export interface Step {
+  messageId: string;
+  /** Its place among the parts. */
+  at: number;
+  part: Message["parts"][number];
+  /** How long the text right before it is, or null when that is no text. */
+  textBefore: number | null;
+}
+
 const unfinished = ({ status }: Message) => status === "running" || status === "queued";
 
 /** An answer that ended does not start again, except as a new try. So this one was sent before. */
@@ -48,6 +58,19 @@ export function addTyping<M extends Message>(messages: M[], typing: Typing): M[]
   if (typing.at + typing.text.length <= text.length) return messages;
   const parts = [...message.parts];
   parts[typing.part] = { type: "text", text: text.slice(0, typing.at) + typing.text };
+  return putMessage(messages, { ...message, parts });
+}
+
+/** Puts a step in its place. Null when something before it is missing, as in `addTyping`. */
+export function addStep<M extends Message>(messages: M[], { at, ...step }: Step): M[] | null {
+  const message = messages.find((m) => m.id === step.messageId);
+  if (!message || at > message.parts.length) return null;
+  if (!unfinished(message)) return messages;
+  const before = message.parts[at - 1];
+  if (step.textBefore !== null && (before?.type !== "text" || before.text.length < step.textBefore))
+    return null;
+  const parts = [...message.parts];
+  parts[at] = step.part;
   return putMessage(messages, { ...message, parts });
 }
 

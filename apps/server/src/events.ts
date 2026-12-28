@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import { inFamily } from "./access/project.ts";
 import type { Database, Db, Tx } from "./db/client.ts";
-import { events } from "./db/schema.ts";
+import { events, projects } from "./db/schema.ts";
 
 /**
  * Tells browsers what changed. Stored events survive a reconnect. Live ones, such as text being
@@ -107,10 +108,23 @@ export class Events {
       from stored`);
   }
 
-  /** Tells a person's open pages that what they may do in a project is not what it was. */
-  accessChanged(userId: string, projectId: string, tx?: Db | Tx) {
-    const data = { id: projectId };
-    return this.publish({ ownerId: userId, projectId: null, type: "project.access", data }, tx);
+  /** Tells a person's open pages that their rights in a project and its episodes have changed. */
+  async accessChanged(userId: string, projectId: string, tx: Db | Tx = this.database.db) {
+    const rows = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(inFamily(projects.id, projectId));
+    const data = {
+      id: projectId,
+      episodes: rows.map(({ id }) => id).filter((id) => id !== projectId),
+    };
+    await this.publish({ ownerId: userId, projectId: null, type: "project.access", data }, tx);
+  }
+
+  /** Whether a `project.access` event is about this project. */
+  static isAccessTo(event: AppEvent, projectId: string | undefined) {
+    const { id, episodes = [] } = event.data as { id?: string; episodes?: string[] };
+    return event.type === "project.access" && [id, ...episodes].includes(projectId);
   }
 
   /** Whether a page of this person hears of it, when it has a project open that they can see. */

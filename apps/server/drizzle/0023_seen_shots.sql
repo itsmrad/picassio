@@ -1,1 +1,0 @@
-ALTER TABLE "scenes" ADD COLUMN "seen" jsonb DEFAULT '{}'::jsonb NOT NULL;

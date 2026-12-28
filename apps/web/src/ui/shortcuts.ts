@@ -23,6 +23,8 @@ export interface Action {
   danger?: boolean;
   /** Its keys also work in a text field. */
   whileTyping?: boolean;
+  /** Whether its keys do now what the browser does with them. */
+  passes?(): boolean;
 }
 
 type Ref<T> = { readonly current: T };
@@ -168,7 +170,7 @@ export function listenForShortcuts(): () => void {
       .reverse()
       .flatMap((list) => list.current)
       .find((a) => (a.whileTyping || !typing) && a.keys?.some((key) => matches(key, event)));
-    if (!action) return;
+    if (!action || action.passes?.()) return;
     event.preventDefault();
     action.run(event);
   };

@@ -16,6 +16,24 @@ export interface Step {
   text: string;
   /** `corrected`: it failed, and a later step of the same kind worked. */
   status: "running" | "done" | "failed" | "corrected";
+  /** Why it failed, when the person can do something about it. */
+  why?: string;
+  offer?: Offer;
+  /** A picture or a clip that was made, and is shown. */
+  file?: string;
+}
+
+/** A price that waits for a yes: of a plan, or of more of what stopped at its limit. */
+export interface Offer {
+  kind: "plan" | "more";
+  lines: { label: string; text: string }[];
+  items: { what: string; usd: number }[];
+  /** The parts that cost nothing. */
+  free?: string;
+  notes: string[];
+  usd: number;
+  upToUsd: number;
+  status: "open" | "agreed" | "declined";
 }
 export type Part = { type: "text"; text: string } | ({ type: "step" } & Step);
 
@@ -44,6 +62,10 @@ export interface Turn {
   /** Its edits carry this id in the project's history. */
   groupId: string;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
+  /** Files that are still being made. The chat goes on by itself when they are ready. */
+  waitsFor: string[];
+  /** No person asked: why the chat went on by itself. */
+  goesOn?: string;
   costUsd: number | null;
   /** Written by a program on this computer, with the person's own subscription. */
   onSubscription?: boolean;

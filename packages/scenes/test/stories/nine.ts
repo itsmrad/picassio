@@ -112,10 +112,10 @@ export const nine = tell(
       "narrator",
       "At nine o'clock, | my whole street stops.",
       [
-        see("street", "baker gran", "full", {
+        see("street", "baker gran lio", "full", {
           angle: 0,
           on: "baker",
-          does: [act("baker", "walk", { to: [-1, 1.8] })],
+          does: [act("lio", "jump", { at: 0 }), act("baker", "walk", { to: [-1, 1.8] })],
         }),
         see("street", "baker lio gran", "full", {
           ...blue,

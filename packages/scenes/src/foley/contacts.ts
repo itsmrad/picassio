@@ -155,9 +155,11 @@ export function contactsOf(shot: PlannedShot): Contact[] {
       for (const touch of touches) {
         const at = deed.at + touch.at;
         if (at >= shot.seconds || at < 0) continue;
+        const { seconds = deed.for } = touch;
         found.push({
-          ...{ size: 1, seconds: deed.for, louder: 0, stuff: "wood" },
-          ...{ who: deed.who, do: deed.do, ...touch, at },
+          ...{ size: 1, louder: 0, stuff: "wood", who: deed.who, do: deed.do, ...touch, at },
+          // Nothing goes on into the next picture.
+          seconds: Math.min(seconds, shot.seconds - at),
         });
       }
     };
@@ -224,9 +226,12 @@ function ofFigure(
   const moment = told[0] ?? 0;
   const each = (touch: Omit<Touch, "at">) => add(...told.map((at) => ({ ...touch, at }) as Touch));
   const arms = (of: (pose: Pose) => number, least: number) =>
-    topsOf((t) => of(acting.pose(deed.who, t)), deed.at, deed.at + long, least).map(
-      (t) => t - deed.at,
-    );
+    topsOf(
+      (t) => of(acting.pose(deed.who, t)),
+      deed.at,
+      Math.min(deed.at + long, acting.shot.seconds),
+      least,
+    ).map((t) => t - deed.at);
   switch (deed.do as string) {
     case "knock": {
       const wished = beats(Math.PI / 28, Math.PI / 7, long);

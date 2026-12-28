@@ -1,5 +1,14 @@
 import { isFourLegged } from "./animals.ts";
-import { cutOnWords, heardDuring, notSaid, type Said, sayAt, tell, type Voices } from "./clock.ts";
+import {
+  cutOnWords,
+  heardDuring,
+  notSaid,
+  type Said,
+  sayAt,
+  speedsOf,
+  tell,
+  type Voices,
+} from "./clock.ts";
 import { varied } from "./cuts.ts";
 import { carryOn } from "./deeds/after.ts";
 import { contactsOf, isHandDeed, secondsOf } from "./deeds/table.ts";
@@ -144,7 +153,9 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   const shots: PlannedShot[] = [];
   // A way of telling has its own speed, so that a film is not slow because nobody said how fast.
   const pace = film.pace ?? (film.way && usualPace(film.way));
-  const narration = tell(film.narration ?? [], voices, pace);
+  const everyLine = [...(film.narration ?? []), ...film.shots.flatMap(({ says }) => says)];
+  const speeds = speedsOf(everyLine, voices, pace);
+  const narration = tell(film.narration ?? [], voices, speeds, pace);
   const lengthOf = (text: string) => (words: number) =>
     pace ? Math.max(0.4, (words * 60) / pace) : guessSeconds(text);
   /** What the people of a shot say by themselves. */
@@ -154,7 +165,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   const say = (what: string) => problems.push(what);
   const starts = narration.length ? cutOnWords(film.shots.map(withLength), narration, say) : [];
   function withLength(shot: Shot) {
-    const ends = shot.says.map((l) => l.at + sayAt(l, 0, voices, lengthOf(l.text), pace).seconds);
+    const ends = shot.says.map((l) => l.at + sayAt(l, 0, voices, lengthOf(l.text), speeds).seconds);
     return ends.length && !shot.seconds ? { ...shot, seconds: Math.max(...ends) + 0.25 } : shot;
   }
   let from = 0;
@@ -180,7 +191,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
         problems.push(
           `${where}: "${line.who}" speaks but is not in the cast. Use a name from it, or narrator.`,
         );
-      return sayAt(line, from / FPS + line.at, voices, lengthOf(line.text), pace);
+      return sayAt(line, from / FPS + line.at, voices, lengthOf(line.text), speeds);
     });
     const spoken = Math.max(0, ...lines.map((l) => l.from + l.seconds - from / FPS));
     const alone = Math.max(8, Math.round((shot.seconds ?? Math.max(1.6, spoken + 0.25)) * FPS));
@@ -223,7 +234,13 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
       ...noise,
       at: timeOf(`sound ${noise.sound}`, { at: noise.at, on }),
     }));
-    for (const { at, ...noise } of sounds) noises.push({ ...noise, from: from / FPS + at });
+    for (const { at, ...noise } of sounds) {
+      if (at >= seconds)
+        problems.push(
+          `${where}: the sound ${noise.sound} comes at ${at}s, but the shot ends at ${round(seconds)}s.`,
+        );
+      noises.push({ ...noise, from: from / FPS + at });
+    }
     const people = towardsAbsent(peopleOf(place, shot), place, shot);
     for (const deed of does) {
       const at = typeof deed.to === "string" && !people[deed.to] && spotOf(deed.to, place, shot);

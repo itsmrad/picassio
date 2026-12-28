@@ -95,7 +95,10 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
     const voice = line.voice && files.get(line.voice);
     if (!voice) continue;
     const all = Math.floor((voice.durationMs ?? 0) / (line.speed ?? 1));
-    const durationMs = Math.min(all, Math.round(line.seconds * 1000) + 120);
+    // The film does not go on without its picture.
+    const left = at + length - ms(line.from);
+    const durationMs = Math.min(all, Math.round(line.seconds * 1000) + 120, left);
+    if (durationMs <= 0) continue;
     const track = draft.trackFor("voice", ms(line.from), durationMs);
     draft.do({
       type: "clip.add",
@@ -244,7 +247,7 @@ function addWords(
   taken: Taken[],
 ) {
   const { noises } = plan.sound;
-  const shown = noises.filter((n) => n.word);
+  const shown = noises.filter((n) => n.word).sort((a, b) => a.from - b.from);
   const cuts = plan.shots.map((shot) => shot.from / FPS);
   for (const [i, { word, from }] of shown.entries()) {
     const next = shown[i + 1];

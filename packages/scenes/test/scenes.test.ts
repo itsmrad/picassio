@@ -227,6 +227,31 @@ test("somebody can look at a person whom the shot leaves out", () => {
   expect(film.shots[0]!.does[0]!.to).toEqual([2, 2.3, 1]);
 });
 
+test("somebody can face, walk to, or look at the thing that they hold", () => {
+  const take = { who: "ivy", do: "pick-up" as const, thing: "key" };
+  const changes: Partial<FilmInput["shots"][number]>[] = [
+    { people: { ivy: { facing: "key" } }, does: [take] },
+    { does: [take, { who: "ivy", do: "walk", to: "key", at: 1.5 }] },
+    { does: [take, { who: "ivy", do: "turn", to: "key", at: 1.5 }] },
+    { people: { tom: { facing: "key" } }, does: [take] },
+  ];
+  for (const change of changes) {
+    const { plan: film, problems } = plan({
+      cast: { ivy: { kind: "person" }, tom: { kind: "person" } },
+      places: {
+        here: {
+          from: "hut",
+          props: [{ prop: "key", id: "key", at: [1, 0, 0] }],
+          people: { ivy: { at: [0, 1], facing: "tom" }, tom: { at: [2, 1] } },
+        },
+      },
+      shots: [{ id: "a", place: "here", seconds: 3, ...change }],
+    });
+    expect(problems).toEqual([]);
+    expect(() => checkFilm(film), JSON.stringify(change)).not.toThrow();
+  }
+});
+
 test("an arm before a face is a fault, unless they cover it on purpose", () => {
   const faultsOf = (deed: "point" | "cover-face") =>
     checkFilm(

@@ -295,11 +295,17 @@ async function start(program: string, args: string[], options: RunOptions) {
     // Unread output would keep the pipe open, even when the process ended by itself long ago.
     child.stdout.destroy();
   };
-  signal?.addEventListener("abort", kill);
+  // Whoever reads output that was cut off may wait for its end for ever, so nobody waits for them.
+  const cutOff = Promise.withResolvers<never>();
+  const quit = () => {
+    kill();
+    closed.catch(() => {}).then(cutOff.reject);
+  };
+  signal?.addEventListener("abort", quit);
   let stopped: FfmpegError | null = null;
   const stop = (error: FfmpegError) => {
     stopped ??= error;
-    kill();
+    quit();
   };
   const timer = setTimeout(
     () => stop(new FfmpegError(`FFmpeg was stopped after ${timeoutMs / 1000} s.`, "timed-out")),
@@ -361,14 +367,14 @@ async function start(program: string, args: string[], options: RunOptions) {
       await closed.catch(() => {});
       throw error;
     });
-    await Promise.all([closed, pipes]);
+    await Promise.race([Promise.all([closed, pipes]), cutOff.promise]);
   } catch (error) {
     signal?.throwIfAborted();
     // Whoever read the output only saw that it broke off.
     throw stopped ?? error;
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener("abort", kill);
+    signal?.removeEventListener("abort", quit);
   }
   return { stdout: Buffer.concat(stdout), log };
 }

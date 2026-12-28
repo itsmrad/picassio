@@ -199,8 +199,8 @@ export class Desk {
       }
     }
   }
-  /** A small warm room, and then everything together. */
-  finish(gate: (at: number) => number): Sound {
+  /** A small warm room, and then everything together. Stops now and then with `yield`. */
+  *finish(gate: (at: number) => number): Generator<undefined, Sound> {
     for (const side of [0, 1] as const) {
       const [wet, dry] = [this.wet[side], this.dry[side]];
       const out = new Float32Array(this.length);
@@ -214,6 +214,7 @@ export class Desk {
           if (++k === line.length) k = 0;
           out[i]! += y / 6;
         }
+        yield;
       }
       for (const long of [225, 556, 441, 341]) {
         const line = new Float32Array(long + side * 11);
@@ -224,6 +225,7 @@ export class Desk {
           line[k] = x + y * 0.5;
           if (++k === line.length) k = 0;
         }
+        yield;
       }
       for (let i = 0; i < out.length; i++) dry[i] = (dry[i]! + out[i]! * 0.55) * gate(i / RATE);
     }
@@ -324,7 +326,7 @@ export function* playScore({
     ...hits.map((hit) => [hit - 0.35, hit + HUSH.after] as const),
     ...quiet.map((p) => [p.from, p.to] as const),
   ];
-  const played = desk.finish((at) => {
+  const played = yield* desk.finish((at) => {
     let gate = clamp((seconds - at) / 0.4);
     for (const [from, to] of stops)
       if (at > from && at < to) gate = Math.min(gate, clamp(1 - (at - from) / 0.16));

@@ -3,6 +3,7 @@ import { facesAt, READABLE_FACE } from "./check.ts";
 import type { FilmPlan } from "./plan.ts";
 import { ONLY_FACE } from "./told.ts";
 import { WAYS, type WayName } from "./ways/index.ts";
+import { wordsIn } from "./words.ts";
 
 /** How a film is told, in numbers, from its plan alone. Times are seconds, shares are 0 to 1. */
 export interface Pace {
@@ -49,6 +50,9 @@ const NEAR = 0.4;
 const TOO_SMALL_TO_SEE = ["blink", "stare"];
 /** Arms go up for one cheer and one fright. */
 const MOST_RAISED = 2;
+/** Until when the first deed has begun, and what stops nobody who scrolls. */
+const AT_ONCE = 0.2;
+const IS_NO_OPENING = [...ONLY_FACE, "wave", "nod", "walk", "point"];
 /** The part of the shots in which nobody has to do anything. */
 const MOST_IDLE = 0.6;
 
@@ -81,6 +85,10 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
     `A shot lasts ${tenth(is.shot)}s on average, and this way needs ${short}s to ${long}s. Join shots: ${Math.floor(plan.seconds / short)} or fewer.`,
   );
   const [first] = plan.shots;
+  say(
+    !first!.does.some((deed) => deed.at <= AT_ONCE && !IS_NO_OPENING.includes(deed.do)),
+    `shot ${first!.id}: the film opens on somebody who only stands, looks, or greets. The strange thing itself has to happen in the first picture, at 0, to a person: somebody shrinks while they pay.`,
+  );
   say(
     first!.seconds > range.opening,
     `shot ${first!.id}: the opening lasts ${tenth(first!.seconds)}s. Cut after ${range.opening}s at the latest.`,
@@ -245,17 +253,7 @@ function sentencesOf({
   });
 }
 
-const NO_SPACES =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
-/** Some languages write no spaces between their words. */
-const countWords = (text: string) =>
-  text
-    .split(/\s+/)
-    .filter((word) => /[\p{L}\p{N}]/u.test(word))
-    .reduce((sum, word) => sum + (NO_SPACES.test(word) ? wordsIn(word) : 1), 0);
-const wordsIn = (text: string) =>
-  [...segmenter.segment(text)].filter(({ isWordLike }) => isWordLike).length;
+const countWords = (text: string) => wordsIn(text).length;
 const share = (all: boolean[]) => all.filter(Boolean).length / all.length;
 const tenth = (n: number) => n.toFixed(1);
 const percent = (n: number) => `${Math.round(n * 100)}%`;

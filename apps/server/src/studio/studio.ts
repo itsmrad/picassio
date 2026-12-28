@@ -9,7 +9,7 @@ import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
-import { findCheckers } from "../generate/people.ts";
+import { requireChecker } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Projects } from "../projects/service.ts";
@@ -182,21 +182,51 @@ export class Studio {
     const { language } = recipe.narrator;
     return {
       brief: about.length < 3 ? `The same story again. ${about}` : about,
-      ...{ media: asked.clips ? "video" : "images", justMakeIt: true, budgetUsd: asked.budgetUsd },
+      ...{ media: asked.clips ? "video" : "images", justMakeIt: asked.justMakeIt },
+      budgetUsd: asked.budgetUsd,
       ...(language.length > 1 && { language }),
       recreate: { recipe, sameStory, cast, first: asked.first, styleId },
     };
   }
 
-  async makeLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
-    const { projects } = this.deps;
+  async makeLike(
+    ownerId: string,
+    styleId: string,
+    exampleId: string,
+    asked: MakeLike,
+    idempotencyKey?: string,
+  ) {
+    const { projects, runs } = this.deps;
     const request = await this.like(ownerId, styleId, exampleId, asked);
     const whole = (projectId: string) => StudioRequest.parse({ projectId, ...request });
     // Refused here, it leaves no empty project behind.
     await this.checked(ownerId, whole(""));
-    const project = await projects.create(ownerId, UNTITLED);
-    const run = await this.create(ownerId, whole(project.id));
-    return { projectId: project.id, runId: run.id };
+    const before = idempotencyKey && (await runs.startedWith(ownerId, idempotencyKey));
+    const start = async (projectId: string) => {
+      const run = await this.create(ownerId, whole(projectId), idempotencyKey);
+      return { projectId, runId: run.id };
+    };
+    if (before) {
+      try {
+        await projects.get(before.projectId, ownerId);
+      } catch (problem) {
+        if (!(problem instanceof AppError && problem.status === 404)) throw problem;
+        const gone = "The project you made from this was deleted. Press again to make a new one.";
+        throw new AppError(409, "key_used", gone);
+      }
+      return start(before.projectId);
+    }
+    const { id } = await projects.create(ownerId, UNTITLED);
+    try {
+      return await start(id);
+    } catch (problem) {
+      const first = idempotencyKey && (await runs.startedWith(ownerId, idempotencyKey));
+      if (first && first.projectId === id) throw problem;
+      await projects.remove(id, ownerId);
+      // The same request came twice at once, and the other one was first.
+      if (first) return start(first.projectId);
+      throw problem;
+    }
   }
 
   async priceLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
@@ -237,7 +267,7 @@ export class Studio {
     checkRequest(request, MENU);
     // Otherwise the script would be paid for before anybody hears of it.
     if (request.voice !== "none" || request.media !== "none")
-      await findCheckers(this.deps.ai, ownerId);
+      await requireChecker(this.deps.ai, ownerId);
     if (!isRecreate(request)) {
       await this.checkNarrator(ownerId, request);
       return chooseSetup(request, ownerId, this.deps.ai);
@@ -250,10 +280,11 @@ export class Studio {
   }
 
   /** Before the script is paid for: without its key the video could never be finished. */
-  private async checkNarrator(ownerId: string, { voice }: StudioRequest) {
+  private async checkNarrator(ownerId: string, { voice, language }: StudioRequest) {
     if (voice === "none") return;
     const { ai, generate } = this.deps;
-    const { model } = await generate.estimate({ kind: "voice", prompt: "a", ...voice }, ownerId);
+    const words = { kind: "voice" as const, prompt: "a", params: { language } };
+    const { model } = await generate.estimate({ ...words, ...voice }, ownerId);
     const provider = model.split("/")[0] as ProviderId;
     if (await ai.hasKey(ownerId, provider)) return;
     const { label } = PROVIDERS[provider];
@@ -696,7 +727,7 @@ export class Studio {
       })),
     );
     const pieces = request.music
-      ? withHits(varied, await this.orders.named(ctx.run, "thud-soft"))
+      ? withHits(varied, await this.orders.named(ctx.run, "hit-deep"))
       : varied;
     const look: Look = {
       captions: request.captions,
@@ -900,8 +931,8 @@ const updateTask = (
   input: { scenes, spoken },
 });
 
-/** A lower third needs footage behind it, and the others need photos. */
-const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter"];
+/** A lower third needs footage behind it, a drawing is made in the chat, and the others need photos. */
+const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter", "drawing"];
 const CHOICE = Object.values(TEMPLATES).filter((t) => !NEED_FILES.includes(t.id));
 const MENU: Menu = {
   templates: `${CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n")}
