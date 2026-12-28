@@ -29,7 +29,9 @@ if (config.ROLE !== "worker") {
   const app = createApp(services);
   const web = fileURLToPath(new URL("../../web/dist", import.meta.url));
   if (existsSync(web)) app.route("/", webApp(web));
-  server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
+  // With somebody's own subscription at hand, nobody else on the network gets to the door.
+  const hostname = config.LOCAL_AGENTS ? "127.0.0.1" : undefined;
+  server = serve({ fetch: app.fetch, port: config.PORT, hostname }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
   setInterval(() => {

@@ -119,6 +119,7 @@ export class ProviderKeys {
     const checked = await this.check(provider, {
       key: this.unseal(row),
       baseUrl: row.baseUrl ?? undefined,
+      models: row.models ?? undefined,
     });
     await this.database.db
       .update(providerKeys)
@@ -131,11 +132,11 @@ export class ProviderKeys {
     await this.database.db.delete(providerKeys).where(whose(ownerId, provider));
   }
 
-  /** `fetch` for a service at an address the user typed. */
+  /** `fetch` for a service at an address the user typed. A redirect would pass the prompt on. */
   get customFetch(): typeof fetch {
     const get = this.config.ALLOW_LOCAL_MODELS ? fetch : publicFetch;
     return async (input, init) => {
-      const response = await get(input, init);
+      const response = await get(input, { ...init, redirect: "error" });
       return cutShort(response, response.ok ? 50e6 : undefined);
     };
   }
@@ -161,7 +162,7 @@ export class ProviderKeys {
   }
 
   /** Makes the cheapest call that needs a valid key. None of these cost anything. */
-  private async check(provider: ProviderId, { key, baseUrl }: KeyInput): Promise<Checked> {
+  private async check(provider: ProviderId, { key, baseUrl, models }: KeyInput): Promise<Checked> {
     const bearer = { authorization: `Bearer ${key}` };
     const get = async (url: string, headers: Record<string, string>) =>
       (await callProvider(provider, url, { headers, timeoutMs: 15_000 })).json();
@@ -202,7 +203,16 @@ export class ProviderKeys {
           fetch: this.customFetch,
         });
         const { data } = (await readList(response)) as { data?: { id: string }[] };
-        return { models: data?.map((model) => model.id).slice(0, 200) };
+        const offered = data?.map((model) => model.id) ?? [];
+        const missing = models?.filter(({ name }) => !offered.includes(name)) ?? [];
+        return {
+          models: data && offered.slice(0, 200),
+          // Only a hint: some services answer to more names than they list.
+          ...(offered.length &&
+            missing.length && {
+              note: `This service does not list ${missing.map((m) => m.name).join(", ")}. Check the spelling.`,
+            }),
+        };
       }
     }
   }

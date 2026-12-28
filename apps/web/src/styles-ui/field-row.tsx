@@ -40,7 +40,7 @@ export function FieldRow({ field, style, analyses, onSet, onRelease }: Props) {
     });
   };
   return (
-    <li className="grid min-h-9 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_64px_104px_24px] items-center gap-3 py-1 max-md:grid-cols-[minmax(0,1fr)_fit-content(13rem)_auto]">
+    <li className="grid min-h-9 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_64px_104px_minmax(24px,auto)] items-center gap-3 py-1 max-md:grid-cols-[minmax(0,1fr)_fit-content(13rem)_auto]">
       <span className="text-text-2">{label}</span>
       <Value field={field} value={value} onSet={onSet} />
       <span

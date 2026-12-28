@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pino } from "pino";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadConfig } from "../src/env.ts";
 import { testServer } from "./helpers.ts";
@@ -65,3 +66,20 @@ test("cookies of a server on https are kept from scripts, other sites, and plain
     }
   }
 }, 30_000);
+
+test("a live server on plain http says at start what to do about it", async () => {
+  const secret = Buffer.alloc(32, 1).toString("base64");
+  const startedWith = async (NODE_ENV: string, APP_URL: string) => {
+    let logged = "";
+    const write = (line: string) => {
+      logged += line;
+    };
+    const log = pino({}, { write });
+    const settings = { NODE_ENV, APP_URL, AUTH_SECRET: secret, ENCRYPTION_KEY: secret };
+    await (await testServer(settings, { log })).close();
+    return logged;
+  };
+  expect(await startedWith("production", "http://app.example.com")).toMatch(/set APP_URL to/);
+  expect(await startedWith("production", "https://app.example.com")).not.toMatch(/APP_URL/);
+  expect(await startedWith("development", "http://localhost:5173")).not.toMatch(/APP_URL/);
+}, 60_000);

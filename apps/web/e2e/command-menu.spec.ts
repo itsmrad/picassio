@@ -276,6 +276,27 @@ test("opens a project from the start page and from another project", async ({ pa
 test("finds the actions of the pages outside the editor", async ({ page, project }) => {
   expect(project.id).toBeTruthy();
   await ready(page);
+  // The page of Settings loads late, and must not take the focus from the menu.
+  let answer = () => {};
+  const held = new Promise<void>((go) => {
+    answer = go;
+  });
+  await page.route(/assets\/settings-/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await find(page, "spending");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/settings/spending");
+  await find(page, "");
+  answer();
+  await expect(page.locator("h1", { hasText: "Settings" })).toBeVisible();
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("link", { name: "Spending" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   for (const [typed, heading] of [
     ["settings", "Settings"],
     ["bin", "Bin"],
@@ -286,6 +307,19 @@ test("finds the actions of the pages outside the editor", async ({ page, project
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
   }
+  for (const [typed, address] of [
+    ["your keys", "your-keys"],
+    ["spending", "spending"],
+    ["webhooks", "webhooks"],
+    ["codex", "connect"],
+    ["password", "account"],
+  ] as const) {
+    await find(page, typed);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`/settings/${address}`);
+  }
+  await find(page, "all projects");
+  await page.keyboard.press("Enter");
   await find(page, "from my files");
   const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Enter");

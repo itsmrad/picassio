@@ -56,7 +56,7 @@ export function Toasts() {
             <Radix.Action
               altText={message.action.label}
               onClick={message.action.run}
-              className="h-7 rounded-control px-2 font-semibold hover:bg-bg-3 max-md:h-11"
+              className="h-7 rounded-control px-2 font-semibold hover:bg-bg-3 touch:h-11"
             >
               {message.action.label}
             </Radix.Action>
