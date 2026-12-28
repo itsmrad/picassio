@@ -39,6 +39,15 @@ async function fillBrief(page: Page, text: string) {
   await page.getByRole("switch", { name: "A narrator speaks" }).click();
   await expect(page.getByText(/^Usually \$/)).toBeVisible();
 }
+/** Tries to reload, and answers "stay" when the browser asks. */
+async function stay(page: Page) {
+  const asked = page.waitForEvent("dialog");
+  // Not `page.reload()`, which would wait for a page that never comes.
+  await page.evaluate(() => void setTimeout(() => location.reload()));
+  await (await asked).dismiss();
+}
+const asksBeforeLeaving = (page: Page) =>
+  page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
 const writeScript = async (page: Page) => {
   await button(page, "Write the script").click();
   await expect(page.getByLabel("Title")).toHaveValue("Why rivers bend", { timeout: 15_000 });
@@ -98,7 +107,8 @@ test("a brief becomes a script, the script is changed, and its scenes land on th
   await button(page, "Back to chat").click();
   await page.getByRole("button", { name: /^Redo .* did not work/ }).click({ timeout: 20_000 });
   await expect(page.getByRole("alert").filter({ hasText: "did not work" })).toBeVisible();
-  await expect(page.getByText("Your video is ready")).toBeVisible();
+  const now = page.getByRole("region", { name: "Video in progress" });
+  await expect(now.getByRole("status")).toHaveText("Your video is ready");
 });
 
 test("an empty account at the model's company pauses the work, and asks for no higher limit", async ({
@@ -202,9 +212,10 @@ test("the spending limit is raised when work stopped at it", async ({ page }) =>
 test("a limit that is too low, or too many videos at once, is said before anything is lost", async ({
   page,
 }) => {
+  let known = { lowUsd: 0, highUsd: 0, leastUsd: 0 };
   await page.route("**/api/runs/estimate", async (route) => {
     const response = await route.fetch();
-    const json = { ...(await response.json()), leastUsd: 0.42, priceUnknown: true };
+    const json = { ...(await response.json()), ...known, priceUnknown: true };
     await route.fulfill({ response, json });
   });
   const message = "You are making three videos already. Wait until one is finished, or stop one.";
@@ -213,8 +224,11 @@ test("a limit that is too low, or too many videos at once, is said before anythi
       ? route.fulfill({ status: 429, json: { error: { code: "too_many_runs", message } } })
       : route.continue(),
   );
-  await fillBrief(page, "Why rivers bend");
+  await page.getByLabel("What is the video about?").fill("Why rivers bend");
+  await expect(page.getByText(/^Ready in about \d+ min/)).toBeVisible();
   await expect(page.getByText("The price of a chosen model is not known")).toBeVisible();
+  known = { lowUsd: 0.1, highUsd: 0.5, leastUsd: 0.42 };
+  await fillBrief(page, "Why rivers bend");
   await limit(page).fill("0.4");
   await limit(page).press("Enter");
   await expect(page.getByText("can cost up to $0.42. Set a limit of at least that.")).toBeVisible();
@@ -243,25 +257,62 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await expect(page.getByText("Not saved: It broke.")).toBeVisible();
   await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
   // The browser asks before a reload, and staying keeps the change.
-  const asked = page.waitForEvent("dialog");
-  // Not `page.reload()`, which would wait for a page that never comes.
-  await page.evaluate(() => void setTimeout(() => location.reload()));
-  await (await asked).dismiss();
+  await stay(page);
   await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
   await button(page, "Try again").click();
   await expect(page.getByText("Not saved")).toHaveCount(0);
+  expect(await asksBeforeLeaving(page)).toBe(false);
 
+  // Also for text in a field the person is still in.
+  await scene(page, 1).getByLabel("Words").fill("Half a sen");
+  await stay(page);
+  await expect(scene(page, 1).getByLabel("Words")).toHaveValue("Half a sen");
+  const saved = page.waitForResponse((r) => r.url().endsWith("/plan") && r.ok());
+  await scene(page, 1).getByLabel("Words").press("Tab");
+  await saved;
+  await expect.poll(() => asksBeforeLeaving(page)).toBe(false);
+
+  // Changed in another window too: both changes stay, and nobody approves what they have not read.
   const [{ id }] = await (await page.request.get(`/api/runs?projectId=${projectId}`)).json();
-  const { plan } = await (await page.request.get(`/api/runs/${id}`)).json();
-  const elsewhere = { ...plan, title: "Written in another window" };
-  const headers = { origin: baseURL! };
-  await page.request.put(`/api/runs/${id}/plan`, { headers, data: elsewhere });
-  await page.getByLabel("Title").fill("Too late");
-  await page.getByLabel("Title").press("Tab");
-  await expect(
-    page.getByText(/This is the newest one, without your last change/).first(),
-  ).toBeVisible();
+  const stored = async () => (await (await page.request.get(`/api/runs/${id}`)).json()).plan;
+  const elsewhere = async (change: object) => {
+    const data = { ...(await stored()), ...change };
+    const headers = { origin: baseURL! };
+    expect((await page.request.put(`/api/runs/${id}/plan`, { headers, data })).ok()).toBe(true);
+  };
+  await elsewhere({ title: "Written in another window" });
+  await scene(page, 1).getByLabel("Headline").fill("Written here");
+  await button(page, "Make the video").click();
+  await expect(page.getByText(/Your change was added to it/).first()).toBeVisible();
   await expect(page.getByLabel("Title")).toHaveValue("Written in another window");
+  await expect(scene(page, 1).getByLabel("Headline")).toHaveValue("Written here");
+  await expect.poll(async () => (await stored()).scenes[0].headline).toBe("Written here");
+  expect((await stored()).title).toBe("Written in another window");
+  await expect(button(page, "Make the video")).toBeEnabled();
+
+  // Nor with the second press of a double click, which began before the newer script came.
+  await elsewhere({ title: "Written there again" });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/plan", (route) => held.then(() => route.continue()), { times: 1 });
+  await scene(page, 1).getByLabel("Headline").fill("Written here again");
+  await button(page, "Make the video").click();
+  await page.mouse.down();
+  answer();
+  await expect(page.getByLabel("Title")).toHaveValue("Written there again");
+  await expect(button(page, "Make the video")).toBeEnabled();
+  await page.mouse.up();
+  await expect(page.getByText(/This is the newest one: read it/)).toBeVisible();
+
+  // The scene is gone there, so the change to it has no place.
+  await elsewhere({ scenes: (await stored()).scenes.slice(0, 3) });
+  await scene(page, 4).getByLabel("Headline").fill("Too late");
+  await scene(page, 4).getByLabel("Headline").press("Tab");
+  await expect(page.getByText(/without your last change/).first()).toBeVisible();
+  await expect(page.getByText("3 scenes")).toBeVisible();
+  expect(await asksBeforeLeaving(page)).toBe(false);
 
   await page.route(/\/api\/runs\?/, (route) => route.fulfill(broken));
   await page.reload();
@@ -269,5 +320,46 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await expect(page.getByText("Your video could not be loaded")).toBeVisible();
   await page.unroute(/\/api\/runs\?/);
   await button(page, "Try again").click();
-  await expect(page.getByLabel("Title")).toHaveValue("Written in another window");
+  await expect(page.getByLabel("Title")).toHaveValue("Written there again");
+});
+
+test("a new brief ends the warning about the script it replaces", async ({ page }) => {
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+  const broken = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await page.route("**/plan", (route) => route.fulfill(broken), { times: 1 });
+  await page.getByLabel("Title").fill("Rivers move");
+  await page.getByLabel("Title").press("Tab");
+  await expect(page.getByText("Not saved: It broke.")).toBeVisible();
+  await button(page, "Write a new brief").click();
+  // The old script can still be opened again, so its change still counts.
+  expect(await asksBeforeLeaving(page)).toBe(true);
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+  expect(await asksBeforeLeaving(page)).toBe(false);
+});
+
+test("on a phone, a field reached by keyboard is never behind the last step", async ({ page }) => {
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: /Your script is ready/ }).click();
+  await page.getByLabel("Title").focus();
+  const script = page.getByRole("region", { name: "Script" });
+  const seen = new Set<string>();
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press("Tab");
+    const now = await script.evaluate((region) => {
+      const field = document.activeElement as HTMLElement;
+      if (!region.contains(field) || field.closest("footer")) return null;
+      const top = region.querySelector("footer")!.getBoundingClientRect().top;
+      const name = field.getAttribute("aria-label") ?? field.textContent ?? "";
+      return { name, hidden: field.getBoundingClientRect().bottom > top + 1 };
+    });
+    if (!now) break;
+    seen.add(now.name);
+    expect(now, now.name).toMatchObject({ hidden: false });
+  }
+  expect([...seen]).toContain("Words of scene 4");
 });
