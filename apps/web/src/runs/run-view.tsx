@@ -230,7 +230,7 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
         {state === "working" && <Progress value={task?.progress ?? 0} label={`Scene ${number}`} />}
       </div>
       {state === "failed" && run.status !== "active" && (
-        <Button size="sm" busy={busy} onClick={onRetry}>
+        <Button size="sm" aria-label={`Try again: scene ${number}`} busy={busy} onClick={onRetry}>
           Try again
         </Button>
       )}
