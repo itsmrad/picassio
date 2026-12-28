@@ -1,0 +1,60 @@
+name: Causes
+on: { push: { branches: [tmp/browser-causes] } }
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: webkit-app-1, browser: webkit }
+          - { name: webkit-app-2, browser: webkit }
+          - { name: webkit-app-3, browser: webkit }
+          - { name: webkit-plain, browser: webkit, plain: "1" }
+          - { name: firefox-now-1, browser: firefox, sound: pulse }
+          - { name: firefox-now-2, browser: firefox, sound: pulse }
+          - { name: firefox-inside, browser: firefox, sound: pulse, prefs: '{"media.cubeb.sandbox":false}' }
+          - { name: firefox-inside-2, browser: firefox, sound: pulse, prefs: '{"media.cubeb.sandbox":false}' }
+          - { name: firefox-pipewire, browser: firefox, sound: pipewire }
+          - { name: firefox-pipewire-2, browser: firefox, sound: pipewire }
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/bin
+          key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
+      - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
+      - run: cd apps/web && npx playwright install --with-deps --only-shell ${{ matrix.browser }}
+      - run: sudo apt-get install -y gdb pulseaudio-utils && mkdir -p /tmp/out && touch /tmp/server.log
+      - if: matrix.sound == 'pulse'
+        run: |
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=quick norewinds=1
+          pactl set-default-sink quick
+      - if: matrix.sound == 'pipewire'
+        run: |
+          sudo apt-get install -y pipewire pipewire-pulse wireplumber dbus-x11
+          export XDG_RUNTIME_DIR=/tmp/run && mkdir -m 700 -p $XDG_RUNTIME_DIR
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> $GITHUB_ENV
+          eval "$(dbus-launch --sh-syntax)"
+          for program in pipewire wireplumber pipewire-pulse; do nohup $program > /tmp/out/$program.log 2>&1 & sleep 1; done
+          pactl load-module module-null-sink sink_name=quick
+          pactl set-default-sink quick && pactl info
+      - if: matrix.browser == 'webkit'
+        run: npx playwright test --no-deps --project=app first-page
+        working-directory: apps/web
+        env: { E2E_BROWSER: webkit, PLAIN: "${{ matrix.plain }}" }
+      - if: matrix.browser == 'firefox'
+        run: npx playwright test --no-deps --project=realtime -g "a loop goes on|an edit while playing|picture and sound stay" --repeat-each=14
+        working-directory: apps/web
+        env: { E2E_BROWSER: firefox, PREFS: "${{ matrix.prefs }}" }
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "${{ matrix.name }}", path: /tmp/out, retention-days: 3 }

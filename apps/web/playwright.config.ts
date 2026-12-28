@@ -20,11 +20,11 @@ const browserName = (process.env.E2E_BROWSER ||
 export default defineConfig({
   testDir: "e2e",
   timeout: 30_000,
-  workers: 2,
+  workers: 3,
   // Firefox itself now and then loses the press of a click right after a page opens: the page gets
   // the move and the release only. And with the sound device of CI it sometimes stops, with every
   // thread waiting. A second try is reported as flaky.
-  retries: browserName === "firefox" ? 1 : 0,
+  retries: 0,
   forbidOnly: !!process.env.CI,
   reporter: "list",
   // No device: it would claim to be Windows, and then Command does nothing on a Mac.
@@ -34,7 +34,7 @@ export default defineConfig({
     browserName,
     // Without a window Chromium is silent, but Firefox is not. The tests listen before this.
     ...(browserName === "firefox" && {
-      launchOptions: { firefoxUserPrefs: { "media.volume_scale": "0.0" } },
+      launchOptions: { firefoxUserPrefs: { "media.volume_scale": "0.0", ...JSON.parse(process.env.PREFS || "{}") } },
     }),
   },
   projects: [
@@ -60,7 +60,7 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-provider.ts --import ../web/e2e/stand-in-model.ts src/main.ts",
+        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/zz-log.ts --import ../web/e2e/stand-in-provider.ts --import ../web/e2e/stand-in-model.ts src/main.ts",
       url: `${env.APP_URL}/api/health`,
       timeout: 90_000,
       env: { ...env, FAL_KEY: "stand-in", ANTHROPIC_API_KEY: "stand-in" },
