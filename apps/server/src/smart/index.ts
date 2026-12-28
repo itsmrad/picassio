@@ -160,8 +160,10 @@ const cleanVoiceEdit = edit({
       ownerId,
       clips.map((clip) => clip.assetId),
     );
-    const todo = clips.filter((clip) => !copyMadeBy(known, clip.assetId, "cleanVoice"));
-    if (!todo.length) return { ops: [], summary: "There is no voice left to clean." };
+    const { todo, skipped } = stillToDo(clips, known, "cleanVoice");
+    if (!todo.length) {
+      return { ops: [], summary: "There is no voice left to clean.", note: skipped };
+    }
     const files = [...Map.groupBy(todo, (clip) => clip.assetId)].map(([assetId, clips]) => ({
       asset: known.get(assetId)!,
       stretch: null,
@@ -174,6 +176,7 @@ const cleanVoiceEdit = edit({
     return {
       ops: useCopies(doc, swaps),
       summary: `Cleaned the voice in ${clipCount(swaps.length)}.`,
+      note: skipped,
     };
   },
 });
@@ -203,8 +206,10 @@ const cutOut = edit({
       ownerId,
       clips.map((clip) => clip.assetId),
     );
-    const todo = clips.filter((clip) => !copyMadeBy(known, clip.assetId, "cutOut"));
-    if (!todo.length) return { ops: [], summary: "There is no background left to remove." };
+    const { todo, skipped } = stillToDo(clips, known, "cutOut");
+    if (!todo.length) {
+      return { ops: [], summary: "There is no background left to remove.", note: skipped };
+    }
     const files = [...Map.groupBy(todo, (clip) => clip.assetId)].flatMap(([assetId, clips]) => {
       const asset = known.get(assetId)!;
       return stretchesOf(clips, asset.fps).map((one) => ({ asset, ...one }));
@@ -215,13 +220,24 @@ const cutOut = edit({
       progress: (part) => progress(part, "Cutting out the people"),
     });
     const left = todo.length - swaps.length;
+    const same = left ? `${clipCount(left)} stayed the same. ${problem}` : undefined;
     return {
       ops: useCopies(doc, swaps),
       summary: `Removed the background in ${clipCount(swaps.length)}.`,
-      ...(left && { note: `${clipCount(left)} stayed the same. ${problem}` }),
+      note: [same, skipped].filter(Boolean).join(" ") || undefined,
     };
   },
 });
+
+/** The clips that this edit has not changed yet. One whose file is gone does not stop the others. */
+function stillToDo(clips: FileClip[], known: Map<string, Asset>, edit: CopyEdit) {
+  const there = clips.filter((clip) => known.has(clip.assetId));
+  const gone = clips.length - there.length;
+  return {
+    todo: there.filter((clip) => !copyMadeBy(known, clip.assetId, edit)),
+    skipped: gone ? `Skipped ${clipCount(gone)}, because the file is gone.` : undefined,
+  };
+}
 
 const clipCount = (count: number) => (count === 1 ? "1 clip" : `${count} clips`);
 

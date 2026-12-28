@@ -298,6 +298,45 @@ test("a cleaned copy is not written down apart from its original", async () => {
   }
 }, 60_000);
 
+test("only the part in a cut-out is written down, not the long file it was made from", async () => {
+  const { assets, projects, speech } = server.services;
+  const { id: projectId } = await projects.create(ownerId, "Cut out");
+  const { original, copy: cutOut } = await recorded();
+  await assets.update(original.id, { durationMs: 2 * 3600_000 });
+  const generation = { from: original.id, how: "cut-out-1", startMs: 5000, endMs: 6000 };
+  await assets.update(cutOut.id, { name: "cut.wav", generation });
+  // The original stays in the project after the edit.
+  const files = [original, await assets.get(cutOut.id, ownerId)];
+  const ops = parsed(
+    files.map((file) => ({ type: "asset.add", asset: AssetRef.parse(Assets.ref(file)) })),
+  );
+  await projects.commit({ projectId, ownerId, author: "user", label: "Set up", ops });
+  const groupId = crypto.randomUUID();
+  const session = await EditSession.open(server.services, { ownerId, projectId, groupId });
+  const input = { file: "cut.wav", language: "en" };
+  const real = speech.local;
+  const listen = async () => HELLO;
+  speech.local = { model: "stand-in", usdPerMinute: 0, listen } as NonNullable<typeof real>;
+  const asked = vi.spyOn(speech, "transcribe");
+  try {
+    expect(await use(session, "transcribe", input)).toContain('Wrote down 1 words of "cut.wav"');
+    expect(asked.mock.calls.map(([id]) => id)).toEqual([cutOut.id]);
+    expect((await assets.get(original.id, ownerId)).transcript).toBeNull();
+    // Words that the original has already cost nothing.
+    await assets.update(cutOut.id, { transcript: null });
+    const words = [{ text: "Later", startMs: 5100, endMs: 5600 }];
+    await assets.update(original.id, { transcript: { language: "en", words } });
+    await session.reloadFiles();
+    expect(await use(session, "transcribe", input)).toContain("already");
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect((await assets.get(cutOut.id, ownerId)).transcript!.words).toEqual([
+      { text: "Later", startMs: 100, endMs: 600 },
+    ]);
+  } finally {
+    speech.local = real;
+  }
+}, 60_000);
+
 test("a proposal whose file was tidied away is refused, and stays open", async () => {
   const { assets, chats, database } = server.services;
   const { open, saved, copy } = await talk();

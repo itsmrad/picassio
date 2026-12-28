@@ -436,6 +436,39 @@ describe("removing the background", () => {
     expect(await playing()).toEqual({ ...before, ...patch });
   }, 90_000);
 
+  it.each([
+    ["cleanVoice", "Cleaned the voice in 1 clip."],
+    ["cutOut", "Removed the background in 1 clip."],
+  ])(
+    "%s skips a clip whose file is gone, and says so",
+    async (edit, summary) => {
+      const { id, asset, playing } = await filmed(...person);
+      const { assets, database } = server.services;
+      const { id: _, ...row } = asset;
+      const gone = await assets.create({ ...row, files: {} });
+      const clip = { type: "video", id: "gone", assetId: gone.id, startMs: 1000, durationMs: 1000 };
+      await ana("POST", `/api/projects/${id}/commits`, {
+        label: "Add clip",
+        ops: [
+          { type: "asset.add", asset: Assets.ref(gone) },
+          { type: "clip.add", trackId: "trk_main", clip },
+        ],
+      });
+      await database.db.delete(assetTable).where(eq(assetTable.id, gone.id));
+      const both = { clipIds: ["c", "gone"] };
+      const note = "Skipped 1 clip, because the file is gone.";
+      expect(await run(edit, id, both)).toMatchObject({
+        status: "succeeded",
+        result: { changed: true, summary, note },
+      });
+      expect((await playing()).assetId).not.toBe(asset.id);
+      const { doc } = (await ana("GET", `/api/projects/${id}`)).body;
+      expect(doc.tracks[0].clips[1]).toMatchObject({ id: "gone", assetId: gone.id });
+      expect((await run(edit, id, both)).result).toMatchObject({ changed: false, note });
+    },
+    90_000,
+  );
+
   it("says that nobody is there, and changes nothing", async () => {
     const { id, playing, copies } = await filmed(
       "-f",
