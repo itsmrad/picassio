@@ -59,3 +59,7 @@ jobs:
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
       - run: cd apps/web && npx playwright install --with-deps chromium-headless-shell
       - run: npm run e2e
+      # Opens with `npx playwright show-trace`. Anyone can download it: this job must never have a secret.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-browser-tests, path: apps/web/test-results, retention-days: 5 }
