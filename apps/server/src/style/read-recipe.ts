@@ -109,6 +109,9 @@ export function numberShots(found: Array<Omit<MeasuredShot, "id">>): MeasuredSho
       shots[shots.length - 1] = { ...shot, startMs: before.startMs };
     else shots.push(shot);
   }
+  const [before, last] = shots.slice(-2);
+  if (before && last && last.endMs - last.startMs < SHORTEST_SHOT_MS)
+    shots.splice(-2, 2, { ...before, endMs: last.endMs });
   return shots
     .slice(0, MOST_SHOTS)
     .map((shot, i) => ({ id: `s${String(i + 1).padStart(2, "0")}`, ...shot }));

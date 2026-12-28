@@ -78,6 +78,11 @@ describe("reading a recipe", () => {
       { startMs: 60, endMs: 3000, into: "crossfade", camera: "still" },
     ]);
     expect(paid).toMatchObject([{ id: "s01", startMs: 0, endMs: 3000 }]);
+    const ending = numberShots([
+      { startMs: 0, endMs: 2966, into: "cut", camera: "still" },
+      { startMs: 2966, endMs: 3000, into: "crossfade", camera: "still" },
+    ]);
+    expect(ending).toMatchObject([{ id: "s01", startMs: 0, endMs: 3000, into: "cut" }]);
     expect(splitLines(say("Pay $48 ,000 now.", 100), paid)).toMatchObject([
       { words: "Pay $48,000 now." },
     ]);
