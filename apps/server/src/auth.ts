@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { CLIENT_ADDRESS } from "./access/address.ts";
+import { slowGuessing } from "./access/guessing.ts";
 import type { Db } from "./db/client.ts";
 import * as schema from "./db/schema.ts";
 import type { Config } from "./env.ts";
@@ -18,6 +19,7 @@ export function createAuth(
   endAccess: (userId: string) => Promise<void>,
 ) {
   const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = config;
+  const guessing = slowGuessing();
   const mail = createMail(config, log);
   const link = (path: string) => new URL(path, config.APP_URL).href;
   return betterAuth({
@@ -39,12 +41,13 @@ export function createAuth(
             "reset",
             link(`/api/auth/reset-password/${token}?callbackURL=%2Fnew-password`),
           )),
-      onPasswordReset: async ({ user }) => {
+      onPasswordReset: async ({ user }, request) => {
         // The other links this person asked for must not work either.
         await db.delete(schema.verification).where(eq(schema.verification.value, user.id));
         // Better Auth did this before it saved the password, and the old one still worked in between.
         await db.delete(schema.session).where(eq(schema.session.userId, user.id));
         await endAccess(user.id);
+        guessing.passwordReset(user.email, request);
       },
     },
     databaseHooks: {
@@ -96,6 +99,7 @@ export function createAuth(
       customRules: { "/reset-password": { window: 10, max: 3 } },
     },
     plugins: [
+      guessing.plugin,
       {
         id: "mail",
         endpoints: {

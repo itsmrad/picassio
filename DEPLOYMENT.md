@@ -31,7 +31,9 @@ chmod 600 .env
 docker compose up --build --detach --wait
 ```
 
-Open http://localhost:8787. `.env.example` lists the other settings; add them to the same file.
+Open http://localhost:8787. `.env.example` lists the other settings; add them to the same file. Then run
+`docker compose up --detach --wait` again. `docker compose stop` and `docker compose start` keep all data;
+only `docker compose down --volumes` deletes it.
 
 **Keep a copy of `.env` somewhere safe.** Without `ENCRYPTION_KEY`, the provider keys people saved
 cannot be read again. `POSTGRES_PASSWORD` counts only the first time the database starts.
@@ -98,6 +100,8 @@ database knows is then still there.
 docker compose exec -T database pg_dump --username picassio --format custom picassio > picassio.dump
 docker compose exec -T worker tar --create --directory /data files > picassio-media.tar
 ```
+
+Move both files somewhere else, and keep them private.
 
 To restore, on a machine with the same `.env` and no data yet:
 
