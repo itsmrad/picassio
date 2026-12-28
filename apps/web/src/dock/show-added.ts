@@ -10,9 +10,8 @@ export function showAdded(editor: Editor, clipId: string, atMs: number) {
   const { timeMs: before, seek } = playback.getState();
   seek(atMs);
   const stop = editor.subscribe(({ settled }) => {
-    const moved = playback.getState().timeMs !== atMs;
-    if (!moved && findClip(settled, clipId)) return;
+    if (findClip(settled, clipId)) return;
     stop();
-    if (!moved) seek(before);
+    if (playback.getState().timeMs === atMs) seek(before);
   });
 }

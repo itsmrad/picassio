@@ -13,6 +13,7 @@ import {
 } from "@picassio/core";
 import { withoutEnding } from "../lib/format.ts";
 import { reach } from "./clip-edits.ts";
+import { picturesEnd } from "./fit.ts";
 
 const PICTURE_MS = 4000;
 /** Sounds up to this long are usually effects; longer ones are music. */
@@ -75,7 +76,7 @@ export function placeClip(
     const cut = cuts.reduce((a, b) => (Math.abs(b - atMs) < Math.abs(a - atMs) ? b : a));
     const ripple = cut === end ? "none" : reach(doc, track);
     add(cut, ripple);
-    if (cut === 0 && ripple === "all") ops.push(...musicFromStart(doc, end, durationMs));
+    if (cut === 0 && ripple === "all") ops.push(...musicFromStart(doc, durationMs));
   } else {
     add(nextFreeStart(track, from, durationMs), "none");
   }
@@ -86,7 +87,8 @@ export function placeClip(
  * Something new before everything else also moves the music. These edits let music that played from the
  * very start do so again, and until the video ends if it did, as far as its file goes.
  */
-function musicFromStart(doc: ProjectDoc, videoEndMs: number, addedMs: number): OpInput[] {
+function musicFromStart(doc: ProjectDoc, addedMs: number): OpInput[] {
+  const videoEndMs = picturesEnd(doc);
   return doc.tracks.flatMap((track): OpInput[] => {
     if (track.role !== "music" || track.locked) return [];
     let endMs = 0;

@@ -58,6 +58,12 @@ test("music gets no longer than its file, or than the person made it", () => {
   expect(spans(withHook(video([[0, 5000]], 60_000)), "music")).toEqual([[0, 5000]]);
 });
 
+test("music follows a title that lasts longer than the main track", () => {
+  let doc = video([[0, 12_000]], 60_000);
+  doc = run(doc, placeClip(doc, words("Bye", 4000), "overlay", 8000).ops);
+  expect(spans(withHook(doc), "music")).toEqual([[0, 15_000]]);
+});
+
 test("music in parts stays without a gap, and music for a later moment moves with it", () => {
   const parts: [number, number][] = [
     [0, 4000],
