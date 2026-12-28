@@ -10,7 +10,7 @@ export type MeasuredWord = Word & { width: number };
 type Measure = (text: string) => number;
 
 /** Scripts written without spaces between words. */
-export const UNSPACED =
+const UNSPACED =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 /** Scripts whose digits and punctuation have no spaces around them either. */
@@ -21,6 +21,9 @@ const WIDE_SIGN =
 /** Between two words: whether the first ends, or the second starts, with a sign that takes no space. */
 const NO_SPACE_AFTER = new RegExp(`${WIDE_SIGN}$|^[\\p{Ps}\\p{Pi}]+$`, "u");
 const NO_SPACE_BEFORE = new RegExp(`^${WIDE_SIGN}|^[\\p{Pe}\\p{Pf},.!?;:…%℃℉]+$`, "u");
+/** Text that can be several words without a space between them. */
+export const isUnspaced = (text: string) => UNSPACED.test(text) || HAS_WIDE_SIGN.test(text);
+const HAS_WIDE_SIGN = new RegExp(WIDE_SIGN, "u");
 /** What must not start a line: closing punctuation, small kana, and marks that repeat a letter. */
 const CLOSES =
   /^(?![#＃@＠])[℃℉\p{Pe}\p{Pf}\p{Po}\p{Pd}\uff5e\u301c\u3005\u309b-\u309e\u30fc-\u30fe\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u3095\u3096\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee\u30f5\u30f6]/u;
@@ -62,7 +65,7 @@ export function splitWords(line: string): Word[] {
     .split(/\s+/)
     .filter(Boolean)
     .flatMap((word, index) => {
-      const parts = UNSPACED.test(word) ? unspacedParts(word) : [word];
+      const parts = isUnspaced(word) ? unspacedParts(word) : [word];
       return parts.map((text, i) => ({ text, spaceBefore: i === 0 && index > 0, index }));
     });
 }
@@ -77,7 +80,7 @@ export function wrapWords(
     const width = measure(word.text);
     return width <= maxWidth ? [{ ...word, width }] : breakWord(word, maxWidth, measure);
   });
-  return balancedLines(measured, maxWidth, space);
+  return balancedLines(freeSigns(measured, maxWidth, measure), maxWidth, space);
 }
 
 /** Words of an unspaced script, with punctuation kept on the word it belongs to. */
@@ -128,6 +131,30 @@ function breakWord(word: Word, maxWidth: number, measure: Measure): MeasuredWord
 
 /** Whether no line may break between two pieces of text. */
 const sticks = (a: Word, b: Word) => !b.spaceBefore && (CLOSES.test(b.text) || OPENS.test(a.text));
+
+/**
+ * A spoken word can bring the sign that ends the one before it, as in "、Photoshop". When words held
+ * together like this do not fit on a line, their signs become pieces of their own and stay behind.
+ */
+function freeSigns(tokens: MeasuredWord[], maxWidth: number, measure: Measure): MeasuredWord[] {
+  const runs: MeasuredWord[][] = [];
+  tokens.forEach((token, i) => {
+    if (i > 0 && sticks(tokens[i - 1]!, token)) runs.at(-1)!.push(token);
+    else runs.push([token]);
+  });
+  return runs.flatMap((run) => {
+    if (lineWidth(run, 0) <= maxWidth) return run;
+    return run.flatMap((token, i) => {
+      const letters = characters(token.text);
+      const signs = letters.findIndex((c) => !CLOSES.test(c));
+      if (i === 0 || signs < 1) return [token];
+      return [letters.slice(0, signs), letters.slice(signs)].map((part) => {
+        const text = part.join("");
+        return { ...token, text, width: measure(text) };
+      });
+    });
+  });
+}
 
 function wrap(tokens: MeasuredWord[], maxWidth: number, space: number): MeasuredWord[][] {
   const lines: MeasuredWord[][] = [[]];

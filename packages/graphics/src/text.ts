@@ -1,9 +1,9 @@
 import { cssFont, drawableText } from "@picassio/render/fonts";
 import {
   characters,
+  isUnspaced,
   lineWidth,
   splitWords,
-  UNSPACED,
   type Word,
   wrapWords,
 } from "@picassio/render/lines";
@@ -91,7 +91,7 @@ function fontWith(s: Stage, options: TextOptions): FontStyle {
 function readWords(text: string): (Word & { strong?: boolean })[] {
   let strong = false;
   return [...text.matchAll(/\S+/g)].flatMap(({ 0: word, index: at }, index) => {
-    if (!UNSPACED.test(word)) {
+    if (!isUnspaced(word)) {
       if (word.startsWith("*")) strong = true;
       const read = { text: word.replaceAll("*", ""), spaceBefore: index > 0, index, strong };
       if (/\*[^\p{L}\p{N}]*$/u.test(word)) strong = false;

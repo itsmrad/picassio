@@ -11,6 +11,7 @@ import {
   readPart,
   splitAtQuiet,
 } from "../src/speech/pcm.ts";
+import { leaveOutQuiet } from "../src/speech/quiet.ts";
 import { alignScript, splitText, wordsFromCharacters } from "../src/speech/words.ts";
 
 const heard = (list: string) =>
@@ -46,6 +47,34 @@ test("directions in brackets are not words", () => {
     text.map((_, i) => i + 1),
   );
   expect(words.map((w) => w.text)).toEqual(["Oh", "no"]);
+});
+
+test("a word that was stretched over a pause ends where its sound ends", () => {
+  const rate = 16_000;
+  // Voice, a pause with a click in it, voice with a short stop in it, and a long pause.
+  const loud = [
+    [0, 1000],
+    [1500, 1520],
+    [2000, 2400],
+    [2480, 3000],
+  ];
+  const samples = Int16Array.from({ length: 4 * rate }, (_, i) => {
+    const ms = (i / rate) * 1000;
+    const on = loud.some(([from, to]) => ms >= from! && ms < to!);
+    return Math.sin(i / 5) * (on ? 9000 : 20);
+  });
+  const heard = [
+    { text: "Slowly.", startMs: 100, endMs: 1900 },
+    { text: "Then", startMs: 1900, endMs: 2450 },
+    { text: "stop.", startMs: 2450, endMs: 3900 },
+    { text: "Hm", startMs: 3400, endMs: 3600 },
+  ];
+  expect(leaveOutQuiet(heard, { samples, rate })).toEqual([
+    { text: "Slowly.", startMs: 100, endMs: 1040 },
+    { text: "Then", startMs: 1960, endMs: 2450 },
+    { text: "stop.", startMs: 2450, endMs: 3040 },
+    { text: "Hm", startMs: 3400, endMs: 3600 },
+  ]);
 });
 
 test("long text is split between sentences, and nothing is lost", () => {
