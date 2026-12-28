@@ -12,7 +12,7 @@ import {
 import { captionStyleOf } from "@picassio/render";
 import { useQueries } from "@tanstack/react-query";
 import { AudioLines, Ellipsis } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
@@ -192,7 +192,11 @@ export function CaptionsPanel() {
       ) : (
         <>
           <ToWriteDown said={said} />
-          {said.error && <p className="px-4 pb-2 text-danger text-sm">{said.error.message}</p>}
+          {said.error && (
+            <p role="alert" className="px-4 pb-2 text-danger text-sm">
+              {said.error.message}
+            </p>
+          )}
           {spoken.length > 0 && !cues.length && (
             <Button size="sm" look="primary" className="mx-4 mb-2" onClick={addCaptions}>
               Add captions
@@ -242,6 +246,16 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
   const assets = useEditor((s) => s.doc.assets);
   const [language, setLanguage] = useState<string | null>(null);
   const waiting = said.missing.filter((m) => !m.active);
+  const waited = useRef(new Set<string>());
+  // This box goes away when the words are there, so that has to be read out.
+  useEffect(() => {
+    for (const { assetId, active } of said.missing) if (active) waited.current.add(assetId);
+    const done = [...waited.current].filter((id) => said.transcripts.has(id));
+    if (!done.length) return;
+    for (const id of done) waited.current.delete(id);
+    const names = done.map((id) => assets[id]?.name ?? "A file");
+    editor.getState().tell(`Written down: ${names.join(", ")}.`);
+  }, [said.missing, said.transcripts, assets, editor]);
   const spoken = language === AUTOMATIC ? undefined : (language ?? undefined);
   const estimates = useQueries({
     queries: waiting.map(({ assetId }) => ({
@@ -274,6 +288,12 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
   const problems = new Set(files.map((f) => f.error?.message));
   const [problem] = problems;
   const refused = problems.size === 1 ? problem : undefined;
+  const price =
+    !refused &&
+    priced.length > 0 &&
+    `${usd === 0 ? "Free. " : ""}Takes ${aboutHowLong(seconds)}${
+      listeners.length ? `, with ${listeners.join(" and ")}` : ""
+    }.`;
   const start = async () => {
     try {
       for (const { assetId } of priced) await said.transcribe(assetId, spoken);
@@ -302,12 +322,12 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
                 </>
               )}
               {job?.status === "failed" && job.error && (
-                <p className="mt-0.5 text-danger text-sm">
+                <p role="alert" className="mt-0.5 text-danger text-sm">
                   <KeyMessage>{job.error}</KeyMessage>
                 </p>
               )}
               {problem && (
-                <p className="mt-0.5 text-danger text-sm">
+                <p role="alert" className="mt-0.5 text-danger text-sm">
                   <KeyMessage>{problem}</KeyMessage>
                 </p>
               )}
@@ -338,18 +358,14 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
           </Button>
         </div>
       )}
-      {refused ? (
+      {refused && (
         <p role="alert" className="mt-2 text-danger text-sm">
           <KeyMessage>{refused}</KeyMessage>
         </p>
-      ) : (
-        priced.length > 0 && (
-          <p className="mt-2 text-sm text-text-2">
-            {usd === 0 && "Free. "}Takes {aboutHowLong(seconds)}
-            {listeners.length > 0 && `, with ${listeners.join(" and ")}`}.
-          </p>
-        )
       )}
+      <p role="status" className={price ? "mt-2 text-sm text-text-2" : "sr-only"}>
+        {price}
+      </p>
     </section>
   );
 }
