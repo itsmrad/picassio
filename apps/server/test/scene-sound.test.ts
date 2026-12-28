@@ -94,7 +94,7 @@ test("the voice stands over the music, the music over the place, and the film is
   const [from, to] = [6.6, 9.2];
   const under = decibels(loud(voice!, from, to), loud(music!, from, to));
   expect(under).toBeGreaterThan(8);
-  expect(under).toBeLessThan(15);
+  expect(under).toBeLessThan(13);
   expect(decibels(loud(music!, from, to), loud(rooms!, from, to))).toBeGreaterThan(4);
   const { mix } = made.measured;
   expect(Math.abs(mix!.lufs + 14)).toBeLessThan(1.5);

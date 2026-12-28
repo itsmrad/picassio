@@ -17,7 +17,7 @@ import { type Asset, Assets } from "../assets/service.ts";
 
 /** What voices are brought to, in LUFS, and how far below them music stays. */
 const VOICE_LUFS = -15;
-const MUSIC_BELOW = 12;
+const MUSIC_BELOW = 10;
 /** What the project takes from the music while somebody speaks, and gives back between the words. */
 const DUCK_DB = 4;
 /** The sound of a place is felt more than heard. */
