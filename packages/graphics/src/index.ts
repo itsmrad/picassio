@@ -425,6 +425,7 @@ export const endsOfSteps = (spec: GraphicSpec, durationMs: number): number[] =>
     .slice(1)
     .map((end) => Math.max(0, end - 260));
 
+export type { Hit };
 /** What can be heard in a drawing, for the sounds to it. */
 export const hitsIn = (spec: GraphicSpec, durationMs: number): Hit[] =>
   hitsOf(spec.content as never, durationMs, spec.beats);
