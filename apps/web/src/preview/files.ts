@@ -25,12 +25,18 @@ interface Kind<T> {
   busy(value: T): boolean;
 }
 
+interface Opening<T> {
+  file: PreviewFile;
+  value: Promise<T>;
+  failed: boolean;
+}
+
 class Shelf<T> {
   private readonly kind: Kind<T>;
   private readonly onProblem: (assetId: string, error: unknown) => void;
   /** Longest unused first. */
   private readonly open = new Map<string, { value: T; file: PreviewFile; usedAt: number }>();
-  private readonly opening = new Map<string, Promise<T>>();
+  private readonly opening = new Map<string, Opening<T>>();
   private closed = false;
 
   constructor(kind: Kind<T>, onProblem: (assetId: string, error: unknown) => void) {
@@ -58,10 +64,12 @@ class Shelf<T> {
     if (open && settled) return Promise.resolve(open);
     if (!file) return null;
     let opening = this.opening.get(assetId);
-    if (!opening) {
-      opening = this.kind.open(assetId, file);
-      this.opening.set(assetId, opening);
-      opening.then(
+    // After one file failed, another need not wait.
+    if (!opening || (opening.failed && opening.file !== file)) {
+      const started: Opening<T> = { file, value: this.kind.open(assetId, file), failed: false };
+      opening = started;
+      this.opening.set(assetId, started);
+      started.value.then(
         (value) => {
           this.opening.delete(assetId);
           const before = this.open.get(assetId)?.value;
@@ -71,13 +79,16 @@ class Shelf<T> {
           this.tidy();
         },
         (error) => {
+          started.failed = true;
           if (this.closed) return;
           this.onProblem(assetId, error);
-          setTimeout(() => this.opening.delete(assetId), RETRY_MS);
+          setTimeout(() => {
+            if (this.opening.get(assetId) === started) this.opening.delete(assetId);
+          }, RETRY_MS);
         },
       );
     }
-    return open ? Promise.resolve(open) : opening;
+    return open ? Promise.resolve(open) : opening.value;
   }
 
   private tidy() {
