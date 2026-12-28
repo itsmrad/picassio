@@ -149,11 +149,13 @@ export function lookOf(film: FilmInput, plan: FilmPlan, i: number, heard: Heard[
   const told = said?.length
     ? []
     : heard.map((h) => [h.who, [h.before, h.here, h.after].filter(Boolean).join(cut)]);
-  return createHash("sha256")
-    // An earlier shot can change this one: who holds what, what is open, and where things stand.
-    .update(JSON.stringify([shown, there, told, plan.shape, before, place.props]))
-    .digest("hex")
-    .slice(0, 24);
+  return (
+    createHash("sha256")
+      // An earlier shot can change this one: who holds what, what is open, and where things stand.
+      .update(JSON.stringify([shown, there, told, plan.shape, before, place.props]))
+      .digest("hex")
+      .slice(0, 24)
+  );
 }
 
 /** A shot that was just looked at. What was said about the same picture stays true. */

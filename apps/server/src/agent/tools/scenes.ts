@@ -226,7 +226,10 @@ export const sceneVoices = defineTool({
     const wanted = linesOf(film).filter(
       (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
     );
-    if (!wanted.length) return { text: "Every line of these speakers has a voice already. To make them anew, send again: true." };
+    if (!wanted.length)
+      return {
+        text: "Every line of these speakers has a voice already. To make them anew, send again: true.",
+      };
     const requests = [];
     let usd = 0;
     for (const line of wanted) {
@@ -422,7 +425,11 @@ export const filmScene = defineTool({
     const change = await session.edit(`Film "${film.title}"`, draft.ops);
     await scenes.filmed(projectId, name, asset.id, placed);
     await session.reloadFiles();
-    const wrong = await heardWrong(session, plan, placed, signal);
+    const wrong = await heardWrong(session, plan, placed, signal).catch((error) => {
+      if (signal.aborted) throw error;
+      services.log.warn({ err: error }, "a film could not be listened to");
+      return undefined;
+    });
     await scenes.filmed(projectId, name, asset.id, placed);
     const file = session.assets.of(asset.id);
     const silent = mute ? " Some lines have no voice, only captions." : "";
@@ -433,9 +440,11 @@ export const filmScene = defineTool({
       ? ` Tell the user in one sentence what of this is still so:\n${lines(checked.pace)}\n`
       : "";
     const honest = weakText(seen, toSee, state);
-    const sound = wrong.length
-      ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
-      : " The server listened to it: there is sound from start to end, and each line is whole.";
+    const sound = !wrong
+      ? " It is on the timeline, but could not be listened to. Check it with look when it is ready."
+      : wrong.length
+        ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
+        : " The server listened to it: there is sound from start to end, and each line is whole.";
     return {
       text: `${text}${silent}${sound}${honest}${pace} ${change}`,
       said: `Filming ${quoted(film.title)}`,
@@ -708,5 +717,5 @@ async function canSpeak({ services, options }: EditSession) {
 
 const next = ({ film }: Scene, speaks: boolean) =>
   speaks && silentLines(film).length
-    ? "scene_voices with {} for the list of voices, because a voice service is connected. Then scene_look and film_scene."
+    ? "scene_look. Then scene_voices, because a voice service is connected: {} lists the voices. Then film_scene."
     : "scene_look, then film_scene.";

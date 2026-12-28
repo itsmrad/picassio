@@ -144,9 +144,7 @@ export function tooSlow(plan: FilmPlan, way: WayName): string | undefined {
   const words = paceOf(plan).wordsAMinute;
   const { lines } = plan.sound;
   const speaking = lines.reduce((sum, line) => sum + line.seconds, 0);
-  const isSlowVoice =
-    lines.every((line) => line.voice) &&
-    (words * plan.seconds) / speaking < slow;
+  const isSlowVoice = lines.every((line) => line.voice) && (words * plan.seconds) / speaking < slow;
   if (words >= slow || isSlowVoice) return;
   const most = Math.floor((words * plan.seconds) / slow);
   return `The film is told too slowly: ${Math.round(words)} words a minute, and this way needs ${slow} or more. Its words are enough for ${most} seconds, and it lasts ${Math.round(plan.seconds)}. Tell it in narration and hang the shots on its words, without "seconds" and long pauses, or take shots out. If the user wants it slow, choose the way quiet.`;

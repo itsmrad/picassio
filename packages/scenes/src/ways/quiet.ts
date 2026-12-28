@@ -1,7 +1,8 @@
 import type { Way } from "./index.ts";
 
 export const quiet: Way = {
-  about: "slow and close, for eerie or tender stories, with few words and long looks",
+  about:
+    "slow and close, for eerie or tender stories, and for a sad or slow one that the user tells, with few words and long looks",
   pace: {
     ...{ wordsAMinute: [60, 135], shot: [1.4, 3.8] },
     ...{ opening: 4, longest: 4.5, breath: 7 },

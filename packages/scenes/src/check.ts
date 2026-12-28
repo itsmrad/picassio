@@ -228,7 +228,7 @@ export function facesAt(
           kind: "flat",
           text: `${id} lies and looks up, and the camera is too low to see the face. Use the height "high", or let them sit.`,
         };
-      if (turned > 1.75)
+      if (turned > (isFaced(acting, id, t) ? SIDE_OF_A_PAIR : 1.75))
         return {
           kind: "back",
           text: `the camera sees ${id} from behind ${at}. Use an angle between -60 and 60, or let them turn.`,
@@ -312,6 +312,18 @@ function thingsAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t
     if (seen.away <= 0 || wide > SMALL_THING) return [];
     return [{ box: { x: seen.x, y: seen.y, wide, high } }];
   });
+}
+
+/** Two who talk to each other are seen from the side, and from a little behind one of them. */
+const SIDE_OF_A_PAIR = 2.1;
+const isFaced = (acting: Acting, id: string, t: number) =>
+  Object.keys(acting.shot.cast).some(
+    (other) => other !== id && looksAt(acting, id, other, t) && looksAt(acting, other, id, t),
+  );
+function looksAt(acting: Acting, id: string, other: string, t: number) {
+  const [from, to] = [acting.stand(id, t), acting.stand(other, t)];
+  const way = Math.atan2(to.x - from.x, to.z - from.z) - acting.pose(id, t).yaw;
+  return Math.abs(Math.atan2(Math.sin(way), Math.cos(way))) < 0.5;
 }
 
 /** Who or what stands between the lens and a face. Whoever steps out of the shot does not count. */

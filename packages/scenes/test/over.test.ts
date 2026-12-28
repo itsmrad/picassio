@@ -32,11 +32,21 @@ test("whoever speaks is seen over the shoulder of a listener who stands as near 
       for (const size of ["close", "medium", "full"]) {
         const { plan } = pair(apart, cast, { on: "bo", over: "ann", size });
         const { faults, flaws } = checkFilm(plan);
-        const about = [...faults, ...flaws].filter((text) => /hides|behind|outside|cut off/.test(text));
+        const about = [...faults, ...flaws].filter((text) =>
+          /hides|behind|outside|cut off/.test(text),
+        );
         expect(about, `pair ${i}, ${apart} apart, ${size}`).toEqual([]);
         const acting = new Acting(plan.shots[0]!);
         const { eye } = viewAt(acting, 1, "9:16");
         const far = (id: string) => Math.hypot(...acting.face(id, 1).map((v, k) => v - eye[k]!));
         expect(far("ann")).toBeLessThan(far("bo") * 0.8);
       }
+});
+
+test("two who face each other are seen from the side, also a little from behind one of them", () => {
+  const told = (angle: number) =>
+    checkFilm(pair(1.6, PAIRS[0]!, { on: ["ann", "bo"], angle, size: "full" }).plan);
+  for (const angle of [-15, 0, 15])
+    expect(JSON.stringify(told(angle))).not.toContain("from behind");
+  expect(JSON.stringify(told(60))).toContain("from behind");
 });
