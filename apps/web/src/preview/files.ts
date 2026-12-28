@@ -14,6 +14,8 @@ const LONGEST = 2560;
 const RECENT_MS = 2000;
 /** A file that did not open is not asked for again before this. */
 const RETRY_MS = 3000;
+/** The first part of a copy has four seconds, and is there once the copy is a little longer. */
+const FIRST_PART_MS = 5000;
 
 type AnyFile = PreviewFile | "parts";
 
@@ -170,8 +172,10 @@ export class Files {
         made: (id) => {
           const plays = (file: AnyFile) => !this.unplayable.has(urlOf(id, file));
           const file = madeFile(this.known, id, plays("original") ? PLAYABLE : ["proxy"]);
-          const isMaking = this.known.preparing?.[id] !== undefined;
-          return file ?? (isMaking && this.isVideo(id) && plays("parts") ? "parts" : undefined);
+          if (file || !this.isVideo(id) || !plays("parts")) return file;
+          const { durationMs } = this.known.data!.find((a) => a.id === id)!;
+          const madeMs = ((this.known.preparing?.[id] ?? 0) / 100) * (durationMs ?? 0);
+          return madeMs > FIRST_PART_MS ? "parts" : undefined;
         },
         open: open(async (id, file) => {
           const url = urlOf(id, file);
@@ -237,7 +241,7 @@ function unfinished(asset: Asset, percent?: number): string | null {
   if (!lacksPreview(asset)) return null;
   // The server gives a file without a preview an error only when none will come.
   if (status === "ready" && error) return `"${name}" has no preview. ${error}`;
-  const share = percent ? `, ${percent}% done` : "";
+  const share = percent && percent >= 1 ? `, ${Math.floor(percent)}% done` : "";
   return `"${name}" is getting ready${share}. It plays here as soon as it is.`;
 }
 
