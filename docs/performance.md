@@ -6,9 +6,9 @@ twice a second each, in projects of 300 clips: in 5 of 6 runs it answered 95 of 
 seconds. Before the fixes below, that happened between 40 and 50. Nothing failed at any step: people
 wait, and every edit is saved.
 
-Nobody edits twice a second all day, so far more people than that can have the editor open. For more
-at once, start more web processes on the same database: they already share events and jobs. We have
-not measured that yet.
+Nobody edits twice a second all day, so far more people than that can have the editor open. Several
+web processes can share one database, and one of them can die without losing anything. On the same 4
+cores they serve only about a tenth more: see "Several web processes".
 
 What runs out first is the web process, which uses one core. Every edit writes the whole project back.
 
@@ -59,6 +59,7 @@ that was busy with other work. **Machine load** is its load average: over 16, ev
 - **An edit was compared with every clip.** Clips it did not touch are now skipped: 0.72 to 0.13 ms.
 - **One person's 500 files held up everyone.** People now take turns.
   Finding the next job takes 40 ms instead of 8 when 30,000 are waiting, and 5 instead of 2 with 3,000.
+  It stays that quick when a worker remembers the turns of 1,000 people.
 - **Losing the database could stop the web server.** A connection lost in the middle of a change ended
   the whole process. It happened in 2 of our outage runs. Now only that change fails, and the editor
   sends it again, and the lost connection makes room for a new one.
@@ -91,6 +92,38 @@ no steady difference.
 | The disk is full, 64 MB | An upload is refused with a general error, edits are still saved, and the upload goes on once there is room | 52 |
 | 500 pictures of one person, then one of another | The other person waited 57 seconds before the fix, behind all 500, and 3.4 seconds after it, behind 1. Measured before people took turns, when whoever had the fewest jobs running went first | 43 to 67 |
 
+## Several web processes
+
+Three web processes, one worker, and one database, all on one runner with 4 cores. 50 people each had
+their project open at two processes and edited at both, twice a second together, and listened at the
+third. Each sent a picture whose parts went to all three. After 15 seconds one process was killed, and
+10 seconds later it started again. This ran on 3 runners.
+
+- **Edits:** all 12,631 were saved, each once. Afterwards all three processes showed the same projects,
+  with the last edit of every clip.
+- **News:** the other pages heard of every edit. The 32 event streams of the killed process connected
+  again elsewhere, and heard what they had missed within about 6 seconds on the two faster runners.
+- **Jobs:** all 150 pictures were ready at the first attempt.
+- **Requests:** those to the killed process got no answer, 95 to 153 in a run, and worked when sent
+  again. With one process gone, 95 of 100 edits were saved within 155 and 599 ms on the two faster runners.
+- **The slowest processor could not keep up**, also before the kill: 95 of 100 edits took 5 to 9
+  seconds. Still nothing was lost.
+
+The load table again, one process and then three on the same runner. 95th percentile of all requests
+in ms, middle of 3 runners and the range:
+
+| People | 1 process | 3 processes | Requests/s, 1 process | Requests/s, 3 processes |
+|---|---|---|---|---|
+| 50 | 245 (26 to 340) | 40 (37 to 63) | 116 | 116 |
+| 100 | 5637 (1895 to 7798) | 4055 (748 to 6674) | 174 | 197 |
+| 150 | 12116 (8936 to 12372) | 10361 (8013 to 11377) | 168 | 198 |
+
+With three processes the 4 cores are full: the database takes two of them, the web processes 1.3, and
+the script the rest. So more processes smooth out short waits, but serving many more people needs more
+cores or a database on a machine of its own, which we have not measured. Each web process uses about
+500 MB and up to 11 database connections. Request limits are counted by each process on its own, so
+three processes allow three times as many.
+
 ## Run it
 
 ```sh
@@ -98,7 +131,8 @@ docker run -d --name load-pg -p 127.0.0.1:5598:5432 -e POSTGRES_PASSWORD=test \
   postgres:17-alpine -c shared_preload_libraries=pg_stat_statements
 export LOAD_DATABASE_URL=postgres://postgres:test@127.0.0.1:5598/postgres
 node apps/server/scripts/load/people.ts 10 50 100 200
-node apps/server/scripts/load/trouble.ts outage   # or killed, queue, leak, disk
+node apps/server/scripts/load/trouble.ts outage   # or several, killed, queue, leak, disk
+LOAD_WEBS=3 node apps/server/scripts/load/people.ts 50 100   # three web processes
 ```
 
 Each run makes its own database and removes it. It calls no provider, so it costs nothing. `disk` needs
