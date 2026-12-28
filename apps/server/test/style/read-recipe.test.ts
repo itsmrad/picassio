@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   frameTimes,
+  guessUsd,
   numberShots,
   putTogether,
   type RecipeFacts,
@@ -141,5 +142,19 @@ describe("reading a recipe", () => {
     expect(
       times.every((t, i) => t.every((ms) => ms > many[i]!.startMs && ms < many[i]!.endMs)),
     ).toBe(true);
+  });
+
+  test("the guessed price fits what real videos cost", () => {
+    const real = [
+      { ms: 66_100, shots: 6, usd: 0.0717 },
+      { ms: 156_363, shots: 12, usd: 0.1087 },
+      { ms: 170_067, shots: 28, usd: 0.1699 },
+    ];
+    for (const { ms, shots: count, usd } of real) {
+      for (const { low, high } of [guessUsd(ms, count), guessUsd(ms)]) {
+        expect(low).toBeLessThan(usd);
+        expect(high).toBeGreaterThan(usd);
+      }
+    }
   });
 });

@@ -459,6 +459,12 @@ test("a recipe that could not be read is read later without the video, and can b
     expect((await see(id, ann.cookie, picture.headers.get("etag")!)).status).toBe(304);
   }
   expect((await see("s99")).status).toBe(404);
+  const guess = async (query: string) =>
+    (await ann("GET", `/api/styles/recipe/estimate${query}`)).body;
+  expect(await guess("?durationMs=66100&shots=6")).toEqual({
+    ...{ usd: { low: 0.05, high: 0.09 }, mostUsd: 0.8, lengthKnown: true },
+  });
+  expect(await guess("")).toMatchObject({ usd: { low: 0.02, high: 0.16 }, lengthKnown: false });
   // The first try and this one share one limit, which is higher than for a style alone.
   const [, context, material] = vi.mocked(lookAtShots).mock.lastCall!;
   expect(context).toMatchObject({ runId: body.id, runLimitUsd: 0.8 });

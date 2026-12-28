@@ -198,6 +198,15 @@ export class Speech {
     }
   }
 
+  /** What `hear` would cost. Nothing when the words are heard here, or cannot be heard at all. */
+  async hearingUsd(ownerId: string, durationMs: number, language?: string): Promise<number> {
+    const { provider } = await this.chooseListener(ownerId, language).catch((error) => {
+      if (error instanceof AppError) return { provider: null };
+      throw error;
+    });
+    return provider ? costOf(LISTENERS[provider]!, durationMs / 1000) : 0;
+  }
+
   /** The model here takes one recording at a time. */
   private listenHere(sound: Recording, options: ListenOptions): Promise<Transcript> {
     const turn = this.listening.then(() => {

@@ -114,6 +114,34 @@ export function numberShots(found: Array<Omit<MeasuredShot, "id">>): MeasuredSho
     .map((shot, i) => ({ id: `s${String(i + 1).padStart(2, "0")}`, ...shot }));
 }
 
+// Price ---------------------------------------------------------------------------------------
+
+/**
+ * What describing the pictures of one video cost in real runs, without writing down its words.
+ * shortcut: fitted to MODEL and its price on 2026-12-28, until either of them changes.
+ */
+const USD = { style: 0.012, start: 0.0185, shot: 0.00125, frame: 0.00067 };
+/** Real runs came this close to the sum. */
+const OFF_BY = 0.2;
+/** Slow and fast cutting, for when nobody has counted the shots yet. */
+const SLOW_SHOT_MS = 12_000;
+const FAST_SHOT_MS = 2000;
+
+/** Between which prices a video of this length will probably be read. */
+export function guessUsd(durationMs: number, shots?: number): { low: number; high: number } {
+  const cost = (count: number) => {
+    if (durationMs > LONGEST_RECIPE_MS) return USD.style;
+    const n = clamp(Math.round(count), 1, MOST_SHOTS);
+    const even = Array.from({ length: n }, () => ({ startMs: 0, endMs: durationMs / n }));
+    const frames = frameTimes(even).flat().length;
+    return USD.style + USD.start + USD.shot * n + USD.frame * frames;
+  };
+  return {
+    low: cost(shots ?? durationMs / SLOW_SHOT_MS) * (1 - OFF_BY),
+    high: cost(shots ?? durationMs / FAST_SHOT_MS) * (1 + OFF_BY),
+  };
+}
+
 // Words ---------------------------------------------------------------------------------------
 
 export interface Line {

@@ -36,15 +36,15 @@ const RECIPE_ABOUT = (() => {
   };
 })();
 
+/** Two-letter code of what is spoken. Only needed without a key for transcripts. */
+const Language = z.string().regex(/^[a-z]{2,3}$/);
+const Counted = z.coerce.number().int().min(1);
+
 /** `recipe` also reads what kind of video it is, so that one like it can be made. */
 const HowToRead = z.strictObject({
   keep: z.boolean().default(false),
   recipe: z.boolean().default(false),
-  /** Two-letter code of what is spoken. Only needed without a key for transcripts. */
-  language: z
-    .string()
-    .regex(/^[a-z]{2,3}$/)
-    .optional(),
+  language: Language.optional(),
 });
 
 const PRESET_LIST = PRESETS.map((p) => ({ ...p, parts: partsOf(p.values, {}) }));
@@ -56,6 +56,20 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     .get("/fields", requireScope("read"), (c) => c.json(FIELD_LIST))
     .get("/presets", requireScope("read"), (c) => c.json(PRESET_LIST))
     .get("/recipe", requireScope("read"), (c) => c.json(RECIPE_ABOUT))
+    .get(
+      "/recipe/estimate",
+      requireScope("read"),
+      valid(
+        "query",
+        z.object({
+          /** Left out for a link, whose length nobody knows yet. */
+          durationMs: Counted.max(LONGEST_MS).optional(),
+          shots: Counted.max(10_000).optional(),
+          language: Language.optional(),
+        }),
+      ),
+      async (c) => c.json(await styles.estimate(c.get("userId"), c.req.valid("query"))),
+    )
     .post(
       "/",
       requireScope("edit"),

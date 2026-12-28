@@ -33,7 +33,7 @@ import { assertMayLearnFrom } from "./gate.ts";
 import { importLink, readLink } from "./import-link.ts";
 import { readLook } from "./measure/look.ts";
 import { presetValues } from "./presets.ts";
-import { lookAtShots, putTogether, type RecipeMaterial } from "./read-recipe.ts";
+import { guessUsd, lookAtShots, putTogether, type RecipeMaterial } from "./read-recipe.ts";
 import { correct, type Recipe, type RecipeChange } from "./recipe.ts";
 
 export type Style = typeof styles.$inferSelect;
@@ -44,6 +44,8 @@ export const MAX_EXAMPLES = 10;
 export const MAX_LOOK_USD = 0.1;
 /** The same with a recipe, which looks at every shot and listens to the words. */
 export const MAX_RECIPE_USD = 0.8;
+/** The length of most short videos, for a link: its real length is known only after the download. */
+const USUAL_MS = [10_000, 60_000] as const;
 const NO_ANSWER = "The AI model did not answer. Try again in a minute.";
 const UNREADABLE = "We could not read this video. Try it again, or use another one.";
 
@@ -280,6 +282,23 @@ export class Styles {
       );
     if (!found?.jpeg) throw notFound("Picture");
     return Buffer.from(found.jpeg, "base64");
+  }
+
+  /** What reading a video with a recipe will probably cost. Asking is free. */
+  async estimate(
+    ownerId: string,
+    { durationMs, shots, language }: { durationMs?: number; shots?: number; language?: string },
+  ) {
+    const [shortest, longest] = durationMs ? [durationMs, durationMs] : USUAL_MS;
+    const hearing = (ms: number) => this.needs.speech.hearingUsd(ownerId, ms, language);
+    const low = guessUsd(shortest, shots).low + (await hearing(shortest));
+    const high = guessUsd(longest, shots).high + (await hearing(longest));
+    const cents = (usd: number) => Math.min(MAX_RECIPE_USD, Math.max(1, usd) / 100);
+    return {
+      usd: { low: cents(Math.floor(low * 100)), high: cents(Math.ceil(high * 100)) },
+      mostUsd: MAX_RECIPE_USD,
+      lengthKnown: !!durationMs,
+    };
   }
 
   /** Adds a video to learn from: one uploaded as a reference, or a link. */
