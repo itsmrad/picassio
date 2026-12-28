@@ -15,6 +15,10 @@ export interface Sound {
   durationMs: number;
   /** Playing on from `endMs` at `startMs` cannot be heard as a cut. Null for a single sound. */
   loop: { startMs: number; endMs: number } | null;
+  /** When the first beat of a bar comes. Left out without a steady beat. */
+  firstBeatMs?: number;
+  /** When music clearly gets fuller, the strongest first. They fall on a beat if there is one. */
+  risesMs?: number[];
 }
 
 /** Music is levelled to -20 LUFS, ambience to -26 LUFS, and other effects to a peak of -3 dB. */
@@ -27,6 +31,7 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 120,
     durationMs: 57999,
     loop: { startMs: 500, endMs: 56499 },
+    firstBeatMs: 1929,
   },
   {
     id: "morning-walk",
@@ -36,6 +41,8 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 140,
     durationMs: 56857,
     loop: { startMs: 500, endMs: 55357 },
+    firstBeatMs: 4,
+    risesMs: [29147],
   },
   {
     id: "small-fair",
@@ -45,6 +52,8 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 90,
     durationMs: 66000,
     loop: { startMs: 500, endMs: 64500 },
+    firstBeatMs: 9,
+    risesMs: [18676],
   },
   {
     id: "looking-back",
@@ -54,6 +63,8 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 120,
     durationMs: 66000,
     loop: { startMs: 500, endMs: 64500 },
+    firstBeatMs: 508,
+    risesMs: [30508, 20508, 4508],
   },
   {
     id: "good-news",
@@ -63,6 +74,7 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 120,
     durationMs: 66000,
     loop: { startMs: 500, endMs: 64500 },
+    firstBeatMs: 4,
   },
   {
     id: "sunny-side",
@@ -72,6 +84,7 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 82.5,
     durationMs: 71818,
     loop: { startMs: 500, endMs: 70318 },
+    firstBeatMs: 222,
   },
   {
     id: "night-skate",
@@ -81,6 +94,7 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 130,
     durationMs: 62923,
     loop: { startMs: 500, endMs: 61423 },
+    firstBeatMs: 1396,
   },
   {
     id: "robot-dance",
@@ -90,6 +104,7 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 120,
     durationMs: 70000,
     loop: { startMs: 500, endMs: 68500 },
+    firstBeatMs: 672,
   },
   {
     id: "on-the-move",
@@ -99,6 +114,8 @@ export const SOUNDS: readonly Sound[] = [
     tempo: 85,
     durationMs: 58460,
     loop: { startMs: 500, endMs: 56960 },
+    firstBeatMs: 642,
+    risesMs: [20407, 48642],
   },
   {
     id: "open-question",
@@ -117,6 +134,7 @@ export const SOUNDS: readonly Sound[] = [
     tempo: null,
     durationMs: 58349,
     loop: { startMs: 500, endMs: 56849 },
+    risesMs: [49250, 35250],
   },
   {
     id: "whoosh-soft",
