@@ -35,6 +35,22 @@ test("on top goes over the talk from the playhead, and never plays alone after i
   expect(pictures).toEqual([1000, 4000, 6000]);
   // Where nothing plays over it, a lower track is used again.
   expect(onTop(8000, false, upper).tracks).toHaveLength(upper.tracks.length);
+  // A hidden track would hide the picture too.
+  const hidden = {
+    ...doc,
+    tracks: doc.tracks.map((t) => ({ ...t, hidden: t.role === "overlay" })),
+  };
+  const seen = onTop(3000, false, hidden).tracks.filter((t) => t.clips.length);
+  expect(seen.map((t) => [t.role, t.hidden])).toEqual([
+    ["main", false],
+    ["overlay", false],
+  ]);
+});
+
+test("the first file added on top gives a new project its shape", () => {
+  const { ops, notice } = placeOnTop(undecided, talk, 0, false);
+  expect(size(run(undecided, ops))).toBe("1920x1080");
+  expect(notice).toBe("Project set to 16:9 to match your video.");
 });
 
 test("video goes into the nearest cut and makes room, sound to a free place at the playhead", () => {

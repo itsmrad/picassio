@@ -29,9 +29,10 @@ async function tabTo(page: Page, control: Locator, key = "Tab") {
 /** Goes to an item of the open menu by typing its first word, so the order of the menu is free to change. */
 async function typeTo(page: Page, name: string | RegExp, word: string, role = "menuitem") {
   await expect(page.locator(`[role=${role}]:focus`)).toBeVisible();
-  // The menu moves the focus a moment after each letter. Typed all at once, a late move can take
-  // the focus back out of a menu that has opened since.
-  await page.keyboard.type(word, { delay: 50 });
+  await page.keyboard.type(word);
+  // Each letter moves the focus a moment later. One that is still to come would take the focus back
+  // from a menu that the next key opens. Nobody types that fast, but a test does.
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
   await expect(page.getByRole(role as "menuitem", { name })).toBeFocused();
 }
 
