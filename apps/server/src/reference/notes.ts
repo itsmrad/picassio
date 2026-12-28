@@ -124,6 +124,10 @@ const Asset = z.strictObject({
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
     .nullable()
     .describe("How it was made here, or null."),
+  copyOf: z
+    .strictObject({ assetId: z.string(), edit: z.enum(["cleanVoice", "cutOut"]) })
+    .nullable()
+    .describe("The file that a one-click edit made this copy of, or null."),
   attribution: z
     .strictObject({
       source: z.string().optional(),

@@ -183,6 +183,10 @@ the run that makes the copy also writes them, with the same pictures and sound, 
 An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
 preview says how far the copy is.
 
+Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
+its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
+for a cut-out, which stretch. Clips then point at the copy. One that nothing uses any more is removed.
+
 A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
 then is an ordinary upload.
 Each second is kept in IndexedDB while it records. A lock says which tab has a take, so that another
