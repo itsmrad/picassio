@@ -5,7 +5,7 @@ import { useLocation } from "wouter";
 import { useAssetNews } from "../dock/assets.ts";
 import { Dock } from "../dock/dock.tsx";
 import { forgetDraft } from "../dock/kept-draft.ts";
-import { startDock, startsWithBrief, useDock } from "../dock/open.ts";
+import { startDock, startsInChat, useDock } from "../dock/open.ts";
 import { useRecordings } from "../dock/recording.ts";
 import { playback } from "../editor/playback.ts";
 import {
@@ -59,7 +59,7 @@ export default function EditorPage({ projectId }: { projectId: string }) {
     if (!project.data || ended) return;
     const { role } = project.data;
     const opened = createEditor({ ...project.data, userId });
-    startDock(!project.data.doc.tracks.some((track) => track.clips.length));
+    startDock(projectId, !project.data.doc.tracks.some((track) => track.clips.length));
     playback.getState().pause();
     playback.getState().seek(0);
     const { catchUp, setName } = opened.getState();
@@ -235,12 +235,13 @@ const remember =
   };
 
 function WideLayout() {
+  const projectId = useEditor((s) => s.projectId);
   const [size] = useState(() => {
     const { hidden, ...chosen } = savedLayout();
     const start = { ...sizes(), ...chosen };
     for (const panel of ["chat", "dock", "timeline"] as const) {
-      // The brief is in the chat, so a chat that was hidden opens for it.
-      const asked = panel === "chat" && startsWithBrief();
+      // Opens again when it was hidden.
+      const asked = panel === "chat" && startsInChat(projectId);
       if (hidden?.[panel] && !asked) start[panel] = HIDDEN[panel];
     }
     return start;

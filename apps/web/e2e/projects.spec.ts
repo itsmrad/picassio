@@ -2,7 +2,7 @@ import { expect, test } from "./base.ts";
 import { addTitle, newProject, PASSWORD, renameTo, signUp } from "./helpers.ts";
 
 test("an account: short password, sign up, sign out, wrong password, sign in", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/sign-in");
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Email").fill("someone@example.com");
   await page.getByLabel("Password").fill("short");
@@ -12,6 +12,7 @@ test("an account: short password, sign up, sign out, wrong password, sign in", a
   const email = await signUp(page);
   await page.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/sign-in");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("not the password");
   await page.getByRole("button", { name: "Sign in" }).click();

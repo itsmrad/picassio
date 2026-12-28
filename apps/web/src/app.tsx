@@ -1,12 +1,24 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Redirect, Route, Switch, useRoute } from "wouter";
+import {
+  type ComponentType,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { Redirect, Route, Switch, useLocation, useRoute } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { HelpDialog } from "./help/help-dialog.tsx";
+import { claimSentence, hasSentence } from "./landing/kept-sentence.ts";
+import { Landing } from "./landing/landing.tsx";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
+import { noteSignedIn, signedInHere } from "./lib/signed-in-here.ts";
 import { Page } from "./pages/page.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
+import { afterSignOut } from "./pages/sign-out.ts";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
 import { CommandMenu } from "./ui/command-menu.tsx";
@@ -26,7 +38,11 @@ const frame = (
 );
 const ProjectsPage = part(async () => (await import("./pages/projects.tsx")).ProjectsPage, frame);
 // Beside the session, which it waits for anyway.
-if (location.pathname === "/") loadEarly(ProjectsPage);
+if (location.pathname === "/" && signedInHere()) loadEarly(ProjectsPage);
+const StartFromSentence = part(
+  async () => (await import("./pages/start-from-sentence.tsx")).StartFromSentence,
+  frame,
+);
 /** A page that shows its frame at once, while its code is on its way. */
 function framed<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
   const Content = lazy(load) as unknown as ComponentType<P>;
@@ -98,14 +114,29 @@ export function App() {
 let owner: string | undefined;
 
 function Pages() {
+  const [path, go] = useLocation();
   const session = useSession();
   const [, shared] = useRoute("/shared-style/:id");
   const unsaved = useUnsaved((s) => s.unsaved);
   const user = useRef<{ id: string; email: string } | null>(null);
-  if (!session) return null;
-  const now = session.data?.user;
+  const now = session?.data?.user;
   // Unsaved edits live in the open editor, so it stays until their owner has signed in again.
-  if (!unsaved || !user.current) user.current = now ?? null;
+  if (session && (!unsaved || !user.current)) user.current = now ?? null;
+  const known = session && !session.error;
+  const email = now?.email;
+  useEffect(() => {
+    if (known) noteSignedIn(!!email);
+    if (email) claimSentence(email);
+  }, [known, email]);
+  const isOut = known && !user.current;
+  // Before anything is drawn, so that the sign-in page of the old address does not flash.
+  useLayoutEffect(() => {
+    if (!isOut || !afterSignOut.goTo) return;
+    go(afterSignOut.goTo, { replace: true });
+    afterSignOut.goTo = "";
+  }, [isOut, go]);
+  // A visitor who comes to sign in need not wait to hear that nobody is signed in.
+  if (!session) return path === "/sign-in" && !signedInHere() ? <SignInPage /> : null;
 
   // Opens without an account too.
   if (shared)
@@ -115,12 +146,12 @@ function Pages() {
     if (user.current.id !== owner) return <StartAgain />;
     return (
       <>
-        <SignedIn key={user.current.id} />
+        <SignedIn key={user.current.id} email={user.current.email} />
         {now?.id !== user.current.id && <SignInAgain email={user.current.email} />}
       </>
     );
   }
-  if (!session.error) return <SignInPage />;
+  if (!session.error) return path === "/" ? <Landing /> : <SignInPage />;
   return (
     <EmptyState
       className="h-full bg-bg-1"
@@ -169,7 +200,14 @@ function SharedStyle(props: { id: string; signedIn: boolean }) {
   );
 }
 
-function SignedIn() {
+/** The projects, or a new one for somebody who comes with a sentence from the landing page. */
+function StartPage({ email }: { email: string }) {
+  const [comes, setComes] = useState(() => hasSentence(email));
+  if (comes) return <StartFromSentence email={email} onNone={() => setComes(false)} />;
+  return <ProjectsPage />;
+}
+
+function SignedIn({ email }: { email: string }) {
   const [queries] = useState(createQueries);
   // So that a project opens at once from the start page, and the start page from a project.
   useEffect(() => {
@@ -179,7 +217,9 @@ function SignedIn() {
   return (
     <QueryClientProvider client={queries}>
       <Switch>
-        <Route path="/" component={ProjectsPage} />
+        <Route path="/">
+          <StartPage email={email} />
+        </Route>
         <Route path="/bin" component={BinPage} />
         <Route path="/settings/:section?">
           {({ section }) => <SettingsPage section={section} />}

@@ -1,7 +1,9 @@
 import { newId } from "@picassio/core";
 import { createStore } from "zustand";
 import { playback } from "../editor/playback.ts";
+import { alone } from "../lib/alone.ts";
 import type { ApiError } from "../lib/api.ts";
+import { drafts } from "./drafts.ts";
 import { addTyping, mergeLoaded, putMessage, type Typing } from "./live.ts";
 import type { ChatRemote, Message } from "./server.ts";
 import { type Attachment, type Chat, isActive, type NewTurn, type Turn } from "./types.ts";
@@ -74,24 +76,6 @@ const waiting = {
   },
 };
 
-/** The text being written in each chat survives a reload too, in its own tab. */
-const drafts = {
-  key: (id: string) => `picassio.chat.draft.${id}`,
-  read(id: string): string {
-    try {
-      return sessionStorage.getItem(this.key(id)) ?? "";
-    } catch {
-      return "";
-    }
-  },
-  write(id: string, text: string) {
-    try {
-      if (text) sessionStorage.setItem(this.key(id), text);
-      else sessionStorage.removeItem(this.key(id));
-    } catch {}
-  },
-};
-
 /** On its way, or sent without a reply: the server may have it already. */
 interface Unanswered extends NewTurn {
   chatId: string | null;
@@ -116,10 +100,6 @@ const unansweredIn = {
     } catch {}
   },
 };
-
-/** One tab at a time. A page without a secure address has no locks: there the ids still help. */
-const alone = async <T>(name: string, run: () => Promise<T>): Promise<T> =>
-  navigator.locks ? navigator.locks.request(name, run) : run();
 
 export function createChat(remote: ChatRemote, projectId: string) {
   return createStore<ChatState>()((set, get) => {
@@ -352,7 +332,8 @@ export function createChat(remote: ChatRemote, projectId: string) {
       messages: [],
       older: false,
       loading: true,
-      draft: { text: "", added: [] },
+      // Shown before the list of chats is here, so that typing at once goes on from it.
+      draft: { text: drafts.isFirst(projectId) ? drafts.read(projectId) : "", added: [] },
       queue: [],
       error: null,
 

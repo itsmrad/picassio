@@ -11,7 +11,7 @@ for (const theme of ["dark", "light"]) {
       // Text cannot be read half way through a change of colour, and a check can land there.
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
-      await page.goto("/");
+      await page.goto("/sign-in");
       await expect(page.getByLabel("Email")).toBeVisible();
       await check(page);
       for (const path of ["/forgot-password", "/new-password?token=any", "/confirm-email"]) {
@@ -19,7 +19,6 @@ for (const theme of ["dark", "light"]) {
         await expect(page.locator("input")).toBeVisible();
         await check(page);
       }
-      await page.goto("/");
       await signUp(page);
       await check(page);
       await newProject(page);

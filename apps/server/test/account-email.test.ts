@@ -237,7 +237,7 @@ test("Google never opens an account that someone else made with the address", as
   const { email } = await emailOf(stranger.userId);
   expect((await confirm(await linkFor(email, 1))).status).toBe(200);
   expect(await withGoogle(email)).toEqual({
-    to: "http://localhost:5173/?error=account_not_linked",
+    to: "http://localhost:5173/sign-in?error=account_not_linked",
     signedIn: false,
   });
   const { db } = server.services.database;

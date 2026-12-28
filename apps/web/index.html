@@ -13,7 +13,28 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <!-- Asked at once, not when the app has loaded. Must match how lib/api.ts asks. -->
     <link rel="preload" as="fetch" href="/api/auth/get-session" crossorigin="use-credentials" />
-    <title>Picassio</title>
+    <title>Picassio: type a sentence, get a video you can post</title>
+    <script>
+      // The title above is that of the landing page. Same rule as main.tsx.
+      if (location.pathname !== "/" || localStorage.getItem("picassio.signed-in")) document.title = "Picassio";
+    </script>
+    <meta
+      name="description"
+      content="Write one sentence, and Picassio makes the video. It works with your own API key, or with the Claude Code on your own computer."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Picassio" />
+    <meta property="og:title" content="Picassio: type a sentence, get a video you can post" />
+    <meta
+      property="og:description"
+      content="Write one sentence, and Picassio makes the video. It works with your own API key, or with the Claude Code on your own computer."
+    />
+    <!-- Other sites need the whole address, which apps/server/src/web-app.ts puts in front. -->
+    <meta property="og:image" content="/landing/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Picassio: type a sentence, get a video you can post" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <div id="root"></div>

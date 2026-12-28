@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "@fontsource-variable/hanken-grotesk";
+/* The landing page has styles of its own, which nobody else downloads. */
+@source not "./landing";
 
 /* Sizes for a finger: a narrow window, and every screen that is touched. For layout use `max-md`. */
 @custom-variant touch {

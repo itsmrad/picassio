@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { openMailbox } from "../../server/test/mailbox.ts";
 import { startProcess } from "../../server/test/process.ts";
 import { test as base, expect, type Page } from "./base.ts";
-import { PASSWORD } from "./helpers.ts";
+import { createAccount, landing, PASSWORD } from "./helpers.ts";
 import { freePort } from "./server.ts";
 
 /** Lets a test sign a link that is already too old. */
@@ -52,11 +52,8 @@ const linkFor = async (address: string, count: number) => {
 };
 /** Fills in the form for a new account. */
 const signUp = async (page: Page, email = `mail-${crypto.randomUUID()}@example.com`) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Create an account" }).click();
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Create account" }).click();
+  await page.goto("/sign-in?new");
+  await createAccount(page, email);
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
   return email;
 };
@@ -67,7 +64,7 @@ const signIn = async (page: Page, email: string, password: string) => {
 };
 const press = (page: Page) => page.getByRole("button", { name: "Confirm email address" }).click();
 const askForReset = async (page: Page, email: string) => {
-  await page.goto("/");
+  await page.goto("/sign-in");
   await page.getByRole("link", { name: "Forgot password?" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send link" }).click();
@@ -101,7 +98,7 @@ test("a forgotten password is replaced, and other devices are signed out", async
   await expect(keys).toHaveAttribute("href", "/settings/your-keys");
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
+  await expect(landing(page)).toBeVisible();
 
   await elsewhere.getByRole("link", { name: "Sign in" }).click();
   await elsewhere.getByLabel("Email").fill(email);
@@ -168,6 +165,25 @@ test("a new account confirms its address, also after the first link has expired"
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
 });
 
+test("a sentence from the landing page waits for the account that is confirmed in another tab", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await landing(page).getByRole("textbox").first().fill("A fox finds a friend.");
+  await page.keyboard.press("Enter");
+  const email = await createAccount(page, `mail-${crypto.randomUUID()}@example.com`);
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(await linkFor(email, 1));
+  await press(other);
+  await other.getByRole("link", { name: "Sign in" }).click();
+  await signIn(other, email, PASSWORD);
+  await expect(other.getByRole("textbox", { name: "Message" })).toHaveValue(
+    "A fox finds a friend.",
+  );
+});
+
 test("an address that is taken looks like a new one, and its owner gets an email", async ({
   page,
 }) => {
@@ -193,7 +209,7 @@ test("the pages say when the server cannot send email", async ({ page }) => {
 
   const say = page.getByText("This server cannot send email. Keep your password safe");
   const create = page.getByRole("button", { name: "Create an account" });
-  await page.goto("/");
+  await page.goto("/sign-in");
   await create.click();
   await expect(page.getByLabel("Password")).toBeVisible();
   await expect(say).toBeHidden();
@@ -215,7 +231,7 @@ test("no connection is said, and the address stays", async ({ page }) => {
 });
 
 test("someone Google sent back is told to use the password", async ({ page }) => {
-  await page.goto("/?error=account_not_linked");
+  await page.goto("/sign-in?new&error=account_not_linked");
   await expect(
     page.getByText("This address has a password. Sign in with it, or reset it."),
   ).toBeVisible();

@@ -1,0 +1,59 @@
+/* The page's own styles, so that the rest of the app does not carry them. Tailwind does not read this
+   folder: see styles.css. Colours are the variables of styles.css. */
+.landing {
+  min-height: 100%;
+  padding: 16px;
+  background: var(--bg-1);
+  font-size: 16px;
+  line-height: 24px;
+}
+.landing header,
+.landing main {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.landing header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.landing header a,
+.landing button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.landing main {
+  display: grid;
+  gap: 48px;
+  padding: 48px 0;
+}
+.landing h1 {
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 44px;
+}
+.landing h2 {
+  font-weight: 600;
+}
+.landing form {
+  display: grid;
+  gap: 8px;
+}
+.landing textarea {
+  padding: 12px;
+  border: 1px solid var(--line-control);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+.landing textarea::placeholder {
+  color: var(--text-3);
+}
+.landing button {
+  justify-self: start;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+}

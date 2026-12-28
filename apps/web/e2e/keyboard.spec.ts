@@ -35,7 +35,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // Sign up. A mistake puts the focus on the field to change.
-  await page.goto("/");
+  await page.goto("/sign-in");
   await expect(page.getByLabel("Email")).toBeFocused();
   await tabTo(page, button("Create an account"));
   await keyboard.press("Enter");

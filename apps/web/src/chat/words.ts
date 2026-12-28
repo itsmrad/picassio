@@ -1,4 +1,5 @@
 import { type Canvas, clipEnd, findClip, framesToDecimals, type ProjectDoc } from "@picassio/core";
+import { MOST_LETTERS } from "./drafts.ts";
 import type { Attachment } from "./types.ts";
 
 /** `1:05.2`. Tenths only when they say something. */
@@ -34,7 +35,6 @@ export function dollars(usd: number): string {
   return `$${usd.toFixed(2)}`;
 }
 
-const MOST_LETTERS = 8000;
 const MOST_CLIPS = 500;
 /** What to say about more clips than the server takes with a message, or null. */
 export function tooMany(attachments: Attachment[]): string | null {

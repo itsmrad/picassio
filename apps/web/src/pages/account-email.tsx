@@ -288,9 +288,12 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Loads the app anew, because the session may have ended. */
+/** Loads the app anew, because the session may have ended. Whoever is still signed in goes on to it. */
 const ToApp = ({ children }: { children: string }) => (
-  <a href="/" className="justify-self-start font-medium underline underline-offset-3 touch:py-3">
+  <a
+    href="/sign-in"
+    className="justify-self-start font-medium underline underline-offset-3 touch:py-3"
+  >
     {children}
   </a>
 );

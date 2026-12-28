@@ -1,5 +1,5 @@
 import { expect, test } from "./base.ts";
-import { newProject, PASSWORD, signUp } from "./helpers.ts";
+import { landing, newProject, PASSWORD, signUp } from "./helpers.ts";
 
 test("a person deletes their account, after reading what goes and giving the password", async ({
   page,
@@ -23,11 +23,13 @@ test("a person deletes their account, after reading what goes and giving the pas
   await page.screenshot({ path: info.outputPath("phone.png") });
   await dialog.getByLabel("Your password").fill(PASSWORD);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
+  await expect(landing(page)).toBeVisible();
+  await expect(page).toHaveURL("/");
   await expect(page.getByText("Your account is deleted.", { exact: true })).toBeVisible();
 
   expect(await page.evaluate((key) => localStorage.getItem(key), waiting)).toBeNull();
 
+  await page.goto("/sign-in");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -71,4 +73,6 @@ test("a person without a password types their email address", async ({ page }, i
   await page.keyboard.press("Enter");
   await expect(page.getByText("Your account is deleted.", { exact: true })).toBeVisible();
   expect(sent).toEqual(["somebody@example.com", email]);
+  // What is deleted may be asked for once more while the test ends.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });

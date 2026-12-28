@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { ApiError, api, auth, read } from "../lib/api.ts";
+import { afterSignOut } from "../pages/sign-out.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { Field } from "../ui/field.tsx";
@@ -31,7 +32,7 @@ function forgetWords() {
   try {
     for (const kept of [localStorage, sessionStorage])
       for (const key of Object.keys(kept))
-        if (/^picassio\.(chat|brief)\./.test(key)) kept.removeItem(key);
+        if (/^picassio\.(chat|brief|landing)\./.test(key)) kept.removeItem(key);
   } catch {}
 }
 
@@ -81,7 +82,8 @@ function Form({ onClose }: { onClose(): void }) {
     }
     forgetWords();
     toast("Your account is deleted.");
-    // Clears the cookie, and shows the way to sign in.
+    afterSignOut.goTo = "/";
+    // Clears the cookie, and leads out of the app.
     await auth.signOut().catch(() => {});
     auth.$store.notify("$sessionSignal");
   };

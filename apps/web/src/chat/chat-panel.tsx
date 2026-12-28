@@ -17,6 +17,7 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { menuSurface } from "../ui/menu-items.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { Composer } from "./composer.tsx";
+import { drafts } from "./drafts.ts";
 import { useEdits } from "./edits.ts";
 import { menuRow } from "./picker.tsx";
 import { serverChat, toTurns, useEngines } from "./server.ts";
@@ -36,7 +37,7 @@ export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
   const [video, setVideo] = useState(startsWithBrief);
-  const [wasOpen, setWasOpen] = useState(false);
+  const [focused, setFocused] = useState(() => drafts.isFirst(projectId));
   const newest = useRun(projectId);
   const { run } = newest;
   useRunNews(newest, video);
@@ -61,7 +62,7 @@ export function ChatPanel() {
                 // Or a reload would open the brief again.
                 history.replaceState(null, "");
                 setVideo(false);
-                setWasOpen(true);
+                setFocused(true);
               }}
             >
               Back to chat
@@ -75,7 +76,7 @@ export function ChatPanel() {
         chat && (
           <Conversation
             chat={chat}
-            focused={wasOpen}
+            focused={focused}
             line={<RunLine run={run} seen={state === seen} onOpen={() => setVideo(true)} />}
             onVideo={() => setVideo(true)}
           />

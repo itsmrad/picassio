@@ -241,7 +241,7 @@ export function createAuth(
     },
     onAPIError: {
       // Our sign-in page says what went wrong with Google.
-      errorURL: link("/"),
+      errorURL: link("/sign-in"),
       onError: (err) => {
         const refused = (err as { statusCode?: number }).statusCode;
         if (!refused || refused >= 500) log.error({ err }, "signing in failed");

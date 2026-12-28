@@ -84,6 +84,26 @@ time. `index.html` asks for the session, and for the page at this address, befor
 `npm run size --workspace @picassio/web` fails when a page is more than a tenth over
 `apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
 
+## The landing page
+
+`apps/web/src/landing` is what a visitor sees at `/`. `main.tsx` shows it without the app, which loads
+at the first press. Tailwind does not read this folder: its styles are in `landing.css`, so that nobody
+else downloads them. Its films and pictures go into `apps/web/public/landing`, and browsers keep them
+for a day. `index.html` holds its title and description, and is the same file for every address.
+
+- **No waiting, no flash.** Only the server knows who is signed in, and the first paint cannot wait for
+  it. So the browser remembers that somebody was signed in (`lib/signed-in-here.ts`). Without that the
+  landing page shows at once. With it nothing shows until the session is known, and then the projects.
+- **The sentence** (`kept-sentence.ts`) is kept for a day. It belongs to the tab where it was typed, and
+  after signing up to that email address, so that it also comes through a link opened in another tab, and
+  nobody else at the computer finds it. `startWith` keeps a sentence and goes on with it.
+- **It is written into the chat, not sent.** Once somebody is signed in, `pages/start-from-sentence.tsx`
+  makes a vertical project whose message field holds the sentence. Sending can cost money, and somebody
+  new has nothing linked yet. It stays there, also when the tab is closed, until it is sent.
+- **Where people end up.** `/sign-in` leads to `/` once somebody is signed in, and `/sign-in?new` starts
+  with a new account. Any other address asks to sign in and then goes on there. Signing out leads to
+  `/sign-in`, deleting the account to `/`.
+
 ## Help
 
 The guides in `docs/*.md` and their pictures are built into the app (`apps/web/src/help`), so their

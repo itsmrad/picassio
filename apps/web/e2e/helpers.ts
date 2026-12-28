@@ -7,14 +7,25 @@ export async function signUp(
   page: Page,
   email = `e2e-${crypto.randomUUID()}@example.com`,
 ): Promise<string> {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Create an account" }).click();
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Create account" }).click();
+  await page.goto("/sign-in?new");
+  await createAccount(page, email);
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
   return email;
 }
+
+/** Fills in the open form for a new account. */
+export async function createAccount(
+  page: Page,
+  email = `e2e-${crypto.randomUUID()}@example.com`,
+): Promise<string> {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+  return email;
+}
+
+/** The whole landing page, whatever stands on it. */
+export const landing = (page: Page) => page.locator(".landing");
 
 /**
  * Makes a project and ends in the editor, with everything it asked the server for. A test that

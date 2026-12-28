@@ -1,5 +1,6 @@
 import type { AssetRef } from "@picassio/core";
 import { create } from "zustand";
+import { drafts } from "../chat/drafts.ts";
 import type { SmartName } from "./smart.ts";
 
 export const TABS = [
@@ -36,11 +37,13 @@ export const useDock = create<DockState>()(() => ({
 
 /** The start page opened this project to write what its video is about. */
 export const startsWithBrief = () => history.state?.brief === true;
+/** The chat is what the person came for: the brief is in it, or their first words wait there. */
+export const startsInChat = (projectId: string) => startsWithBrief() || drafts.isFirst(projectId);
 
 /** For a project that opens. One without clips starts where they come from. */
-export const startDock = (empty: boolean) =>
+export const startDock = (projectId: string, empty: boolean) =>
   useDock.setState({
-    tab: !empty ? lastTab() : startsWithBrief() ? "chat" : "library",
+    tab: !empty ? lastTab() : startsInChat(projectId) ? "chat" : "library",
     moments: null,
   });
 

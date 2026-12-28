@@ -34,10 +34,12 @@ function bytes(names: Set<string>): number {
   );
 }
 
+const app = ["index.html", "src/app.tsx"];
 const EDITOR = "src/pages/editor.tsx";
-const editor = needs(["index.html", EDITOR]);
+const editor = needs([...app, EDITOR]);
 const sizes: Record<string, number> = {
-  "sign-in and start": bytes(needs(["index.html", "src/pages/projects.tsx"])),
+  "landing page": bytes(needs(["index.html", "src/landing/landing-page.tsx"])),
+  "sign-in and start": bytes(needs([...app, "src/pages/projects.tsx"])),
   editor: bytes(editor),
   "editor with every panel": bytes(needs([...editor, ...manifest[EDITOR]!.dynamicImports!])),
 };

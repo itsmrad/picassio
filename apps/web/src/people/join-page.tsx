@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { api, auth, read } from "../lib/api.ts";
-import { signOut } from "../pages/page.tsx";
+import { signOut } from "../pages/sign-out.ts";
 import { Problem } from "../settings/parts.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";

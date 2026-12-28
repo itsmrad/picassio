@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "./base.ts";
-import { addTitle, newProject, PASSWORD, savedTitles, signUp } from "./helpers.ts";
+import { addTitle, landing, newProject, PASSWORD, savedTitles, signUp } from "./helpers.ts";
 
 const cutOff = (page: Page) => page.route("**/api/**", (route) => route.abort());
 const reconnect = (page: Page) => page.unroute("**/api/**");
@@ -165,6 +165,7 @@ test("the next account in the same tab does not see the last one's projects", as
   await expect(page.getByRole("link", { name: "Untitled project" })).toBeVisible();
   await page.context().clearCookies();
   await returnToTab(page);
+  await landing(page).getByRole("link", { name: "Sign in" }).first().click();
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.route("**/api/projects", (route) => route.abort());
   await page.getByLabel("Email").fill(`e2e-${crypto.randomUUID()}@example.com`);
@@ -178,7 +179,7 @@ test("the next account in the same tab does not see the last one's projects", as
 });
 
 test("signing in says what went wrong, and keeps what was typed", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/sign-in");
   await page.getByLabel("Email").fill("someone@example.com");
   await page.getByLabel("Password").fill("x".repeat(129));
   await returnToTab(page);

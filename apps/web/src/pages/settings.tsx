@@ -17,7 +17,8 @@ import { Input } from "../ui/input.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { toast } from "../ui/toast.tsx";
 import { usePageTitle } from "../ui/use-page-title.ts";
-import { Page, signOut } from "./page.tsx";
+import { Page } from "./page.tsx";
+import { signOut } from "./sign-out.ts";
 
 const SECTIONS: Record<SettingsId, ComponentType> = {
   account: Account,
@@ -107,7 +108,7 @@ function Account() {
       </section>
       <Password />
       <section>
-        <Button onClick={() => void signOut()}>Sign out</Button>
+        <Button onClick={() => void signOut("/sign-in")}>Sign out</Button>
       </section>
       <DeleteAccount email={data?.user.email} />
     </>

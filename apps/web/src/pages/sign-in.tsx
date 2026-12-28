@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useUnsaved } from "../editor/unsaved.ts";
+import { keepSentenceFor } from "../landing/kept-sentence.ts";
 import { api, auth, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -41,16 +42,18 @@ export const SignInAgain = ({ email }: { email: string }) => (
 
 /** `again`: the email of the account that must come back. */
 function SignInForm({ again }: { again?: string }) {
-  const [isNew, setNew] = useState(false);
+  const [asked] = useState(() => new URLSearchParams(window.location.search));
+  const refused = asked.get("error") === "account_not_linked";
+  // The landing page leads to /sign-in?new.
+  const [isNew, setNew] = useState(!again && !refused && asked.has("new"));
   const [email, setEmail] = useState(again ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [mustConfirm, setMustConfirm] = useState(false);
-  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(() => {
+  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(
     // Signing in with Google comes back here when it was refused.
-    const code = new URLSearchParams(window.location.search).get("error");
-    return code === "account_not_linked" ? explain({ code, status: 401 }) : null;
-  });
+    refused ? explain({ code: "account_not_linked", status: 401 }) : null,
+  );
 
   // The button that was pressed is off while it works, so the focus would be lost.
   const form = useRef<HTMLFormElement>(null);
@@ -78,7 +81,10 @@ function SignInForm({ again }: { again?: string }) {
         ? await auth.signUp.email({ email, password, name: email.split("@")[0]! })
         : await auth.signIn.email({ email, password });
       if (refused) setError(explain({ ...refused, confirmFirst: setup.data?.confirmFirst }));
-      else if (!data.token) setMustConfirm(true);
+      else if (!data.token) {
+        keepSentenceFor(email);
+        setMustConfirm(true);
+      }
     } catch {
       setError(explain({ status: 0 }));
     }

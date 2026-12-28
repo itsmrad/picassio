@@ -9,15 +9,8 @@ import { Button } from "../ui/button.tsx";
 import { focusHeading } from "../ui/focus-heading.ts";
 import { Menu, menuItem } from "../ui/menu.tsx";
 import { useActions } from "../ui/shortcuts.ts";
-import { toast } from "../ui/toast.tsx";
 import { useProjectFinder } from "./project-finder.ts";
-
-export async function signOut() {
-  const { error } = await auth.signOut().catch(() => ({ error: true }));
-  if (error) {
-    toast("You are still signed in. Check your connection, then try again.", { kind: "error" });
-  }
-}
+import { signOut } from "./sign-out.ts";
 
 interface PageProps {
   children: ReactNode;
@@ -67,7 +60,7 @@ function AccountMenu() {
   // The menu shows which theme is on.
   useTheme((s) => s.theme);
   const settings = { label: "Settings", group: "Account", run: () => go("/settings") };
-  const leave = { label: "Sign out", group: "Account", run: () => void signOut() };
+  const leave = { label: "Sign out", group: "Account", run: () => void signOut("/sign-in") };
   useActions([
     { label: "All projects", group: "Projects", run: () => go("/") },
     { label: "Make clips from a long video", group: "Projects", run: () => go("/clips") },
