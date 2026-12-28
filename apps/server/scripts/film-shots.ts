@@ -10,9 +10,14 @@ import { openShots } from "../src/shots/browser.ts";
  *   tsx scripts/film-shots.ts <folder> look [shot]...
  * The folder has `voice.json` with the lines and the times of their words, their sound as `line-0.f32`,
  * and one file for each line in `shots`, in order.
+ *
+ * With SCENES_SANDBOX=false it films only with `--own-pages`: pages that you wrote or read yourself.
+ * Never use that for pages that the assistant wrote for someone. Only the sandbox makes those safe.
  */
 
-const [folder = ".", what = "look", ...more] = process.argv.slice(2);
+const OWN = "--own-pages";
+const words = process.argv.slice(2);
+const [folder = ".", what = "look", ...more] = words.filter((word) => word !== OWN);
 /** Quiet before and after a line, and at the end of the film. */
 const [BEFORE, AFTER, END] = [0.1, 0.18, 0.8];
 
@@ -37,6 +42,12 @@ const shots = names.map((name, i) => {
   };
 });
 const config = loadConfig({ ...process.env, NODE_ENV: "test" });
+if (!config.SCENES_SANDBOX && !words.includes(OWN)) {
+  console.error(
+    `The browser's sandbox is off. Turn it on, or add ${OWN} if you wrote these pages.`,
+  );
+  process.exit(1);
+}
 const never = new AbortController().signal;
 const run = (args: string[], write?: (stdin: NodeJS.WritableStream) => Promise<void>) =>
   new Promise<void>((done, fail) => {
