@@ -16,6 +16,9 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.goto("/styles");
 });
 
+// The page may still be asking when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
 test("a style is learned from an uploaded video, then changed and locked", async ({ page }) => {
   test.setTimeout(60_000);
   const dir = await mkdtemp(join(tmpdir(), "picassio-e2e-video-"));
