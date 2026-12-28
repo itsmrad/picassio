@@ -12,6 +12,7 @@ import {
 import { imagesIn, readGraphic } from "@picassio/graphics";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
+import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -52,7 +53,7 @@ export async function requestExport(
   services: Services,
   input: { projectId: string; ownerId: string; settings: ExportSettings; runId?: string },
 ) {
-  const { projects, jobs, storage, config } = services;
+  const { projects, jobs, storage, config, assets, database } = services;
   const { projectId, ownerId, settings, runId } = input;
   const project = await projects.get(projectId, ownerId);
   const plan = planExport(project.doc, settings);
@@ -61,7 +62,10 @@ export async function requestExport(
   }
   await sources(services, project.doc, ownerId);
   const bytes = expectedBytes(plan, settings);
-  await services.assets.checkRoom(ownerId, bytes + (await unfinishedBytes(services, ownerId)));
+  const checkRoom = async (tx: Db | Tx) =>
+    assets.checkRoom(ownerId, bytes + (await unfinishedBytes(tx, ownerId)), tx);
+  // Refused before the project is saved, when that is clear already.
+  await checkRoom(database.db);
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");
@@ -74,11 +78,21 @@ export async function requestExport(
     await rm(file, { force: true });
   }
   const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes, runId };
-  return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } });
+  try {
+    return await database.db.transaction(async (tx) => {
+      // Again, because several asked for at once must not all see the same free room.
+      await lockOwner(tx, ownerId);
+      await checkRoom(tx);
+      return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } }, tx);
+    });
+  } catch (error) {
+    await storage.remove([snapshot]);
+    throw error;
+  }
 }
 
 /** The room that this person's other exports will take once they are done. */
-async function unfinishedBytes({ database: { db } }: Services, ownerId: string): Promise<number> {
+async function unfinishedBytes(db: Db | Tx, ownerId: string): Promise<number> {
   const [row] = await db
     .select({ bytes: sql<number>`coalesce(sum((${jobTable.payload}->>'bytes')::float8), 0)` })
     .from(jobTable)
