@@ -9,6 +9,7 @@ import { toldIn, usualPace, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
+import { whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest } from "../../generate/request.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
@@ -34,10 +35,11 @@ import type { Scene } from "../../scenes/store.ts";
 import { type Heard, listenTo } from "../../scenes/voices.ts";
 import { newWork } from "../../work.ts";
 import { Draft } from "../draft.ts";
-import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
+import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
-import { findVoice } from "./making.ts";
+import { findVoice, refuseWithoutKey, voicesToChoose } from "./making.ts";
+import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, patienceMs } from "./waiting.ts";
 
@@ -219,40 +221,43 @@ export const sceneVoices = defineTool({
   does: "generate",
   async run(session, input) {
     const { generate, scenes } = session.services;
-    const { ownerId, projectId, groupId } = session.options;
+    const { ownerId, projectId } = session.options;
     const { film, name } = await sceneCalled(session, input.scene);
+    const ready = (await whatIsReady(session.services, ownerId)).voice;
+    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
     const ask = (prompt: string, title: string) =>
       GenerateRequest.parse({ kind: "voice", prompt, name: title, model: input.model, projectId });
     if (!Object.keys(input.voices).length) {
-      const found = await findVoice(session, ask("Hello", "voice"), "list");
-      return { text: "list" in found ? found.list : "" };
+      return { text: voicesToChoose(ready, input.model).text };
     }
+    refuseWhileClosed(session);
+    refuseWithoutKey(ready, input.model);
     const wanted = linesOf(film).filter(
       (line) => !line.voice && Object.hasOwn(input.voices, speakerOf(line)),
     );
     if (!wanted.length) return { text: "Every line of these speakers has a voice already." };
     const requests = [];
-    let usd = 0;
+    let [usd, mostUsd, model] = [0, 0, ""];
     for (const line of wanted) {
       const text = spokenText(line.text);
       const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
       const pace = film.pace ?? (film.way && usualPace(film.way));
       if (pace) request.params = { speed: speedOf(pace) };
-      const found = await findVoice(session, request, input.voices[speakerOf(line)]!);
-      if ("list" in found) return { text: found.list };
-      Object.assign(request, found);
-      usd += (await generate.estimate(request, ownerId)).usd;
+      Object.assign(request, findVoice(ready, input.model, input.voices[speakerOf(line)]!));
+      const price = await generate.estimateMost(request, ownerId);
+      refuseWithoutKey(ready, price.model);
+      usd += price.usd;
+      mostUsd += price.mostUsd;
+      model = price.model;
       requests.push({ line, request });
     }
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `These ${wanted.length} lines would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Make the story shorter.`;
-      throw new AppError(402, "too_expensive", text);
-    }
+    const count = wanted.length;
+    const what = `${count} ${count === 1 ? "voice" : "voices"}`;
+    await checkLimit(session, { kind: "voice", count, what, usd, model }, mostUsd);
     try {
       for (const { line, request } of requests) {
         const context = { ownerId, projectId, purpose: "voice" };
-        const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
-        const asset = await generate.start({ ...context, ...run }, request);
+        const asset = await generate.start({ ...context, ...session.mediaSpend }, request);
         session.library.unshift(asset);
         line.voice = asset.id;
       }
