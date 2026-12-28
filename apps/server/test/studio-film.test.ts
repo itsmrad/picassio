@@ -1,8 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "@picassio/core";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { styleExamples, styles } from "../src/db/schema.ts";
+import { jobs, styleExamples, styles } from "../src/db/schema.ts";
 import type { GenerateRequest } from "../src/generate/request.ts";
 import { cameraMove } from "../src/studio/camera.ts";
 import { cutLine, voicedOf } from "../src/studio/film.ts";
@@ -332,6 +332,45 @@ test("a picture that was arriving when the person stopped cannot spoil the one t
     const { body } = await ana("GET", `/api/runs/${runId}/tasks/${key}`);
     expect(body.output?.failed, key).toBeUndefined();
   }
+  expect(sent.filter((kind) => kind === "png")).toHaveLength(7);
+  expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
+}, 40_000);
+
+test("a try that was about to hand in its picture lets the one that took over do it", async () => {
+  const { assets, database } = world.services;
+  const waiting = Promise.withResolvers<void>();
+  const takenOver = Promise.withResolvers<string>();
+  let held = false;
+  const { db } = database;
+  const transaction = db.transaction.bind(db);
+  vi.spyOn(db, "transaction").mockImplementation(async (work, config) => {
+    // The first shot whose picture is complete stands still right before it is handed in.
+    const { stack = "" } = new Error();
+    const handsIn = stack.includes("Generate.make ") && !stack.includes("spending");
+    if (!held && handsIn && ordered("image").length > 3) {
+      held = true;
+      waiting.resolve();
+      await takenOver.promise;
+    }
+    return transaction(work, config);
+  });
+  const update = assets.update.bind(assets);
+  vi.spyOn(assets, "update").mockImplementation(async (id, change, tx) => {
+    const asset = await update(id, change, tx);
+    if (held && change.error === null && !change.status) takenOver.resolve(id);
+    return asset;
+  });
+  const { runId } = await like(BLOCKY_JOKE, { first: "all" });
+  await waiting.promise;
+  await ana("POST", `/api/runs/${runId}/cancel`);
+  await goOn(runId);
+  await reach(runId, "succeeded");
+  // Two would read, and then remove, the same file.
+  const handedIn = and(
+    eq(jobs.type, "asset.ingest"),
+    sql`${jobs.payload}->>'assetId' = ${await takenOver.promise}`,
+  );
+  expect(await db.$count(jobs, handedIn)).toBe(1);
   expect(sent.filter((kind) => kind === "png")).toHaveLength(7);
   expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
 }, 40_000);
