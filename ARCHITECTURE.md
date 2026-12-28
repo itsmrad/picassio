@@ -496,6 +496,9 @@ kept, more reports are written down but do not hide it. A new public page that s
 plays a sound needs this link too. The page of a shared style shows only its name and values.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
+`asSaid` in `packages/core/src/said.ts` puts "₹1,499", "28 Dec", or "24/7" in words first, in English,
+Hindi, or Hindi with Latin letters, and `asWritten` gives the times back to the words as they are
+written, which is what captions show. A new voice goes through both, and is paid for by the spoken text.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
 base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
 file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,

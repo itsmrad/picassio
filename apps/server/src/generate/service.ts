@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { newId } from "@picassio/core";
+import { asWritten, newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
 import { lockAsker } from "../access/asker.ts";
 import { currentAsker } from "../access/current.ts";
@@ -26,6 +26,7 @@ import type { Projects } from "../projects/service.ts";
 import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
 import { sarvamVoice } from "../speech/sarvam.ts";
 import type { Voicer } from "../speech/types.ts";
+import { saidBy } from "../speech/voices.ts";
 import type { Storage } from "../storage.ts";
 import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
@@ -715,7 +716,8 @@ export class Generate {
     const params = { ...input.params };
     const request: FinalRequest = { ...input, model: model.id, referenceAssetIds: ids, params };
 
-    if (fullPrompt(request).length > model.maxPrompt) {
+    const sent = model.kind === "voice" ? saidBy(request).text : fullPrompt(request);
+    if (sent.length > model.maxPrompt) {
       refuse(`${label} takes up to ${model.maxPrompt.toLocaleString("en")} characters.`);
     }
     const problem = problemWithRoles(model, input);
@@ -999,13 +1001,17 @@ async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promi
   if (model.kind !== "voice") return maker!.make(making);
 
   const { key, request } = making;
-  const { bytes, mime, requestId, ...transcript } = await VOICERS[model.provider]!.speak(key, {
-    text: request.prompt,
+  const said = saidBy(request);
+  const { bytes, mime, requestId, ...heard } = await VOICERS[model.provider]!.speak(key, {
+    // Nothing but emojis is left to the voice.
+    text: said.text || request.prompt,
     voice: request.voice!,
     model: nameOf(model),
     language: request.params.language,
     speed: request.params.speed,
   });
+  // Captions show what is written, at the times at which it is said.
+  const transcript = { ...heard, words: asWritten(said, heard.words) };
   return { mime, source: bytes, transcript, requestId };
 }
 
@@ -1077,9 +1083,7 @@ export const nearestAspect = (aspects: string[], wanted: number) => {
 
 const shorten = (text: string) => (text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text);
 
-const unitsOf = ({ kind, prompt, durationMs }: FinalRequest): Record<string, number> =>
-  kind === "voice"
-    ? { characters: prompt.length }
-    : durationMs
-      ? { seconds: durationMs / 1000 }
-      : { count: 1 };
+const unitsOf = (request: FinalRequest): Record<string, number> => {
+  if (request.kind === "voice") return { characters: saidBy(request).text.length };
+  return request.durationMs ? { seconds: request.durationMs / 1000 } : { count: 1 };
+};
