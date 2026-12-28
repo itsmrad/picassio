@@ -310,12 +310,13 @@ export class Runs {
 
   /**
    * Continues after a review, a spending limit, a failure, or a cancellation. After a review,
-   * `version` is the plan the person read, so that nobody approves one they have not seen.
+   * `version` is the plan the person read, so that nobody approves one they have not seen. `input` is
+   * added to what the steps that are left are given.
    */
   async resume(
     runId: string,
     ownerId: string,
-    { version, budgetUsd }: { version?: number; budgetUsd?: number } = {},
+    { version, budgetUsd, input }: { version?: number; budgetUsd?: number; input?: Data } = {},
   ) {
     await this.owned(runId, ownerId);
     await this.change(runId, async (tx, run) => {
@@ -336,6 +337,11 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null, error: null })
         .where(and(eq(runTasks.runId, runId), inArray(runTasks.status, ["failed", "refused"])));
+      if (input)
+        await tx
+          .update(runTasks)
+          .set({ input: withMore(input) })
+          .where(unfinished(runId));
       return {
         patch: { ...REOPENED, keyId: currentKeyId() ?? null, ...(budgetUsd && { budgetUsd }) },
       };
@@ -381,7 +387,7 @@ export class Runs {
       if (input)
         await tx
           .update(runTasks)
-          .set({ input: sql`${runTasks.input} || ${JSON.stringify(input)}::jsonb` })
+          .set({ input: withMore(input) })
           .where(among(options.tasks));
       if (gone.length) await tx.delete(runTasks).where(among(gone));
       // The person has still not read it, so the steps wait until they continue the run.
@@ -783,6 +789,8 @@ export class Runs {
 
 const isLater = (task: Pick<RunTask, "spawnedBy" | "status">) =>
   task.spawnedBy === LATER && task.status !== "succeeded";
+
+const withMore = (input: Data) => sql`${runTasks.input} || ${JSON.stringify(input)}::jsonb`;
 
 const unfinished = (runId: string) =>
   and(eq(runTasks.runId, runId), ne(runTasks.status, "succeeded"));

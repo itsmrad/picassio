@@ -165,6 +165,17 @@ export class Studio {
     });
   }
 
+  /** Continues a run. Whoever stopped it has seen what is on the timeline by then. */
+  async resume(
+    runId: string,
+    ownerId: string,
+    options: { version?: number; budgetUsd?: number } = {},
+  ) {
+    const { runs } = this.deps;
+    const input = isAssembled(await runs.get(runId, ownerId)) ? SEEN : undefined;
+    return runs.resume(runId, ownerId, { ...options, input });
+  }
+
   /** Makes some scenes of a finished video again and exchanges them on the timeline. */
   async redoScenes(
     runId: string,
@@ -260,7 +271,7 @@ export class Studio {
           ? "This video is finished. Make its scenes again, or start a new video."
           : "This video is not on the timeline any more. Do the step that puts it together again.",
       );
-    const input = there ? { later: true } : undefined;
+    const input = there ? SEEN : undefined;
     return runs.redo(runId, ownerId, { tasks: keys, budgetUsd, input });
   }
 
@@ -501,11 +512,14 @@ export class Studio {
   private async order(ctx: TaskContext, make: (id: string) => Promise<Asset>): Promise<Asset> {
     const { made, jobId } = (ctx.task.output ?? {}) as { made?: string; jobId?: string };
     const { signal, task } = ctx;
+    // A person who continues the run gives the step a new job. A server that starts again does not.
+    const again = jobId !== task.jobId;
+    // They asked once, so this counts for one order, also when the server starts again meanwhile.
+    if (made && again) await ctx.keep({ made, jobId: task.jobId });
     const earlier =
       made &&
       (await this.deps.generate.pickUp(made, ctx.run.ownerId, {
-        // A person who continues the run gives the step a new job. A server that starts again does not.
-        again: jobId !== task.jobId,
+        again,
         signal,
       }));
     if (earlier) return this.ready(ctx, earlier);
@@ -580,9 +594,12 @@ export class Studio {
     const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
     const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
-    await this.commitOnce(ctx, run.id, `Make "${plan.title}"`, (doc) =>
+    const revision = await this.commitOnce(
+      ctx,
+      () => run.id,
+      `Make "${plan.title}"`,
       // The step was stopped right after it had done this.
-      hasClipsOf(doc, run.id) ? [] : assemble(doc, run.id, pieces, look, music),
+      (doc) => (hasClipsOf(doc, run.id) ? [] : assemble(doc, run.id, pieces, look, music)),
     );
 
     const failed = [...pictures.entries()].filter(([, p]) => p.failed);
@@ -593,37 +610,38 @@ export class Studio {
       plainOnes.length &&
         `${count(plainOnes.length, "scene is", "scenes are")} only a title: ${plainOnes.map((id) => sceneTitle(plan, id)).join(", ")}. Describe what you want there and make it again.`,
     ].filter((n) => typeof n === "string");
-    return { note: notes.join(" ") || undefined };
+    return { output: { revision }, note: notes.join(" ") || undefined };
   }
 
   /**
    * Commits once, even when the server stops right after it and the step runs again. When a person
-   * changes the project at the same moment, the edit is worked out again from what they made.
+   * changes the project at the same moment, the edit is worked out again from what they made. One undo
+   * takes back a group, and `groupAt` names it for the revision that is changed.
    */
   private async commitOnce(
     { run, task }: TaskContext,
-    groupId: string,
+    groupAt: (revision: number) => string,
     label: string,
     opsFor: (doc: ProjectDoc) => Op[],
-  ) {
+  ): Promise<number | undefined> {
     const { projects } = this.deps;
     const { projectId, ownerId } = run;
     const commitId = `${run.id}:${task.key}:${task.jobId}`;
     for (let tries = 1; ; tries++) {
-      if (await projects.savedAs(projectId, commitId)) return;
+      const saved = await projects.savedAs(projectId, commitId);
+      if (saved) return saved;
       const { doc, revision } = await projects.get(projectId, ownerId);
       try {
         const ops = opsFor(doc);
         if (!ops.length) return;
         const how = {
           label,
-          groupId,
+          groupId: groupAt(revision),
           commitId,
           author: "agent",
           onlyAtRevision: revision,
         } as const;
-        await projects.commit({ projectId, ownerId, ops, ...how });
-        return;
+        return (await projects.commit({ projectId, ownerId, ops, ...how })).revision;
       } catch (error) {
         if (error instanceof OpError)
           throw new PermanentError(
@@ -640,7 +658,7 @@ export class Studio {
   private async review(ctx: TaskContext): Promise<TaskResult> {
     const { setup } = inputOf(ctx.run);
     const { plan, pieces, drawn, project } = await this.gather(ctx);
-    const findings: Finding[] = await review(
+    const found: Finding[] = await review(
       { ai: this.deps.ai, spend: ctx.spend("review"), model: setup.reviewer!, signal: ctx.signal },
       {
         plan,
@@ -649,7 +667,11 @@ export class Studio {
         canvas: project.doc.canvas,
       },
     );
-    if (!findings.length) return { output: { findings } };
+    // Nothing is made for a scene that has to stay as it is.
+    const { doc } = await this.deps.projects.get(ctx.run.projectId, ctx.run.ownerId);
+    const findings = found.filter((f) => !blockedScene(doc, ctx.run.id, f.id, false));
+    const note = findings.length < found.length ? STAYED : undefined;
+    if (!findings.length) return { output: { findings }, note };
     const scenes = findings.map((f) => f.id);
     const notes = Object.fromEntries(findings.map((f) => [f.id, `${f.problem} ${f.change}`]));
     const redraw: NewTask = {
@@ -659,27 +681,34 @@ export class Studio {
       input: { scenes, notes },
     };
     const change = updateTask("review", scenes, [redraw]);
-    // What the first reviewer changes belongs to making the video, so one undo takes back both.
-    const first = !ctx.task.input.later;
+    const { seen } = ctx.task.input;
     return {
       output: { findings },
-      spawn: [redraw, { ...change, input: { ...change.input, withVideo: first } }],
+      note,
+      spawn: [redraw, { ...change, input: { ...change.input, withVideo: !seen } }],
     };
   }
 
   private async update(ctx: TaskContext): Promise<TaskResult> {
     const { pieces, pictures, look } = await this.gather(ctx);
     const { run, task } = ctx;
-    const { scenes, spoken, withVideo } = task.input as {
+    const { scenes, spoken, withVideo, seen } = task.input as {
       scenes: string[];
       spoken: string[];
       withVideo?: boolean;
+      seen?: boolean;
     };
+    const [made] = await ctx.outputs<{ revision?: number }>("assemble");
+    // What the first reviewer changes belongs to making the video, so one undo takes back both. Once
+    // the person has continued it or edited it, they undo only the review.
+    const groupAt = (revision: number) =>
+      withVideo && !seen && revision === made?.output.revision
+        ? run.id
+        : `${run.id}:${task.key}:${task.jobId}`;
     const chosen = pieces.filter((p) => scenes.includes(p.scene.id));
     let missing: string[] = [];
-    const groupId = withVideo ? run.id : `${run.id}:${task.key}:${task.jobId}`;
     const label = `Change ${count(chosen.length, "scene", "scenes")}`;
-    await this.commitOnce(ctx, groupId, label, (doc) => {
+    await this.commitOnce(ctx, groupAt, label, (doc) => {
       const result = replaceScenes(doc, run.id, chosen, look, spoken);
       missing = result.missing;
       return result.ops;
@@ -688,12 +717,16 @@ export class Studio {
     const failed = ordered.map((id) => pictures.get(id)?.failed).find(Boolean);
     const notes = [
       run.message,
-      missing.length && "Scenes that are locked or no longer on the timeline stayed as they are.",
+      missing.length && !run.message?.includes(STAYED) && STAYED,
       failed && `A new picture could not be made: ${failed}`,
     ];
     return { note: notes.filter(Boolean).join(" ") || undefined };
   }
 }
+
+/** Told to steps that change a video which its person already knows. */
+const SEEN = { seen: true };
+const STAYED = "Scenes that are locked or no longer on the timeline stayed as they are.";
 
 /** Edits of a person that can come between, one after another, before a step gives up. */
 const COMMIT_TRIES = 8;
