@@ -88,7 +88,7 @@ test("a problem with the address of an own service is shown there", async ({
 
 test("spending shows what was made, by company and project", async ({ page, project }) => {
   await page.goto("/settings/spending");
-  await expect(page.getByText("Nothing was spent in this time.")).toBeVisible();
+  await expect(page.getByText("Nothing was spent in this time")).toBeVisible();
   const { request } = page.context();
   const made = await request.post("/api/generate", {
     headers: { origin: new URL(page.url()).origin },
@@ -117,7 +117,8 @@ test("captions and the chat lead to the missing key too", async ({ page, project
   await page.getByRole("menuitem", { name: "Add as voice" }).click();
   await page.getByRole("tab", { name: "Captions" }).click();
   await page.getByRole("combobox", { name: "Spoken language" }).click();
-  await page.getByRole("option", { name: "English" }).first().click();
+  // English needs no key.
+  await page.getByRole("option", { name: "French" }).click();
   await page.getByRole("button", { name: "Transcribe" }).click();
   const open = page.getByRole("button", { name: "Open Settings" });
   expect(await opened(open.click())).toBe("/settings/your-keys#elevenlabs");

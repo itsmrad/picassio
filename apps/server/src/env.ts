@@ -31,6 +31,8 @@ const Env = z.object({
   /** Direct connection. Neon's pooled address cannot run LISTEN. Defaults to DATABASE_URL. */
   DATABASE_URL_UNPOOLED: z.string().optional(),
   DATA_DIR: z.string().default("./data"),
+  /** Free English transcripts for people without a key. Needs about 1.5 GB of memory while it runs. */
+  LOCAL_SPEECH: z.stringbool().default(true),
   /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
   S3_BUCKET: z.string().optional(),
   /** Neon Realtime. Without it, the editor hears about jobs only through /api/events. */
@@ -52,6 +54,12 @@ const Env = z.object({
   OPENAI_API_KEY: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   OPENROUTER_API_KEY: z.string().optional(),
+  /** Free stock photos and clips. */
+  PEXELS_API_KEY: z.string().optional(),
+  PIXABAY_API_KEY: z.string().optional(),
+  /** Openverse answers only a few searches a day without these. They are free. */
+  OPENVERSE_CLIENT_ID: z.string().optional(),
+  OPENVERSE_CLIENT_SECRET: z.string().optional(),
   /** Lets users connect models on this machine or network. Only for a server you use alone. */
   ALLOW_LOCAL_MODELS: z.stringbool().default(false),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
@@ -70,6 +78,13 @@ const Env = z.object({
   IMPORT_COOKIES_FILE: z.string().optional(),
   /** Models that run on this machine. Downloaded when first needed. */
   MODELS_DIR: z.string().default(join(homedir(), ".cache/picassio/models")),
+  /**
+   * Lets the chat answer with Claude Code or Codex on this computer, signed in with your own
+   * subscription. Only for a server on your own computer, where your provider's terms allow it.
+   */
+  LOCAL_AGENTS: z.stringbool().default(false),
+  CLAUDE_PATH: z.string().default("claude"),
+  CODEX_PATH: z.string().default("codex"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(3),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
@@ -89,9 +104,16 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   const set = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
   const env = Env.parse(set);
   env.DATA_DIR = resolve(env.DATA_DIR);
+  env.MODELS_DIR = resolve(env.MODELS_DIR);
   if (env.ROLE !== "all" && !env.DATABASE_URL) {
     throw new Error(
       "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",
+    );
+  }
+  const home = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(env.APP_URL).hostname);
+  if (env.LOCAL_AGENTS && (env.NODE_ENV === "production" || !home)) {
+    throw new Error(
+      "LOCAL_AGENTS uses your own subscription, so it works only on your own computer: without NODE_ENV=production, and with APP_URL on localhost.",
     );
   }
   if (env.SMTP_URL && !env.MAIL_FROM) throw new Error("SMTP_URL needs MAIL_FROM.");

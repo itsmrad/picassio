@@ -325,7 +325,7 @@ function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(
           <li key={idea}>
             <button
               type="button"
-              className="w-full rounded-control px-2 py-1.5 text-left hover:bg-bg-3"
+              className="w-full rounded-control px-2 py-1.5 touch:min-h-11 text-left hover:bg-bg-3"
               onClick={() => onPick(idea)}
             >
               {idea}

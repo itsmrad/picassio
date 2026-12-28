@@ -2,15 +2,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TranscriptWord } from "@picassio/core";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
-import { wasFree } from "../ai/http.ts";
+import { callProvider, cutShort, wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
+import type { Config } from "../env.ts";
+import { AppError, notFound } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import { convert } from "../media/convert.ts";
@@ -20,6 +21,8 @@ import { elevenlabsListener } from "./elevenlabs.ts";
 import { openRecording, type Recording } from "./pcm.ts";
 import { SARVAM_LANGUAGES, sarvamListener } from "./sarvam.ts";
 import type { Listener, Transcript } from "./types.ts";
+import { VOICES } from "./voices.ts";
+import { localWhisper } from "./whisper.ts";
 
 const LISTENERS: Partial<Record<ProviderId, Listener>> = {
   elevenlabs: elevenlabsListener,
@@ -31,18 +34,30 @@ interface TranscribeWork {
   language?: string;
   runId?: string;
   /** Chosen when it was asked for, so that it cannot move to another key while it waits. */
-  provider: ProviderId;
-  paidBy: "user" | "platform";
+  provider: ProviderId | null;
+  paidBy: "user" | "platform" | null;
   /** Set just before the sound leaves, so from then on it may have to be paid for. */
   sent?: boolean;
 }
+const costOf = (listener: Listener, seconds: number) => (listener.usdPerMinute * seconds) / 60;
 const RATE = 16_000;
 const LONGEST_MS = 3 * 3600_000;
+
+/** Transcripts of a file that are waiting or being made. */
+const underWay = (assetId: string, ownerId: string) =>
+  and(
+    eq(jobTable.ownerId, ownerId),
+    inArray(jobTable.type, ["asset.transcribe", "asset.transcribe.local"]),
+    inArray(jobTable.status, ["queued", "running"]),
+    eq(jobTable.cancelRequested, false),
+    sql`${jobTable.payload}->>'assetId' = ${assetId}`,
+  );
 
 export class Speech {
   private readonly deps: {
     ai: Ai;
     assets: Assets;
+    config: Config;
     database: Database;
     ffmpeg: Ffmpeg;
     generate: Generate;
@@ -51,13 +66,21 @@ export class Speech {
     storage: Storage;
   };
 
+  private readonly samples = new Map<string, Uint8Array<ArrayBuffer>>();
+  /** Used when there is no key for a provider. */
+  local: Listener | null;
+
   constructor(deps: Speech["deps"]) {
     this.deps = deps;
+    const { LOCAL_SPEECH, MODELS_DIR } = deps.config;
+    this.local = LOCAL_SPEECH ? localWhisper(MODELS_DIR) : null;
     deps.jobs.handle("asset.transcribe", (job) => this.runJob(job), {
       waits: true,
       perPerson: 4,
       stopped: (job) => this.jobStopped(job),
     });
+    // It uses four cores and over a gigabyte of memory.
+    deps.jobs.handle("asset.transcribe.local", (job) => this.runJob(job), { alone: true });
   }
 
   /** Says a text aloud. Returns once the voice is made. For `id`, see `Generate.makeNow`. */
@@ -81,40 +104,25 @@ export class Speech {
     ownerId: string,
     options: { language?: string; runId?: string } = {},
   ): Promise<Job> {
-    const { assets, database, jobs } = this.deps;
-    const asset = await assets.get(assetId, ownerId);
-    if (asset.status !== "ready") {
-      throw new AppError(409, "not_ready", "Wait until the file is ready, then try again.");
-    }
-    if (!asset.hasAudio && asset.kind !== "audio") {
-      throw new AppError(422, "silent", "This file has no sound.");
-    }
-    if ((asset.durationMs ?? 0) > LONGEST_MS) {
-      throw new AppError(422, "too_long", "Transcripts can cover up to three hours.");
-    }
-    const { provider } = await this.chooseListener(ownerId, options.language);
-    const { paidBy } = await this.deps.ai.keyFor(ownerId, provider);
+    const { database, jobs } = this.deps;
+    const { asset, provider } = await this.checkSound(assetId, ownerId, options.language);
+    const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
       await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("update");
-      const [going] = await tx
-        .select()
-        .from(jobTable)
-        .where(
-          and(
-            eq(jobTable.ownerId, ownerId),
-            eq(jobTable.type, "asset.transcribe"),
-            inArray(jobTable.status, ["queued", "running"]),
-            eq(jobTable.cancelRequested, false),
-            sql`${jobTable.payload}->>'assetId' = ${assetId}`,
-            sql`${jobTable.payload}->>'language' is not distinct from ${options.language ?? null}`,
-            sql`${jobTable.payload}->>'runId' is not distinct from ${options.runId ?? null}`,
-          ),
+      const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
+      if (onItsWay) {
+        const { language } = onItsWay.payload as { language?: string };
+        if (!options.language || options.language === language) return onItsWay;
+        throw new AppError(
+          409,
+          "already_running",
+          "A transcript is being made. Stop it first to change the language.",
         );
-      if (going) return going;
+      }
       return jobs.enqueue(
         {
-          type: "asset.transcribe",
+          type: provider ? "asset.transcribe" : "asset.transcribe.local",
           ownerId,
           projectId: asset.projectId,
           payload: { assetId, ...options, provider, paidBy },
@@ -127,11 +135,72 @@ export class Speech {
     });
   }
 
+  /** What a transcript would cost, and about how long it takes. No provider: here, for free. */
+  async estimate(assetId: string, ownerId: string, language?: string) {
+    const { asset, provider } = await this.checkSound(assetId, ownerId, language);
+    const listener = provider ? LISTENERS[provider]! : this.local!;
+    const long = (asset.durationMs ?? 0) / 1000;
+    const seconds = Math.ceil(5 + long * (provider ? 0.1 : 0.5));
+    return { provider, model: listener.model, usd: costOf(listener, long), seconds };
+  }
+
+  /** A voice's own sample, so that it can be heard before anything is paid for. */
+  async sample(ownerId: string, voiceId: string): Promise<Uint8Array<ArrayBuffer>> {
+    const voice = VOICES.elevenlabs.find((v) => v.id === voiceId);
+    if (!voice?.sample) throw notFound("Sample");
+    const known = this.samples.get(voiceId);
+    if (known) return known;
+    const { key } = await this.deps.ai.keyFor(ownerId, "elevenlabs");
+    const about = await callProvider(
+      "elevenlabs",
+      `https://api.elevenlabs.io/v1/voices/${voiceId}`,
+      { headers: { "xi-api-key": key }, timeoutMs: 15_000 },
+    );
+    const { preview_url } = (await cutShort(about).json()) as { preview_url?: string };
+    if (!preview_url) throw notFound("Sample");
+    try {
+      const sound = await fetch(preview_url, { signal: AbortSignal.timeout(15_000) });
+      if (!sound.ok) throw new Error(`The sample answered ${sound.status}`);
+      const bytes = new Uint8Array(await cutShort(sound).arrayBuffer());
+      // Its address changes, so the sound is kept and not the address. All of them are about 1 MB.
+      this.samples.set(voiceId, bytes);
+      return bytes;
+    } catch {
+      throw new AppError(502, "unavailable", "The sample did not arrive. Try again.");
+    }
+  }
+
+  /** Refuses what cannot be written down, and finds who would do it. */
+  private async checkSound(assetId: string, ownerId: string, language?: string) {
+    const asset = await this.deps.assets.get(assetId, ownerId);
+    if (asset.status !== "ready") {
+      throw new AppError(409, "not_ready", "Wait until the file is ready, then try again.");
+    }
+    if (!asset.hasAudio && asset.kind !== "audio") {
+      throw new AppError(422, "silent", "This file has no sound.");
+    }
+    if ((asset.durationMs ?? 0) > LONGEST_MS) {
+      throw new AppError(422, "too_long", "Transcripts can cover up to three hours.");
+    }
+    return { asset, ...(await this.chooseListener(ownerId, language)) };
+  }
+
   private async runJob({ job, signal, progress }: JobContext) {
     const payload = job.payload as unknown as TranscribeWork;
     const { assets, ffmpeg, storage } = this.deps;
     // An earlier try stopped while listening. Its answer is lost, but may have to be paid for.
     if (payload.sent) throw new PermanentError("The server stopped while listening. Try again.");
+    const { db } = this.deps.database;
+    const newer = and(
+      underWay(payload.assetId, job.ownerId),
+      // The database keeps a finer time than `job` does, so by time alone the job would find itself.
+      ne(jobTable.id, job.id),
+      gt(jobTable.createdAt, job.createdAt),
+    );
+    // "Try again" on an old one, while a new one is being made: both would be paid for.
+    if ((await db.select().from(jobTable).where(newer)).length) {
+      throw new PermanentError("Another transcript of this file is being made.");
+    }
     const asset = await assets.get(payload.assetId, job.ownerId);
     const folder = await mkdtemp(join(tmpdir(), "picassio-listen-"));
     try {
@@ -143,7 +212,7 @@ export class Speech {
       const format = ["-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", plain];
       await convert(ffmpeg, ["-i", file, ...format], signal);
       const sound = await openRecording(plain, RATE);
-      return await this.listen(job, asset, sound, progress);
+      return await this.listen(job, asset, sound, { signal, progress });
     } catch (error) {
       if (error instanceof AppError) throw new PermanentError(error.message, { cause: error });
       throw error;
@@ -158,11 +227,30 @@ export class Speech {
     if ((job.payload as unknown as TranscribeWork).sent) await this.remember(job, false);
   }
 
-  private async listen(job: Job, asset: Asset, sound: Recording, progress: JobContext["progress"]) {
+  private async listen(
+    job: Job,
+    asset: Asset,
+    sound: Recording,
+    { signal, progress }: Pick<JobContext, "signal" | "progress">,
+  ) {
     const work = job.payload as unknown as TranscribeWork;
     const { language, runId, provider } = work;
     const { ai, assets, spending } = this.deps;
     const { ownerId, id: jobId, workerId } = job;
+    const done = async (transcript: Transcript) => {
+      // Stopped meanwhile, so another one may have taken its place. A server that shuts down still
+      // keeps what was paid for.
+      if (signal.reason !== "shutdown") signal.throwIfAborted();
+      await assets.update(asset.id, { transcript });
+      const { language, words } = transcript;
+      return { assetId: asset.id, language, words: words.length };
+    };
+    if (provider === null) {
+      if (!this.local) throw new AppError(422, "no_key", "Add a key for ElevenLabs in Settings.");
+      const say = (message: string) => progress(0.3, message);
+      // Free, so there is nothing to set aside or to count.
+      return done(await this.local.listen("", sound, { signal, say }));
+    }
     const changed = () =>
       new AppError(409, "key_changed", "The key for transcripts changed. Start it again.");
     const listener = LISTENERS[provider];
@@ -172,7 +260,7 @@ export class Speech {
     if (paidBy !== work.paidBy) throw changed();
     const seconds = sound.samples / sound.rate;
     const units = { seconds };
-    const costUsd = (listener.usdPerMinute * seconds) / 60;
+    const costUsd = costOf(listener, seconds);
     const reservation = await spending.reserve(
       { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId, workerId },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
@@ -196,8 +284,7 @@ export class Speech {
       throw new PermanentError("The transcript did not arrive. Try again.", { cause: error });
     }
     await reservation.settle(costUsd, units);
-    await assets.update(asset.id, { transcript });
-    return { assetId: asset.id, language: transcript.language, words: transcript.words.length };
+    return done(transcript);
   }
 
   /**
@@ -219,8 +306,15 @@ export class Speech {
     return rows.length > 0;
   }
 
-  /** ElevenLabs, except for Indian languages, which Sarvam knows better. */
-  private async chooseListener(ownerId: string, language?: string) {
+  /**
+   * ElevenLabs, except for Indian languages, which Sarvam knows better. Without a key for either,
+   * English is written down on this machine. It has to be chosen, because other languages would come
+   * out as made-up English.
+   */
+  private async chooseListener(
+    ownerId: string,
+    language?: string,
+  ): Promise<{ provider: ProviderId | null }> {
     const indian = language && language !== "en" && SARVAM_LANGUAGES.includes(language);
     const order: ProviderId[] = indian ? ["sarvam", "elevenlabs"] : ["elevenlabs", "sarvam"];
     for (const provider of order) {
@@ -229,10 +323,15 @@ export class Speech {
         return { provider };
       }
     }
-    throw new AppError(
-      422,
-      "no_key",
-      "Add a key for ElevenLabs or Sarvam in Settings to make transcripts.",
-    );
+    if (this.local && language === "en") return { provider: null };
+    if (this.local && !language) {
+      const message =
+        "Free transcripts are only for English. If this is English, choose it and try again. For other languages, add a key for ElevenLabs or Sarvam in Settings.";
+      throw new AppError(422, "choose_language", message);
+    }
+    const why = this.local ? "Free transcripts are only for English. " : "";
+    const which = indian ? "Sarvam or ElevenLabs" : "ElevenLabs";
+    const what = language ? "this language" : "transcripts";
+    throw new AppError(422, "no_key", `${why}Add a key for ${which} in Settings for ${what}.`);
   }
 }

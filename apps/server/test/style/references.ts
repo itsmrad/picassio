@@ -436,3 +436,17 @@ export const words = (plan: Plan) =>
       endMs: Math.round(cue.startMs + (i + 1) * each),
     }));
   });
+
+/** The transcript of a reference: its captions, or else a word for every 300 ms of speech. */
+export const spoken = (plan: Plan) =>
+  plan.captions
+    ? words(plan)
+    : (plan.speech ?? []).flatMap(([from, to]) => {
+        const count = Math.round((to - from) / 300);
+        const at = (i: number) => Math.round(from + ((to - from) * i) / count);
+        return Array.from({ length: count }, (_, i) => ({
+          text: "word",
+          startMs: at(i),
+          endMs: at(i + 1),
+        }));
+      });

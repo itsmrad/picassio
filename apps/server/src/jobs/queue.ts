@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
@@ -22,6 +22,8 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
+  /** It takes most of the machine, so these run one at a time, beside the other jobs. */
+  alone?: boolean;
   /** How many of one person's jobs run at once, so that slow ones do not hold up other people. */
   perPerson?: number;
   /** These can take an hour, so a worker keeps its last place free for shorter jobs. */
@@ -125,6 +127,7 @@ export class Jobs {
     return job;
   }
 
+  /** `type` also finds the kinds below it: "asset.transcribe" finds "asset.transcribe.local". */
   async list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
@@ -133,7 +136,7 @@ export class Jobs {
         and(
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
-          type ? eq(jobs.type, type) : undefined,
+          type ? or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`) : undefined,
           await olderThan(this.db, jobs, ownerId, before),
         ),
       )
@@ -227,10 +230,12 @@ export class Jobs {
     );
     this.lanes = [
       this.lane(
-        (handler) => !handler.waits && (!handler.long || this.roomForLong(concurrency)),
+        (handler) =>
+          !handler.waits && !handler.alone && (!handler.long || this.roomForLong(concurrency)),
         concurrency,
       ),
       this.lane((handler) => !!handler.waits, MAX_WAITING_JOBS),
+      this.lane((handler) => !!handler.alone, 1),
     ];
   }
 

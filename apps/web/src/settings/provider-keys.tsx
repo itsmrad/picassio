@@ -21,6 +21,8 @@ const GOOD_FOR: Record<string, string> = {
   fal: "Pictures, video clips, music and sound effects.",
   elevenlabs: "Voices, transcripts, music and sound effects.",
   sarvam: "Voices and transcripts in Indian languages.",
+  pexels: "Free stock pictures and video clips.",
+  pixabay: "Free stock pictures and video clips.",
 };
 
 /** The person's own keys. The address may end in a provider, such as #fal, to start with it. */
@@ -233,9 +235,11 @@ function KeyForm({ provider, onSaved, onClose }: FormProps) {
   const own = id === "custom";
 
   useEffect(() => {
-    form.current?.querySelector("input")?.focus();
-    form.current?.scrollIntoView({ block: "center" });
-  }, []);
+    form.current?.querySelector("input")?.focus({ preventScroll: true });
+    // Who follows a link to this key looks for it. Who opened it here is already looking at it.
+    const linked = location.hash === `#${id}`;
+    form.current?.scrollIntoView({ block: linked ? "center" : "nearest" });
+  }, [id]);
   const refuse = (field: "key" | "baseUrl" | "models", text: string) => {
     setWrong({ field, text });
     (form.current?.elements.namedItem(field) as HTMLElement | null)?.focus();
