@@ -1,9 +1,11 @@
 import { type AssetRef, type Clip, isSourced, type Track } from "@picassio/core";
 import { VolumeX } from "lucide-react";
-import { memo } from "react";
+import { lazy, memo, Suspense } from "react";
 import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
 import { gainToY } from "./drag.ts";
 import { HEADER_PX, SOUND_PX, spoken, useView } from "./view.ts";
+
+const ClipGraphic = lazy(() => import("./clip-graphic.tsx"));
 
 const LABEL_PX = 16;
 const COLORLESS_PX = 24;
@@ -146,6 +148,11 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
             className={`pointer-events-none sticky flex max-w-full items-center gap-1.5 px-1.5 font-medium ${pictured || clip.type === "audio" ? "h-4" : "h-full"} ${selected ? "pl-3" : ""}`}
             style={{ left: HEADER_PX, width: "fit-content" }}
           >
+            {clip.type === "graphic" && (
+              <Suspense>
+                <ClipGraphic clip={clip} height={inner - 6} />
+              </Suspense>
+            )}
             <span
               className={`truncate ${isSourced(clip) ? "rounded-br-clip px-1" : ""}`}
               style={isSourced(clip) ? { background: `var(--clip-${kind})` } : undefined}

@@ -26,9 +26,32 @@ async function loadPicture(assetId: string) {
   return picture;
 }
 
+const waiting = new Set<() => void>();
+
+function drawSome() {
+  const until = performance.now() + 5;
+  try {
+    for (const draw of waiting) {
+      waiting.delete(draw);
+      draw();
+      if (performance.now() > until) break;
+    }
+  } finally {
+    if (waiting.size) requestAnimationFrame(drawSome);
+  }
+}
+
+/** Many still pictures can appear at once, on a long timeline. A few in each frame keep it smooth. */
+function drawSoon(draw: () => void) {
+  if (!waiting.size) requestAnimationFrame(drawSome);
+  waiting.add(draw);
+}
+
 interface Props {
   spec: GraphicSpec;
   durationMs: number;
+  /** The moment to show while it does not play. A settled one, if not given. */
+  stillMs?: number;
   canvas: { width: number; height: number };
   /**
    * Plays from the start, over and over. Otherwise, and for people who asked for less motion, one
@@ -38,7 +61,13 @@ interface Props {
 }
 
 /** A small picture of a graphic, drawn by the code that draws the video. */
-export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
+export function GraphicPreview({
+  spec,
+  durationMs,
+  stillMs = settledMs(durationMs),
+  canvas,
+  playing,
+}: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { width, height } = canvas;
 
@@ -46,6 +75,7 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
     const target = ref.current!;
     let frame = 0;
     let gone = false;
+    let still = () => {};
     const start = async () => {
       const text = drawableText(JSON.stringify(spec.content));
       const needs = graphicFonts({ ...spec }).flatMap((name) => fontNeeds(text, name, 400));
@@ -56,11 +86,14 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
         loadFonts(needs).catch(() => {}),
       ]);
       if (gone) return;
-      const wide = Math.round(target.clientWidth * devicePixelRatio);
-      const scale = wide / width;
-      target.width = wide;
-      target.height = Math.round(height * scale);
       const ctx = target.getContext("2d")!;
+      let scale = 1;
+      const fit = () => {
+        const wide = Math.round(target.clientWidth * devicePixelRatio);
+        scale = wide / width;
+        target.width = wide;
+        target.height = Math.round(height * scale);
+      };
       const draw = (localMs: number) => {
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
         ctx.clearRect(0, 0, width, height);
@@ -72,8 +105,14 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
         };
         drawGraphic(ctx, spec, { localMs, durationMs, width, height, image });
       };
-      if (!playing || matchMedia("(prefers-reduced-motion: reduce)").matches)
-        return draw(settledMs(durationMs));
+      if (!playing || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        still = () => {
+          fit();
+          draw(stillMs);
+        };
+        return drawSoon(still);
+      }
+      fit();
       const from = performance.now();
       const tick = (now: number) => {
         draw(Math.max(0, now - from) % durationMs);
@@ -84,9 +123,10 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
     start();
     return () => {
       gone = true;
+      waiting.delete(still);
       cancelAnimationFrame(frame);
     };
-  }, [spec, durationMs, width, height, playing]);
+  }, [spec, durationMs, stillMs, width, height, playing]);
 
   return (
     <canvas
