@@ -29,7 +29,7 @@ import {
   planExport,
   soundEncoder,
 } from "./export-settings.ts";
-import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
+import { FfmpegError, TO_JPEG } from "./ffmpeg.ts";
 import { type Chip, chipEncoder, isWorthChip } from "./hardware.ts";
 import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
@@ -481,22 +481,23 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
   };
 
   const mix = join(work, "mix.wav");
-  const makeSound = async (): Promise<Loudness | null> => {
+  /** How the finished mix is written, or null if there is nothing to hear. */
+  const makeSound = async (): Promise<string[] | null> => {
     if (settings.format === "gif" || !hasSound(doc)) return null;
-    return mixSound(ffmpeg, doc, files, {
+    const loudness = await mixSound(ffmpeg, doc, files, {
       ...{ ...range, to: mix, signal },
       onProgress: kind === "audio" ? (done) => progress(done * 0.9, "Mixing sound") : undefined,
     });
+    const filters = await finishSound(ffmpeg, mix, loudness, {
+      ...{ masterDb: doc.audio.masterGainDb, normalise: settings.evenLoudness, signal },
+    });
+    return ["-af", filters, ...soundEncoder(settings)];
   };
-  const sound = (loudness: Loudness) => [
-    ...["-af", finishSound(loudness, doc.audio.masterGainDb, settings.evenLoudness)],
-    ...soundEncoder(settings),
-  ];
 
   if (kind === "audio") {
-    const loudness = await makeSound();
-    if (!loudness) throw new PermanentError("This project has no sound to export.");
-    await ffmpeg.run(["-i", mix, ...sound(loudness), output], { signal, timeoutMs: 2 * HOUR });
+    const sound = await makeSound();
+    if (!sound) throw new PermanentError("This project has no sound to export.");
+    await ffmpeg.run(["-i", mix, ...sound, output], { signal, timeoutMs: 2 * HOUR });
     return;
   }
 
@@ -544,10 +545,7 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     return makeParts(pictureEncoder(settings, plan, perThread), "");
   };
 
-  const [loudness, parts] = await together<[Loudness | null, Part[]]>([
-    makeSound(),
-    makePictures(),
-  ]);
+  const [sound, parts] = await together<[string[] | null, Part[]]>([makeSound(), makePictures()]);
   progress(0.95, "Putting it together");
   const list = join(work, "parts.txt");
   const lines = parts.map((p) => `file '${p.path}'\nduration ${(p.to - p.from) / fps}`);
@@ -562,7 +560,7 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     await ffmpeg.run([...joined, "-i", palette, ...use, output], options);
     return;
   }
-  const withSound = loudness ? ["-i", mix, "-map", "0:v", "-map", "1:a", ...sound(loudness)] : [];
+  const withSound = sound ? ["-i", mix, "-map", "0:v", "-map", "1:a", ...sound] : [];
   const fastStart = settings.format === "mp4" ? ["-movflags", "+faststart"] : [];
   await ffmpeg.run([...joined, ...withSound, "-c:v", "copy", ...fastStart, output], {
     signal,
