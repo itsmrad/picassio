@@ -6,7 +6,7 @@ import { hash } from "./ease.ts";
 import { ICON_NAMES } from "./icons.ts";
 import { emptyUntil, judge, measuringCanvas, type Sample } from "./lint.ts";
 import { EXIT_MS, type Picture, type Speech, Stage, type TextRecord } from "./stage.ts";
-import { cut, type GraphicTemplate } from "./template.ts";
+import { cut, type GraphicTemplate, timesSigns } from "./template.ts";
 import { album } from "./templates/album.ts";
 import { bars } from "./templates/bars.ts";
 import { beforeAfter } from "./templates/before-after.ts";
@@ -185,7 +185,7 @@ function parseSaved(graphic: Record<string, unknown>) {
   for (const issue of checked.error.issues) {
     const most = issue.code === "custom" && issue.params?.mostLetters;
     if (!most) continue;
-    const full = at(content, issue.path) as string;
+    const full = timesSigns(at(content, issue.path) as string);
     const cut = full.replaceAll("*", "").trim().slice(0, most).trim();
     put(short, issue.path, cut);
     swapped.push({ path: issue.path, full: full.trim(), cut });
@@ -249,9 +249,15 @@ function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
   return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
 }
 
+/** Fields that are never drawn as words: ids, fixed choices such as `"from":"them"`, and cues. */
+const UNREAD =
+  /"(?:borders|country|cue|flow|from|icon|image|look|mood|of|place|thing|winner)":"(?:[^"\\]|\\.)*"/g;
+
 /** Whether most letters are Arabic or Hebrew. */
 function readsRightToLeft(content: unknown): boolean {
-  const values = JSON.stringify(content).replace(/"\w+":/g, "");
+  const values = JSON.stringify(content)
+    .replace(UNREAD, "")
+    .replace(/"\w+":/g, "");
   const count = (letters: RegExp) => values.match(letters)?.length ?? 0;
   return count(/[\p{Script=Arabic}\p{Script=Hebrew}]/gu) > count(/\p{L}/gu) / 2;
 }
