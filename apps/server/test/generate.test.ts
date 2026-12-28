@@ -1615,11 +1615,11 @@ test("a request sent again with its key makes and pays for one picture", async (
   expect(await database.db.select().from(usage)).toHaveLength(1);
 
   // The key belongs to this request, and to this person.
-  const others: object[] = [
+  const changes: object[] = [
     ...[{ prompt: "a red door" }, { model: "fal/flux-2-pro" }, { aspect: "9:16" }, { name: "x" }],
     ...[{ kind: "voice" }, { kind: "voice", voice: "a" }, { params: { seed: 1 } }],
   ];
-  for (const change of others) {
+  for (const change of changes) {
     const other = await send({ ...wish, ...change }, "door");
     expect([change, other.status, other.body.error?.code]).toEqual([change, 409, "key_used"]);
   }
