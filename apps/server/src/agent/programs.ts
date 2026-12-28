@@ -59,8 +59,12 @@ const PROGRAMS: Program[] = [
     name: "Claude Code",
     path: "CLAUDE_PATH",
     signedIn: ["auth", "status"],
-    // It reads files named "@/like/this" in a request, even without any tools.
-    env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
+    env: {
+      // It reads files named "@/like/this" in a request, even without any tools.
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+      // It gives up on a tool after a minute, and a call that waits for another one counts already.
+      MCP_TOOL_TIMEOUT: String(4 * 60_000),
+    },
     args: (url, instructions) => [
       "-p",
       ...["--output-format", "stream-json", "--verbose", "--include-partial-messages"],
