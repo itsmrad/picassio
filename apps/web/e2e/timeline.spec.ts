@@ -798,11 +798,18 @@ test("a comment is written at the playhead, shown by a pin, marked as done, and 
   // Closing it by accident loses nothing.
   await page.keyboard.press("Escape");
   await expect(field).toBeHidden();
-  await timeline.getByRole("button", { name: "Add comment" }).click();
+  const add = timeline.getByRole("button", { name: "Add comment" });
+  await add.click();
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await add.click();
   await field.click();
   await expect(field).toHaveValue("Shorter, please");
   await page.keyboard.press(`${mod}+Enter`);
   await expect(field).toBeHidden();
+  const told = page.locator("[data-told]");
+  await expect(told).toHaveText("Comment added");
 
   await page.keyboard.press("End");
   await page.reload();
@@ -814,9 +821,11 @@ test("a comment is written at the playhead, shown by a pin, marked as done, and 
   ).toBeVisible();
   const pins = timeline.getByRole("button", { name: /^Comment at/ });
   await popover.getByRole("button", { name: "Delete" }).click();
+  await expect(told).toHaveText("Press again to delete for good");
   await expect(pins).toBeVisible();
   await popover.getByRole("button", { name: "Delete for good" }).click();
   await expect(pins).toBeHidden();
+  await expect(told).toHaveText("Comment deleted");
 
   // Two at one moment share a pin. Deleting the first leaves the other open.
   for (const text of ["Louder", "Slower"]) {
