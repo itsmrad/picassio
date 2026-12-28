@@ -195,6 +195,7 @@ export const webhooks = pgTable(
     ownerId,
     url: text("url").notNull(),
     events: jsonb("events").$type<WebhookEvent[]>().notNull(),
+    paused: boolean("paused").notNull().default(false),
     lastSentAt: time("last_sent_at"),
     /** Why the last attempt failed, or null if it worked. */
     lastError: text("last_error"),
