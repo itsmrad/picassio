@@ -15,6 +15,8 @@ import { fallen, hills, lampLight, lampPost, planter, seat, townTree } from "./t
 
 /** A street with shops that goes away from the viewer, to the town hall at its end. */
 const [EDGE, PATH, CROSS] = [7.2, 3.2, -14.5];
+/** The middle of the shops on both sides, which end before the road that crosses. */
+const ROW = 5.05;
 
 const shopRow = (houses: House[], night: boolean) =>
   row(houses.map((it) => ({ wide: it.wide, pieces: house(it, night) })));
@@ -32,10 +34,8 @@ const LEFT: House[] = [
     ...{ wide: 7.2, floors: 2, wall: "#f0c04a", roof: "#3a5f9c", shutters: "#2f7f6f" },
     shop: { name: "books", sign: "BOOKS", awning: ["#1f6fb0", "#fff7ea"], door: "#1c4f80" },
   },
-  { wide: 7, floors: 1, wall: "#a7d3b0", roof: "#a8452f", timber: true, flowers: "#ffffff" },
 ];
 const RIGHT: House[] = [
-  { wide: 7, floors: 1, wall: "#8fb9dc", roof: "#a8452f", timber: true, flowers: "#ff6f91" },
   {
     ...{
       wide: 7.4,
@@ -58,6 +58,17 @@ const RIGHT: House[] = [
   { wide: 7, floors: 2, wall: "#fff0cf", roof: "#3a5f9c", shutters: "#2f5f8f", isPointed: true },
 ];
 
+/** Beside the town hall, seen across the road that goes past it. */
+const CORNERS: [number, House][] = [
+  [
+    -9.9,
+    { wide: 7, floors: 1, wall: "#a7d3b0", roof: "#a8452f", timber: true, flowers: "#ffffff" },
+  ],
+  [9.9, { wide: 7, floors: 1, wall: "#8fb9dc", roof: "#a8452f", timber: true, flowers: "#ff6f91" }],
+  [-17, { wide: 7, floors: 2, wall: "#f7d9a0", roof: "#3a5f9c", shutters: "#b0432c" }],
+  [17, { wide: 7, floors: 2, wall: "#e8785a", roof: "#7a3f34", shutters: "#fff3dc" }],
+];
+
 /** Hangs out over the path, so that it is read along the street. */
 const hanging = (text: string, name: string, tone: string): Piece[] => [
   box([0.1, 0.1, 1.7], [0, 5.1, 0.85], "#20344a", "metal"),
@@ -72,7 +83,7 @@ function street(night: boolean): Surroundings {
   const posts: Way[] = [
     ...(night ? [] : [[-3.8, 0, -4] as Way]),
     [3.8, 0, -7.6],
-    [-3.8, 0, -11.4],
+    [-3.8, 0, -16.2],
     [3.8, 0, 4.4],
     [-3.8, 0, 9.5],
   ];
@@ -80,29 +91,33 @@ function street(night: boolean): Surroundings {
   return {
     sides: [
       {
-        pieces: [...moved(hall(night), [0, 0, -3]), ...hills(-26)],
+        pieces: [
+          ...moved(hall(night), [0, 0, -3]),
+          ...CORNERS.flatMap(([x, it]) => moved(house(it, night), [x, 0, 0])),
+          ...hills(-26),
+        ],
         ...{ at: [0, 0, CROSS - 2.6], turn: 0 },
       },
       {
         pieces: [
           ...shopRow(LEFT, night),
-          ...moved(hanging("SWEETS", "sweets", "#c8406a"), [1.9, 0, 0]),
-          ...moved(hanging("BOOKS", "books", "#1c4f80"), [9.2, 0, 0]),
-          ...hills(-20),
+          ...moved(hanging("SWEETS", "sweets", "#c8406a"), [5.45, 0, 0]),
+          ...moved(hanging("BOOKS", "books", "#1c4f80"), [12.75, 0, 0]),
+          ...hills(-26),
         ],
-        ...{ at: [-EDGE, 0, 1.5], turn: 90 },
+        ...{ at: [-EDGE, 0, ROW], turn: 90 },
       },
       {
         pieces: [
           ...shopRow(RIGHT, night),
-          ...moved(hanging("TOYS", "toys", "#b0432c"), [-1.9, 0, 0]),
-          ...moved(hanging("CAFE", "cafe", "#1f5a44"), [-9.2, 0, 0]),
-          ...hills(-20),
+          ...moved(hanging("TOYS", "toys", "#b0432c"), [-5.45, 0, 0]),
+          ...moved(hanging("CAFE", "cafe", "#1f5a44"), [-12.75, 0, 0]),
+          ...hills(-26),
         ],
-        ...{ at: [EDGE, 0, 1.5], turn: -90 },
+        ...{ at: [EDGE, 0, ROW], turn: -90 },
       },
       {
-        pieces: [...shopRow([RIGHT[2]!, LEFT[1]!, RIGHT[0]!, LEFT[3]!], night), ...hills(-20)],
+        pieces: [...shopRow([RIGHT[1]!, LEFT[1]!, CORNERS[1]![1], LEFT[3]!], night), ...hills(-20)],
         ...{ at: [0, 0, 23], turn: 180 },
       },
     ],
@@ -120,15 +135,15 @@ function street(night: boolean): Surroundings {
       ...(
         [
           [-4.7, 0, -8],
-          [4.8, 0, -11],
+          [4.7, 0, 16.5],
           [4.7, 0, 9.6],
           [-4.7, 0, 14],
         ] as Way[]
       ).map((at, i) => ({ ...townTree(tones[i % 3]!, 0.74), at })),
-      { pieces: seat, at: [-6.3, 0, -5.6], turn: 90, half: 1.5 },
-      { pieces: seat, at: [6.2, 0, 1.6], turn: -90, half: 1.5 },
+      { pieces: seat, at: [-4.4, 0, -5.6], turn: 90, half: 1.5 },
+      { pieces: seat, at: [4.3, 0, 1.6], turn: -90, half: 1.5 },
       { pieces: planter("#ffd23d"), at: [4.6, 0, -4.8], half: 1 },
-      { pieces: planter("#ff6f91"), at: [-5, 0, 3.6], half: 1 },
+      { pieces: planter("#ff6f91"), at: [-4.5, 0, 3.6], half: 1 },
       { pieces: menuBoard("SOUP TODAY", "menu"), at: [4.6, 0, -2.6], turn: -40, half: 0.7 },
     ],
     lights: night
@@ -145,11 +160,11 @@ function street(night: boolean): Surroundings {
     passing: [
       {
         ...{ prop: "car", colour: "#e0392c", speed: 7, every: 8, after: 2 },
-        ...{ from: [-26, 0, CROSS + 3.4] as Way, to: [26, 0, CROSS + 3.4] as Way },
+        ...{ from: [-30, 0, CROSS + 3.4] as Way, to: [30, 0, CROSS + 3.4] as Way },
       },
       {
         ...{ prop: "car", colour: "#f0b02c", speed: 6, every: 10, after: 5 },
-        ...{ from: [26, 0, CROSS + 0.6] as Way, to: [-26, 0, CROSS + 0.6] as Way },
+        ...{ from: [30, 0, CROSS + 0.6] as Way, to: [-30, 0, CROSS + 0.6] as Way },
       },
     ],
     birds: night ? 0 : 6,
@@ -166,23 +181,23 @@ export const menuBoard = (text: string, name: string): Piece[] => [
 const PEOPLE: Spot[] = [
   { at: [-4.4, -1.6], facing: 110, doing: "talk" },
   { at: [-3.1, -2.2], facing: -60, doing: "listen" },
-  { at: [2.6, -5.4], facing: 90, doing: "walk", to: [-3.6, -5.4] },
-  { at: [5, -13], facing: 0, doing: "walk", to: [5, 14] },
+  { at: [2.6, -5.4], facing: 90, doing: "walk", to: [-2.4, -5.4] },
+  { at: [6.3, -8.8], facing: 0, doing: "walk", to: [6.3, 14] },
   { at: [0.9, -7.6], facing: 200, doing: "talk" },
   { at: [-0.4, -8], facing: 80, doing: "listen" },
-  { at: [5.6, -0.7], facing: 90, doing: "watch", child: true },
-  { at: [-6.1, -5.6], facing: 90, doing: "read" },
+  { at: [4.9, -0.7], facing: 90, doing: "watch", child: true },
+  { at: [-4.2, -5.6], facing: 90, doing: "read" },
   { at: [-1.6, 9.6], facing: 170, doing: "talk" },
   { at: [-0.2, 10], facing: 230, doing: "listen" },
   {
-    ...{ at: [4.4, -9.6], facing: -120, doing: "sweep", holds: "broom" },
+    ...{ at: [4.6, -9.1], facing: -120, doing: "sweep", holds: "broom" },
     wears: { outfit: "apron", top: "#2f8f6a", trim: "#f6ecd6" },
   },
-  { at: [-5.2, 13], facing: 0, doing: "walk", to: [-5.4, -12] },
-  { at: [6, 1.6], facing: -90, doing: "sit" },
+  { at: [-6.3, 13], facing: 0, doing: "walk", to: [-6.3, -8.8] },
+  { at: [4.1, 1.6], facing: -90, doing: "sit" },
   { at: [3.6, 7.6], facing: 200, doing: "wait", child: true },
-  { at: [-2.4, -10.8], facing: 0, doing: "wait" },
-  { at: [-5.7, 6.6], facing: -90, doing: "watch" },
+  { at: [-2.4, -9.2], facing: 0, doing: "wait" },
+  { at: [-4.9, 6.6], facing: -90, doing: "watch" },
 ];
 
 const signs = "Words: bakery, sweets, books, cafe, toys, flowers, menu";
