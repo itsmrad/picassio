@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { History as HistoryIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
@@ -21,7 +22,12 @@ export function History() {
       label="History"
       open={open}
       onOpenChange={setOpen}
-      trigger={<Button look="quiet">History</Button>}
+      trigger={
+        <Button look="quiet" aria-label="History" className="max-md:w-11 max-md:px-0">
+          <HistoryIcon aria-hidden className="md:hidden" />
+          <span className="max-md:hidden">History</span>
+        </Button>
+      }
       className="w-85 p-0!"
     >
       <Tabs
@@ -97,8 +103,9 @@ function Versions() {
   const save = useMutation({
     mutationFn: (json: { name: string }) =>
       read(api.projects[":id"].versions.$post({ param: { id }, json })),
-    onSuccess: () => {
-      setName("");
+    onSuccess: (_, saved) => {
+      // Another name may have been typed while this one was being saved.
+      setName((typed) => (typed.trim() === saved.name ? "" : typed));
       void queries.invalidateQueries({ queryKey: key });
     },
     onError: complain,
@@ -106,9 +113,15 @@ function Versions() {
   const restore = useMutation({
     mutationFn: async (version: { id: string; name: string }) => {
       const param = { id, versionId: version.id };
-      await read(api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }));
+      const { effects } = await read(
+        api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }),
+      );
       await catchUp();
-      toast(`Back to "${version.name}". Undo brings back what you had.`);
+      toast(
+        effects.length
+          ? `Back to "${version.name}". Undo brings back what you had.`
+          : `Nothing changed. The project is the same as "${version.name}".`,
+      );
     },
     onError: complain,
   });
