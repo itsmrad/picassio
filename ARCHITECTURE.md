@@ -413,7 +413,17 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   has read it again, even if the change had nothing to do with the edit before.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
-- An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
+- An answer stops at 80 steps or $0.50. A 3D film that would pass that money is not begun: the answer ends
+  with `needs_agreement` and the likely price, and trying it again with `agree: true` allows the limit it
+  named (`filmLimit`). The server's own key never pays more than $0.50.
+- An answer that reached a limit ends as `done` with `cut_off`, because its work is kept. The next one gets
+  what it had read and written (`agent/learned.ts`), also after a stop or a failure.
+- Models that see no pictures, or have a small window, say so in the list and are refused the tools of
+  films. Those without tools are not listed.
+- Claude through OpenRouter speaks Anthropic's own format, so caching, thinking, and pictures are the same
+  as with a key of Anthropic. For all others a picture from a tool follows as a message
+  (`picturesAfterTools`), because their format takes only text there.
+- One person has at most three answers written at once. If a worker
   dies, the next one is told what is already done, exports and new media too. Trying an answer again
   takes its edits back but keeps what was paid for. The new try is told to use that, and has a budget of
   its own.
