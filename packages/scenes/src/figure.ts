@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { ANIMAL_SHAPES } from "./animals.ts";
 import { classic } from "./classic.ts";
+import { bendOf, bowed, HEAD_BOWS } from "./deeds/limbs.ts";
 import { group, mesh, paint, partMesh } from "./parts.ts";
 import type { Pose, Way } from "./pose.ts";
 import type { Animal, Built, Figure, Person } from "./schema.ts";
-import { clamp, ease, mix } from "./sums.ts";
+import { clamp, mix } from "./sums.ts";
 import { toy } from "./toy.ts";
 
 /** A figure that stands on the stage. */
@@ -312,12 +313,12 @@ function person(p: Person): Body {
     ...{ root, head, hand: armR.hand, height: 3, reach: 0.72 },
     face: { at: new THREE.Vector3(0, 0.5, 0.58), half: [0.56, 0.45] },
     show(pose) {
-      const bend = pose.lean * (1 - ease((Math.abs(pose.lean) - 0.5) / 0.5));
-      stand(root, { ...pose, lean: pose.lean - bend }, p.size);
+      const { bend, lean } = bendOf(pose);
+      stand(root, { ...pose, lean }, p.size);
       upper.rotation.x = bend;
       legL.rotation.x = -pose.legL;
       legR.rotation.x = -pose.legR;
-      if (long) long.rotation.x = -Math.min(pose.legL, pose.legR) * 0.8 - bend;
+      if (long) long.rotation.x = -Math.max(0, Math.min(pose.legL, pose.legR)) * 0.8 - bend;
       const rest = pose.squash;
       body.scale.set(1 / Math.sqrt(rest), rest, 1 / Math.sqrt(rest));
       head.position.y = 1.76 * rest;
@@ -790,6 +791,7 @@ function animal(a: Animal): Body {
       body.scale.y = pose.squash;
       head.position.y = hy * pose.squash + sits * 0.2;
       head.rotation.set(pose.head[1], pose.head[0], pose.head[2], "YXZ");
+      bow(pose);
       const glad = pose.face.smile > 0.4 ? 12 : 2.4;
       tail.rotation.set(
         0.5 + pose.face.worry * -0.3,
@@ -802,6 +804,24 @@ function animal(a: Animal): Body {
       lips.show(pose);
     },
   };
+
+  /** Down in front, or up on the hind legs. The front legs go with the chest. */
+  function bow({ bend = 0, paws }: Pose) {
+    const [px, py, pz] = bowed(a, [0, 0, 0], bend);
+    body.rotation.x += bend;
+    body.position.x = px;
+    body.position.y += py;
+    body.position.z = pz;
+    head.position.set(...bowed(a, [0, head.position.y, hz], bend));
+    head.rotation.x += bend * HEAD_BOWS;
+    for (const [i, side] of [-1, 1].entries()) {
+      limbs[i]!.position.set(
+        ...bowed(a, [side * (wide / 2 - s.thick / 2), legs, long / 2 - s.thick / 2 - 0.02], bend),
+      );
+      if (paws) limbs[i]!.rotation.x = -paws[i]!;
+    }
+    tail.position.set(...bowed(a, [0, tail.position.y, -long / 2], bend));
+  }
 }
 
 /** How far to the front the parts come at a point, so that a face lies on them and does not float. */

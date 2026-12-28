@@ -1,0 +1,134 @@
+import { Acting } from "../act.ts";
+import type { PlannedShot } from "../plan.ts";
+import { PROPS } from "../ready.ts";
+import type { Prop, Standing } from "../schema.ts";
+import { isHandDeed, thingOf } from "./table.ts";
+import type { Before, Ground } from "./things.ts";
+
+/**
+ * What one shot changes is still so in the next: whoever took the key has it, the chair lies where it
+ * fell, and the hole is there. Goes through the shots in order, and answers with what does not fit.
+ */
+export function carryOn(
+  shots: PlannedShot[],
+  /** What each shot itself says about people, and not the place. */
+  own: Record<string, Standing>[] = [],
+): string[] {
+  const problems: string[] = [];
+  /** Of each place: props that are somewhere else now, or gone. */
+  const moved = new Map<string, Map<string, { prop?: Prop; left?: number; tip?: number }>>();
+  const grounds = new Map<string, Ground[]>();
+  /** Things in hands go with people to other places. */
+  const hands = new Map<string, { id: string; prop: Prop; left: number }>();
+  const placeOf = new Map<string, string>();
+  /** Things that somebody held by the words of the scene, and has no more. */
+  const given = new Set<string>();
+
+  for (const [i, shot] of shots.entries()) {
+    const here = moved.get(shot.placeId) ?? new Map();
+    moved.set(shot.placeId, here);
+    for (const [who, { holds }] of Object.entries(own[i] ?? {})) {
+      if (!holds) continue;
+      // They have it again, because the shot says so.
+      given.delete(`${who}/${holds}`);
+      for (const one of moved.values()) one.delete(`${who}/${holds}`);
+    }
+    const things: Before["things"] = {};
+    const props = shot.place.props.flatMap((prop): Prop[] => {
+      const now = prop.id ? here.get(prop.id) : undefined;
+      if (!now) return [prop];
+      if (now.prop) things[prop.id!] = { prop: now.prop, left: now.left, tip: now.tip };
+      return now.prop ? [now.prop] : [];
+    });
+    for (const [id, now] of here)
+      if (now.prop && !props.some((p) => p.id === id)) {
+        props.push({ ...now.prop, id });
+        things[id] = { prop: { ...now.prop, id }, left: now.left, tip: now.tip };
+      }
+    for (const [who, { holds, ...rest }] of Object.entries(shot.people))
+      if (holds && given.has(`${who}/${holds}`)) shot.people = { ...shot.people, [who]: rest };
+    for (const [who, { id, prop, left }] of hands) {
+      if (!shot.cast[who]) continue;
+      // A shovel that nobody spoke of does not go along to another place.
+      if (id === `${who}/shovel` && shot.placeId !== placeOf.get(id)) continue;
+      // Whoever has written puts the pencil away.
+      if (id === `${who}/pencil`) continue;
+      // What the shot itself says about their hands is right.
+      const { holds } = shot.people[who] ?? {};
+      if (holds && holds !== prop.prop) hands.delete(who);
+      else things[id] = { prop, by: who, left };
+    }
+    shot.place = { ...shot.place, props };
+    const holes = grounds.get(shot.placeId) ?? [];
+    if (Object.keys(things).length || holes.length) shot.before = { things, grounds: holes };
+
+    const changes = shot.does.some(
+      (d) => isHandDeed(d) || ["move", "tip", "fall", "vanish"].includes(d.do),
+    );
+    if (!changes) continue;
+    problems.push(...missing(shot));
+    const acting = new Acting(shot);
+    const end = shot.seconds;
+    for (const prop of shot.place.props) {
+      if (!prop.id || acting.things.has(prop.id)) continue;
+      if (
+        !shot.does.some(
+          (d) => d.who === prop.id && ["move", "tip", "fall", "vanish"].includes(d.do),
+        )
+      )
+        continue;
+      const now = acting.still(prop.id, end);
+      here.set(
+        prop.id,
+        now.size < 0.01 ? {} : { prop: { ...prop, at: now.at }, ...(now.tip && { tip: 1 }) },
+      );
+    }
+    for (const who of Object.keys(shot.cast)) hands.delete(who);
+    for (const { one, state, now } of acting.things.after(end)) {
+      if (one.id.includes("/") && state.by !== one.id.split("/")[0]) given.add(one.id);
+      const isEmpty = state.left < 0.01 && !/bowl|cup/.test(one.prop.prop);
+      if (state.hidden || isEmpty) here.set(one.id, {});
+      else if (state.by) {
+        here.set(one.id, {});
+        placeOf.set(one.id, shot.placeId);
+        hands.set(state.by, { id: one.id, prop: one.prop, left: state.left });
+      } else
+        here.set(one.id, {
+          prop: { ...one.prop, at: now.at, turn: (now.yaw * 180) / Math.PI },
+          left: state.left,
+          tip: now.tip,
+        });
+    }
+    grounds.set(shot.placeId, acting.things.grounds(end));
+  }
+  return problems;
+}
+
+/** Deeds that speak of things that are nowhere. */
+function missing(shot: PlannedShot): string[] {
+  const has = (name: string) =>
+    !!shot.cast[name] ||
+    Object.hasOwn(PROPS, name) ||
+    !!shot.before?.things[name] ||
+    shot.place.props.some((p) => p.id === name || p.prop === name) ||
+    shot.does.some((d) => d.thing === name && d.do === "dig");
+  return shot.does.flatMap((d) => {
+    if (!isHandDeed(d) || !shot.cast[d.who]) return [];
+    const where = `shot ${shot.id}: ${d.who} does ${d.do}`;
+    const found: string[] = [];
+    for (const name of [thingOf(d), d.to])
+      if (typeof name === "string" && !has(name))
+        found.push(
+          `${where} with "${name}", which is not there. Use the id of a prop, somebody's name, or a ready prop.`,
+        );
+    if (
+      ["pick-up", "take", "push", "pull", "kick", "hit", "carry"].includes(d.do) &&
+      !thingOf(d) &&
+      typeof d.to !== "string"
+    )
+      found.push(`${where}, but not with what. Give "thing": the id of a prop.`);
+    if (d.do === "give" && !(typeof d.to === "string" && shot.cast[d.to]))
+      found.push(`${where}, but not to whom. Give "to": somebody who is there.`);
+    return found;
+  });
+}
