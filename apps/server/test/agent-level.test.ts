@@ -35,6 +35,12 @@ async function project() {
     const found = agentTools(server.services).find((t) => t.name === name)!;
     return (await found.run(session, found.input.parse(input))).text;
   };
+  const transcribe = async (name: string) => {
+    const { id } = session.library.find((a) => a.name === name)!;
+    const transcript = { language: "en", words: WORDS };
+    await database.db.update(assetTable).set({ transcript }).where(eq(assetTable.id, id));
+    await session.reloadFiles();
+  };
   const file = async (name: string, source: string, { isSpoken = false, channels = 1 } = {}) => {
     const kind = name.endsWith(".mp4") ? "video" : "audio";
     const path = join(config.DATA_DIR, `${projectId}-${name}`);
@@ -47,12 +53,10 @@ async function project() {
       ...{ status: "uploading", source: "upload" },
     });
     await assets.ingest(await assets.get(id, ownerId), path);
-    await until(async () => (await assets.get(id, ownerId)).status === "ready", 30_000);
-    if (isSpoken) {
-      const transcript = { language: "en", words: WORDS };
-      await database.db.update(assetTable).set({ transcript }).where(eq(assetTable.id, id));
-    }
+    // The smaller copy comes after "ready", and it is what gets measured.
+    await until(async () => (await assets.get(id, ownerId)).files.proxy, 30_000);
     await session.reloadFiles();
+    if (isSpoken) await transcribe(name);
   };
 
   const clips = (role: TrackRole): SourcedClip[] =>
@@ -78,7 +82,7 @@ async function project() {
     const moments = [...log.matchAll(/ M:\s*(-?[\d.]+)/g)].map(([, value]) => Number(value));
     return { ...readMeter(log), loudest: Math.max(...moments) };
   };
-  return { session, use, file, hear, clips };
+  return { session, use, file, transcribe, hear, clips };
 }
 
 const voice = (db: number) => `aevalsrc='${VOICE}':d=${SECONDS}:s=48000,volume=${db}dB`;
@@ -205,30 +209,34 @@ test("an effect in place of another stays under the voice", async () => {
   await replace("burst.wav");
 }, 120_000);
 
-test("captions made after the music say how to set it right", async () => {
-  const { use, file, hear, clips } = await project();
-  await file("talk.mp4", voice(0), { isSpoken: true });
-  await use("add_media", { file: "talk.mp4", how: "end" });
-  const alone = await hear("main");
-  await use("library_sound", { sound: "easy-stroll" });
-  const { gainDb } = clips("music")[0]!;
+for (const [order, db] of [
+  ["transcript, music, captions", 0],
+  ["music, transcript, captions", 0],
+  ["music, transcript, captions", -10],
+] as const) {
+  test(`${order}, at ${db} dB: the answer says how to set the music right`, async () => {
+    const { use, file, transcribe, hear, clips } = await project();
+    const isKnown = order.startsWith("transcript");
+    await file("talk.mp4", voice(db), { isSpoken: isKnown });
+    await use("add_media", { file: "talk.mp4", how: "end" });
+    const alone = await hear("main");
+    await use("library_sound", { sound: "easy-stroll" });
+    const { gainDb } = clips("music")[0]!;
+    if (!isKnown) await transcribe("talk.mp4");
 
-  const said = await use("captions", { action: "create" });
-  expect(said).toContain("14dB quieter");
-  expect(clips("music")[0]!.gainDb).toBe(gainDb);
-  const [, names, raise] = said.match(/The music (.+?) now .* volume_change_db ([\d.]+)\./)!;
-  await use("change_clips", { clips: names!.split(", "), volume_change_db: Number(raise) });
-  const corrected = clips("music")[0]!.gainDb;
-  const under = alone.lufs - (await hear("music")).lufs;
-  expect(under).toBeGreaterThanOrEqual(15);
-  expect(under).toBeLessThan(28);
+    const said = await use("captions", { action: "create" });
+    expect(clips("music")[0]!.gainDb).toBe(gainDb);
+    const [, names] = said.match(/The music (.+?) now gets quieter .* delete it now and add /)!;
+    await use("arrange", { action: "delete", clips: names!.split(", ") });
+    expect(clips("music")).toHaveLength(0);
+    await use("library_sound", { sound: "easy-stroll" });
+    const under = alone.lufs - (await hear("music")).lufs;
+    expect(under).toBeGreaterThanOrEqual(15);
+    expect(under).toBeLessThan(28);
 
-  // As loud as music that is added when there are captions already, which need no correction.
-  expect(await use("captions", { action: "create" })).not.toContain("volume_change_db");
-  await use("arrange", { action: "delete", clips: ["track:music"] });
-  await use("library_sound", { sound: "easy-stroll" });
-  expect(clips("music")[0]!.gainDb).toBeCloseTo(corrected, 0);
-}, 120_000);
+    expect(await use("captions", { action: "create" })).not.toContain("The music");
+  }, 60_000);
+}
 
 test("one channel is as loud as two", async () => {
   const under = [];

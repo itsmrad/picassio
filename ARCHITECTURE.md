@@ -101,7 +101,7 @@ When the assistant adds a sound, `agent/level.ts` measures it and the voice it p
 volume of the clip, with a fade at both ends. Music and ambience end up at least 16 LU under the voice.
 Music is also at least 10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU under
 while someone speaks. Short effects are at least 8 LU under. New captions switch ducking on for a person on
-camera; the answer then says how far to raise the music.
+camera; the answer then names the music to delete and add again, unless a person chose its volume.
 The sounds in `SET_ASIDE` are never chosen for someone, but people can add them.
 
 ## Jobs

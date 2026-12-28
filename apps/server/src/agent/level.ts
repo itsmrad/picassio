@@ -33,8 +33,6 @@ const SHORT_PEAK_UNDER = 6;
 const LONG_UNDER = 16;
 /** Music and ambience while nobody speaks. */
 const ALONE_UNDER = 10;
-/** How far under a voice music is set, when it gets this much quieter for the voice by itself. */
-const musicUnder = (duckedDb: number) => Math.max(ALONE_UNDER, LONG_UNDER + duckedDb);
 
 /** Raising a quiet recording further would mostly raise its noise. */
 const MOST_LIFT_DB = 12;
@@ -82,7 +80,7 @@ export async function setLevel(
     // Music that already gets quieter while someone speaks needs less.
     const ducked =
       track.role === "music" ? Math.max(...times.map((t) => duckingDb(draft.doc, t))) : 0;
-    const under = times.length ? musicUnder(ducked) : ALONE_UNDER;
+    const under = times.length ? Math.max(ALONE_UNDER, LONG_UNDER + ducked) : ALONE_UNDER;
     gainDb = voice.lufs - under - sound.lufs;
   } else if (isHeard(sound)) {
     gainDb = Math.min(
@@ -123,7 +121,8 @@ export async function setLevel(
 
 /**
  * What to tell the model when new captions make music drop under a voice that was not known before.
- * The volume itself stays, because a person may have chosen it.
+ * The volume itself stays, because a person may have chosen it. Only adding the music again measures
+ * the voice: there may have been no transcript when the music was added.
  */
 export function musicAfterCaptions(session: EditSession, after: ProjectDoc): string {
   const spoken = session.words().map((w) => (w.startMs + w.endMs) / 2);
@@ -139,11 +138,9 @@ export function musicAfterCaptions(session: EditSession, after: ProjectDoc): str
       const times = spoken.filter((t) => clips.some((c) => c.startMs <= t && clipEnd(c) >= t));
       if (!times.length) return "";
       const dropIn = (doc: ProjectDoc) => Math.max(...times.map((t) => duckingDb(doc, t)));
-      const [was, is] = [dropIn(session.doc), dropIn(after)];
-      const raise = Math.round((musicUnder(was) - musicUnder(is)) * 10) / 10;
-      if (raise <= 0) return "";
+      if (dropIn(after) >= dropIn(session.doc)) return "";
       const names = clips.map((c) => session.clips.of(c.id)).join(", ");
-      return ` The music ${names} now gets ${Math.round(was - is)}dB quieter while someone speaks, so it may be too quiet. Unless the user chose its volume, raise it now: change_clips with volume_change_db ${raise}.`;
+      return ` The music ${names} now gets quieter while someone speaks, so its volume may be wrong. Unless the user chose that volume, delete it now and add the same sound again in the same place, which sets its volume by the voice.`;
     })
     .join("");
 }
