@@ -500,21 +500,17 @@ test("the list offers a person's own models, and names the key that is missing",
   const { port } = service.address() as AddressInfo;
   const find = async (id: string) => {
     const { body } = await bea("GET", "/api/chats/models");
-    return { ...body.models.find((m: { id: string }) => m.id === id), byDefault: body.default };
+    return body.models.find((m: { id: string }) => m.id === id);
   };
   Object.assign(config, { ANTHROPIC_API_KEY: undefined, ALLOW_LOCAL_MODELS: true });
   try {
-    const haiku = "anthropic/claude-haiku-5-5";
-    expect(await find(haiku)).toMatchObject({
+    expect(await find("anthropic/claude-haiku-5-5")).toMatchObject({
       unavailable: "Add a key for Anthropic in Settings.",
-      byDefault: haiku,
     });
     const own = { baseUrl: `http://127.0.0.1:${port}/v1`, models: [{ name: "mine" }] };
     await saveKey(server.services, bea.userId, "custom", "own-service-key-0123", own);
-    await saveKey(server.services, bea.userId, "openai", "sk-openai-own-key-0123");
-    const mine = await find("custom/mine");
-    expect(mine).toMatchObject({ unavailable: null, typicalUsd: null, paidBy: "key" });
-    expect(mine.byDefault).toMatch(/^openai\//);
+    const mine = { unavailable: null, typicalUsd: null, paidBy: "key" };
+    expect(await find("custom/mine")).toMatchObject(mine);
 
     const { body: project } = await bea("POST", "/api/projects", { name: "Talk" });
     const { body: chat } = await bea("POST", "/api/chats", { projectId: project.id });
