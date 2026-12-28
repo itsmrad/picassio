@@ -231,10 +231,13 @@ export class Player {
   }
 
   private loadFonts(doc: ProjectDoc) {
-    loadFonts(fontsUsed(doc)).then(
-      () => this.redraw(),
-      () => {},
-    );
+    // One by one, so that no text waits for the large font of another.
+    for (const font of fontsUsed(doc)) {
+      loadFonts([font]).then(
+        () => this.redraw(),
+        () => {},
+      );
+    }
   }
 
   /** Size of the canvas in screen pixels. */

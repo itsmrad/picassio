@@ -102,7 +102,7 @@ export function Preview() {
               />
               {!full && <Handles scale={scale} guides={guides} />}
               {empty && (
-                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm text-white/70">
+                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-[#fff]/70 text-sm mix-blend-difference">
                   Add media to the timeline to see it here.
                 </p>
               )}
@@ -180,7 +180,7 @@ function Notes() {
       )}
       <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 grid">
         {problem && (
-          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 px-3 py-2 text-center text-sm text-text-1">
+          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 text-balance px-3 py-2 text-center text-sm text-text-1">
             {problem}
           </p>
         )}
