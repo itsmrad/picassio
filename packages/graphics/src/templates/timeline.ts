@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { alpha, mix } from "../color.ts";
+import { commonSize } from "../data.ts";
 import { clamp01, EASE } from "../ease.ts";
 import { badge, Icon } from "../icons.ts";
 import { photoPrint } from "../photos.ts";
 import { circle, line } from "../shapes.ts";
-import { type Stage, split } from "../stage.ts";
+import { type Box, type Stage, split } from "../stage.ts";
 import { cue, photoId, readingMs, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
@@ -144,7 +145,7 @@ function journey(s: Stage, c: Content) {
   const [heading, rest] = split(
     body!,
     "rows",
-    [c.heading ? 0.12 : 0.001, 1],
+    [c.heading ? (s.fitted ? s.pick(0.14, 0.2, 0.2) : 0.12) : 0.001, 1],
     c.heading ? 30 * u : 0,
   );
   if (c.heading)
@@ -152,7 +153,9 @@ function journey(s: Stage, c: Content) {
       s,
       c.heading,
       heading!,
-      { role: "heading", max: 50, min: 36, maxLines: 1, color: colors.muted },
+      s.fitted
+        ? { role: "heading", max: 76, maxLines: s.pick(1, 2, 2), color: colors.muted }
+        : { role: "heading", max: 50, min: 36, maxLines: 1, color: colors.muted },
       { at: 60, enter: "fade" },
     );
   ctx.save();
@@ -193,7 +196,12 @@ function journey(s: Stage, c: Content) {
     s,
     event.text,
     what!,
-    { role: "title", max: s.pick(84, 84, 70), min: 44, maxLines: 3 },
+    {
+      role: "title",
+      max: s.fitted ? s.pick(130, 110, 100) : s.pick(84, 84, 70),
+      min: 44,
+      maxLines: 3,
+    },
     { at: since + s.after(180) },
   );
   ctx.restore();
@@ -210,7 +218,7 @@ function whole(s: Stage, c: Content) {
       s,
       c.heading,
       head!,
-      { role: "title", max: 88, maxLines: 2, valign: "middle" },
+      { role: "title", max: s.fitted ? 110 : 88, maxLines: 2, valign: "middle" },
       { at: 60 },
     );
   const reach = (() => {
@@ -242,6 +250,57 @@ function whole(s: Stage, c: Content) {
     progress: s.grow(0, 800),
   });
   line(s, rail, { color: colors.accent, width: 13 * u, progress: reach });
+  const radiusOf = (event: Content["events"][number]) => (event.icon ? s.pick(62, 44, 44) : 20) * u;
+  /** Wide: the year above the line and the words below it, so neighbours never touch. */
+  const boxesOf = (i: number): [when: Box, what: Box] => {
+    const cell = cells[i]!;
+    const radius = radiusOf(c.events[i]!);
+    if (wide)
+      return [
+        { x: cell.x + 22 * u, y: body!.y, w: cell.w - 44 * u, h: y - body!.y - radius - 24 * u },
+        {
+          x: cell.x,
+          y: y + radius + 26 * u,
+          w: cell.w,
+          h: body!.y + body!.h - y - radius - 26 * u,
+        },
+      ];
+    const when = s.along({
+      x: body!.x + 114 * u,
+      y: cell.y,
+      w: cell.w - 114 * u,
+      h: cell.h * 0.46,
+    });
+    return [when, { ...when, y: cell.y + cell.h * 0.48, h: cell.h * 0.48 }];
+  };
+  const whenOptions = {
+    role: "title",
+    max: s.fitted ? s.pick(150, 130, 110) : s.pick(120, 88, 72),
+    min: 44,
+    maxLines: 1,
+    valign: "bottom",
+  } as const;
+  const whatOptions = {
+    role: "body",
+    max: s.fitted ? s.pick(68, 68, 60) : s.pick(56, 48, 48),
+    min: 30,
+    maxLines: wide ? 5 : 2,
+  } as const;
+  // Dates of one line look alike, and so do the words beside them.
+  const [whenSize, whatSize] = s.fitted
+    ? [
+        commonSize(
+          s,
+          c.events.map((event, i) => [event.when, boxesOf(i)[0]]),
+          whenOptions,
+        ),
+        commonSize(
+          s,
+          c.events.map((event, i) => [event.text, boxesOf(i)[1]]),
+          whatOptions,
+        ),
+      ]
+    : [whenOptions.max, whatOptions.max];
   c.events.forEach((event, i) => {
     const cell = cells[i]!;
     const at = s.beat(i, count);
@@ -250,7 +309,7 @@ function whole(s: Stage, c: Content) {
     const told = s.grow(at, 300);
     const focus = s.attention(i, count) * told;
     const dot = wide ? { x: cell.x + cell.w * 0.5, y } : { x, y: cell.y + cell.h / 2 };
-    const radius = (event.icon ? s.pick(62, 44, 44) : 20) * u;
+    const radius = radiusOf(event);
     const fill = mix(colors.muted, colors.accent, focus);
     for (const [from, color] of [
       [place, s.pale],
@@ -269,25 +328,16 @@ function whole(s: Stage, c: Content) {
         ctx.fill();
       }
     }
-    // Wide: the year above the line and the words below it, so neighbours never touch.
-    const when = wide
-      ? { x: cell.x + 22 * u, y: body!.y, w: cell.w - 44 * u, h: y - body!.y - radius - 24 * u }
-      : s.along({ x: body!.x + 114 * u, y: cell.y, w: cell.w - 114 * u, h: cell.h * 0.46 });
-    const what = wide
-      ? { x: cell.x, y: y + radius + 26 * u, w: cell.w, h: body!.y + body!.h - y - radius - 26 * u }
-      : { x: when.x, y: cell.y + cell.h * 0.48, w: when.w, h: cell.h * 0.48 };
+    const [when, what] = boxesOf(i);
     const align = wide ? "center" : s.rtl ? "right" : "left";
     text(
       s,
       event.when,
       when,
       {
-        role: "title",
-        max: s.pick(120, 88, 72),
-        min: 44,
-        maxLines: 1,
+        ...whenOptions,
+        max: whenSize,
         align,
-        valign: "bottom",
         color: mix(colors.muted, colors.accentText, focus),
       },
       { at: place + 80, enter: "mask" },
@@ -298,10 +348,8 @@ function whole(s: Stage, c: Content) {
       event.text,
       what,
       {
-        role: "body",
-        max: s.pick(56, 48, 48),
-        min: 30,
-        maxLines: wide ? 5 : 2,
+        ...whatOptions,
+        max: whatSize,
         align,
         color: mix(colors.muted, colors.ink, focus),
       },
