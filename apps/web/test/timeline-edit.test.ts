@@ -342,6 +342,55 @@ test("closing a gap never leaves captions behind, whatever stands over it", () =
   expect(close(caption("in", 5600, 800), ...later).after).toEqual(["in 4000-4400", ...moved]);
 });
 
+test("a locked clip that plays across a gap counts as left behind, music does not", () => {
+  const lock = (trackId: string): OpInput => ({
+    type: "track.update",
+    trackId,
+    patch: { locked: true },
+  });
+  const doc = run(project(), [
+    { type: "clip.remove", clipIds: ["b", "over-b", "over-c"], ripple: "none" },
+    text("long", 3000, 4000),
+    lock("trk_overlay"),
+    lock("trk_music"),
+  ]);
+  const { behind } = closeGapAt(doc, "trk_main", 5000);
+  expect(behind.map((t) => t.id)).toEqual(["trk_overlay"]);
+});
+
+test("captions in a gap keep their order, and the one that would come after a later one goes", () => {
+  const caption = (id: string, startMs: number, durationMs: number) => ({
+    type: "caption" as const,
+    id,
+    startMs,
+    durationMs,
+    words: [{ text: id, startMs: 0, endMs: durationMs }],
+  });
+  const doc = run(project(), [
+    { type: "clip.remove", clipIds: ["b", "over-b"], ripple: "none" },
+    {
+      type: "captions.set",
+      trackId: "trk_captions",
+      clips: [
+        caption("one", 4000, 150),
+        caption("two", 4150, 150),
+        caption("three", 5000, 500),
+        caption("four", 6300, 400),
+        caption("five", 8000, 500),
+      ],
+    },
+  ]);
+  const { ops, lost } = closeGapAt(doc, "trk_main", 5000);
+  // There is room for "three" at 5000, but "four" is said after it.
+  expect(places(run(doc, ops), "trk_captions")).toEqual([
+    "one 4000-4150",
+    "two 4150-4300",
+    "four 4300-4700",
+    "five 6000-6500",
+  ]);
+  expect(lost).toBe(1);
+});
+
 test("with a voice of its own, closing a gap moves the pictures only", () => {
   const doc = run(withVoice(project()), [{ type: "clip.remove", clipIds: ["b"], ripple: "none" }]);
   const closed = run(doc, closeGapAt(doc, "trk_main", 5000).ops);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyEffects,
   applyOps,
+  Clip,
   type ClipOf,
   captionLook,
   clipEnd,
@@ -14,6 +15,7 @@ import {
   type OpInput,
   type ProjectDoc,
   projectDurationMs,
+  readOps,
   revertEffects,
   SAFE,
   safeCaptionY,
@@ -121,6 +123,46 @@ describe("range.delete", () => {
     ]);
     expect(findClip(doc, "a_2")!.clip).toMatchObject({ inMs: 6000 });
     expect(spans(doc, "trk_music")).toEqual([["m", 0, 18_000]]);
+  });
+
+  it("keeps a title whole, and as long as before while there is room", () => {
+    const title = (id: string, startMs: number, durationMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id, text: id, startMs, durationMs },
+    });
+    const after = (cut: [number, number], ...titles: OpInput[]) =>
+      spans(
+        run(base(), ...titles, { type: "range.delete", startMs: cut[0], endMs: cut[1] }),
+        "trk_overlay",
+      );
+    const pause: [number, number] = [3000, 5000];
+    expect(after(pause, title("t", 2000, 3500))).toEqual([["t", 2000, 5500]]);
+    // The next title, and the end of the video, are in the way.
+    expect(after(pause, title("t", 2000, 3500), title("u", 6000, 1000))).toEqual([
+      ["t", 2000, 4000],
+      ["u", 4000, 5000],
+    ]);
+    expect(after([18_000, 19_500], title("t", 17_000, 3000))).toEqual([["t", 17_000, 18_500]]);
+    // One that already ran past the end of the video does not run further past it.
+    expect(after([18_000, 19_500], title("t", 17_500, 3000))).toEqual([["t", 17_500, 19_000]]);
+    // A long one stays in step with its scene.
+    expect(after(pause, title("t", 1000, 9000))).toEqual([["t", 1000, 8000]]);
+    // Cut at an edge, it belongs partly to what is gone.
+    expect(after(pause, title("t", 4000, 3000))).toEqual([["t", 3000, 5000]]);
+    // A voice with no pictures has an end too.
+    const voiceOnly = run(
+      base(),
+      { type: "clip.remove", clipIds: ["a", "b"] },
+      {
+        type: "clip.add",
+        trackId: "trk_voice",
+        clip: { type: "audio", id: "v", assetId: "ast_m", startMs: 0, durationMs: 60_000 },
+      },
+      title("t", 5000, 3000),
+      { type: "range.delete", startMs: 6000, endMs: 7900 },
+    );
+    expect(spans(voiceOnly, "trk_overlay")).toEqual([["t", 5000, 8000]]);
   });
 
   it("leaves locked tracks alone", () => {
@@ -778,11 +820,22 @@ it("undo takes 0 and -0 as the same, because storing as JSON loses the sign", ()
   expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
 });
 
+/** A title with keyframes is still cut in two when time inside it is deleted. */
+const animated = { keyframes: { opacity: [{ atMs: 0, value: 0.5 }] } };
+
 describe("a title cut in two plays its exit once, at the end of the second piece", () => {
   const title: OpInput = {
     type: "clip.add",
     trackId: "trk_overlay",
-    clip: { type: "text", id: "t", text: "Hi", startMs: 0, durationMs: 4000, animateOut: "fade" },
+    clip: {
+      type: "text",
+      id: "t",
+      text: "Hi",
+      startMs: 0,
+      durationMs: 4000,
+      animateOut: "fade",
+      transform: animated,
+    },
   };
   const cover: OpInput = {
     type: "clip.add",
@@ -896,13 +949,13 @@ describe("long lists of operations", () => {
   });
 
   it("cuts one clip into thousands of pieces, each with its own id", () => {
-    const doc = run(many(3000, 20, 5), {
+    const doc = run(many(2400, 20, 5), {
       type: "clip.add",
       trackId: "trk_main",
-      clip: text("long", 0, 60_000),
+      clip: text("long", 0, 48_000),
     });
     const next = quickly(doc, [moveAll(doc, "trk_main", 5, true)]);
-    expect(new Set(track(next, "trk_main").clips.map((c) => c.id)).size).toBe(6001);
+    expect(new Set(track(next, "trk_main").clips.map((c) => c.id)).size).toBe(4801);
   });
 
   it("takes 5,000 captions beside 5,000 clips, in a new track too", () => {
@@ -1085,4 +1138,110 @@ describe("the first captions of a track", () => {
     const after = run(before, set);
     expect(revertEffects(after, diffDocs(before, after)).doc).toEqual(before);
   });
+});
+
+describe("a project that can always be read again", () => {
+  const title = (id: string, startMs: number, durationMs: number, trackId = "trk_overlay") =>
+    ({
+      type: "clip.add",
+      trackId,
+      clip: { type: "text", id, text: "Hi", startMs, durationMs },
+    }) satisfies OpInput;
+
+  it("refuses the clip, the track, and the hour that would be too many", () => {
+    const clips = Array.from({ length: 5000 }, (_, i) => ({
+      ...title(`t${i}`, i * 10, 10).clip,
+      transform: animated,
+    }));
+    const more = { id: "more", kind: "visual", role: "overlay", name: "More" } as const;
+    const full = run(emptyProject(), { type: "track.add", track: { ...more, clips } });
+    expect(code(() => run(full, title("last", 90_000, 10, "more")))).toBe("invalid");
+    expect(code(() => run(full, { type: "range.delete", startMs: 3, endMs: 6 }))).toBe("invalid");
+
+    const add = (i: number): OpInput => ({ type: "track.add", track: { ...more, id: `m${i}` } });
+    const tracks = run(emptyProject(), ...Array.from({ length: 95 }, (_, i) => add(i)));
+    expect(code(() => run(tracks, add(95)))).toBe("invalid");
+
+    const day = run(emptyProject(), title("day", 86_000_000, 86_400_000));
+    const again: OpInput = { type: "clip.duplicate", clipId: "day", newClipId: "day_2" };
+    expect(code(() => run(day, again))).toBe("invalid");
+  });
+
+  it("refuses a whole project with clips that overlap or share an id", () => {
+    const restore = (...clips: ReturnType<typeof title>[]) => {
+      const doc = structuredClone(emptyProject());
+      track(doc, "trk_overlay").clips = clips.map((op) => Clip.parse(op.clip));
+      return code(() => run(emptyProject(), { type: "doc.restore", doc }));
+    };
+    expect(restore(title("a", 0, 1000), title("b", 500, 1000))).toBe("overlap");
+    expect(restore(title("a", 0, 1000), title("a", 1000, 1000))).toBe("duplicate_id");
+  });
+
+  it("says in plain words why it cannot read an edit", () => {
+    const clips = Array.from({ length: 5001 }, (_, i) => ({
+      ...{ type: "caption" as const, id: `c${i}`, startMs: i * 10, durationMs: 10 },
+      words: [{ text: "so", startMs: 0, endMs: 10 }],
+    }));
+    const captions = (count: number): OpInput[] => [
+      { type: "captions.set", trackId: "trk_captions", clips: clips.slice(0, count) },
+    ];
+    expect(readOps(captions(5000))).toHaveLength(1);
+    expect(() => readOps(captions(5001))).toThrow("One edit can hold 5000 parts");
+    expect(code(() => readOps(captions(5001)))).toBe("invalid");
+
+    const [cue] = clips;
+    const words = Array.from({ length: 1000 }, () => cue!.words[0]!);
+    const long: OpInput = { type: "captions.set", trackId: "t", clips: [{ ...cue!, words }] };
+    expect(() => readOps([long])).toThrow("One of the values is not possible");
+    expect(() => readOps([title("a", -1, 1000)])).toThrow("One of the values is not possible");
+  });
+});
+
+it("moves the later scenes when something is inserted at the very start", () => {
+  const markers = [
+    { id: "one", atMs: 0, name: "Start" },
+    { id: "two", atMs: 5000, name: "Middle" },
+  ];
+  const doc = run(
+    base(),
+    { type: "markers.set", markers },
+    {
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: { type: "text", id: "intro", text: "Hi", startMs: 0, durationMs: 3000 },
+      ripple: "all",
+    },
+  );
+  expect(doc.markers.map((m) => m.atMs)).toEqual([0, 8000]);
+});
+
+it("undo puts a removed track back in its place, also after another was added", () => {
+  const before = base();
+  const removed = run(before, { type: "track.remove", trackId: "trk_main" });
+  const track = { id: "trk_new", kind: "visual", role: "overlay", name: "New" } as const;
+  const now = run(removed, { type: "track.add", track });
+  const { doc } = revertEffects(now, diffDocs(before, removed));
+  expect(doc.tracks.map((t) => t.id)).toEqual([...before.tracks.map((t) => t.id), "trk_new"]);
+});
+
+it("keeps an image that a graphic still shows", () => {
+  const size = { durationMs: null, width: 10, height: 10, hasAudio: false };
+  const before = base();
+  const added = run(
+    before,
+    { type: "asset.add", asset: { id: "ast_i", kind: "image", name: "photo.png", ...size } },
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: {
+        ...{ type: "graphic", id: "g", startMs: 0, durationMs: 3000 },
+        graphic: { template: "photo", content: { items: [{ image: "ast_i" }] } },
+      },
+    },
+  );
+  expect(code(() => run(added, { type: "asset.remove", assetId: "ast_i" }))).toBe("in_use");
+  const edited = run(added, { type: "clip.update", clipId: "g", patch: { name: "Mine" } });
+  const { doc } = revertEffects(edited, diffDocs(before, added));
+  expect(findClip(doc, "g")).not.toBeNull();
+  expect(doc.assets.ast_i).toBeDefined();
 });

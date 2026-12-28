@@ -8,7 +8,7 @@ import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
 import { localWhisper } from "../src/speech/whisper.ts";
-import { testServer, until } from "./helpers.ts";
+import { saveKey, testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -108,6 +108,30 @@ test("makes a picture, stores it, and books what it cost", async () => {
   expect(sent.image_size.height).toBeGreaterThan(sent.image_size.width);
   expect(sent.image_size.height * sent.image_size.width).toBeLessThanOrEqual(2 * 1024 * 1024);
   expect(await booked(asset)).toMatchObject({ status: "spent", costUsd: 0.006 });
+});
+
+test("with no storage left, nothing is ordered and no money is set aside", async () => {
+  const { assets, config, database } = server.services;
+  const eve = await server.signUp("eve");
+  const wish = { kind: "image", prompt: "a red bicycle" };
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 1000 / 1024 ** 3;
+  try {
+    const { id } = await assets.create({
+      ...{ ownerId: eve.userId, kind: "image", name: "full", mime: "image/png", sizeBytes: 1000 },
+      ...{ status: "ready", source: "upload" },
+    });
+    const refused = await eve("POST", "/api/generate", wish);
+    expect([refused.status, refused.body.error.code]).toEqual([413, "storage_full"]);
+    expect(calls).toEqual([]);
+    expect(await database.db.$count(usage, eq(usage.ownerId, eve.userId))).toBe(0);
+    // One byte is enough to begin, because the size is known only at the end.
+    await assets.update(id, { sizeBytes: 999 });
+    expect((await eve("POST", "/api/generate", wish)).status).toBe(201);
+    await until(async () => (await eve("GET", "/api/assets")).body[0].status === "ready");
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
 });
 
 test("the shape follows the project, unless the request names one", async () => {
@@ -411,6 +435,24 @@ test("when looking for a result has to stop, it is counted, and retry finds it w
   expect((await booked(found))!.units).toEqual({ count: 1 });
 });
 
+test("trying again is a new wish, so the budget of the message before does not refuse it", async () => {
+  const { generate: service } = server.services;
+  // It may have been charged, so it goes on counting for the message.
+  answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 504);
+  const message = { runId: "run_message-media", runLimitUsd: 0.006 };
+  const context = { ownerId: ana.userId, purpose: "image", ...message };
+  const { id } = await service.start(context, { kind: "image", prompt: "x" });
+  expect(await booked(await settled(id))).toMatchObject({ status: "unknown", costUsd: 0.006 });
+
+  answers = falPicture();
+  expect((await ana("POST", `/api/generate/${id}/retry`)).status).toBe(200);
+  const made = await settled(id);
+  expect(made.status).toBe("ready");
+  expect(await booked(made)).toMatchObject({ status: "spent", runId: null });
+  // The chat still finds what it started.
+  expect(made.generation.context).toMatchObject(message);
+});
+
 test("two retries at once start one try and set money aside once", async () => {
   const refused = () => json({ detail: "no" }, 422);
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = refused;
@@ -673,6 +715,83 @@ test("this server's ElevenLabs key speaks only with the voices we list", async (
   expect(status).toBe(422);
   expect(body.error.message).toContain("no voice called someoneElse");
   expect(calls).toHaveLength(0);
+});
+
+describe("a voice that is not on our list", () => {
+  const VOICE = "myOwnVoice1";
+  const about = `GET https://api.elevenlabs.io/v1/voices/${VOICE}`;
+  const speak = `POST https://api.elevenlabs.io/v1/text-to-speech/${VOICE}/with-timestamps`;
+  const verified = {
+    voice_id: VOICE,
+    is_owner: true,
+    category: "professional",
+    voice_verification: { requires_verification: true, is_verified: true },
+  };
+  const ask = { kind: "voice", prompt: "Hello", voice: VOICE };
+  let eve: typeof ana;
+  beforeAll(async () => {
+    eve = await server.signUp("eve");
+    await saveKey(server.services, eve.userId, "elevenlabs", "eve-own-key");
+  });
+
+  test("speaks when ElevenLabs says that it is theirs and verified", async () => {
+    answers[about] = () => json(verified);
+    answers[speak] = () =>
+      json({ audio_base64: Buffer.from("sound").toString("base64"), alignment: null });
+    const { status, body } = await eve("POST", "/api/generate", ask);
+    expect(status).toBe(201);
+    await until(async () => stored[body.id]);
+    // Once when it is asked for, and once right before it is paid for.
+    expect(calls.map((c) => `${c.method} ${c.url.split("?")[0]}`)).toEqual([about, about, speak]);
+  });
+
+  test.each([
+    ["a quick clone", { ...verified, category: "cloned" }],
+    ["somebody else's", { ...verified, is_owner: false }],
+    ["nobody's", { ...verified, is_owner: null }],
+    ["not verified", { ...verified, voice_verification: { is_verified: false } }],
+    ["without a verification", { ...verified, voice_verification: null }],
+    ["another voice", { ...verified, voice_id: "other" }],
+    ["an answer without fields", {}],
+  ])("is refused when it is %s", async (_, answer) => {
+    answers[about] = () => json(answer);
+    for (const path of ["/api/generate", "/api/generate/estimate"]) {
+      const { status, body } = await eve("POST", path, ask);
+      expect(status).toBe(422);
+      expect(body.error.code).toBe("voice_not_verified");
+      expect(body.error.message).toContain("Choose one from the list");
+    }
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("is refused when ElevenLabs does not know it, or does not answer", async () => {
+    answers[about] = () => json({ detail: { status: "voice_not_found", message: "No" } }, 400);
+    expect((await eve("POST", "/api/generate", ask)).body.error.code).toBe("voice_not_verified");
+    answers[about] = () => json({}, 500);
+    expect((await eve("POST", "/api/generate", ask)).status).toBe(502);
+    answers[about] = () => new Response("not JSON");
+    expect((await eve("POST", "/api/generate", ask)).body.error.message).toContain("Try again");
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("is not paid for when it stops being verified while it waits", async () => {
+    let asked = 0;
+    answers[about] = () => json({ ...verified, is_owner: asked++ === 0 });
+    const { body } = await eve("POST", "/api/generate", ask);
+    const failed = await until(async () => {
+      const [asset] = await server.services.assets.getMany([body.id], eve.userId);
+      return asset?.status === "failed" && asset;
+    });
+    expect(failed.error).toContain("This voice cannot be used");
+    expect(posts()).toHaveLength(0);
+    const { db } = server.services.database;
+    expect(
+      await db
+        .select()
+        .from(usage)
+        .where(eq(usage.id, String(failed.generation!.usageId))),
+    ).toEqual([]);
+  });
 });
 
 test("a video cannot be the end picture, and only one clip can be changed", async () => {

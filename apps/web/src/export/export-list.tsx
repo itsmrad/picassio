@@ -113,7 +113,7 @@ interface ShareProps {
 function Share({ assetId, which, takesComments }: ShareProps) {
   const queries = useQueryClient();
   const title = useEditor((s) => s.name);
-  const [stopped, setStopped] = useState(false);
+  const [told, setTold] = useState("");
   const queryKey = ["share", assetId];
   const { data: share, isPending } = useQuery({
     queryKey,
@@ -122,17 +122,15 @@ function Share({ assetId, which, takesComments }: ShareProps) {
   const copy = async (url: string, warning = "") => {
     try {
       await navigator.clipboard.writeText(url);
-      toast(`Link copied. ${warning || "Anyone who has it can watch."}`);
+      setTold(`Link copied. ${warning || "Anyone who has it can watch."}`);
     } catch {
-      toast(`The link could not be copied. Select it and copy it yourself. ${warning}`.trim(), {
-        kind: "error",
-      });
+      setTold(`The link could not be copied. Select it and copy it yourself. ${warning}`.trim());
     }
   };
   // Not a toast, which would take the Escape that closes the dialog.
-  const told = (
-    <p role="status" className="sr-only">
-      {stopped && "Sharing stopped. The link no longer works."}
+  const status = (
+    <p role="status" className={told ? "text-sm text-text-2" : "sr-only"}>
+      {told}
     </p>
   );
   if (isPending) return null;
@@ -142,19 +140,20 @@ function Share({ assetId, which, takesComments }: ShareProps) {
         <Button
           size="sm"
           className="self-start"
+          // After "Stop sharing", which is gone.
+          autoFocus={!!told}
           aria-label={`Create a public link to ${which}`}
           onClick={() =>
             attempt(async () => {
               const made = await read(api.shares.$post({ json: { assetId, title } }));
-              queries.setQueryData(queryKey, made);
-              setStopped(false);
               await copy(made.url);
+              queries.setQueryData(queryKey, made);
             })
           }
         >
           <Link /> Create a public link
         </Button>
-        {told}
+        {status}
       </>
     );
   return (
@@ -162,6 +161,8 @@ function Share({ assetId, which, takesComments }: ShareProps) {
       <div className="flex gap-2">
         <Input
           readOnly
+          // Just made, by a button that is gone.
+          autoFocus={!!told}
           aria-label={`Public link to ${which}`}
           className="min-w-0 flex-1 text-sm"
           value={share.url}
@@ -178,7 +179,7 @@ function Share({ assetId, which, takesComments }: ShareProps) {
               await read(api.shares[":id"].$delete({ param: { id: share.id } }));
               queries.setQueryData(queryKey, null);
               void queries.invalidateQueries({ queryKey: ["comments"] });
-              setStopped(true);
+              setTold("Sharing stopped. The link no longer works.");
             })
           }
         >
@@ -211,7 +212,7 @@ function Share({ assetId, which, takesComments }: ShareProps) {
           </p>
         </>
       )}
-      {told}
+      {status}
     </>
   );
 }

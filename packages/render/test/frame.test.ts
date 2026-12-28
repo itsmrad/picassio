@@ -22,6 +22,7 @@ import {
   drawFrame,
   FONTS,
   loadFonts,
+  lostGraphics,
   missingFonts,
   type Picture,
   picturesAt,
@@ -43,6 +44,18 @@ const pixel = (canvas: ReturnType<typeof render>, x: number, y: number) => [
 ];
 
 const fontsUsed = (doc: ProjectDoc) => [...projectFonts(doc).keys()];
+
+it("looks for the fonts of clips that look alike once, not for each clip", () => {
+  const cues = Array.from({ length: 400 }, (_, i) =>
+    caption(`cup ${i}`, { id: `cap${i}`, startMs: i * 1000, durationMs: 1000 }),
+  );
+  const doc = project({ trk_captions: cues });
+  const looks = vi.spyOn(RegExp.prototype, "test");
+  projectFonts(doc);
+  const count = looks.mock.calls.length;
+  looks.mockRestore();
+  expect(count).toBeLessThan(100);
+});
 
 describe("picturesAt", () => {
   const doc = project({
@@ -618,6 +631,17 @@ describe("graphics", () => {
     },
   } as const;
   const frame = (doc: ProjectDoc, timeMs: number) => Buffer.from(render(doc, timeMs, 480).data());
+
+  it("are named when this version does not know them", () => {
+    const unknown = {
+      ...clip,
+      id: "u",
+      startMs: 6000,
+      graphic: { ...clip.graphic, template: "x" },
+    };
+    const doc = project({ trk_overlay: [clip, unknown] });
+    expect(lostGraphics(doc).map((c) => c.id)).toEqual(["u"]);
+  });
 
   it("look the same before and after a split and a trim", () => {
     const whole = project({ trk_overlay: [clip] });

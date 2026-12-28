@@ -1,9 +1,10 @@
 import { SOUNDS } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
 import { type Scope, Scope as ScopeList } from "../src/access/service.ts";
-import { apiKeys, runs } from "../src/db/schema.ts";
+import { apiKeys, jobs as jobTable, runs, usage } from "../src/db/schema.ts";
 import { testServer, until } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -300,6 +301,33 @@ test("a key for one project follows and stops the runs of that project", async (
   expect((await ana("GET", `/api/runs/${outside}`)).body.status).toBe("active");
 });
 
+test("a key repeats and stops only jobs that it could have started", async () => {
+  const project = await makeProject("mine");
+  const keys = {
+    edit: await makeKey({ scopes: ["read", "edit"] }),
+    generate: await makeKey({ scopes: ["read", "generate"] }),
+    all: await makeKey({ scopes: everything }),
+  };
+  const { db } = server.services.database;
+  const ask = async (key: Awaited<ReturnType<typeof makeKey>> | typeof ana, type: string) => {
+    const job = await makeJob(project, type);
+    const stop = await key("POST", `/api/jobs/${job}/cancel`);
+    await db.update(jobTable).set({ status: "failed" }).where(eq(jobTable.id, job));
+    const again = await key("POST", `/api/jobs/${job}/retry`);
+    return [stop, again].map(({ status, body }) => body.error?.code ?? status);
+  };
+  for (const type of ["style.apply", "style.compare"]) {
+    expect(await ask(keys.generate, type)).toEqual(["missing_scope", "missing_scope"]);
+    expect(await ask(keys.edit, type)).toEqual([200, 200]);
+  }
+  // Watching an example is paid work.
+  expect(await ask(keys.edit, "style.example")).toEqual(["missing_scope", "missing_scope"]);
+  expect(await ask(keys.generate, "style.example")).toEqual([200, 200]);
+  // Webhooks are managed on the website only.
+  expect(await ask(keys.all, "webhook.send")).toEqual(["not_for_keys", "not_for_keys"]);
+  expect(await ask(ana, "webhook.send")).toEqual([200, 200]);
+});
+
 test("a key for one project works in that project, and cannot pull in outside media", async () => {
   const mine = await makeProject("mine");
   const [inside, outside, library] = [
@@ -358,6 +386,24 @@ test("a key spends up to its monthly limit, and nothing without the scope or aft
   await ana("DELETE", `/api/api-keys/${free.id}`);
   await expect(spend(free.id)).rejects.toMatchObject({ code: "invalid_key" });
   await spending.reserve(context, call);
+});
+
+test("a call that waited in the queue is not sent once its key is revoked", async () => {
+  const { spending } = server.services;
+  const context = { ownerId: ana.userId, purpose: "test" };
+  const key = await makeKey({ scopes: ["generate"] });
+  const [before, after] = await actAs(key.id, async () => [
+    await spending.reserve(context, call),
+    await spending.reserve(context, call),
+  ]);
+  await before!.sent();
+  await ana("DELETE", `/api/api-keys/${key.id}`);
+  await expect(after!.sent()).rejects.toMatchObject({ code: "stopped" });
+  await after!.close();
+  // Only the one that had left still counts.
+  const { db } = server.services.database;
+  const rows = await db.select().from(usage).where(eq(usage.keyId, key.id));
+  expect(rows).toMatchObject([{ id: before!.id, status: "sent" }]);
 });
 
 test("work a key starts still belongs to that key in the worker", async () => {

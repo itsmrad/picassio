@@ -656,6 +656,22 @@ export const NOTES: Record<string, Note> = {
       "One job for each clip. Each makes a project in the new shape, with captions, and has its projectId in the result, and a note when nobody was found to keep in view.",
     answer: z.array(Job),
   },
+  "POST /smart/publish/estimate": {
+    title: "Ask what the text to publish with would cost",
+    about:
+      "usd is null when the price of the model is not known. unheard counts the files without a transcript: what is said there is left out. Nothing is charged.",
+    answer: z.strictObject({
+      model: z.string(),
+      usd: z.number().nullable(),
+      unheard: z.number(),
+    }),
+  },
+  "POST /smart/publish": {
+    title: "Write the text to publish a video with",
+    about:
+      "The video needs a transcript or captions. This can cost money. When the job is done, its result has titles, description, tags, chapters (atMs and title), and the revision it was written from. chapters is empty when the video is too short for them. Nothing is posted anywhere.",
+    answer: Job,
+  },
   "POST /smart/:name": {
     title: "Run a one-click edit",
     about:
@@ -843,7 +859,7 @@ export const NOTES: Record<string, Note> = {
   "GET /styles/presets": {
     title: "List built-in styles",
     answer: z.array(
-      z.strictObject({ id: z.string(), name: z.string(), about: z.string(), values: StyleValues }),
+      Style.pick({ id: true, name: true, values: true, parts: true }).extend({ about: z.string() }),
     ),
   },
   "POST /styles": {

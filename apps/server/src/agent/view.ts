@@ -7,6 +7,7 @@ import {
   phrases,
   type Track,
 } from "@picassio/core";
+import { readGraphic } from "@picassio/graphics";
 import type { EditSession } from "./session.ts";
 import { sec, span } from "./time.ts";
 
@@ -92,6 +93,7 @@ export function clipLine(session: EditSession, clip: Clip): string {
   else if (clip.type === "graphic") {
     const { template, content } = clip.graphic;
     parts.push(String(template), quoted(wordsIn(content).join(" / ").slice(0, 80)));
+    if (!readGraphic(clip.graphic)) parts.push("(CANNOT BE SHOWN, stays empty: replace it)");
   } else if ("assetId" in clip) {
     parts.push(quoted(session.doc.assets[clip.assetId]?.name ?? clip.name));
   }

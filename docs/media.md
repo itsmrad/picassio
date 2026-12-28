@@ -33,6 +33,9 @@ A deleted file is kept for 7 days, so that undo can bring it back. Its space is 
 Each person may keep 100 GB. The person who runs the server can change this with `STORAGE_LIMIT_GB`
 (`0` means no limit).
 
+When it is full, uploads, exports, stock files, and anything made with AI are refused until you remove
+media. A file that AI was already making is still kept, because it is paid for.
+
 ## Where the files are
 
 | Setup | Database | Files |
@@ -52,8 +55,5 @@ Picassio comes with a small library of music and effects that you may use in any
 
 ## Free pictures, clips, and sounds by others
 
-A program can search them with `GET /api/v1/stock?query=beach&kind=image` (`video` and `audio` too),
-then add one with `POST /api/v1/stock`, sending its `source`, `kind`, and `id`. There is no screen for
-this yet. Pictures and sounds come from Openverse without a key; video needs a free Pexels or Pixabay
-key, which you can add under **Settings**, **Your keys**. Each result names its author, licence, and
-page: show them where the licence asks for it.
+In the **Library**, choose **Stock** and search. See
+[stock pictures, videos, and sounds](stock-media.md).

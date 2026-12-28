@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Redirect, Route, Switch } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
+import { HelpDialog } from "./help/help-dialog.tsx";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
 import { BinPage } from "./pages/bin.tsx";
@@ -26,6 +27,13 @@ const StylesPage = lazy(async () => ({
 const StylePage = lazy(async () => ({
   default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
+// Without its messages the app still works, so a failed download must not take the page away.
+const ApplyNews = lazy(() =>
+  import("./styles-ui/apply-news.tsx").then(
+    (m) => ({ default: m.ApplyNews }),
+    () => ({ default: () => [] }),
+  ),
+);
 
 export function App() {
   const [queries] = useState(createQueries);
@@ -40,6 +48,7 @@ export function App() {
       </Boundary>
       <CommandMenu />
       <Shortcuts />
+      <HelpDialog />
       <Toasts />
     </TooltipProvider>
   );
@@ -95,11 +104,14 @@ function SignedIn() {
         </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
         <Route path="/styles" component={StylesPage} />
-        <Route path="/styles/:id">{({ id }) => <StylePage key={id} id={id} />}</Route>
+        <Route path="/styles/:id">{({ id }) => <StylePage id={id} />}</Route>
         <Route>
           <Redirect to="/" replace />
         </Route>
       </Switch>
+      <Suspense>
+        <ApplyNews />
+      </Suspense>
     </QueryClientProvider>
   );
 }
