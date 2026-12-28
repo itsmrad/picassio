@@ -1,42 +1,12 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { once } from "node:events";
-import { rm } from "node:fs/promises";
 import { expect, test } from "./base.ts";
 import { newProject, signUp } from "./helpers.ts";
-import { freePort, serverEnv } from "./server.ts";
-
-const data = "node_modules/.e2e-restart";
-let port: number;
-let server: ChildProcess;
-
-/** Its own server, so that stopping it does not disturb the other tests. */
-async function start() {
-  server = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
-    cwd: "../server",
-    stdio: "inherit",
-    env: { ...process.env, ...serverEnv(port, data) },
-  });
-  const up = () =>
-    fetch(`http://localhost:${port}/api/health`).then(
-      (r) => r.ok,
-      () => false,
-    );
-  await expect.poll(up, { timeout: 20_000 }).toBe(true);
-}
-async function stop() {
-  if (server.exitCode !== null || server.signalCode) return;
-  const gone = once(server, "exit");
-  server.kill();
-  await gone;
-}
+import { ownServer } from "./own-server.ts";
 
 test("an open project catches up after the server restarts", async ({ browser }) => {
   test.setTimeout(60_000);
-  await rm(data, { recursive: true, force: true });
-  port = await freePort();
-  await start();
+  const { url, start, stop } = await ownServer("node_modules/.e2e-restart");
   try {
-    const page = await browser.newPage({ baseURL: `http://localhost:${port}` });
+    const page = await browser.newPage({ baseURL: url });
     await signUp(page);
     await newProject(page);
     const name = page.getByLabel("Project name");
