@@ -75,12 +75,6 @@ export function mediaType(file: Pick<File, "name" | "type">): string | null {
   return Object.values(TYPE_BY_ENDING).includes(file.type) ? file.type : null;
 }
 
-const canRead = (file: File) =>
-  file
-    .slice(0, 1)
-    .arrayBuffer()
-    .then(Boolean, () => false);
-
 /** Starts uploading. Returns one sentence for each file that could not be added. */
 export async function addFiles(
   chosen: File[],
@@ -230,6 +224,12 @@ function startNext() {
 /** Two tabs may find the same unfinished upload. The second waits, then sees that it is done. */
 const onlyHere = (assetId: string, task: () => Promise<void>) =>
   navigator.locks ? navigator.locks.request(`upload:${assetId}`, task) : task();
+
+const canRead = (file: File) =>
+  file
+    .slice(0, 1)
+    .arrayBuffer()
+    .then(Boolean, () => false);
 
 async function send(assetId: string, file: File, signal: AbortSignal) {
   const param = { id: assetId };

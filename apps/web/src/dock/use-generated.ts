@@ -91,8 +91,7 @@ export function usePlacing(projectId: string) {
       // Over what is there, so that nothing moves while someone works.
       const picture = asset.kind !== "audio" && projectDurationMs(doc) > 0 ? "overlay" : undefined;
       const { ops } = placeAsset(doc, refOf(asset), atMs, soundRole(asset) ?? picture);
-      if (commit(`Add ${asset.name}`.slice(0, 200), ops))
-        say(`Added to the timeline at ${clock(atMs)}.`);
+      if (commit(`Add ${asset.name}`, ops)) say(`Added to the timeline at ${clock(atMs)}.`);
     }
   }, [assets, editor, projectId]);
 }
