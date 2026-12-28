@@ -138,6 +138,7 @@ export function clipMenu(editor: Editor, trackId?: string): MenuEntry[] {
     {
       label: main && act.closesGaps() ? "Delete and leave gap" : "Delete and close gap",
       shortcut: "shift+delete",
+      danger: true,
       onSelect: () => act.remove(editor, true),
     },
   );

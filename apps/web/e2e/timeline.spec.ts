@@ -409,9 +409,21 @@ test("says how many tracks are out of sight below, and goes there", async ({ pro
   const last = page.getByRole("button", { name: "Effects 6", exact: true });
   await expect(last).not.toBeInViewport();
   const more = page.getByRole("button", { name: /^\d more tracks?$/ });
+  // With the timeline hidden only its toolbar is left, and nothing lies on it.
+  await page.keyboard.press("Shift+T");
+  await expect(more).toHaveCount(0);
+  await page.keyboard.press("Shift+T");
   await more.click();
   await expect(last).toBeInViewport();
   await expect(more).toHaveCount(0);
+});
+
+test("an empty project says what to do, on the main track", async ({ project }) => {
+  const { page, open } = project;
+  await open([]);
+  const hint = page.getByText("Drag media here, then ask for changes in the chat.");
+  await expect(page.locator('[data-track="trk_main"]').filter({ has: hint })).toBeVisible();
+  await expect(hint).toBeInViewport({ ratio: 1 });
 });
 
 test("the ruler and the waveforms follow the theme", async ({ project }) => {

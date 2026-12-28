@@ -245,20 +245,20 @@ export function Timeline() {
                       toMs={toMs}
                       selected={selected}
                     />
+                    {!hasClips && track.role === "main" && (
+                      <p
+                        className="pointer-events-none sticky grid h-full place-items-center text-text-2"
+                        style={{ left: HEADER_PX, width: viewWidth }}
+                      >
+                        Drag media here, then ask for changes in the chat.
+                      </p>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
             <Overlays fps={fps} />
           </div>
-          {!hasClips && (
-            <p
-              className="pointer-events-none sticky left-0 z-10 -mt-24 w-full text-center text-text-2"
-              style={{ width: viewWidth + HEADER_PX }}
-            >
-              Drag media here, or ask for a first cut in the chat.
-            </p>
-          )}
         </div>
       </ContextMenu>
       <MoreBelow scroller={scroller} />
@@ -297,7 +297,10 @@ function skipOnce(grid: HTMLElement) {
   grid.addEventListener("focusout", restore, { once: true });
 }
 
+/** Below this the button that says how many there are would cover the ruler or the toolbar. */
+const LEAST_ROOM_PX = TOP_PX + 32;
 const countBelow = (element: HTMLElement, doc: ProjectDoc) => {
+  if (element.clientHeight < LEAST_ROOM_PX) return 0;
   const end = element.scrollTop + element.clientHeight - TOP_PX;
   return rowTops(doc).filter((row) => (row.top + row.bottom) / 2 > end).length;
 };
@@ -308,7 +311,7 @@ function MoreBelow({ scroller }: { scroller: React.RefObject<HTMLDivElement | nu
   return (
     <button
       type="button"
-      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-black/40 shadow-lg"
+      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-lg"
       onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
     >
       {count} more {count === 1 ? "track" : "tracks"}
@@ -507,7 +510,7 @@ function Hint() {
   if (!hint) return null;
   return (
     <div
-      className={`pointer-events-none fixed z-50 whitespace-pre rounded-control px-2 py-1 text-sm shadow-black/40 shadow-lg ${hint.warn ? "bg-danger text-on-mark" : "bg-bg-3 text-text-1"}`}
+      className={`pointer-events-none fixed z-50 whitespace-pre rounded-control px-2 py-1 text-sm shadow-lg ${hint.warn ? "bg-danger text-on-mark" : "bg-bg-3 text-text-1"}`}
       style={{ left: hint.x + 14, top: hint.y - 34 }}
     >
       {hint.text}
