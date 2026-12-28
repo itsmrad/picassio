@@ -1,10 +1,10 @@
-import { countWords, HEAD_MS, type Plan, TAIL_MS, WORDS_PER_MINUTE } from "@picassio/server/plan";
+import { HEAD_MS, type Plan, spokenWords, TAIL_MS, WORDS_PER_MINUTE } from "@picassio/server/plan";
 
 export type Scene = Plan["scenes"][number];
 
 /** How long a scene takes to say. The real voice may differ a little. */
 export const sceneMs = ({ narration }: Pick<Scene, "narration">) =>
-  Math.round((countWords(narration) / WORDS_PER_MINUTE) * 60_000) + HEAD_MS + TAIL_MS;
+  Math.round((spokenWords(narration) / WORDS_PER_MINUTE) * 60_000) + HEAD_MS + TAIL_MS;
 
 export const planMs = ({ scenes }: Pick<Plan, "scenes">) =>
   scenes.reduce((sum, scene) => sum + sceneMs(scene), 0);

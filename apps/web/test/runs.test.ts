@@ -94,6 +94,8 @@ test("a removed scene comes back to its place, once", () => {
 
 test("a scene lasts as long as its words take to say", () => {
   expect(sceneMs({ narration: "word ".repeat(WORDS_PER_MINUTE) })).toBe(60_350);
+  // A figure takes as long as its words, as on the server.
+  expect(sceneMs({ narration: "$17,300" })).toBe(sceneMs({ narration: "one two three four five" }));
   expect(planMs(plan)).toBe(3 * sceneMs(plan.scenes[0]!));
 });
 

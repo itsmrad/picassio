@@ -308,6 +308,7 @@ test("on a phone, a field reached by keyboard is never behind the last step", as
   await fillBrief(page, "Why rivers bend");
   await writeScript(page);
   await page.setViewportSize({ width: 375, height: 667 });
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: /Your script is ready/ }).click();
   await page.getByLabel("Title").focus();
   const script = page.getByRole("region", { name: "Script" });
