@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Clapperboard, History, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -115,6 +116,11 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const field = useRef<HTMLTextAreaElement>(null);
   const model = engines.models.some((e) => e.id === chosen) ? chosen : engines.default;
   const busy = turns.some(isActive);
+  const queries = useQueryClient();
+  useEffect(() => {
+    // An answer can use up a subscription, or show that it works again.
+    if (!busy) void queries.invalidateQueries({ queryKey: ["chat-engines"] });
+  }, [busy, queries]);
   useEffect(() => {
     if (focused) field.current?.focus();
   }, [focused]);

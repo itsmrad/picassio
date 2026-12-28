@@ -97,6 +97,13 @@ shown as plain text.
 that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
 the video needs.
 
+When the assistant adds a sound, `agent/level.ts` measures it and the voice it plays with, then sets the
+volume of the clip, with a fade at both ends. Music and ambience end up at least 16 LU under the voice.
+Music is also at least 10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU under
+while someone speaks. Short effects are at least 8 LU under. New captions switch ducking on for a person on
+camera; the answer then names the music to delete and add again, unless a person chose its volume.
+The sounds in `SET_ASIDE` are never chosen for someone, but people can add them.
+
 ## Jobs
 
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
@@ -228,7 +235,9 @@ again. The model gives four scores for each clip, and `score` is our sum of them
 once more alone, and those that are not clear without the rest are dropped.
 
 An `asset.link` job (`assets/from-link.ts`) fetches a video from a link into the library, through the same
-gate as style examples (`style/import-link.ts`), and hands it over like the end of an upload.
+gate as style examples (`style/import-link.ts`), and hands it over like the end of an upload. The Library, the
+clips page, the chat (`video_from_link`), and the API all start it. `REASONS` in `import-link.ts` turns what the
+program says into a sentence for people.
 
 A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
@@ -360,6 +369,29 @@ A project has one owner. Others join it by an invitation, as an editor or a view
 - The page hides what a viewer cannot do (`useEditor((s) => s.role)`), and the editor's store refuses
   their edits before they are sent. The server decides all the same.
 
+## Series
+
+A project can have series, and a series has episodes (`services.series`). An episode is a project like
+any other, with its own timeline, undo, chat, and exports. What makes it an episode is `series_id`,
+`season`, and `episode_no`. A season is there while it has an episode. An episode has no series of its
+own.
+
+- **People** are invited to the project that the series is in, and never to an episode alone. No row is
+  copied: `roleIn` looks through the series. `rootOf` gives the project whose people count, and
+  `inFamily` finds what is in a project or any of its episodes.
+- **The bin** is not copied either. An episode is there with its series or its project (`goneAt`), and
+  has a `deleted_at` only when it was put there itself. So restoring brings back exactly what went.
+  An episode or series whose project is in the bin is not listed there on its own.
+- **Numbers** are unique in a season, also counting the bin, so that a restored episode has its old
+  place. Moving says what comes after it, not a number, so two moves at once both count.
+- **Locks** are taken in one order: the project with the series, its episodes, the member. Adding,
+  moving, and accepting an invitation lock the project first.
+- `Projects.purge` deletes episodes first, then projects without any, then series without any. A
+  project waits while one of its episodes has work that runs. Projects take turns, so that one with
+  many episodes holds up no other.
+- An API key for one project opens exactly that project: not its series, and not its episodes.
+- `Projects.list` leaves episodes out. The page of a series lists them.
+
 ## AI and money
 
 `services.ai.model(context, "provider/model")` returns a model for the AI SDK. `services.spending`
@@ -431,6 +463,12 @@ With `LOCAL_AGENTS=true` the chat can also be answered by Claude Code or Codex, 
 on the computer that runs the server (`agent/programs.ts`). They appear in the list of models, and use
 the person's own subscription. We never read or keep the sign-in: we only ask the program whether
 somebody is signed in.
+
+A person can also save a token of their own, made with `claude setup-token` (`agent/program-tokens.ts`).
+It is sealed like a provider's key and lies in the same table, but `ai/` does not know it: we never call
+Anthropic with it. It goes to Claude Code only, in the environment and never in an argument, for messages of
+its owner. The program then gets a settings folder of its own, so that a refused token does not fall back to the
+sign-in of the computer.
 
 - The server refuses to start with it in production, or when `APP_URL` is not on this computer. It then
   listens on 127.0.0.1 only, and the chat refuses requests that a proxy or tunnel passed on. It cannot
@@ -548,7 +586,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
+| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |

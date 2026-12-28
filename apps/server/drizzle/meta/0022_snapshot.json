@@ -1,5 +1,5 @@
 {
-  "id": "11ac9977-71e6-4dfa-bba5-c7efbdb716b6",
+  "id": "5fd91482-7aec-4915-8da7-abc14d251731",
   "prevId": "d00d63cb-bbbc-4f30-b0eb-348e393bcb0a",
   "version": "7",
   "dialect": "postgresql",
@@ -1809,6 +1809,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "series_id": {
+          "name": "series_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "season": {
+          "name": "season",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "episode_no": {
+          "name": "episode_no",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "deleted_at": {
           "name": "deleted_at",
           "type": "timestamp with time zone",
@@ -1867,6 +1885,33 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "projects_episode": {
+          "name": "projects_episode",
+          "columns": [
+            {
+              "expression": "series_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "season",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "episode_no",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1878,12 +1923,26 @@
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "projects_series_id_series_id_fk": {
+          "name": "projects_series_id_series_id_fk",
+          "tableFrom": "projects",
+          "tableTo": "series",
+          "columnsFrom": ["series_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "projects_episode_whole": {
+          "name": "projects_episode_whole",
+          "value": "num_nonnulls(\"projects\".\"series_id\", \"projects\".\"season\", \"projects\".\"episode_no\") in (0, 3)\n        and \"projects\".\"season\" > 0 and \"projects\".\"episode_no\" > 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.provider_keys": {
@@ -2517,10 +2576,16 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.scenes": {
-      "name": "scenes",
+    "public.series": {
+      "name": "series",
       "schema": "",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
         "project_id": {
           "name": "project_id",
           "type": "text",
@@ -2533,30 +2598,11 @@
           "primaryKey": false,
           "notNull": true
         },
-        "film": {
-          "name": "film",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kept": {
-          "name": "kept",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "asset_id": {
-          "name": "asset_id",
-          "type": "text",
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "placed": {
-          "name": "placed",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
         },
         "created_at": {
           "name": "created_at",
@@ -2573,33 +2619,41 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "series_project": {
+          "name": "series_project",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
-        "scenes_project_id_projects_id_fk": {
-          "name": "scenes_project_id_projects_id_fk",
-          "tableFrom": "scenes",
+        "series_project_id_projects_id_fk": {
+          "name": "series_project_id_projects_id_fk",
+          "tableFrom": "series",
           "tableTo": "projects",
           "columnsFrom": ["project_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "scenes_asset_id_assets_id_fk": {
-          "name": "scenes_asset_id_assets_id_fk",
-          "tableFrom": "scenes",
-          "tableTo": "assets",
-          "columnsFrom": ["asset_id"],
-          "columnsTo": ["id"],
-          "onDelete": "set null",
-          "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "scenes_project_id_name_pk": {
-          "name": "scenes_project_id_name_pk",
-          "columns": ["project_id", "name"]
-        }
-      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
