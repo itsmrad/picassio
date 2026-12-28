@@ -34,18 +34,22 @@ const draft = (narration: string, extra = {}) =>
 const scene = (id: string, extra = {}) =>
   Scene.parse({ ...draft(`Words of ${id} are here.`), id, chapter: 0, ...extra });
 
-test("one artwork fills two scenes at most, and corners stay empty", () => {
-  const graphics = ["title", "title", "compare", "number", "process"].map((template, i) => ({
-    ...piece(`s0${i}`, 1000),
-    graphic: { template, theme: "newsprint", content: {} },
-  }));
+test("one artwork fills two scenes in a row at most, and no scene goes without", () => {
+  const graphics = ["title", "title", "compare", "number", ...Array(20).fill("end"), "process"].map(
+    (template, i) => ({
+      ...piece(`s0${i}`, 1000),
+      graphic: { template, theme: "newsprint", content: {} },
+    }),
+  );
   const art = varyArt(graphics).map(({ graphic }) => resolveTheme(graphic.theme).art);
   expect(art[0]).toBe(resolveTheme("newsprint").art);
   expect(art[1]).toBe(art[0]);
-  expect(art[2]).toBe("none");
+  // It shows only a corner of the artwork, which stays the same through the whole video.
+  expect(art[2]).toBe(art[0]);
   expect(art[3]).not.toBe(art[0]);
+  expect(art).not.toContain("none");
   // It shows no artwork, so it keeps the theme by name.
-  expect(varyArt(graphics)[4]!.graphic.theme).toBe("newsprint");
+  expect(varyArt(graphics).at(-1)!.graphic.theme).toBe("newsprint");
 });
 
 test("captions take their colours from the theme and keep clear of the edge", () => {

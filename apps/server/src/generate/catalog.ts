@@ -39,8 +39,6 @@ interface PricedModel extends MediaModel {
   mostCost?(request: FinalRequest): number;
 }
 
-export const PRICES_CHECKED = "2026-12-27";
-
 const seconds = ({ durationMs }: FinalRequest) => (durationMs ?? 0) / 1000;
 const minutes = (request: FinalRequest) => seconds(request) / 60;
 const thousandCharacters = ({ prompt }: FinalRequest) => prompt.length / 1000;
@@ -78,6 +76,7 @@ const geminiPicture = (r: FinalRequest) =>
   TOKEN_PRICES.google.made * pick({ "1K": 1120, "2K": 1680, "4K": 3780 }, r) +
   TOKEN_PRICES.google.input * (r.prompt.length + 1120 * r.referenceAssetIds.length);
 
+/** Prices checked on 2026-12-27. */
 export const MEDIA_MODELS: PricedModel[] = [
   // Pictures -------------------------------------------------------------------------------------
   {

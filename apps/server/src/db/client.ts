@@ -1,5 +1,10 @@
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, realpathSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { connect as connectTo, createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { sql } from "drizzle-orm";
@@ -41,8 +46,54 @@ export async function openDatabase(options: {
     : openEmbedded(options.dir);
 }
 
+/** Longer than a server takes to stop, so that a restart waits for the one before it. */
+const HELD_FOR_MS = 12_000;
+
+/**
+ * Embedded Postgres does not notice a second process in its folder, and the two would overwrite each
+ * other's data. The system frees a socket when its process dies, however that happens.
+ * shortcut: processes with different temporary folders do not see each other, move the socket if
+ * that ever matters.
+ */
+async function holdFolder(dir: string): Promise<() => Promise<void>> {
+  const name = `picassio-${createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 24)}`;
+  const isWindows = process.platform === "win32";
+  const path = isWindows ? `\\\\.\\pipe\\${name}` : join(tmpdir(), `${name}.sock`);
+  const deadline = Date.now() + HELD_FOR_MS;
+  for (;;) {
+    const holder = createServer((socket) => socket.destroy()).unref();
+    const problem = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
+      holder.once("error", resolve).listen(path, () => resolve(null));
+    });
+    if (!problem) return () => new Promise((resolve) => holder.close(() => resolve()));
+    if (problem.code !== "EADDRINUSE") throw problem;
+    const isLeftOver = await new Promise<boolean>((resolve) => {
+      const socket = connectTo(path, () => {
+        socket.destroy();
+        resolve(false);
+      });
+      socket.once("error", ({ code }: NodeJS.ErrnoException) =>
+        resolve(code === "ECONNREFUSED" || code === "ENOENT"),
+      );
+    });
+    if (isLeftOver) await rm(path, { force: true });
+    else if (Date.now() < deadline) await sleep(200);
+    else throw new Error(`Another server is using the database in ${dir}. Stop it first.`);
+  }
+}
+
 async function openEmbedded(dir?: string): Promise<Database> {
   if (dir) mkdirSync(dir, { recursive: true });
+  const release = dir ? await holdFolder(dir) : async () => {};
+  try {
+    return await openLite(release, dir);
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+
+async function openLite(release: () => Promise<void>, dir?: string): Promise<Database> {
   const lite = await PGlite.create(dir ? join(dir, "postgres") : undefined);
   const db = drizzleLite(lite, { schema });
   await migrateLite(db, { migrationsFolder });
@@ -54,7 +105,10 @@ async function openEmbedded(dir?: string): Promise<Database> {
     listen: async (channel, onMessage) => {
       await lite.listen(channel, onMessage);
     },
-    close: () => lite.close(),
+    close: async () => {
+      await lite.close();
+      await release();
+    },
   };
 }
 
