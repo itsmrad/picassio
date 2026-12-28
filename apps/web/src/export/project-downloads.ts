@@ -28,16 +28,12 @@ export function projectDownloads({ id, name }: { id: string; name: string }): Me
       label: "Download with media (zip)",
       onSelect: () => downloadFrom(`/api/projects/${id}/package`),
     },
+    // Not a menu inside the menu: on a phone there is no room beside it.
     {
-      label: "Timeline for another editor",
-      items: [
-        { label: "OpenTimelineIO (.otio)", onSelect: () => void save("timeline.otio") },
-        { label: "FCPXML (.fcpxml)", onSelect: () => void save("timeline.fcpxml") },
-        {
-          heading:
-            "Graphics, colour changes, and movement are left out. The zip has the media and the full list.",
-        },
-      ],
+      heading:
+        "Timeline for another editor. Graphics, colour changes, and movement are left out; the zip has the full list.",
     },
+    { label: "OpenTimelineIO (.otio)", onSelect: () => void save("timeline.otio") },
+    { label: "FCPXML (.fcpxml)", onSelect: () => void save("timeline.fcpxml") },
   ];
 }
