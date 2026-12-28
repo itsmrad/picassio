@@ -1167,6 +1167,17 @@ describe("a project that can always be read again", () => {
     expect(code(() => run(day, again))).toBe("invalid");
   });
 
+  it("refuses an undo that would bring back too many markers", () => {
+    const set = (doc: ProjectDoc, name: string, count: number) => {
+      const markers = Array.from({ length: count }, (_, i) => ({ id: name + i, atMs: i, name }));
+      return run(doc, { type: "markers.set", markers });
+    };
+    const before = set(emptyProject(), "a", 600);
+    const removed = set(before, "a", 0);
+    const effects = diffDocs(before, removed);
+    expect(code(() => revertEffects(set(removed, "b", 600), effects))).toBe("invalid");
+  });
+
   it("refuses a whole project with clips that overlap or share an id", () => {
     const restore = (...clips: ReturnType<typeof title>[]) => {
       const doc = structuredClone(emptyProject());

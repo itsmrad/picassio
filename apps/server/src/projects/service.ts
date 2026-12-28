@@ -242,7 +242,9 @@ export class Projects {
 
   async duplicate(projectId: string, ownerId: string) {
     const source = await this.get(projectId, ownerId);
-    return this.insert(ownerId, `${source.name} copy`, source.doc);
+    // A name has at most 200 letters. Half an emoji at the cut goes too.
+    const name = source.name.slice(0, 195).replace(/\p{Surrogate}$/u, "");
+    return this.insert(ownerId, `${name} copy`, source.doc);
   }
 
   /** Moves to the bin. `restore` brings it back for 7 days. */
