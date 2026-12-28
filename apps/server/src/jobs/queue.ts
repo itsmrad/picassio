@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, isNull, lt, ne, notLike, or, type SQL, sql } fr
 import type { Logger } from "pino";
 import { lockAsker } from "../access/asker.ts";
 import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
-import { may, requireRight } from "../access/project.ts";
+import { inFamily, may, requireRight } from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
@@ -85,9 +85,12 @@ const FREE = [
   "webhook.",
 ];
 const UNFINISHED = inArray(jobs.status, ["queued", "running"]);
-/** All but the import of files, which stay in the project when the person who added them leaves. */
+/**
+ * In a project and its episodes: all but the import of files, which stay there when the person who
+ * added them leaves.
+ */
 const workIn = (projectId: string) =>
-  and(eq(jobs.projectId, projectId), ne(jobs.type, "asset.ingest"));
+  and(inFamily(jobs.projectId, projectId), ne(jobs.type, "asset.ingest"));
 /** By the database's clock, which also decides when a lease has ended or a job is due. */
 const fromNow = (ms: number) => sql`now() + ${ms} * interval '1 millisecond'`;
 const lease = fromNow(LEASE_MS);
