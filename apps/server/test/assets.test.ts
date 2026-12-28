@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { jobs, assets as rows } from "../src/db/schema.ts";
+import { jobs, reports, assets as rows } from "../src/db/schema.ts";
 import { parseRange } from "../src/routes/send-file.ts";
 import { decide, oneLine, waitingReports } from "../src/share/reports.ts";
 import { DiskStorage, S3Storage } from "../src/storage.ts";
@@ -368,8 +368,9 @@ test("a reported link is hidden until the owner of the server has looked", async
   ]);
 
   // Kept: later reports arrive, and do not hide it again.
-  expect(await decide(database.db, "no-such-link", "kept")).toBe(false);
-  expect(await decide(database.db, old, "kept")).toBe(true);
+  expect(await decide(database.db, "no-such-report", "kept")).toBe(false);
+  const last = async () => (await waiting()).at(-1)!.id;
+  expect(await decide(database.db, await last(), "kept")).toBe(true);
   expect(await waiting()).toEqual([]);
   expect(await watch()).toEqual([200, 200]);
   await report("Look again");
@@ -382,12 +383,18 @@ test("a reported link is hidden until the owner of the server has looked", async
   const lost = await report("One too many");
   expect([lost.status, lost.body]).toEqual([429, expect.stringContaining("was not saved")]);
   expect(await waiting()).toHaveLength(20);
-  await decide(database.db, link.id, "kept");
+  // One more arrives after the owner of the server has read the list.
+  const read = await last();
+  await database.db.delete(reports).where(eq(reports.id, (await waiting())[0]!.id));
   expect((await report("This is really me")).body).toContain("Thank you");
+  await decide(database.db, read, "kept");
   expect(await waiting()).toMatchObject([{ reason: "This is really me" }]);
 
-  await decide(database.db, link.id, "removed");
+  await decide(database.db, await last(), "removed");
   expect(await watch()).toEqual([404, 404]);
+  // Nothing that strangers wrote is kept once it is decided.
+  const left = await database.db.select().from(reports);
+  expect(left.filter((r) => r.reason || r.decision !== "removed")).toEqual([]);
 });
 
 test("a stranger's words stay on their line in the terminal", () => {

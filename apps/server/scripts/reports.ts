@@ -1,8 +1,8 @@
 /**
  * Public links that somebody reported. Nobody can open one until you decide. In `apps/server`:
- *   npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts               shows them
- *   npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts keep LINK     shows the video again
- *   npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts remove LINK   hides it for good
+ *   npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts                 shows them
+ *   npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts keep REPORT     shows the video again
+ *   npx tsx --env-file-if-exists=../../.env.local scripts/reports.ts remove REPORT   hides it for good
  * Without DATABASE_URL, stop the server first: its database takes one program at a time.
  */
 import { join } from "node:path";
@@ -11,10 +11,10 @@ import { loadConfig } from "../src/env.ts";
 import { decide, oneLine, waitingReports } from "../src/share/reports.ts";
 import { openStorage } from "../src/storage.ts";
 
-const [what, link] = process.argv.slice(2);
+const [what, reportId] = process.argv.slice(2);
 const decision = what === "keep" ? "kept" : what === "remove" ? "removed" : undefined;
-if (what && !(decision && link)) {
-  console.error("Use: reports.ts, reports.ts keep LINK, or reports.ts remove LINK.");
+if (what && !(decision && reportId)) {
+  console.error("Use: reports.ts, reports.ts keep REPORT, or reports.ts remove REPORT.");
   process.exit(1);
 }
 
@@ -26,9 +26,8 @@ const database = await openDatabase({
 });
 try {
   if (decision) {
-    // Also takes the whole address.
-    const found = await decide(database.db, link!.split("/").at(-1)!, decision);
-    console.log(found ? `Done: ${decision}.` : "No report names this link.");
+    const found = await decide(database.db, reportId!, decision);
+    console.log(found ? `Done: ${decision}.` : "There is no such report.");
   } else {
     const storage = openStorage(config);
     const waiting = await waitingReports(database.db);
@@ -36,6 +35,7 @@ try {
       const key = files?.original;
       const video = key && ((await storage.signedUrl(key)) ?? `${key} in the folder of files`);
       console.log(`
+report  ${report.id}
 link    ${report.shareId}
 title   ${oneLine(report.title)}
 since   ${report.createdAt.toISOString()}
