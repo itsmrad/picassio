@@ -10,6 +10,7 @@ import { type Asset, refOf, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
 import { generationOf } from "./draft.ts";
 import { placeAsset } from "./place.ts";
+import { placeTake } from "./place-sound.ts";
 
 export type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 
@@ -62,18 +63,24 @@ export function soundRole(asset: Asset) {
   return kind === "voice" || kind === "music" || kind === "sfx" ? kind : undefined;
 }
 
+interface Place {
+  atMs: number;
+  /** Spoken to the video, so it has to start exactly there. */
+  isTake?: boolean;
+}
+
 /** What goes on the timeline when it is ready, and where. Kept in the window, through a reload. */
 const placesOf = (projectId: string) => {
-  const key = `picassio.place.${projectId}`;
+  const key = `picassio.places.${projectId}`;
   return {
-    read: () => JSON.parse(sessionStorage.getItem(key) ?? "{}") as Record<string, number>,
-    write: (places: Record<string, number>) => sessionStorage.setItem(key, JSON.stringify(places)),
+    read: () => JSON.parse(sessionStorage.getItem(key) ?? "{}") as Record<string, Place>,
+    write: (places: Record<string, Place>) => sessionStorage.setItem(key, JSON.stringify(places)),
   };
 };
 
-export function placeWhenReady(projectId: string, assetId: string, atMs: number) {
+export function placeWhenReady(projectId: string, assetId: string, place: Place) {
   const places = placesOf(projectId);
-  places.write({ ...places.read(), [assetId]: atMs });
+  places.write({ ...places.read(), [assetId]: place });
 }
 
 /** Works for as long as the project is open. Leaves the selection and the playhead alone. */
@@ -82,7 +89,7 @@ export function usePlacing(projectId: string) {
   const { data: assets } = useAssets(projectId);
   useEffect(() => {
     const places = placesOf(projectId);
-    for (const [assetId, atMs] of Object.entries(places.read())) {
+    for (const [assetId, { atMs, isTake }] of Object.entries(places.read())) {
       const asset = assets?.find((a) => a.id === assetId);
       if (asset?.status !== "ready") continue;
       const { [assetId]: _, ...rest } = places.read();
@@ -90,7 +97,9 @@ export function usePlacing(projectId: string) {
       const { doc, commit, say } = editor.getState();
       // Over what is there, so that nothing moves while someone works.
       const picture = asset.kind !== "audio" && projectDurationMs(doc) > 0 ? "overlay" : undefined;
-      const { ops } = placeAsset(doc, refOf(asset), atMs, soundRole(asset) ?? picture);
+      const { ops } = isTake
+        ? placeTake(doc, refOf(asset), atMs)
+        : placeAsset(doc, refOf(asset), atMs, soundRole(asset) ?? picture);
       if (commit(`Add ${asset.name}`, ops)) say(`Added to the timeline at ${clock(atMs)}.`);
     }
   }, [assets, editor, projectId]);

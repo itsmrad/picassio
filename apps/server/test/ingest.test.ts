@@ -373,6 +373,27 @@ test("odd but valid files", async () => {
   expect(peaks[110]).toBeGreaterThan(100);
 }, 60_000);
 
+test("the price of a transcript is for the sound, which can end before the picture", async () => {
+  const { config, speech } = server.services;
+  config.ELEVENLABS_API_KEY = "test";
+  const video = await make(
+    "short-sound.mp4",
+    "V",
+    "A",
+    "-af",
+    "atrim=end=1",
+    "-pix_fmt",
+    "yuv420p",
+  );
+  const mixed = await ingest(video, "video/mp4");
+  near(mixed.durationMs, 3000, 100);
+  await until(async () => (await server.services.assets.get(mixed.id, ana.userId)).files.peaks);
+  const { provider, usd } = await speech.estimate(mixed.id, ana.userId);
+  expect(provider).toBe("elevenlabs");
+  // 20 cents an hour, for one second.
+  near(usd, 0.2 / 3600, 0.02 / 3600);
+}, 60_000);
+
 test("files that cannot work say so", async () => {
   const good = await make("good.mp4", "V", "-pix_fmt", "yuv420p");
   const cut = join(dir, "cut.mp4");

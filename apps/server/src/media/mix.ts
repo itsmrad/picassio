@@ -13,7 +13,6 @@ const EDGE = EDGE_MS * PER_MS;
 const AHEAD = 5 * SAMPLE_RATE;
 /** How much the pitch-keeping filter hears before the part that is wanted. */
 const LEAD = 200 * PER_MS;
-const FRAME_BYTES = 8;
 
 export interface SourceFile {
   path: string;
@@ -122,8 +121,7 @@ class Reader {
 
   private async next(samples: number): Promise<Float32Array> {
     const sound = new Float32Array(samples * 2);
-    const bytes = await this.output.read(samples * FRAME_BYTES);
-    if (bytes) Buffer.from(sound.buffer).set(bytes);
+    await this.output.fill(Buffer.from(sound.buffer));
     return sound;
   }
 

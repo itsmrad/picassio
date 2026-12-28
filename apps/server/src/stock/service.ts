@@ -4,6 +4,7 @@ import type { AssetKind } from "@picassio/core";
 import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS } from "../ai/providers.ts";
 import { ACCEPTED_TYPES, type Asset, type Assets } from "../assets/service.ts";
+import { type Database, lockOwner } from "../db/client.ts";
 import { saveTo } from "../download.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -33,7 +34,13 @@ const BEGINNINGS: Record<AssetKind, RegExp> = {
 
 /** Free pictures, clips, and sounds made by others, kept with their author and licence. */
 export class Stock {
-  private readonly deps: { ai: Ai; assets: Assets; config: Config; jobs: Jobs };
+  private readonly deps: {
+    ai: Ai;
+    assets: Assets;
+    config: Config;
+    database: Database;
+    jobs: Jobs;
+  };
   private readonly sources;
   // shortcut: every process remembers for itself. Move to the database when several share a key.
   private readonly remembered = new Map<string, { page: Page; until: number }>();
@@ -159,7 +166,7 @@ export class Stock {
 
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, url } = job.payload as { assetId: string; url: string };
-    const { assets } = this.deps;
+    const { assets, database } = this.deps;
     const asset = await assets.get(assetId, job.ownerId);
     // Already on its way: this job was stopped just before it could say so.
     if (asset.status === "ready") return { assetId };
@@ -168,6 +175,8 @@ export class Stock {
     progress(0.1, "Downloading");
     const path = assets.uploadPath(assetId);
     await mkdir(dirname(path), { recursive: true });
+    // An earlier try may have stored this very file, and writing would change the stored one too.
+    await rm(path, { force: true });
     try {
       const mime = await this.download(url, path, signal);
       const matches = ACCEPTED_TYPES.includes(mime) && mime.startsWith(asset.kind);
@@ -179,8 +188,13 @@ export class Stock {
         );
       }
       const { size } = await stat(path);
-      await assets.checkRoom(job.ownerId, size);
-      await assets.update(assetId, { sizeBytes: size, ...(matches && { mime }) });
+      await database.db.transaction(async (tx) => {
+        // Several files that arrive together must not all see the same free room.
+        await lockOwner(tx, job.ownerId);
+        // An earlier try may have counted this file already.
+        await assets.checkRoom(job.ownerId, size - asset.sizeBytes, tx);
+        await assets.update(assetId, { sizeBytes: size, ...(matches && { mime }) }, tx);
+      });
     } catch (error) {
       await rm(path, { force: true });
       if (error instanceof AppError) {

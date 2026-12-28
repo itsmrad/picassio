@@ -19,6 +19,11 @@ const PREVIEW_LIMIT_MS = 120 * MINUTE;
 const MAX_VIDEO_PIXELS = 8192 * 4352;
 const THUMB_SIZE = 480;
 const PROXY_SIZE = 720;
+const SOUND_KBITS = 160;
+/** What a preview copy needs to be readable, even when its original has less. */
+const LEAST_KBITS = 1000;
+/** More would mark the copy as a kind of video that not every browser can play. */
+const MOST_KBITS = 10_000;
 
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
@@ -76,7 +81,7 @@ export async function ingest(
 
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
       const key = `assets/${assetId}/${name}${ending}`;
-      await storage.putFile(key, file, type);
+      await storage.putFile(key, file, type, { finished: true });
       files = { ...files, [name]: key, ...(name === "proxy" && { parts: undefined }) };
       if (ready) await assets.update(assetId, { files });
     };
@@ -329,7 +334,11 @@ async function makeProxy(
 ): Promise<string | null> {
   if (info.kind === "image") return null;
   const video = info.kind === "video" ? info.video : null;
-  const picture = video ? pictureOutput(video) : [];
+  // The copy takes less room than the original, also when that is long and strongly compressed.
+  const original = ((await stat(path)).size * 8) / info.durationMs;
+  const room = Math.floor(original * 0.9) - (info.audio ? SOUND_KBITS : 0);
+  const most = Math.min(MOST_KBITS, Math.max(LEAST_KBITS, room));
+  const picture = video ? pictureOutput(video, most) : [];
   const codec = video?.transparent ? "libopus" : "aac";
   const audio = info.audio
     ? [
@@ -340,7 +349,7 @@ async function makeProxy(
         "-c:a",
         codec,
         "-b:a",
-        "160k",
+        `${SOUND_KBITS}k`,
       ]
     : [];
   const list = `hls_time=${PART_S}:hls_playlist_type=event:hls_segment_type=fmp4:hls_flags=temp_file`;
@@ -366,7 +375,7 @@ async function makeProxy(
   return to;
 }
 
-function pictureOutput(video: VideoInfo) {
+function pictureOutput(video: VideoInfo, mostKbits: number) {
   const size = shrink(video, { short: PROXY_SIZE });
   const interval = String(Math.max(1, Math.round(video.fps / 2)));
   const filters = `${normalise(video, size)},${steady(video)}`;
@@ -379,6 +388,7 @@ function pictureOutput(video: VideoInfo) {
   }
   return picture.concat(
     ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
+    ["-maxrate", `${mostKbits}k`, "-bufsize", `${mostKbits}k`],
     // Without B-frames a browser can show any frame after decoding fewer others.
     ["-bf", "0"],
   );

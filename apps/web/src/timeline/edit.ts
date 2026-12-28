@@ -368,49 +368,6 @@ export function splitClips(doc: ProjectDoc, ids: readonly string[], atMs: number
   }));
 }
 
-export function setSpeed(
-  doc: ProjectDoc,
-  clipId: string,
-  speed: number,
-  closeGaps: boolean,
-): OpInput[] {
-  const found = findClip(doc, clipId);
-  if (!found || !isSourced(found.clip) || found.clip.speed === speed) return [];
-  const { clip, track } = found;
-  const wanted = (clip.durationMs * clip.speed) / speed;
-  const durationMs = Math.max(snapToFrame(wanted, doc.canvas), Math.ceil(frameMs(doc.canvas)));
-  const toMs = clip.startMs + durationMs;
-  const packed = isPacked(track, closeGaps);
-  const room =
-    durationMs <= clip.durationMs || isFree(track, clip.startMs, durationMs, new Set([clip.id]));
-  const ripple = packed ? reach(doc, track) : room ? "none" : "track";
-  const change: OpInput = { type: "clip.update", clipId, patch: { speed } };
-  const resize: OpInput = { type: "clip.trim", clipId, edge: "end", toMs, ripple };
-  // Slower first shows less of the source, faster first needs less time: either way it always fits.
-  if (durationMs === clip.durationMs) return [change];
-  return durationMs > clip.durationMs ? [change, resize] : [resize, change];
-}
-
-/** Changes the speed of several clips. Each one starts from where the ones before it left things. */
-export function setSpeeds(
-  doc: ProjectDoc,
-  ids: readonly string[],
-  speed: number,
-  closeGaps: boolean,
-): OpInput[] {
-  const all: OpInput[] = [];
-  let now = doc;
-  for (const id of ids) {
-    const ops = setSpeed(now, id, speed, closeGaps);
-    all.push(...ops);
-    const next = tryOps(now, ops);
-    // Saving them will say why it is not possible.
-    if (!next) break;
-    now = next;
-  }
-  return all;
-}
-
 export interface Copied {
   trackId: string;
   role: TrackRole;

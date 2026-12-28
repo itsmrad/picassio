@@ -17,7 +17,7 @@ test("things are made for a price shown before, survive a reload, and go on the 
   await page.getByLabel("Put it at the playhead when ready").click();
   await expect(generate).toHaveText(/under \$0\.01/);
   await page.getByRole("radio", { name: "4" }).click();
-  await expect(generate).toHaveText(/\$0\.02/);
+  await expect(generate).toHaveText(/\$0\.03/);
   await page.getByRole("radio", { name: "1", exact: true }).click();
   await generate.click();
   await expect(page.getByText("Added to the timeline at 0:00.").first()).toBeVisible();
@@ -63,6 +63,33 @@ test("things are made for a price shown before, survive a reload, and go on the 
   await expect(prompt).toHaveValue("The cup turns");
   await expect(page.getByRole("button", { name: "Remove A blue cup" })).toBeVisible();
   expect(await clips()).toHaveLength(1);
+});
+
+test("what was typed for one project is gone in the next, also for the next person", async ({
+  page,
+  project: _,
+}) => {
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await page.getByLabel("Prompt").fill("A secret plan");
+  // The side panel is built anew when the window gets narrow, and again when it gets wide.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+  await expect(page.getByLabel("Prompt")).toHaveValue("A secret plan");
+  await page.setViewportSize(size);
+  await expect(page.getByRole("tab", { name: "Chat" })).toHaveCount(0);
+  await expect(page.getByLabel("Prompt")).toHaveValue("A secret plan");
+  const editor = page.url();
+  // Without loading the page again, which would forget everything.
+  await page.evaluate(() => {
+    history.pushState(null, "", "/");
+  });
+  await expect(page.getByLabel("Prompt")).toHaveCount(0);
+  await page.evaluate((url) => {
+    history.pushState(null, "", url);
+  }, editor);
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await expect(page.getByLabel("Prompt")).toHaveValue("");
 });
 
 test("a voice is heard before it is chosen", async ({ page, project: _ }) => {

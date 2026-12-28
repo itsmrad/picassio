@@ -1,9 +1,11 @@
 import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
 import { useEditor } from "../editor/store.ts";
+import { Loading } from "../ui/loading.tsx";
 import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
-import { FilePicker, Library, upload, useLibrary } from "./library.tsx";
+import { FilePicker, Library, RECORDINGS, record, upload, useLibrary } from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
+import { stop, useRecorder } from "./recorder.ts";
 import { usePlacing } from "./use-generated.ts";
 import { useSmartNews } from "./use-smart-jobs.ts";
 
@@ -13,6 +15,7 @@ const load = {
   captions: () => import("./captions-panel.tsx"),
   graphics: () => import("./graphics.tsx"),
   generate: () => import("./generate.tsx"),
+  onTimeline: () => import("../timeline/clip-graphic.tsx"),
 };
 const Inspector = lazy(async () => ({ default: (await load.inspect()).Inspector }));
 const CaptionsPanel = lazy(async () => ({ default: (await load.captions()).CaptionsPanel }));
@@ -21,9 +24,11 @@ const Generate = lazy(async () => ({ default: (await load.generate()).Generate }
 
 /**
  * The panel on the right. Selecting a clip never switches tabs, adding something to fill in does.
- * On a phone there is no room beside it, so the chat is its first tab. `onShow` brings it on screen.
+ * On a phone there is no room beside it, so the chat and the timeline are its first tabs. `onShow`
+ * brings it on screen.
  */
-export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
+export function Dock(props: { chat?: ReactNode; timeline?: ReactNode; onShow(): void }) {
+  const { chat, timeline, onShow } = props;
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);
   usePlacing(projectId);
@@ -35,11 +40,28 @@ export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
     onShow();
     pick();
   };
-  useActions([{ label: "Upload media", group: "Library", run: uploadMedia }]);
-  const tab = useDock((s) => (s.tab === "chat" && !chat ? "library" : s.tab));
-  // Once the project is open, so that every tab also works when the connection drops later.
+  const isRecording = useRecorder((s) => s.step === "recording");
+  useActions([
+    { label: "Upload media", group: "Library", run: uploadMedia },
+    ...(isRecording
+      ? [{ label: "Stop recording", group: "Library", run: () => stop() }]
+      : RECORDINGS.map(({ kind, label }) => ({
+          label: `Record ${label.toLowerCase()}`,
+          group: "Library",
+          also: kind === "voice" ? "voice-over microphone" : "video webcam",
+          run: () => {
+            openTab("library");
+            onShow();
+            record(kind);
+          },
+        }))),
+  ]);
+  const tab = useDock(({ tab }) =>
+    (tab === "chat" && !chat) || (tab === "timeline" && !timeline) ? "library" : tab,
+  );
+  // Once the project is open, so that all of these also work when the connection drops later.
   useEffect(() => {
-    for (const panel of Object.values(load)) panel().catch(() => {});
+    for (const part of Object.values(load)) part().catch(() => {});
   }, []);
   return (
     <>
@@ -52,6 +74,9 @@ export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
         tabs={[
           ...(chat
             ? [{ value: "chat" as const, label: "Chat", content: later(chat), keep: true }]
+            : []),
+          ...(timeline
+            ? [{ value: "timeline" as const, label: "Timeline", content: timeline, keep: true }]
             : []),
           { value: "inspect", label: "Inspect", content: later(<Inspector />) },
           { value: "library", label: "Library", content: <Library onUpload={pick} /> },
@@ -76,13 +101,5 @@ function showForm() {
 }
 
 const later = (panel: ReactNode) => (
-  <Suspense
-    fallback={
-      <p role="status" className="p-3 text-text-2">
-        Loading
-      </p>
-    }
-  >
-    {panel}
-  </Suspense>
+  <Suspense fallback={<Loading className="px-4 py-1.5" />}>{panel}</Suspense>
 );
