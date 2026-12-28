@@ -1,54 +1,19 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TranscriptWord } from "@picassio/core";
 import { AppError } from "../errors.ts";
 import type { Maker } from "../generate/maker.ts";
 import { line, withMemory } from "../generate/on-server.ts";
-import { convert } from "../media/convert.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
-import { fetchFiles, type WantedFile } from "./fetch-files.ts";
-import { voiceFile } from "./free-voices.ts";
-import { misheard, wordsFromLetters } from "./letters.ts";
-import { join as joinSounds, lengthMs, type Pcm, toWav } from "./pcm.ts";
+import { fetchFiles } from "./fetch-files.ts";
+import { finishVoice } from "./finish.ts";
+import { misheard } from "./letters.ts";
+import { join as joinSounds, lengthMs, type Pcm } from "./pcm.ts";
+import { PHONON, type VoiceModel } from "./phonon.ts";
 import { readingOf, timesOfWritten, wordsOf } from "./reading.ts";
 import type { Said, Wish } from "./voice-child.ts";
 import { alignScript, splitText } from "./words.ts";
-
-const HUGGING_FACE = "https://huggingface.co";
-const VOICE = `${HUGGING_FACE}/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026`;
-const EAR = `${HUGGING_FACE}/Xenova/wav2vec2-base-960h/resolve/a19f851b3d42865797e410752b4c570c871e4825`;
-/** Fixed, together with the addresses, so that nobody can change what we run. */
-const FILES: WantedFile[] = [
-  {
-    url: `${VOICE}/model.q8.gguf`,
-    path: "voice.gguf",
-    size: 64_512_352,
-    sha256: "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
-  },
-  {
-    url: `${VOICE}/tokenizer.json`,
-    path: "tokenizer.json",
-    size: 277_967,
-    sha256: "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
-  },
-  {
-    url: `${VOICE}/config.json`,
-    path: "config.json",
-    size: 4634,
-    sha256: "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
-  },
-  {
-    url: `${EAR}/onnx/model_int8.onnx`,
-    path: "ear.onnx",
-    size: 95_286_006,
-    sha256: "a4249bb7b7bcbe391be19980922b0523c0907e976a9e5d5aabfadb40fcea5058",
-  },
-];
-const CHILD = fileURLToPath(new URL("./voice-child.ts", import.meta.url));
 
 const MEMORY_GB = 2;
 /** For one part of a text, with the time to load the models. */
@@ -61,13 +26,6 @@ const PART_LETTERS = 240;
 const WRONG = 0.25;
 const TRIES = 4;
 
-/**
- * The model swallows a word that stands alone. So a line of fewer words than this comes after a lead,
- * which is cut off again. Measured in December 2026 with 10 voices and 5 such lines: of the letters, 60%
- * were heard wrong without it, and 3% with it.
- */
-const FEW_WORDS = 4;
-const LEAD = "Listen to me now.";
 /** The quiet to cut in. */
 const GAP_MS = 60;
 
@@ -75,48 +33,51 @@ const GAP_MS = 60;
 const QUIET = 0.02;
 const BEFORE_MS = 60;
 const AFTER_MS = 140;
-/** Between two parts of a longer text. */
-const PAUSE_MS = 320;
 /** How loud speech is made, and how loud no sample may be. 1 is the most that a file can hold. */
 const LOUDNESS = 0.11;
 const PEAK = 0.9;
 
 export type Speaker = (wish: Wish, signal: AbortSignal) => Promise<Said>;
 
-/**
- * Voices spoken by Phonon (Apache 2.0) on this machine: free, in English, and one at a time. The
- * model does not tell when it says a word, so a second one listens, and also finds slips.
- */
-export function voiceMaker(folder: string, ffmpeg: Ffmpeg, speaker?: Speaker): Maker {
+/** Voices spoken on this machine: free, and one at a time. A second model listens, and finds slips. */
+export function voiceMaker(
+  folder: string,
+  ffmpeg: Ffmpeg,
+  model: VoiceModel = PHONON,
+  speaker?: Speaker,
+): Maker {
   const inTurn = line();
-  const speak = speaker ?? speakerIn(folder);
+  const speak = speaker ?? speakerIn(folder, model.child);
   return {
     async make({ request, references, signal, progress }) {
       await references();
       const say = (before: number) =>
         progress(0, before === 1 ? "1 voice is before yours" : `${before} voices are before yours`);
       return inTurn(signal, say, async () => {
-        const files = [...FILES, voiceFile(request.voice!)];
+        const files = model.files(request.voice!);
         if (!speaker) {
           const tell = (message: string, done = 0) => progress(done * 0.5, message);
           await fetchFiles(folder, files, { what: "voice", signal, say: tell });
         }
-        // It would read a direction such as [whispers] aloud.
-        const plain = request.prompt.replace(/\[[^\]]*\]/g, " ");
+        // Otherwise it would read a direction such as [whispers] aloud.
+        const plain = model.directions
+          ? request.prompt
+          : request.prompt.replace(/\[[^\]]*\]/g, " ");
         const parts = splitText(plain, PART_LETTERS);
         if (!parts.length) throw new AppError(422, "not_possible", "There are no words to say.");
         const spoken = [];
         for (const [i, text] of parts.entries()) {
           progress(0.5 + (0.4 * i) / parts.length, "Speaking");
-          spoken.push(await sayWell(speak, text, files.at(-1)!.path, signal));
+          spoken.push(await sayWell(model, speak, text, files.at(-1)!.path, signal));
         }
-        const whole = joinSpoken(spoken);
+        const whole = joinSpoken(spoken, model.pauseMs);
         const { speed = 1 } = request.params;
-        const source = await atSpeed(ffmpeg, toWav(whole.sound), speed, signal);
+        progress(0.9, "Finishing the sound");
+        const source = await finishVoice(ffmpeg, whole.sound, speed, signal);
         const words = whole.words.map(({ text, startMs, endMs }) => ({
           ...{ text, startMs: Math.round(startMs / speed), endMs: Math.round(endMs / speed) },
         }));
-        const transcript = { language: "en", words };
+        const transcript = { language: request.params.language ?? model.languages[0]!, words };
         return { mime: "audio/wav", source, transcript, costUsd: 0 };
       });
     },
@@ -130,20 +91,22 @@ interface Spoken {
 
 /** Says a text, and says it again when too much of it was wrong. */
 async function sayWell(
+  model: VoiceModel,
   speak: Speaker,
   text: string,
   voice: string,
   signal: AbortSignal,
 ): Promise<Spoken> {
   const reading = readingOf(text);
-  const lead = wordsOf(reading.said).length < FEW_WORDS ? `${LEAD} ` : "";
+  const few = wordsOf(reading.said).length < (model.lead?.under ?? 0);
+  const lead = few ? `${model.lead!.text} ` : "";
   let best: { said: Sound; heard: TranscriptWord[]; wrong: number } | undefined;
   for (let seed = 1; seed <= TRIES && (best?.wrong ?? 1) > WRONG; seed++) {
     const all = await speak({ text: lead + reading.said, voice, seed }, signal);
-    const letters = wordsFromLetters(all.letters, (all.samples.length / all.rate) * 1000);
+    const words = model.heard(all);
     const { said, heard } = lead
-      ? withoutLead(all, letters, lead + reading.said)
-      : { said: all, heard: letters };
+      ? withoutLead(all, words, lead, reading.said)
+      : { said: all, heard: words };
     const wrong = misheard(heard, reading.said);
     if (!best || wrong < best.wrong) best = { said, heard, wrong };
   }
@@ -160,9 +123,14 @@ async function sayWell(
 type Sound = Pick<Said, "samples" | "rate">;
 
 /** Cuts the lead off, where it is quietest before the first word of the line. */
-function withoutLead({ samples, rate }: Sound, heard: TranscriptWord[], text: string) {
-  const words = alignScript(heard, text);
-  const count = wordsOf(LEAD).length;
+function withoutLead(
+  { samples, rate }: Sound,
+  heard: TranscriptWord[],
+  lead: string,
+  text: string,
+) {
+  const words = alignScript(heard, lead + text);
+  const count = wordsOf(lead).length;
   const at = (ms: number) => Math.floor((ms / 1000) * rate);
   const gap = at(GAP_MS);
   const last = at(words[count]!.startMs);
@@ -183,7 +151,7 @@ function withoutLead({ samples, rate }: Sound, heard: TranscriptWord[], text: st
   };
 }
 
-/** Without the quiet at both ends, and as loud as every other voice. */
+/** Without the quiet at both ends, and about as loud as every other part, so that all are treated alike. */
 export function tidy({ samples, rate }: Sound) {
   const step = Math.round(rate / 100);
   const levels = Array.from({ length: Math.ceil(samples.length / step) }, (_, i) => {
@@ -210,15 +178,15 @@ export function tidy({ samples, rate }: Sound) {
   return { sound: { samples: sound, rate }, fromMs: (from / rate) * 1000 };
 }
 
-function joinSpoken(parts: Spoken[]): Spoken {
+function joinSpoken(parts: Spoken[], pauseMs: number): Spoken {
   const [first, ...others] = parts;
   let { sound, words } = first!;
   const sounds = [sound];
   let at = lengthMs(sound);
   for (const part of others) {
     const { rate } = sound;
-    const pause = { samples: new Int16Array((rate * PAUSE_MS) / 1000), rate };
-    const from = at + PAUSE_MS;
+    const pause = { samples: new Int16Array((rate * pauseMs) / 1000), rate };
+    const from = at + pauseMs;
     sounds.push(pause, part.sound);
     words = words.concat(
       part.words.map((w) => ({ ...w, startMs: w.startMs + from, endMs: w.endMs + from })),
@@ -229,22 +197,8 @@ function joinSpoken(parts: Spoken[]): Spoken {
   return { sound, words };
 }
 
-/** Slower or faster, at the same pitch. */
-async function atSpeed(ffmpeg: Ffmpeg, wav: Buffer, speed: number, signal: AbortSignal) {
-  if (speed === 1) return wav;
-  const work = await mkdtemp(join(tmpdir(), "picassio-voice-"));
-  try {
-    const [from, to] = [join(work, "from.wav"), join(work, "to.wav")];
-    await writeFile(from, wav);
-    await convert(ffmpeg, ["-i", from, "-af", `atempo=${speed}`, to], signal);
-    return await readFile(to);
-  } finally {
-    await rm(work, { recursive: true, force: true });
-  }
-}
-
 /** The models in a process of their own, which ends when nobody has asked for a while. */
-export function speakerIn(folder: string): Speaker {
+export function speakerIn(folder: string, program = PHONON.child): Speaker {
   let child: ChildProcess | undefined;
   let idle: NodeJS.Timeout | undefined;
   const stop = () => {
@@ -252,10 +206,10 @@ export function speakerIn(folder: string): Speaker {
     child = undefined;
   };
   const start = () => {
-    const node = [process.execPath, CHILD, folder];
-    const [program, ...args] = [...withMemory(MEMORY_GB), "nice", "-n", "10", ...node];
+    const node = [process.execPath, fileURLToPath(program), folder];
+    const [first, ...args] = [...withMemory(MEMORY_GB), "nice", "-n", "10", ...node];
     // It gets none of our settings, which hold keys, and Node reads TypeScript by itself.
-    const started = spawn(program!, args, {
+    const started = spawn(first!, args, {
       env: { PATH: process.env.PATH },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
       serialization: "advanced",

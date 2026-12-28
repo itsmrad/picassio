@@ -223,7 +223,7 @@ export class Filming {
   ): Promise<string | null> {
     const models = this.deps.generate
       .models("voice")
-      .filter((m) => !m.onlyEnglish || language.startsWith("en"));
+      .filter((m) => !m.languages || m.languages.includes(language.split("-")[0]!));
     const id = voice !== "none" && voice?.model;
     if (!id) return this.withKey(models, ownerId);
     const found = models.filter((m) => m.id === id);

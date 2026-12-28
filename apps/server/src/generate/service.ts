@@ -1015,9 +1015,12 @@ function problemWithRoles(
 }
 
 /** Whether a voice model can read the language of a text. Only its letters and `language` tell. */
-const speaks = ({ onlyEnglish }: MediaModel, { prompt, params = {} }: GenerateRequest) =>
-  !onlyEnglish ||
-  (!/[^\P{L}\p{Script=Latin}]/u.test(prompt) && /^en\b|^$/.test(params.language ?? ""));
+const speaks = ({ languages }: MediaModel, { prompt, params = {} }: GenerateRequest) => {
+  if (!languages) return true;
+  const asked = params.language?.split("-")[0];
+  const otherLetters = /[^\P{L}\p{Script=Latin}]/u.test(prompt);
+  return (!asked || languages.includes(asked)) && !(otherLetters && `${languages}` === "en");
+};
 
 async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promise<Made> {
   // It is free, so there is nothing to remember: after a stop it is simply made again.

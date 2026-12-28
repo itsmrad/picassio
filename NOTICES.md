@@ -11,7 +11,9 @@ Parts of Picassio made by others, where the licence asks us to say more than the
 - **Phonon** by Gradium, Apache 2.0 (the program, `phonon-tts` on npm: MIT or Apache 2.0): the model
   `gradium/phonon-31m-en` and the voices from `gradium/phonon-voices` on Hugging Face speak the free
   voices. It builds on Pocket TTS and the Mimi codec by Kyutai, CC BY 4.0: https://github.com/kyutai-labs.
-  They are not in this repository: a server downloads them when somebody first needs them.
+  They are not in this repository: a server downloads them when somebody first needs them. The makers say that
+  every voice is synthetic, and none a recording of a real person:
+  https://huggingface.co/gradium/phonon-31m-en/discussions/5
 - **wav2vec 2.0 base 960h** by Facebook AI (Meta), Apache 2.0, in the ONNX format from
   `Xenova/wav2vec2-base-960h` on Hugging Face. It hears when each word of a free voice is said. It is not in this
   repository: a server downloads it when somebody first needs it.

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -9,6 +9,7 @@ import { assets, usage } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import type { Making } from "../src/generate/maker.ts";
 import { Ffmpeg } from "../src/media/ffmpeg.ts";
+import { finishVoice } from "../src/speech/finish.ts";
 import * as freeVoice from "../src/speech/free-voice.ts";
 import { FREE_VOICES } from "../src/speech/free-voices.ts";
 import { misheard, wordsFromLetters } from "../src/speech/letters.ts";
@@ -22,6 +23,7 @@ import { findsNobody } from "./provider.ts";
  * 100 ms of quiet. In "slip" the first try gets every letter wrong, and "slow" never ends.
  */
 const RATE = 24_000;
+const FINISHED_RATE = 48_000;
 const ALPHABET = "....|ETAONIHSRDLUMWCFGYPBVK'XJQZ";
 const wishes: Wish[] = [];
 
@@ -53,8 +55,8 @@ const speaker: freeVoice.Speaker = async (wish, signal) => {
 };
 vi.mock("../src/speech/free-voice.ts", async (load) => {
   const real = await load<typeof freeVoice>();
-  const voiceMaker: typeof real.voiceMaker = (folder, ffmpeg, given) =>
-    real.voiceMaker(folder, ffmpeg, given ?? speaker);
+  const voiceMaker: typeof real.voiceMaker = (folder, ffmpeg, model, given) =>
+    real.voiceMaker(folder, ffmpeg, model, given ?? speaker);
   return { ...real, voiceMaker };
 });
 
@@ -84,6 +86,68 @@ const samplesOf = (wav: Uint8Array) =>
 
 beforeEach(() => {
   wishes.length = 0;
+});
+
+describe("the finished sound", () => {
+  const second = (of: (at: number) => number, seconds = 1) => ({
+    samples: Int16Array.from({ length: RATE * seconds }, (_, i) => of(i / RATE) * 32_767),
+    rate: RATE,
+  });
+  const tone = (hz: number, loud: number) => (at: number) => loud * Math.sin(at * 2 * Math.PI * hz);
+  const finish = async (sound: ReturnType<typeof second>, speed = 1) => {
+    const wav = await finishVoice(ffmpeg, sound, speed, new AbortController().signal);
+    expect(wav.readUInt32LE(24)).toBe(FINISHED_RATE);
+    return { wav, samples: samplesOf(wav) };
+  };
+  /** How much of one tone is in it. */
+  const partOf = (samples: Int16Array, hz: number) => {
+    let [a, b] = [0, 0];
+    samples.forEach((v, i) => {
+      const turn = (i / FINISHED_RATE) * 2 * Math.PI * hz;
+      a += v * Math.cos(turn);
+      b += v * Math.sin(turn);
+    });
+    return Math.hypot(a, b) / samples.length;
+  };
+
+  test("every line is as loud as the others, short or long, soft or loud, and keeps its length", async () => {
+    const work = mkdtempSync(join(tmpdir(), "finish-"));
+    const levels = [];
+    for (const [loud, seconds] of [
+      ...[
+        [0.02, 0.6],
+        [0.5, 1],
+        [0.1, 5],
+      ],
+    ] as [number, number][]) {
+      const { wav, samples } = await finish(second(tone(220, loud), seconds));
+      expect(Math.abs(samples.length / FINISHED_RATE - seconds)).toBeLessThan(0.01);
+      const path = join(work, "long.wav");
+      const five = join(work, "one.wav");
+      writeFileSync(five, wav);
+      await ffmpeg.run(["-stream_loop", "8", "-i", five, path]);
+      const { lufs, truePeakDb } = await ffmpeg.loudness(path);
+      levels.push(lufs);
+      expect(truePeakDb).toBeLessThanOrEqual(-1);
+    }
+    for (const lufs of levels) expect(Math.abs(lufs + 16)).toBeLessThan(0.5);
+  });
+
+  test("rumble goes, a sharp s is softened, and the voice between them stays", async () => {
+    const [rumble, voice, sharp] = [tone(30, 0.1), tone(300, 0.2), tone(7000, 0.2)];
+    const { samples } = await finish(second((at) => rumble(at) + voice(at) + sharp(at), 2));
+    const kept = partOf(samples, 300);
+    expect(partOf(samples, 30) / kept).toBeLessThan(0.5 / 4);
+    expect(partOf(samples, 7000) / kept).toBeLessThan(0.75);
+    const soft = await finish(second((at) => voice(at) + sharp(at) / 40, 2));
+    const before = 1 / 40;
+    expect(partOf(soft.samples, 7000) / partOf(soft.samples, 300)).toBeGreaterThan(before * 0.8);
+  });
+
+  test("silence stays silent", async () => {
+    const { samples } = await finish(second(() => 0));
+    expect(samples.every((v) => v === 0)).toBe(true);
+  });
 });
 
 describe("what was heard", () => {
@@ -139,11 +203,11 @@ describe("a voice", () => {
     expect(words).toEqual(["The", "*fox*", "ran,", "all", "9", "of", "us!"]);
     expect(transcript!.words[0]).toMatchObject({ startMs: 60, endMs: 60 + 100 });
     expect(transcript!.words[1]!.startMs).toBe(60 + 120 + 100);
-    expect(samples.slice(0, 1000).every((v) => v === 0)).toBe(true);
+    expect(samples.slice(0, 2000).every((v) => v === 0)).toBe(true);
     const loudest = samples.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
-    // Four times as loud as the model spoke, and not at the limit.
+    // Four times as loud as the model spoke, and with room below the limit.
     expect(loudest).toBeGreaterThan(4 * 0.02 * 32_767);
-    expect(loudest).toBeLessThanOrEqual(0.9 * 32_768);
+    expect(loudest).toBeLessThanOrEqual(0.85 * 32_768);
   });
 
   test("is made again after a slip, and the best try counts", async () => {
@@ -159,7 +223,7 @@ describe("a voice", () => {
     expect(words.map((w) => w.text)).toEqual(["Run", "away!"]);
     // Seven letters, a space, and what stays of the quiet at both ends.
     expect(words[0]!.startMs).toBeLessThan(100);
-    const lengthMs = (samplesOf(source as Uint8Array).length / RATE) * 1000;
+    const lengthMs = (samplesOf(source as Uint8Array).length / FINISHED_RATE) * 1000;
     expect(lengthMs).toBeGreaterThan(7 * 40 + 100);
     expect(lengthMs).toBeLessThan(7 * 40 + 100 + 60 + 140 + 50);
   });
@@ -173,7 +237,7 @@ describe("a voice", () => {
     const { words } = transcript!;
     expect(words).toHaveLength(5 * sentence.split(" ").length);
     expect(words.every((w, i) => i === 0 || w.startMs >= words[i - 1]!.endMs)).toBe(true);
-    const lengthMs = (samplesOf(source as Uint8Array).length / RATE) * 1000;
+    const lengthMs = (samplesOf(source as Uint8Array).length / FINISHED_RATE) * 1000;
     expect(words.at(-1)!.endMs).toBeLessThan(lengthMs);
     expect(words.at(-1)!.endMs).toBeGreaterThan(lengthMs - 300);
   });
@@ -214,7 +278,7 @@ test.runIf(existsSync(join(models, "ear.onnx")))(
   "the real model says the words, and stops when it is told to",
   async () => {
     const speak = freeVoice.speakerIn(models);
-    const maker = freeVoice.voiceMaker(models, ffmpeg, speak);
+    const maker = freeVoice.voiceMaker(models, ffmpeg, undefined, speak);
     const { transcript } = await say("The tiny fox ran over the hill.", { maker }).made;
     const { words } = transcript!;
     expect(words.map((w) => w.text).join(" ")).toBe("The tiny fox ran over the hill.");
