@@ -2,12 +2,13 @@ import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { follow } from "../camera.ts";
 import { mix, readable } from "../color.ts";
+import { commonSize } from "../data.ts";
 import { lerp } from "../ease.ts";
 import { badge, Icon } from "../icons.ts";
 import { arcPoints, circle, curvePoints, line, type Point, trim } from "../shapes.ts";
 import { type Stage, split } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
-import { text } from "../text.ts";
+import { type TextOptions, text } from "../text.ts";
 
 const Content = z.strictObject({
   heading: words(50).optional(),
@@ -87,18 +88,28 @@ function flow(s: Stage, c: Content) {
   const { u, colors, safe } = s;
   const count = c.steps.length;
   const wide = s.shape === "wide";
-  const headHeight = c.heading ? safe.h * s.pick(0.2, 0.15, 0.17) : 0;
+  const headHeight = c.heading
+    ? safe.h * (s.fitted ? s.pick(0.18, 0.18, 0.2) : s.pick(0.2, 0.15, 0.17))
+    : 0;
   if (c.heading)
     text(
       s,
       c.heading,
       { ...safe, h: headHeight },
-      { role: "title", max: s.pick(88, 88, 76), maxLines: 2, valign: s.pick("top", "middle") },
+      {
+        role: "title",
+        max: s.fitted ? s.pick(120, 110, 100) : s.pick(88, 88, 76),
+        maxLines: 2,
+        valign: s.fitted ? "top" : s.pick("top", "middle"),
+      },
       { at: 60 },
     );
   const body = { ...safe, y: safe.y + headHeight, h: safe.h - headHeight };
   const lanes = split(body, wide ? "columns" : "rows", Array(count).fill(1), wide ? 24 * u : 0);
-  const radius = wide ? Math.min(lanes[0]!.w * 0.28, 84 * u) : Math.min(lanes[0]!.h * 0.34, 84 * u);
+  const largest = (s.fitted && !wide ? 104 : 84) * u;
+  const radius = wide
+    ? Math.min(lanes[0]!.w * 0.28, largest)
+    : Math.min(lanes[0]!.h * 0.34, largest);
   // Steps take turns above and below the road, or left and right of it.
   const stops = lanes.map((lane, i) => {
     const side = i % 2 ? 1 : -1;
@@ -108,7 +119,8 @@ function flow(s: Stage, c: Content) {
     return { ...at, x: s.along({ ...at, w: 0, h: 0 }).x };
   });
   const beats = c.steps.map((_, i) => s.beat(i, count, 700));
-  const zoom = 1.32;
+  // The closer the camera, the less height is left for the words.
+  const zoom = s.fitted ? 1.16 : 1.32;
   // It bobs half as much as the road, so that the words above it never climb into the heading.
   const calm = stops.map((stop) => ({ x: stop.x, y: (stop.y + body.y + body.h / 2) / 2 }));
   const away = wide
@@ -149,38 +161,51 @@ function flow(s: Stage, c: Content) {
     }
   });
 
+  const near = radius * 1.1 + 22 * u;
+  const beside = s.fitted ? radius * 2.8 + 28 * u : radius * 3.2;
+  // Low enough to stay in the frame, and off the heading, while the camera is close.
+  const high = body.h * (0.5 / zoom - 0.04) - near;
+  const roomOf = (i: number) => {
+    const lane = lanes[i]!;
+    const stop = stops[i]!;
+    return wide
+      ? {
+          x: stop.x - lane.w / 2,
+          y: i % 2 ? stop.y + near : stop.y - near - high,
+          w: lane.w,
+          h: high,
+        }
+      : s.along({ x: lane.x + beside, y: lane.y + 8 * u, w: lane.w - beside, h: lane.h - 16 * u });
+  };
+  const said: TextOptions = {
+    role: "heading",
+    max: wide ? 60 : s.pick(60, 66, 56),
+    min: 32,
+    maxLines: wide ? 5 : 3,
+  };
+  if (s.fitted)
+    said.max = commonSize(
+      s,
+      c.steps.map((step, i) => [step.text, roomOf(i)]),
+      { ...said, max: s.pick(100, 104, 96) },
+    );
+
   c.steps.forEach((step, i) => {
     const at = beats[i]!;
     const stop = stops[i]!;
-    const lane = lanes[i]!;
     const place = Math.min(at, s.place(i));
     if (s.t >= place) mark(s, c, i, stop, radius * 0.9, place, s.pale);
     if (s.t < at) return;
     const focus = s.attention(i, count, 700);
     const size = radius * (0.9 + 0.2 * focus);
     mark(s, c, i, stop, size, at, mix(mix(colors.bg, colors.muted, 0.8), colors.accent, focus));
-    const near = radius * 1.1 + 22 * u;
     const above = i % 2 === 0;
-    const beside = radius * 3.2;
-    // Low enough to stay in the frame, and off the heading, while the camera is close.
-    const high = body.h * (0.5 / zoom - 0.04) - near;
-    const room = wide
-      ? {
-          x: stop.x - lane.w / 2,
-          y: above ? stop.y - near - high : stop.y + near,
-          w: lane.w,
-          h: high,
-        }
-      : s.along({ x: lane.x + beside, y: lane.y + 8 * u, w: lane.w - beside, h: lane.h - 16 * u });
     text(
       s,
       step.text,
-      room,
+      roomOf(i),
       {
-        role: "heading",
-        max: wide ? 60 : s.pick(60, 66, 56),
-        min: 32,
-        maxLines: wide ? 5 : 3,
+        ...said,
         align: wide ? "center" : "left",
         valign: wide ? (above ? "bottom" : "top") : "middle",
         color: mix(colors.muted, colors.ink, focus),
@@ -198,7 +223,10 @@ function cycle(s: Stage, c: Content) {
   const wide = s.shape === "wide";
   const [words, ringBox] = wide
     ? split(safe, "columns", [1, 1.05], 70 * u)
-    : (split(safe, "rows", [1.5, 1], 40 * u).reverse() as [typeof safe, typeof safe]);
+    : (split(safe, "rows", [s.fitted ? 1.3 : 1.5, 1], 40 * u).reverse() as [
+        typeof safe,
+        typeof safe,
+      ]);
   const size = Math.min(ringBox!.w, ringBox!.h);
   const cx = ringBox!.x + ringBox!.w / 2;
   const cy = ringBox!.y + ringBox!.h / 2;
@@ -240,7 +268,13 @@ function cycle(s: Stage, c: Content) {
       mix(colors.muted, colors.accent, focus),
     );
   });
-  const [head, body] = split(words!, "rows", [c.heading ? 0.34 : 0.001, 1], 26 * u);
+  const [head, body] = split(
+    words!,
+    "rows",
+    [c.heading ? (s.fitted ? s.pick(0.5, 0.55) : 0.34) : 0.001, 1],
+    26 * u,
+  );
+  const start = now ? s.beat(now, count) : Math.min(200, s.beat(0, count));
   if (c.heading)
     text(
       s,
@@ -249,12 +283,16 @@ function cycle(s: Stage, c: Content) {
       { role: "heading", maxLines: 2, valign: "bottom", color: colors.muted },
       { at: 60 },
     );
-  const start = now ? s.beat(now, count) : Math.min(200, s.beat(0, count));
   text(
     s,
     c.steps[now]!.text,
     body!,
-    { role: "title", max: s.pick(132, 108, 84), maxLines: 4, valign: "top" },
+    {
+      role: "title",
+      max: s.fitted ? s.pick(200, 150, 130) : s.pick(132, 108, 84),
+      maxLines: 4,
+      valign: s.fitted && wide && !c.heading ? "middle" : "top",
+    },
     { at: start + s.after(100) },
   );
 }
