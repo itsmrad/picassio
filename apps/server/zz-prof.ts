@@ -1,0 +1,27 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { Session } from "node:inspector/promises";
+import { PerformanceObserver } from "node:perf_hooks";
+import { registerFonts } from "@picassio/render/node";
+import { Ffmpeg } from "./src/media/ffmpeg.ts";
+import { FrameRenderer } from "./src/media/pictures.ts";
+import { emptyProject } from "./zz-doc.ts";
+const [film, secs, captions] = [process.argv[2]!, Number(process.argv[3]), process.argv[4] === "captions"];
+const ffmpeg = new Ffmpeg({ FFMPEG_PATH: process.env.FFMPEG_PATH!, FFPROBE_PATH: process.env.FFPROBE_PATH! });
+const info = await ffmpeg.probe(film);
+const { doc, files } = emptyProject(film, info, secs, captions);
+if (process.argv[5] !== "nofonts") registerFonts();
+let gc = 0, gcs: Record<string, number> = {};
+new PerformanceObserver((l) => { for (const e of l.getEntries()) { gc += e.duration; const k = String((e as any).detail.kind); gcs[k] = (gcs[k] ?? 0) + 1; } }).observe({ entryTypes: ["gc"] });
+const threads = () => Object.fromEntries(readdirSync("/proc/self/task").map((t) => { const s = readFileSync(`/proc/self/task/${t}/stat`, "utf8"); const f = s.split(") ")[1]!.split(" "); return [`${s.match(/\((.*)\)/)![1]}-${t}`, [Number(f[11]) * 10, Number(f[12]) * 10]]; }));
+const n = secs * 30, before = threads(), t = performance.now();
+const s = new Session(); s.connect(); await s.post("Profiler.enable"); await s.post("Profiler.start");
+const r = new FrameRenderer({ ffmpeg, doc, files, size: { width: 1920, height: 1080 }, fps: 30, signal: new AbortController().signal });
+for (let i = 0; i < n; i++) await r.render(i * 1000 / 30);
+const { profile } = await s.post("Profiler.stop") as any; const after = threads();
+await new Promise((r) => setTimeout(r, 50));
+console.log(`frames ${n}, captions ${captions}, ${process.argv[5] ?? ""}: wall ${((performance.now() - t) / n).toFixed(1)}, gc ${(gc / n).toFixed(2)} ms per frame, kinds ${JSON.stringify(gcs)}`);
+for (const [k, v] of Object.entries(after)) { const b = (before as any)[k] ?? [0, 0]; const [u, y] = [(v as any)[0] - b[0], (v as any)[1] - b[1]]; if (u + y > n / 5) console.log(`frames thread ${k}: user ${(u / n).toFixed(1)} system ${(y / n).toFixed(1)}`); }
+const self = new Map<string, number>(); const byId = new Map(profile.nodes.map((x: any) => [x.id, x]));
+profile.samples.forEach((id: number, i: number) => { const c = (byId.get(id) as any).callFrame; const k = `${c.functionName} ${c.url.split("/").pop()}:${c.lineNumber}`; self.set(k, (self.get(k) ?? 0) + profile.timeDeltas[i] / 1000); });
+for (const [k, v] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 12)) console.log(`frames   ${(v / n).toFixed(2)} ms ${k}`);
+await r.close();

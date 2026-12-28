@@ -23,7 +23,7 @@ jobs:
           ls -la /tmp/film.mp4
           cd apps/server
           case ${{ matrix.what }} in
-            read) node zz-read.ts /tmp/film.mp4;;
+            read) for a in "20 plain" "20 plain nofonts" "20 captions"; do node zz-prof.ts /tmp/film.mp4 $a; done;;
             pool-captions) for i in 1 2; do for t in "1 4" "2 4" "2 2" "3 2" "4 2"; do node zz-pool.ts /tmp/film.mp4 48 $t; done; done;;
             pool-plain) for i in 1 2; do for t in "1 4" "2 4" "2 2" "3 2"; do PLAIN=1 node zz-pool.ts /tmp/film.mp4 48 $t; done; done;;
           esac
