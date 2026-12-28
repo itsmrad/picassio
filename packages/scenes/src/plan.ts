@@ -1,4 +1,5 @@
 import { cutOnWords, heardDuring, notSaid, type Said, sayAt, tell, type Voices } from "./clock.ts";
+import { onContacts } from "./foley/contacts.ts";
 import { PLACES, PROPS } from "./ready.ts";
 import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
 import { MAX_SECONDS, Place } from "./schema.ts";
@@ -274,12 +275,18 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
         `score, part ${part.shot}: ${names(wrong)} cannot be played. Chords look like Dm, Bb, or A7, notes like D5 or F#4, and - is a rest.`,
       );
   }
+  const heard = onContacts(noises, shots);
+  // The picture trembles at the moment that is heard.
+  for (const shot of shots) {
+    const at = heard.filter((n) => n.hit).map((n) => Math.round((n.from - shot.from / FPS) * 1000));
+    shot.hits = at.filter((t) => t >= 0 && t < shot.seconds * 1000).map((t) => t / 1000);
+  }
   return {
     plan: {
       shape: film.shape,
       shots,
       seconds,
-      sound: { lines: all.map(({ said }) => said), noises },
+      sound: { lines: all.map(({ said }) => said), noises: heard },
       ...(film.score && { score: film.score }),
       hasMusic: !!film.music,
     },

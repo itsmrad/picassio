@@ -4,8 +4,8 @@ import { cpus } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findSound } from "@picassio/core";
 import { type FilmInput, spokenText, WAY_NAMES } from "@picassio/scenes";
+import { MADE } from "@picassio/scenes/foley/sounds";
 import { kitText } from "@picassio/scenes/kit";
-import { MADE } from "@picassio/scenes/score";
 import { WAYS } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
@@ -15,7 +15,7 @@ import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
 import { FILM_JOB, isFilmed, sceneOf, sizeAt, startFilming } from "../../scenes/film.ts";
 import { arrange } from "../../scenes/place.ts";
-import { madeSound, musicFor } from "../../scenes/sounds.ts";
+import { contactsFor, musicFor, roomsFor } from "../../scenes/sounds.ts";
 import type { Scene } from "../../scenes/store.ts";
 import { type Heard, listenTo } from "../../scenes/voices.ts";
 import { newWork } from "../../work.ts";
@@ -338,11 +338,14 @@ export const filmScene = defineTool({
     }
     const [before] = found.assetId ? await services.assets.getMany([found.assetId], ownerId) : [];
     const place = { ownerId, projectId, library: session.library };
-    const sounds = await soundsOf(session, film, signal);
+    const sounds = await soundsOf(session, film);
     const music = film.music
       ? session.library.find((a) => a.id === film.music)
       : await musicFor(services, place, quoted(film.title), plan, signal);
-    if (music) Object.assign(heard.loudness, (await listen(session, [music], signal)).loudness);
+    const contacts = await contactsFor(services, place, quoted(film.title), plan, signal);
+    const rooms = await roomsFor(services, place, quoted(film.title), plan, signal);
+    const beds = [music, rooms].filter((bed) => !!bed);
+    Object.assign(heard.loudness, (await listen(session, beds, signal)).loudness);
     const isSame = !!before && isFilmed(before, plan);
     const asset = isSame
       ? before
@@ -350,7 +353,16 @@ export const filmScene = defineTool({
     await session.reload();
     const draft = new Draft(session.doc);
     const placed = arrange(draft, {
-      ...{ asset, plan, title: film.title, label: film.label, music, files: sounds },
+      ...{
+        asset,
+        plan,
+        title: film.title,
+        label: film.label,
+        music,
+        contacts,
+        rooms,
+        files: sounds,
+      },
       ...{ loudness: heard.loudness, replaces: found.placed },
     });
     const change = await session.edit(`Film "${film.title}"`, draft.ops);
@@ -419,17 +431,15 @@ function nameFiles(session: EditSession, film: FilmInput): string[] {
 }
 const isReadySound = (name: string) => Object.hasOwn(MADE, name) || !!findSound(name);
 
-/** All files that lines and noises name, with those that come from the library or are made here. */
-async function soundsOf(session: EditSession, film: FilmInput, signal: AbortSignal) {
+/** All files that lines and noises name, with those that come from the library. */
+async function soundsOf(session: EditSession, film: FilmInput) {
   const { services, options, library } = session;
   const { ownerId, projectId } = options;
   const files = new Map(library.map((asset) => [asset.id, asset]));
   for (const name of new Set(film.shots.flatMap((s) => (s.sounds ?? []).map((n) => n.sound)))) {
-    const sound = findSound(name);
-    const asset = sound
-      ? await services.assets.addSound(ownerId, sound.id, projectId)
-      : await madeSound(services, { ownerId, projectId, library }, name, signal);
-    if (asset) files.set(name, asset);
+    // What our code makes lies on the track of contacts, and the rest is a file already.
+    const sound = Object.hasOwn(MADE, name) ? undefined : findSound(name);
+    if (sound) files.set(name, await services.assets.addSound(ownerId, sound.id, projectId));
   }
   return files;
 }
