@@ -1,13 +1,17 @@
-import { countWords, HEAD_MS, type Plan, TAIL_MS, WORDS_PER_MINUTE } from "@picassio/server/plan";
+import { HEAD_MS, type Plan, spokenWords, TAIL_MS, WORDS_PER_MINUTE } from "@picassio/server/plan";
 
 export type Scene = Plan["scenes"][number];
 
 /** How long a scene takes to say. The real voice may differ a little. */
 export const sceneMs = ({ narration }: Pick<Scene, "narration">) =>
-  Math.round((countWords(narration) / WORDS_PER_MINUTE) * 60_000) + HEAD_MS + TAIL_MS;
+  Math.round((spokenWords(narration) / WORDS_PER_MINUTE) * 60_000) + HEAD_MS + TAIL_MS;
 
 export const planMs = ({ scenes }: Pick<Plan, "scenes">) =>
   scenes.reduce((sum, scene) => sum + sceneMs(scene), 0);
+
+/** Written again from the start: no scene still says the same, so a change to the old one is void. */
+export const isRewritten = (before: Plan, now: Plan) =>
+  !now.scenes.some((s) => before.scenes.some((b) => b.id === s.id && b.narration === s.narration));
 
 export const changeScene = (plan: Plan, id: string, change: Partial<Scene>): Plan => ({
   ...plan,

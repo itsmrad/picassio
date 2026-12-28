@@ -14,13 +14,7 @@ export interface Shift {
 const STEPS = 12;
 
 /** Finds the scale and movement that turn `a` into `b`, starting from a guessed scale. */
-export function register(
-  a: Uint8Array,
-  b: Uint8Array,
-  { width, height }: Size,
-  guess = 1,
-  ignore?: Uint8Array,
-): Shift {
+export function register(a: Uint8Array, b: Uint8Array, { width, height }: Size, guess = 1): Shift {
   // b(x, y) = a((x - tx) * k, (y - ty) * k), measured from the middle, with k = 1 / scale.
   let [k, tx, ty] = [1 / guess, 0, 0];
   const [cx, cy] = [(width - 1) / 2, (height - 1) / 2];
@@ -31,7 +25,6 @@ export function register(
     for (let y = 1; y < height - 1; y++) {
       for (let x = 1; x < width - 1; x++) {
         const i = y * width + x;
-        if (ignore?.[i]) continue;
         const px = x - cx - tx;
         const py = y - cy - ty;
         const sx = px * k + cx;
@@ -79,7 +72,7 @@ export function register(
     if (Math.abs(change[0]!) < 2e-4 && Math.hypot(change[1]!, change[2]!) < 0.01) break;
     if (Math.abs(tx) > width / 2 || Math.abs(ty) > height / 2) break;
   }
-  const match = likeness(a, b, { width, height }, k, tx, ty, ignore);
+  const match = likeness(a, b, { width, height }, k, tx, ty);
   return { scale: 1 / k, dx: tx / width, dy: ty / width, match };
 }
 
@@ -115,7 +108,6 @@ function likeness(
   k: number,
   tx: number,
   ty: number,
-  ignore?: Uint8Array,
 ): number {
   const [cx, cy] = [(width - 1) / 2, (height - 1) / 2];
   let [n, sa, sb, saa, sbb, sab] = [0, 0, 0, 0, 0, 0];
@@ -125,7 +117,7 @@ function likeness(
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       const sx = Math.round((x - cx - tx) * k + cx);
-      if (sx < 0 || sx >= width || ignore?.[i]) continue;
+      if (sx < 0 || sx >= width) continue;
       const p = a[sy * width + sx]!;
       const q = b[i]!;
       n++;
