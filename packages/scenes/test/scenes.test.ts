@@ -7,6 +7,7 @@ import { buildFigure } from "../src/figure.ts";
 import { Figure, Film, type FilmInput, Place, planFilm, Score, Shot } from "../src/index.ts";
 import { kitText } from "../src/kit.ts";
 import { judgeLight } from "../src/light.ts";
+import { MOMENTS } from "../src/moments.ts";
 import { chordOf, noteOf, playScore, RATE, type Sound } from "../src/score.ts";
 
 const SHOP: FilmInput = {
@@ -35,6 +36,25 @@ const SHOP: FilmInput = {
 const plan = (change: Partial<FilmInput> = {}, voices = {}) =>
   planFilm(Film.parse({ ...SHOP, ...change }), voices);
 const shot = (change: object) => ({ ...SHOP.shots[0]!, ...change });
+
+test("a moment sets the camera, and what the shot says itself wins", () => {
+  const cameraOf = (change: object) => Shot.parse({ id: "a", place: "bakery", ...change }).camera;
+  expect(cameraOf({ moment: "discovery" })).toMatchObject(MOMENTS.discovery.camera);
+  expect(cameraOf({ moment: "joke", camera: { on: "ivy", size: "medium" } })).toMatchObject({
+    ...MOMENTS.joke.camera,
+    ...{ on: "ivy", size: "medium" },
+  });
+  expect(cameraOf({})).toMatchObject({ size: "place", angle: 20, move: "still" });
+  expect(Shot.safeParse({ id: "a", place: "bakery", moment: "nap" }).success).toBe(false);
+  for (const broken of [null, 5, { moment: "joke", camera: 5 }])
+    expect(Shot.safeParse(broken).success).toBe(false);
+  for (const name of Object.keys(MOMENTS)) expect(kitText()).toContain(`\n${name}: `);
+  // Each of them can be filmed as it is.
+  const shots = Object.keys(MOMENTS).map((moment) => ({
+    ...{ id: moment, place: "bakery", seconds: 2, moment, camera: { on: "ivy" } },
+  })) as FilmInput["shots"];
+  expect(plan({ shots }).problems).toEqual([]);
+});
 
 test("tells everything that does not fit at once, with what there is instead", () => {
   const { problems } = plan({

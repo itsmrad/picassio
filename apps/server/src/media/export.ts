@@ -417,7 +417,8 @@ async function text(stream: AsyncIterable<Buffer>) {
   return Buffer.concat(chunks).toString();
 }
 
-async function fetchFiles(
+/** Every file that a project plays, on this machine. */
+export async function fetchFiles(
   services: Services,
   doc: ProjectDoc,
   ownerId: string,

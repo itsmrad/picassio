@@ -265,6 +265,8 @@ answers with everything that is wrong at once.
   voice service. Without them `guessTimes` works them out from the pauses, and the line is marked `guessed`.
   `pace` lets a slow voice play up to a quarter faster, and each speaker has one speed for all their lines.
   A cut is never inside a word. A film without a narration is as long as its lines.
+  `moments.ts` is the table of directing: what each moment of a story, such as a threat or a joke, asks of its
+  shot. A shot that names its moment gets that camera, and what it says itself wins.
   A way of telling (`ways/`) has a usual speed. `film_scene` refuses a film that is told more slowly than that
   because of its words or shots, and lets a slow voice pass.
 - `scenes/captions.ts` shows groups of one to three words, each word when it is said, never over a cut, and for each shot at a
@@ -477,6 +479,27 @@ because a whole answer can have a thousand. `chat.message` has the whole message
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `check_film` (`agent/check`) looks at and listens to the whole film before it is called ready. Code measures
+  what it can alone: black and frozen parts, silence, music over the voice, a word cut in half, text that is
+  too short to read, outside the picture, or on a face. The pictures of the start, each shot, each text,
+  and the end come beside what is said there, as one or two sheets, and later only those that changed.
+  The assistant then answers for each new picture: what is left with the words covered, whether that shows
+  what is said, whether it could be in a film about something else, and which source a fact has.
+  `openingFaults` (`check/opening.ts`) fails every film that opens on words over a background, fades in slowly,
+  or in which nothing happens in the first second. It reads only the project. `check/pictures.ts` fails a film of mostly text, and figures that nobody gave.
+  `check/alive.ts` fails a film in which nobody speaks, unless the user wants that or it is their own photos or
+  footage, and pictures in which nothing happens for too long. Both read only the project, besides the movement
+  that the small pictures show.
+  A film is repaired twice at most, and then the answer names what is still wrong.
+  When an answer made most of a film and ends without it, `turn.ts` takes the last text back and asks for the
+  look. `isMuchChanged` decides that, so a small edit stays fast.
+- `plan_opening` (`agent/tools/opening.ts`) is the first step of every new video: three openings as shots, one
+  chosen, made first, and looked at. `text` and `graphic` refuse words that would open a film with nothing behind
+  them (`agent/opening.ts`). The user's own wish for that wins, if the words quoted for it are really theirs.
+- `look_up` opens the encyclopedia articles about up to 10 things in one call (`facts/articles.ts`). What was
+  opened stands in `session.opened`, and the check compares the figures of the film with it.
+- `<ways>` in each request (`agent/ways.ts`) says which ways of making a film can be done now, with the files
+  and services of this person.
 - `study_file` sees and measures a file without the timeline. It uses the measuring part of `style/` and no
   AI service, so it is free (`style/study.ts`). The result stays with its job, so a video is measured once.
 - To keep faces and places the same, clips start from one picture of each. `show_plan` adds these pictures

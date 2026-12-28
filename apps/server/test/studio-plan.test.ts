@@ -136,6 +136,11 @@ test("a longer script has scenes that show things, and no template too often", (
   expect(checkScenes(scenes(16), options).join()).toContain('at least 2 of them "travel"');
   const drawn = scenes(16).map((s, i) => (i % 7 ? s : { ...s, templates: ["travel"] }));
   expect(checkScenes(drawn, options)).toEqual([]);
+  expect(checkScenes(drawn, { ...options, opens: true })).toEqual([]);
+  const wordy = [...drawn.slice(1), drawn[0]!];
+  expect(checkScenes(wordy, { ...options, opens: true }).join()).toContain(
+    "Scene 1 opens the video on words",
+  );
   // A menu without such a template asks for none.
   expect(checkScenes(scenes(16), { ...options, templates: menu.templateIds })).toEqual([]);
 

@@ -23,6 +23,7 @@ import { type Asset, Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import { Draft } from "../draft.ts";
 import { ALL_FROM_NOTHING, stepPicture } from "../drawings.ts";
+import { hearWish, OpeningAsked, refuseWordsFirst } from "../opening.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
@@ -70,7 +71,7 @@ export const graphicTemplates = defineTool({
 export const graphic = defineTool({
   name: "graphic",
   title: "Making a graphic",
-  description: `Put an animated graphic on the timeline, or change one (give clip, and only what should change). For pictures that you draw, numbers, charts, lists, maps, quotes, chapters, and names. For plain words on the picture use text. Get what content takes from graphic_templates first. Use only facts and numbers the user gave or somebody says. Themes: ${themes} Keep one theme in a video.`,
+  description: `Put an animated graphic on the timeline, or change one (give clip, and only what should change). For pictures that you draw, numbers, charts, lists, maps, quotes, chapters, and names. For plain words on the picture use text. Never open a video with one that is only words. Get what content takes from graphic_templates first. Use only facts and numbers the user gave or somebody says. Themes: ${themes} Keep one theme in a video.`,
   input: z.object({
     template: z.string().optional().describe("Needed for a new one"),
     content: z.record(z.string(), z.unknown()).optional().describe("All of it, also in a change"),
@@ -91,10 +92,12 @@ export const graphic = defineTool({
       .enum(["base", "alt", "accent", "none"])
       .optional()
       .describe('Its background. "none" lets the video show through'),
+    opening_asked: OpeningAsked,
   }),
   does: "edit",
   async run(session, input) {
     const { doc } = session;
+    hearWish(session, input.opening_asked);
     const old = input.clip ? graphicClip(session, input.clip) : undefined;
     const before = old?.graphic as unknown as GraphicSpec | undefined;
     const id = input.template ?? before?.template;
@@ -185,6 +188,7 @@ export const graphic = defineTool({
       });
       if (insert) crossInto(draft, clipId);
     }
+    refuseWordsFirst(session, draft.doc);
     const change = await session.edit(
       `${old ? "Change" : "Add"} ${template.title.toLowerCase()} graphic`,
       draft.ops,

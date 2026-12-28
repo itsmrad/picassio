@@ -24,7 +24,7 @@ type Content = z.infer<typeof Content>;
 export const chapter = template({
   id: "chapter",
   title: "Chapter",
-  useFor: "The start of a new part, with its number.",
+  useFor: "The start of a later part, with its number. Never the first picture.",
   variants: {
     shutter: "the number fills the frame, then lifts away to show the title",
     split: "number on a colour block, title beside it",

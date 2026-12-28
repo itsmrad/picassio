@@ -24,6 +24,7 @@ import { canBeSeeThrough, isSeeThrough } from "../../media/convert.ts";
 import type { Services } from "../../services.ts";
 import { Draft } from "../draft.ts";
 import { sameLevel, setLevel } from "../level.ts";
+import { hearWish, OpeningAsked, refuseWordsFirst } from "../opening.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
@@ -244,10 +245,12 @@ export const text = defineTool({
     weight: z.number().int().min(100).max(900).optional(),
     uppercase: z.boolean().optional(),
     animate: TextAnimation.optional().describe("How it appears"),
+    opening_asked: OpeningAsked,
   }),
   does: "edit",
   async run(session, input) {
     const { doc } = session;
+    hearWish(session, input.opening_asked);
     const draft = new Draft(doc);
     const tall = isTall(doc.canvas);
     const style = {
@@ -321,6 +324,7 @@ export const text = defineTool({
       captionWords(doc, "trk_captions").some(
         (w) => w.endMs > startMs && w.startMs < startMs + durationMs,
       );
+    refuseWordsFirst(session, draft.doc);
     const change = await session.edit(`Add text "${input.text.slice(0, 40)}"`, draft.ops);
     return {
       text: `Added "${input.text.slice(0, 60)}" at ${span(startMs, startMs + durationMs)}. ${change}${covers ? " Captions are also near the bottom then, so check they do not touch." : ""}`,
