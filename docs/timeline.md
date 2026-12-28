@@ -42,7 +42,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | N | Snapping on or off |
 | P | Close gaps on or off |
 | = and - | Zoom in and out |
-| Shift+Z | Show the whole video |
+| Shift+Z | Zoom to fit |
 | Esc | Select nothing |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 | Ctrl+J, Ctrl+I, Shift+T | Show or hide the chat area, side panel, timeline |
