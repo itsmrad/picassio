@@ -106,7 +106,7 @@ describe("the text to publish with", () => {
     // The money was set aside for this job, and settled by what the provider counted.
     const [row, ...others] = await spent(id);
     expect(others).toEqual([]);
-    expect(row).toMatchObject({ purpose: "publish", status: "settled", jobId: job.id });
+    expect(row).toMatchObject({ purpose: "publish", status: "spent", jobId: job.id });
     expect(row!.costUsd).toBeLessThan(0.001);
   });
 
@@ -137,12 +137,21 @@ describe("the text to publish with", () => {
 
   it("asks once for two presses, and never about another person's video", async () => {
     const id = await talk();
-    const sent = model(answer, answer);
+    let finish = () => {};
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const call = vi.fn(async () => {
+      await wait;
+      return streamed(JSON.stringify(answer));
+    });
+    vi.stubGlobal("fetch", call);
     const press = () => ana("POST", "/api/smart/publish", { projectId: id, model: MODEL });
     const [one, two] = await Promise.all([press(), press()]);
     expect(two.body.id).toBe(one.body.id);
+    finish();
     await until(async () => (await ana("GET", `/api/jobs/${one.body.id}`)).body.finishedAt);
-    expect(sent).toHaveLength(1);
+    expect(call).toHaveBeenCalledTimes(1);
     const ben = await server.signUp("ben");
     for (const path of ["/api/smart/publish", "/api/smart/publish/estimate"]) {
       expect((await ben("POST", path, { projectId: id, model: MODEL })).status).toBe(404);
