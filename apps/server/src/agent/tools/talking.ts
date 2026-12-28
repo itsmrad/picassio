@@ -32,6 +32,7 @@ import { fixWords } from "./finishing.ts";
 import { smartEdit } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
 import { defineTool, type ToolResult } from "./tool.ts";
+import { patienceMs } from "./waiting.ts";
 
 /** Closer at every other cut, so that a cut looks meant and not like a jump. */
 const NEAR = 1.12;
@@ -92,6 +93,8 @@ export const talkingVideo = defineTool({
   does: "edit",
   async run(session, input, signal) {
     session.needWords();
+    // One wait for both, because programs give up on a call that takes a minute.
+    const until = Date.now() + patienceMs(session.options);
     // Both leave every time as it is, so the parts still fit when this is called again.
     for (const [name, wish] of [
       ["cleanVoice", { on: true }],
@@ -102,6 +105,7 @@ export const talkingVideo = defineTool({
         name,
         wish,
         signal,
+        Math.max(1000, until - Date.now()),
       ).catch((error: unknown) => {
         // A recording that cannot be cleaned, or without a face, can still be cut.
         if (!(error instanceof AppError && error.code === "not_possible")) throw error;
