@@ -370,7 +370,9 @@ async function slicesByLetter(region: Region): Promise<Map<string, Slice>> {
 async function loadSlices(font: FontFile, region: Region, letters: string) {
   const byLetter = await once(`slices ${region}`, () => slicesByLetter(region));
   const needed = new Set(Array.from(letters, (letter) => byLetter.get(letter)!));
-  await Promise.all(
+  // All are waited for, so that whoever draws again after a failure draws those that did load.
+  const loaded = await Promise.allSettled(
     Array.from(needed, ([range, file]) => once(file.href, () => addFace(font, file.href, range))),
   );
+  for (const slice of loaded) if (slice.status === "rejected") throw slice.reason;
 }
