@@ -10,7 +10,7 @@ import { testServer } from "./helpers.ts";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
-/** As the first version of scenes wrote it and kept it. */
+/** As the first version of scenes wrote it and kept it, without its voices, which are files. */
 const FIRST = JSON.parse(
   readFileSync(new URL("fixtures/first-film.json", import.meta.url), "utf8"),
 ) as FilmInput;
@@ -90,7 +90,7 @@ test("a scene in an episode is for the people of the project that its series is 
   await ok(ana("POST", `/api/series/${seriesId}/restore`));
   expect(await names(ed)).toEqual(["film"]);
 
-  await ok(ana("DELETE", `/api/projects/${projectId}/members/${ed.userId}`));
+  await ok(ana("DELETE", `/api/projects/${projectId}/people/${ed.userId}`));
   expect(await names(ed)).toEqual([]);
   await db().delete(projects).where(eq(projects.id, episodeId));
   expect(await db().$count(scenes, eq(scenes.projectId, episodeId))).toBe(0);
