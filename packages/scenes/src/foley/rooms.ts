@@ -68,7 +68,7 @@ const LAYERS = {
   air: {
     bands: [
       [60, 300, 1],
-      [300, 1100, 0.45],
+      [300, 1400, 0.9],
     ],
     swell: (t: number) => 1 + 0.12 * wander(t, "air"),
   },
@@ -84,7 +84,7 @@ const LAYERS = {
   wind: {
     bands: [
       [90, 420, 1],
-      [420, 900, 0.5],
+      [420, 1300, 0.9],
     ],
     swell: gusts("wind", 0.25),
   },
@@ -92,7 +92,7 @@ const LAYERS = {
   town: {
     bands: [
       [60, 260, 1],
-      [260, 900, 0.3],
+      [260, 1100, 0.65],
     ],
     swell: gusts("town", 0.35),
   },
@@ -199,7 +199,7 @@ export function airOf(shot: PlannedShot): Air {
   else if (has(shot, /^torch$/)) Object.assign(air, { fire: 0.25, sparks: 0.25 });
   // Inside, it falls on the roof.
   if (weather === "rain")
-    Object.assign(air, place.inside ? { rain: 0.25 } : { rain: 0.6, drops: 0.35 });
+    Object.assign(air, place.inside ? { rain: 0.25 } : { rain: 1, drops: 0.6 });
   return air;
 }
 

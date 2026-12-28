@@ -25,9 +25,11 @@ export const KINDS = {
       // The heel, and then the ball of the foot.
       const ball = m.between(0.055, 0.085) * Math.sqrt(size);
       const big = size * 1.3;
-      m.strike(0, stuff, 1, { hard: 0.5, size: big });
+      m.strike(0, stuff, 1, { hard: 0.66, size: big });
       m.strike(ball, stuff, m.between(0.35, 0.6), { hard: 0.35, size: big * 0.8 });
       m.press(0, "earth", BELOW[stuff] ?? 0.25, size);
+      // The sole itself.
+      m.noise(0, 500, 3800, stuff === "wood" || stuff === "stone" ? 0.35 : 0, 0.001, 0.014);
     },
   },
   paws: {
@@ -42,15 +44,15 @@ export const KINDS = {
   knock: {
     ...{ long: 0.45, db: -8 },
     make(m, { stuff }) {
-      m.strike(0, stuff, 1, { hard: 0.45, size: 1.1 });
-      m.press(0, "cloth", 0.2);
+      m.strike(0, stuff, 1, { hard: 0.62, size: 0.8 });
+      m.noise(0, 350, 2400, 0.4, 0.0008, 0.012);
     },
   },
   touch: {
     ...{ long: 0.35, db: -17 },
     make(m, { stuff, size }) {
       m.strike(0, stuff, 1, { hard: 0.35, size: size * 0.5 });
-      m.press(0, "cloth", 0.35);
+      m.press(0, "cloth", stuff === "cloth" ? 0.35 : 0.1);
     },
   },
   /** One thing is put or falls on another. */
@@ -65,16 +67,17 @@ export const KINDS = {
   bounce: {
     ...{ long: 0.4, db: -14 },
     make(m, { size }) {
-      m.tone(0, m.near(210) / size, 1, 24, 130 / size, 0.02);
-      m.strike(0, "hollow", 0.4, { hard: 0.4, size });
+      m.tone(0, m.near(230) / size, 0.7, 24, 150 / size, 0.02);
+      m.strike(0, "hollow", 0.8, { hard: 0.55, size: size * 0.6 });
     },
   },
   thump: {
     ...{ long: 0.7, db: -8 },
     make(m, { stuff, size }) {
-      m.tone(0, m.near(118) / Math.sqrt(size), 1, 20, 58, 0.035);
-      m.strike(0, stuff, 0.7, { hard: 0.45, size: size * 2 });
-      m.press(0.004, "cloth", 0.7, size);
+      m.tone(0, m.near(118) / Math.sqrt(size), 0.55, 20, 58, 0.035);
+      m.noise(0, 260, 2200, 1, 0.002, 0.04);
+      m.strike(0, stuff, 0.8, { hard: 0.6, size });
+      m.press(0.004, "cloth", 0.5, size);
       // Arms and legs come a little later.
       m.strike(m.between(0.07, 0.11), stuff, 0.3, { hard: 0.35, size });
       m.press(m.between(0.15, 0.2), "cloth", 0.25);
@@ -84,7 +87,8 @@ export const KINDS = {
     ...{ long: 0.5, db: -7 },
     make(m, { stuff }) {
       m.noise(0, 900, 6000, 0.7, 0.0005, 0.012);
-      m.tone(0, m.near(150), 1, 26, 70, 0.03);
+      m.tone(0, m.near(150), 0.45, 26, 70, 0.03);
+      m.noise(0, 300, 1600, 0.8, 0.001, 0.03);
       m.strike(0, stuff, 0.5, { hard: 0.7 });
     },
   },
@@ -107,7 +111,11 @@ export const KINDS = {
   },
   creak: {
     ...{ long: ({ seconds }) => seconds, db: -16 },
-    make: (m, { seconds }) => m.creak(0, seconds, 1, (k) => swell(k ** 0.75)),
+    make(m, { seconds }) {
+      // It goes in two or three moans, never evenly.
+      const [a, b] = [m.between(5, 8), m.random() * 6];
+      m.creak(0, seconds, 1, (k) => swell(k ** 0.75) * (0.3 + 0.7 * Math.sin(a * k + b) ** 2));
+    },
   },
   /** The bolt of a door goes back. */
   latch: {
@@ -121,9 +129,11 @@ export const KINDS = {
   slam: {
     ...{ long: 0.8, db: -7 },
     make(m, { stuff }) {
-      m.tone(0, m.near(96), 1, 15, 60, 0.05);
-      m.strike(0, stuff, 1, { hard: 0.6, size: 2.2 });
-      m.noise(0, 120, 1800, 0.6, 0.002, 0.035);
+      m.tone(0, m.near(96), 0.5, 15, 60, 0.05);
+      m.strike(0, stuff, 1, { hard: 0.7, size: 1.2 });
+      m.noise(0, 280, 2600, 1, 0.001, 0.04);
+      // The frame and the wall go on after it.
+      m.noise(0.02, 200, 1100, 0.35, 0.01, 0.09);
       m.strike(m.between(0.03, 0.05), "metal", 0.12, { hard: 0.8, size: 0.4 });
     },
   },
@@ -153,7 +163,7 @@ export const KINDS = {
     make(m, { seconds }) {
       for (const [i, gain] of [0.5, 1, 0.7, 0.55, 0.4, 0.3, 0.2].entries())
         m.tone(0, 100 * (i + 1), gain * 0.3, 1.2 / seconds);
-      m.grains(0, seconds, 26 * seconds, 2500, 9000, 1.2, () => 1);
+      m.grains(0, seconds, 60 * seconds, 1800, 9000, 2.2, () => 1);
     },
   },
   ignite: {
@@ -223,8 +233,8 @@ export const KINDS = {
     ...{ long: 0.7, db: -13 },
     make(m) {
       m.strike(0, "metal", 0.16, { hard: 0.7, size: 0.8 });
-      m.press(0, "earth", 1);
-      m.grains(0.01, 0.2, 70, 700, 4200, 0.9, (k) => (1 - k) ** 0.7);
+      m.press(0, "earth", 0.7);
+      m.grains(0.004, 0.2, 90, 700, 4200, 1.3, (k) => (1 - k) ** 0.7);
       // What is lifted out falls down again.
       m.grains(0.32, 0.3, 45, 500, 2600, 0.35);
     },
@@ -263,10 +273,10 @@ export const KINDS = {
   boom: {
     ...{ long: 1.1, db: -7 },
     make(m) {
-      m.tone(0, 150, 1, 6, 46, 0.07);
+      m.tone(0, 150, 0.7, 6, 46, 0.07);
       // A phone plays nothing below 200 Hz, so the blow has to be heard higher up too.
-      m.tone(0, 420, 0.45, 14, 180, 0.05);
-      m.noise(0, 120, 2400, 0.8, 0.001, 0.06);
+      m.tone(0, 420, 0.6, 12, 210, 0.05);
+      m.noise(0, 250, 2800, 1, 0.001, 0.07);
     },
   },
   boing: {

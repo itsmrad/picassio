@@ -178,18 +178,19 @@ export class Maker {
         this.noise(at, 180, 1500, loud * 0.6, 0.006, 0.03);
         break;
       case "grass":
-        this.tone(at, 105 * low, loud * 0.35, 40, 70 * low, 0.03);
-        this.noise(at, 1200, 5200, loud * 0.35, 0.018, 0.035);
+        this.tone(at, 105 * low, loud * 0.12, 40, 70 * low, 0.03);
+        this.noise(at, 250, 1400, loud * 0.3, 0.004, 0.03);
+        this.noise(at, 1200, 5200, loud * 0.35, 0.012, 0.035);
         this.grains(at, 0.13, 26, 1500, 6500, loud * 0.8);
         break;
       case "sand":
-        this.tone(at, 95 * low, loud * 0.3, 40, 65 * low, 0.03);
-        this.noise(at, 700, 4200, loud * 0.5, 0.02, 0.045);
+        this.tone(at, 95 * low, loud * 0.12, 40, 65 * low, 0.03);
+        this.noise(at, 500, 4200, loud * 0.5, 0.012, 0.045);
         this.grains(at, 0.15, 50, 1200, 5000, loud * 0.5);
         break;
       case "snow":
         // Dry snow breaks in small steps under the foot, twice: as it takes the weight, and as it gives.
-        this.noise(at, 300, 1400, loud * 0.45, 0.02, 0.05);
+        this.noise(at, 300, 2400, loud * 0.7, 0.006, 0.04);
         this.grains(at, 0.12, 60, 900, 4200, loud);
         this.grains(at + 0.1, 0.12, 40, 700, 3000, loud * 0.6);
         break;
@@ -197,8 +198,8 @@ export class Maker {
         this.splash(at, loud, size);
         break;
       default:
-        this.tone(at, 112 * low, loud * 0.6, 34, 68 * low, 0.03);
-        this.noise(at, 160, 1300, loud * 0.6, 0.003, 0.028);
+        this.tone(at, 112 * low, loud * 0.3, 34, 68 * low, 0.03);
+        this.noise(at, 220, 1700, loud * 0.8, 0.002, 0.028);
         this.grains(at, 0.09, 18, 900, 3600, loud * 0.5);
     }
   }
@@ -231,12 +232,18 @@ export class Maker {
     while (when < seconds) {
       const v = clamp(speed(when / seconds));
       // Each slip is near the last one, so that it sings and does not rattle.
-      last = clamp(last * this.near(1, 0.12), 0.75, 1.3);
-      when += last / mix(14, 105, v);
+      last = clamp(last * this.near(1, 0.18), 0.6, 1.6);
+      when += last / mix(9, 120, v);
       if (v < 0.03) continue;
-      const gain = loud * (0.35 + 0.65 * v) * this.between(0.6, 1);
+      const gain = loud * (0.25 + 0.75 * v) * this.between(0.35, 1);
+      // Pressed harder, it sounds higher.
       for (const [i, pitch] of rings.entries())
-        this.tone(at + when, this.near(pitch, 0.01), (gain * 0.3) / (1 + i * 0.5), 90 + i * 60);
+        this.tone(
+          at + when,
+          this.near(pitch * (0.85 + 0.3 * v), 0.015),
+          (gain * 0.3) / (1 + Math.abs(i - 1) * 0.5),
+          90 + i * 60,
+        );
     }
   }
 
