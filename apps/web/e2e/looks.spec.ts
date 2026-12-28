@@ -5,9 +5,12 @@ import { test as editorTest } from "./project.ts";
 
 /** Names, roles, contrast, room to press, and nothing wider than the screen. */
 async function check(page: Page) {
+  // The samples are pictures in a style's own colours, and the outline of the letters is not counted.
+  const samples = '[role="img"][aria-label="Captions in this style"]';
   // An open menu floats over the page, outside its landmarks.
   const menu = (await page.getByRole("menu").count()) > 0;
   const { violations } = await new AxeBuilder({ page })
+    .exclude(samples)
     .options({ rules: { "target-size": { enabled: true }, region: { enabled: !menu } } })
     .analyze();
   const problems = violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.html}`));
@@ -37,7 +40,7 @@ for (const theme of ["dark", "light"]) {
       await check(page);
       await newProject(page);
       await check(page);
-      for (const path of ["/", "/bin", "/settings", "/settings/appearance"]) {
+      for (const path of ["/", "/bin", "/styles", "/settings", "/settings/appearance"]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await expect(page.getByRole("status")).toBeHidden();

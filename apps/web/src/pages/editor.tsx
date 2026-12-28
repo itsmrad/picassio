@@ -1,14 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
-import { ChatPanel } from "../chat/chat-panel.tsx";
 import { Dock } from "../dock/dock.tsx";
+import { useDock } from "../dock/open.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
-import { Preview } from "../preview/preview.tsx";
 import { Timeline } from "../timeline/timeline.tsx";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
@@ -18,6 +17,14 @@ import { focusHeading } from "../ui/focus-heading.ts";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
 import { TopBar } from "./editor-top-bar.tsx";
+
+// Larger than the rest of the editor. The timeline does not wait for them, and they do not wait for
+// the project.
+const loadChat = () => import("../chat/chat-panel.tsx");
+const loadPreview = () => import("../preview/preview.tsx");
+const ChatPanel = lazy(async () => ({ default: (await loadChat()).ChatPanel }));
+const Preview = lazy(async () => ({ default: (await loadPreview()).Preview }));
+for (const load of [loadChat, loadPreview]) load().catch(() => {});
 
 export default function EditorPage({ projectId }: { projectId: string }) {
   const [, go] = useLocation();
@@ -171,6 +178,11 @@ function WideLayout() {
   useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
   useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
   useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
+  const typing = useDock((s) => s.typing);
+  useEffect(() => {
+    const panel = dock.current;
+    if (typing && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
+  }, [typing, dock]);
   const reset = () => {
     const now = sizes();
     chat.current?.resize(now.chat);
@@ -288,7 +300,9 @@ function Region({ name, className = "h-full bg-bg-1", children }: RegionProps) {
         className,
       )}
     >
-      <Boundary>{children}</Boundary>
+      <Boundary>
+        <Suspense>{children}</Suspense>
+      </Boundary>
     </section>
   );
 }

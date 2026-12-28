@@ -20,7 +20,8 @@ export function shortcuts(editor: Editor): [combo: string, label: string, run: (
     zoomTo(doc(), view.getState().pxPerMs * by, undefined, playback.getState().timeMs);
   const noClip = () => editor.getState().say("Go to a clip first, with Tab and the arrow keys.");
   return [
-    // These three are here to be listed. `gridKey` does the work.
+    // These three are here to be listed. `gridKey` does the work. They come first, so that away from a
+    // clip T still adds text: the newest shortcut wins.
     ["g", "Move the clip you are on", noClip],
     ["t", "Trim the clip you are on", noClip],
     ["shift+f10", "Open the menu of the clip you are on", noClip],
@@ -33,6 +34,7 @@ export function shortcuts(editor: Editor): [combo: string, label: string, run: (
     ["down", "Next cut", () => act.jumpToCut(editor, 1)],
     ["home", "Go to the start", () => seek(0)],
     ["end", "Go to the end", () => seek(projectDurationMs(doc()))],
+    ["t", "Add text", () => act.addText(editor)],
     ["s", "Split at the playhead", () => act.split(editor)],
     ["mod+b", "Split at the playhead", () => act.split(editor)],
     ["q", "Trim start to the playhead", () => act.trimToPlayhead(editor, "start")],

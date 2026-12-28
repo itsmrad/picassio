@@ -38,7 +38,7 @@ export class Mixer {
   private readonly context: AudioContext;
   private readonly out: GainNode;
   private readonly timing: Timing;
-  private readonly fileOf: (assetId: string) => Promise<SourceFile>;
+  private readonly fileOf: (assetId: string) => Promise<SourceFile> | null;
   private voices = new Map<string, Voice>();
   private closed = false;
   private doc: ProjectDoc | null = null;
@@ -46,7 +46,7 @@ export class Mixer {
   constructor(
     context: AudioContext,
     timing: Timing,
-    fileOf: (assetId: string) => Promise<SourceFile>,
+    fileOf: (assetId: string) => Promise<SourceFile> | null,
   ) {
     this.context = context;
     this.timing = timing;
@@ -78,6 +78,7 @@ export class Mixer {
       if (again) voice!.stop();
       if (!voice || again) {
         const file = this.fileOf(run.clips[0]!.assetId);
+        if (!file) continue;
         voice = new Voice(this.context, this.out, this.timing, run, file, nowMs, endMs);
         this.voices.set(key, voice);
       }
