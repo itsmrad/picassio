@@ -29,8 +29,13 @@ export interface Remote {
     clientId: string;
     commitId: string;
   }): Promise<CommitResult>;
-  undo(input: { clientId: string; groupId?: string; skip?: boolean }): Promise<CommitResult>;
-  redo(input: { clientId: string }): Promise<CommitResult>;
+  undo(input: {
+    clientId: string;
+    commitId: string;
+    groupId?: string;
+    skip?: boolean;
+  }): Promise<CommitResult>;
+  redo(input: { clientId: string; commitId: string }): Promise<CommitResult>;
   changes(after: number): Promise<Change[]>;
 }
 
@@ -63,6 +68,12 @@ const isTemporary = (error: unknown) => {
 };
 /** After leaving, waits that would be longer than this are given up: about 15 seconds of waiting. */
 const LONGEST_WAIT_AFTER_LEAVING_MS = 8000;
+/**
+ * Undo changes nothing on the screen until it is answered, so it gives up after 3.5 seconds.
+ * shortcut: if the server did it and the answer stays lost for longer, pressing again undoes a
+ * second edit, when that happens in practice read the changes before the next undo.
+ */
+const LONGEST_WAIT_OF_UNDO_MS = 2000;
 
 /** Tells windows from agents and programs, which also save edits. */
 const WINDOW = "window:";
@@ -133,7 +144,12 @@ export class ProjectSync {
     return this.inOrder<CommitResult>(async () => {
       // It is gone already. The server would undo the edit before it.
       if (edit?.lost) return { revision: this.revision, effects: [] };
-      const result = await this.remote.undo({ clientId: this.clientId, groupId, skip });
+      const { clientId } = this;
+      const commitId = crypto.randomUUID();
+      const result = await this.retrying(
+        () => this.remote.undo({ clientId, commitId, groupId, skip }),
+        LONGEST_WAIT_OF_UNDO_MS,
+      );
       await this.accept(result);
       this.show();
       return result;
@@ -142,7 +158,12 @@ export class ProjectSync {
 
   redo = () =>
     this.inOrder(async () => {
-      const result = await this.remote.redo({ clientId: this.clientId });
+      const { clientId } = this;
+      const commitId = crypto.randomUUID();
+      const result = await this.retrying(
+        () => this.remote.redo({ clientId, commitId }),
+        LONGEST_WAIT_OF_UNDO_MS,
+      );
       await this.accept(result);
       this.show();
       return result;
@@ -229,15 +250,18 @@ export class ProjectSync {
     return next;
   }
 
-  /** Waits out temporary errors. Other errors are final. */
-  private async retrying<T>(request: () => Promise<T>): Promise<T> {
+  /** Waits out temporary errors, up to a longest wait. Other errors are final. */
+  private async retrying<T>(
+    request: () => Promise<T>,
+    longest = Number.POSITIVE_INFINITY,
+  ): Promise<T> {
     for (let wait = 500; ; wait = Math.min(wait * 2, 10_000)) {
       try {
         const result = await request();
         this.stuck = null;
         return result;
       } catch (error) {
-        const tooLong = this.closed && wait > LONGEST_WAIT_AFTER_LEAVING_MS;
+        const tooLong = wait > (this.closed ? LONGEST_WAIT_AFTER_LEAVING_MS : longest);
         if (!isTemporary(error) || tooLong || this.discarded) {
           this.stuck = null;
           throw error;
