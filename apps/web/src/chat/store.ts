@@ -253,9 +253,22 @@ export function createChat(remote: ChatRemote, projectId: string) {
       });
     };
 
-    const load = async () => {
+    let changes = 0;
+    const changeChats = (change: (chats: Chat[]) => Chat[]) => {
+      changes++;
+      set((s) => ({ chats: change(s.chats) }));
+    };
+    /** Asks again when the list changed here meanwhile: the answer may be from before that. */
+    const loadChats = async (): Promise<Chat[]> => {
+      const before = changes;
       const chats = await remote.chats();
+      if (before !== changes) return loadChats();
       set({ chats });
+      return chats;
+    };
+
+    const load = async () => {
+      const chats = await loadChats();
       if (!chosen) {
         const early = get().draft;
         show(chats[0]?.id ?? null);
@@ -291,7 +304,8 @@ export function createChat(remote: ChatRemote, projectId: string) {
         drafts.write(projectId, "");
         drafts.write(chatId, get().draft.text);
         waiting.write(chatId, get().queue);
-        set((s) => ({ chatId, chats: [chat, ...s.chats] }));
+        set({ chatId });
+        changeChats((chats) => [chat, ...chats.filter((c) => c.id !== chat.id)]);
       }
       const sent = await remote.send(chatId, input, playback.getState().timeMs);
       if (get().chatId === chatId) {
@@ -300,13 +314,13 @@ export function createChat(remote: ChatRemote, projectId: string) {
         for (const message of sent) if (!known.has(message.id)) receive(message);
       }
       const now = new Date().toISOString();
-      set((s) => ({
-        chats: s.chats
+      changeChats((chats) =>
+        chats
           .map((c) =>
             c.id === chatId ? { ...c, updatedAt: now, title: c.title || input.text } : c,
           )
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-      }));
+      );
     };
 
     const send = async (request: Request, fromDraft: boolean, onArrived?: () => void) => {
@@ -381,7 +395,7 @@ export function createChat(remote: ChatRemote, projectId: string) {
         waiting.write(chatId, []);
         drafts.write(chatId, "");
         setUnanswered(unanswered.filter((u) => u.chatId !== chatId));
-        set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) }));
+        changeChats((chats) => chats.filter((c) => c.id !== chatId));
         if (get().chatId === chatId) await get().open(get().chats[0]?.id ?? null);
       },
       close() {

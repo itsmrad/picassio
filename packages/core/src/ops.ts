@@ -25,6 +25,8 @@ import {
   type SourcedClip,
 } from "./timeline.ts";
 
+export { freeze };
+
 /**
  * Every change to a project is one of these operations. They refer to things by id, so an operation
  * made against a slightly older revision usually still means the same thing on a newer one.
@@ -376,7 +378,7 @@ function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
     if (clip.durationMs > max + 100 || max < 1) {
       throw new OpError(
         "out_of_source",
-        `"${asset.name}" lasts ${asset.durationMs} ms. From ${isSourced(clip) ? clip.inMs : 0} ms it can fill at most ${Math.max(0, max)} ms, not ${clip.durationMs} ms.`,
+        `"${asset.name}" lasts ${asset.durationMs} ms. From ${isSourced(clip) ? Math.round(clip.inMs) : 0} ms it can fill at most ${Math.max(0, max)} ms, not ${clip.durationMs} ms.`,
       );
     }
     if (clip.durationMs > max) clip.durationMs = max;
@@ -796,7 +798,7 @@ function apply(doc: ProjectDoc, op: Op): void {
         if (op.ripple === "track" && change < 0) closeGap(track, op.toMs, end);
       } else {
         const cut = op.toMs - start;
-        if (isSourced(clip) && clip.inMs + cut * clip.speed < -0.5) {
+        if (isSourced(clip) && clip.inMs + cut * clip.speed < -0.001) {
           throw new OpError(
             "out_of_source",
             `Clip "${clip.id}" can start at most ${Math.floor(clip.inMs / clip.speed)} ms earlier.`,
