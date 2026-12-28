@@ -1,4 +1,6 @@
 import { faceOf } from "./animals.ts";
+import { NONE, STRONG_BODIES, STRONG_FACES } from "./feelings.ts";
+import { lipsAt, soundedAt } from "./mouth.ts";
 import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Face, Pose, Way } from "./pose.ts";
 import type { FEELINGS, Prop, Standing } from "./schema.ts";
@@ -18,6 +20,7 @@ import {
 /** Works out what everybody does at a moment of a shot. Depends on nothing but the shot and the time. */
 
 const FEEL: Record<(typeof FEELINGS)[number], Face & { nod: number }> = {
+  ...STRONG_FACES,
   calm: { open: 0.84, worry: 0.05, lift: 0, pupil: 1, smile: 0.2, talk: 0, doubt: 0, nod: 0 },
   happy: {
     open: 0.8,
@@ -88,6 +91,7 @@ const BODY: Record<
   (typeof FEELINGS)[number],
   { lean: number; arms: number; left: Way; right: Way; stir: number }
 > = {
+  ...STRONG_BODIES,
   calm: { lean: 0, arms: 0.12, left: [0.1, -1, 0.35], right: [-0.1, -1, 0.35], stir: 1 },
   happy: { lean: -0.03, arms: 0.4, left: [-0.5, -0.8, 0.35], right: [0.5, -0.8, 0.35], stir: 2 },
   sad: { lean: 0.1, arms: 0.3, left: [0.12, -1, 0.3], right: [-0.12, -1, 0.3], stir: 0.6 },
@@ -452,14 +456,14 @@ export class Acting {
   }
 
   private feel(pose: Pose, own: Standing, deeds: PlannedDeed[], t: number): number {
-    let face = { ...FEEL[own.feeling ?? "calm"] };
+    let face = { ...NONE, ...FEEL[own.feeling ?? "calm"] };
     let { lean, arms, stir, left, right } = BODY[own.feeling ?? "calm"];
     for (const d of deeds) {
       if (d.at > t) break;
       const next = d.feeling ?? (d.do === "laugh" ? "happy" : undefined);
       if (!next) continue;
       const k = ease((t - d.at) / (d.do === "feel" ? d.for : 0.25));
-      const to = FEEL[next];
+      const to = { ...NONE, ...FEEL[next] };
       const body = BODY[next];
       [lean, arms, stir] = [
         mix(lean, body.lean, k),
@@ -601,7 +605,9 @@ export class Acting {
       const l = t - line.at;
       if (l < 0 || l > line.seconds) continue;
       const loud = line.loud ? loudAt(line.loud, l) : syllables(l, line.text);
-      pose.face.talk = Math.max(pose.face.talk * 0.4, loud);
+      const lips = lipsAt(line.text, soundedAt(line.loud, l, line.seconds), loud);
+      pose.face.talk = Math.max(pose.face.talk * 0.25, lips.open);
+      pose.face.round = lips.round;
       pose.head[1] -= loud * 0.045;
       pose.head[2] += Math.sin(l * 2.6) * 0.035;
       pose.lean += 0.06 * during(l, 0, line.seconds, 0.3) + loud * 0.025;

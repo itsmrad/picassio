@@ -1,17 +1,18 @@
 import { mixed, type Pen, type Side } from "./drawn.ts";
-import type { Person } from "./schema.ts";
+import { type Dressed, write } from "./dress.ts";
+import { ermine, flowers, jobChest, jobSleeve, jobTrousers } from "./jobs.ts";
 import { seeded } from "./sums.ts";
 
 /** Clothes as drawings on a block. All lengths are in blocks, from the top left of one side of it. */
-type Draw = (pen: Pen, side: Side, w: number, h: number) => void;
+export type Draw = (pen: Pen, side: Side, w: number, h: number) => void;
 
-const LEATHER = "#6b3f22";
-const GOLD = "#e0b04a";
-const dark = (c: string, k = 0.35) => mixed(c, "#0a0810", k);
-const light = (c: string, k = 0.3) => mixed(c, "#ffffff", k);
+export const LEATHER = "#6b3f22";
+export const GOLD = "#e0b04a";
+export const dark = (c: string, k = 0.35) => mixed(c, "#0a0810", k);
+export const light = (c: string, k = 0.3) => mixed(c, "#ffffff", k);
 
 /** The cloth itself: its colour, fine threads, a few folds, and less light at the edges. */
-function cloth(pen: Pen, w: number, h: number, colour: string, seed: string, folds = 5) {
+export function cloth(pen: Pen, w: number, h: number, colour: string, seed: string, folds = 5) {
   const random = seeded(seed);
   pen.fillStyle = colour;
   pen.fillRect(0, 0, w, h);
@@ -55,7 +56,13 @@ function cloth(pen: Pen, w: number, h: number, colour: string, seed: string, fol
   pen.fillRect(0, 0, w, h);
 }
 
-function path(pen: Pen, points: number[], colour: string, wide: number, dash: number[] = []) {
+export function path(
+  pen: Pen,
+  points: number[],
+  colour: string,
+  wide: number,
+  dash: number[] = [],
+) {
   pen.strokeStyle = colour;
   pen.lineWidth = wide;
   pen.lineCap = "butt";
@@ -67,7 +74,7 @@ function path(pen: Pen, points: number[], colour: string, wide: number, dash: nu
   pen.setLineDash([]);
 }
 /** Where two pieces of cloth meet: a dark line, and thread beside it. */
-function seam(pen: Pen, points: number[], colour: string, thread = light(colour, 0.45)) {
+export function seam(pen: Pen, points: number[], colour: string, thread = light(colour, 0.45)) {
   path(pen, points, dark(colour, 0.55), 0.012);
   path(
     pen,
@@ -77,7 +84,7 @@ function seam(pen: Pen, points: number[], colour: string, thread = light(colour,
     [0.03, 0.02],
   );
 }
-function piece(pen: Pen, points: number[], colour: string, edge = dark(colour, 0.45)) {
+export function piece(pen: Pen, points: number[], colour: string, edge = dark(colour, 0.45)) {
   pen.beginPath();
   pen.moveTo(points[0]!, points[1]!);
   for (let i = 2; i < points.length; i += 2) pen.lineTo(points[i]!, points[i + 1]!);
@@ -88,7 +95,7 @@ function piece(pen: Pen, points: number[], colour: string, edge = dark(colour, 0
   pen.lineWidth = 0.012;
   pen.stroke();
 }
-function button(pen: Pen, x: number, y: number, colour: string, r = 0.034) {
+export function button(pen: Pen, x: number, y: number, colour: string, r = 0.034) {
   for (const [dy, s, tone] of [
     [0.01, 1.1, "rgba(0,0,0,.45)"],
     [0, 1, dark(colour, 0.25)],
@@ -101,7 +108,7 @@ function button(pen: Pen, x: number, y: number, colour: string, r = 0.034) {
     pen.fill();
   }
 }
-function belt(pen: Pen, side: Side, w: number, y: number, colour = LEATHER) {
+export function belt(pen: Pen, side: Side, w: number, y: number, colour = LEATHER) {
   const high = 0.12;
   pen.fillStyle = "rgba(0,0,0,.3)";
   pen.fillRect(0, y + high, w, 0.025);
@@ -120,12 +127,12 @@ function belt(pen: Pen, side: Side, w: number, y: number, colour = LEATHER) {
   pen.strokeRect(x - 0.085, y - 0.016, 0.17, high + 0.024);
   path(pen, [x - 0.08, y + high / 2, x + 0.03, y + high / 2], light(GOLD, 0.4), 0.02);
 }
-function pocket(pen: Pen, x: number, y: number, w: number, h: number, colour: string) {
+export function pocket(pen: Pen, x: number, y: number, w: number, h: number, colour: string) {
   piece(pen, [x, y, x + w, y, x + w, y + h * 0.8, x + w / 2, y + h, x, y + h * 0.8], colour);
   piece(pen, [x - 0.01, y, x + w + 0.01, y, x + w / 2, y + h * 0.42], light(colour, 0.08));
   button(pen, x + w / 2, y + h * 0.26, GOLD, 0.018);
 }
-function patch(pen: Pen, x: number, y: number, s: number, colour: string) {
+export function patch(pen: Pen, x: number, y: number, s: number, colour: string) {
   piece(pen, [x, y + 0.01, x + s, y, x + s - 0.01, y + s, x + 0.01, y + s - 0.015], colour);
   for (let i = 0; i < 5; i++) {
     const k = (i + 0.5) * (s / 5);
@@ -139,8 +146,10 @@ function patch(pen: Pen, x: number, y: number, s: number, colour: string) {
   }
 }
 
-export function chest(p: Person): Draw {
+export function chest(p: Dressed): Draw {
   const { top, trim, outfit, hatColour } = p;
+  const job = jobChest(p);
+  if (job) return job;
   return (pen, side, w, h) => {
     const mid = w / 2;
     const isFront = side === "front";
@@ -152,13 +161,14 @@ export function chest(p: Person): Draw {
       seam(pen, [mid, 0.26, mid, h], base);
     }
     if (outfit === "shirt") {
-      for (const y of [0.34, 0.6, 0.86]) {
+      const [high, rows] = SHIRTS[p.seed % SHIRTS.length]!;
+      for (const y of p.sign ? [] : rows) {
         pen.fillStyle = trim;
         pen.globalAlpha = 0.92;
-        pen.fillRect(0, y, w, 0.12);
+        pen.fillRect(0, y, w, high);
         pen.globalAlpha = 1;
         path(pen, [0, y, w, y], "rgba(0,0,0,.2)", 0.006);
-        path(pen, [0, y + 0.12, w, y + 0.12], "rgba(0,0,0,.2)", 0.006);
+        path(pen, [0, y + high, w, y + high], "rgba(0,0,0,.2)", 0.006);
       }
       seam(pen, [0, h - 0.06, w, h - 0.06], base);
     } else if (outfit === "suit") {
@@ -288,27 +298,190 @@ export function chest(p: Person): Draw {
         for (const s of [-1, 1]) path(pen, [mid + s * 0.17, 0, mid + s * 0.14, h], GOLD, 0.016);
       }
       belt(pen, side, w, h - 0.16);
-    } else {
-      // A coat: a flap with buttons, piping, pockets, and a belt.
-      if (isFront) {
-        piece(pen, [mid - 0.13, 0, mid + 0.13, 0, mid + 0.13, h, mid - 0.13, h], light(top, 0.07));
-        for (const s of [-1, 1]) {
-          path(pen, [mid + s * 0.13, 0, mid + s * 0.13, h], trim, 0.013);
-          piece(pen, [mid + s * 0.04, 0, mid + s * 0.36, 0, mid + s * 0.2, 0.2], light(top, 0.16));
-          pocket(pen, mid + s * 0.32 - 0.1, 0.36, 0.2, 0.2, light(top, 0.07));
-        }
-        for (const y of [0.28, 0.47, 0.66]) button(pen, mid, y, GOLD);
-      }
-      path(pen, [0, h - 0.03, w, h - 0.03], trim, 0.02);
-      belt(pen, side, w, h - 0.27);
-    }
+    } else COATS[p.seed % COATS.length]!(p, pen, side, w, h);
+    if (p.sign && isFront) letter(pen, p, mid, outfit === "suit" ? 0.9 : 0.5);
   };
 }
 
+/** How high the stripes of a shirt are, and where. */
+const SHIRTS: [number, number[]][] = [
+  [0.12, [0.34, 0.6, 0.86]],
+  [0.05, [0.16, 0.28, 0.4, 0.52, 0.64, 0.76, 0.88]],
+  [0.26, [0.36]],
+  [0, []],
+];
+
+/** The strong sign of a hero: a letter as large as the chest. */
+export function letter(pen: Pen, p: Dressed, x: number, y: number, size = 0.52) {
+  const s = p.sign!.length > 1 ? size * 0.72 : size;
+  pen.fillStyle = dark(p.top, 0.5);
+  write(pen, p.sign!, x + 0.016, y + 0.02, s);
+  pen.fillStyle = p.trim;
+  write(pen, p.sign!, x, y, s);
+}
+
+type Coat = (p: Dressed, pen: Pen, side: Side, w: number, h: number) => void;
+/** Coats that nobody described any closer. Each person has the one of their seed. */
+const COATS: Coat[] = [
+  // A flap with buttons, piping, pockets, and a belt.
+  ({ top, trim, sign }, pen, side, w, h) => {
+    const mid = w / 2;
+    if (side === "front") {
+      piece(pen, [mid - 0.13, 0, mid + 0.13, 0, mid + 0.13, h, mid - 0.13, h], light(top, 0.07));
+      for (const s of [-1, 1]) {
+        path(pen, [mid + s * 0.13, 0, mid + s * 0.13, h], trim, 0.013);
+        piece(pen, [mid + s * 0.04, 0, mid + s * 0.36, 0, mid + s * 0.2, 0.2], light(top, 0.16));
+        if (!sign) pocket(pen, mid + s * 0.32 - 0.1, 0.36, 0.2, 0.2, light(top, 0.07));
+      }
+      if (!sign) for (const y of [0.28, 0.47, 0.66]) button(pen, mid, y, GOLD);
+    }
+    path(pen, [0, h - 0.03, w, h - 0.03], trim, 0.02);
+    belt(pen, side, w, h - 0.27);
+  },
+  // A jacket with a zip, slanted pockets, and a knitted hem.
+  ({ top, trim, sign }, pen, side, w, h) => {
+    const mid = w / 2;
+    if (!sign) {
+      pen.fillStyle = trim;
+      pen.fillRect(0, 0.26, w, 0.07);
+      for (const y of [0.26, 0.33]) path(pen, [0, y, w, y], "rgba(0,0,0,.25)", 0.008);
+    }
+    if (side === "front") {
+      for (const s of [-1, 1]) {
+        piece(pen, [mid, 0, mid + s * 0.26, 0, mid + s * 0.22, 0.12, mid, 0.16], light(top, 0.12));
+        path(pen, [mid + s * 0.42, 0.56, mid + s * 0.3, 0.84], dark(top, 0.6), 0.03);
+        path(
+          pen,
+          [mid + s * 0.44, 0.56, mid + s * 0.32, 0.84],
+          light(top, 0.4),
+          0.008,
+          [0.03, 0.02],
+        );
+      }
+      path(pen, [mid, 0.02, mid, h - 0.12], "#2a2a30", 0.034);
+      path(pen, [mid, 0.02, mid, h - 0.12], "#d8dade", 0.02, [0.012, 0.012]);
+      if (!sign)
+        piece(
+          pen,
+          [mid - 0.02, 0.2, mid + 0.02, 0.2, mid + 0.02, 0.28, mid - 0.02, 0.28],
+          "#d8dade",
+        );
+    }
+    ribs(pen, w, h - 0.13, 0.13, dark(top, 0.25));
+  },
+  // Open, over a shirt.
+  ({ top, trim, sign }, pen, side, w, h) => {
+    const mid = w / 2;
+    if (side !== "front") {
+      seam(pen, [0, h - 0.07, w, h - 0.07], top);
+      return;
+    }
+    pen.save();
+    pen.beginPath();
+    pen.moveTo(mid - 0.2, 0);
+    pen.lineTo(mid + 0.2, 0);
+    pen.lineTo(mid + 0.27, h);
+    pen.lineTo(mid - 0.27, h);
+    pen.clip();
+    pen.translate(mid - 0.3, 0);
+    cloth(pen, 0.6, h, trim, "under", 4);
+    if (!sign)
+      for (const y of [0.3, 0.42, 0.54]) {
+        pen.fillStyle = mixed(top, trim, 0.25);
+        pen.fillRect(0, y, 0.6, 0.05);
+      }
+    pen.restore();
+    for (const s of [-1, 1]) {
+      const edge = [mid + s * 0.2, 0, mid + s * 0.27, h];
+      path(pen, edge, dark(top, 0.55), 0.02);
+      path(pen, [mid + s * 0.225, 0, mid + s * 0.295, h], light(top, 0.45), 0.008, [0.03, 0.02]);
+      piece(
+        pen,
+        [mid + s * 0.2, 0, mid + s * 0.4, 0, mid + s * 0.38, 0.22, mid + s * 0.21, 0.13],
+        light(top, 0.13),
+      );
+      piece(
+        pen,
+        [mid + s * 0.34, 0.68, mid + s * 0.54, 0.68, mid + s * 0.54, 0.92, mid + s * 0.34, 0.92],
+        light(top, 0.06),
+      );
+    }
+  },
+  // Checks, buttons, and one pocket with a pen in it.
+  ({ top, trim, sign }, pen, side, w, h) => {
+    const mid = w / 2;
+    checks(pen, w, h, top, trim);
+    if (side === "front") {
+      path(pen, [mid - 0.06, 0.1, mid - 0.06, h], dark(top, 0.6), 0.01);
+      path(pen, [mid + 0.06, 0.1, mid + 0.06, h], dark(top, 0.6), 0.01);
+      for (const s of [-1, 1])
+        piece(pen, [mid, 0.02, mid + s * 0.3, 0, mid + s * 0.2, 0.18], light(top, 0.12));
+      for (const y of [0.24, 0.42, 0.6, 0.78, 0.96]) if (!sign) button(pen, mid, y, trim, 0.024);
+      if (!sign) {
+        path(pen, [mid + 0.3, 0.3, mid + 0.3, 0.42], "#2a3f8a", 0.026);
+        piece(
+          pen,
+          [mid + 0.2, 0.38, mid + 0.42, 0.38, mid + 0.42, 0.6, mid + 0.31, 0.64, mid + 0.2, 0.6],
+          top,
+        );
+      }
+    }
+  },
+  // A thick jumper with a band of patterns.
+  ({ top, trim, sign }, pen, _side, w, h) => {
+    pen.globalAlpha = 0.28;
+    for (let y = 0; y < h; y += 0.045)
+      for (let x = 0; x < w; x += 0.05)
+        path(pen, [x, y, x + 0.025, y + 0.03, x + 0.05, y], dark(top, 0.6), 0.008);
+    pen.globalAlpha = 1;
+    if (!sign) {
+      for (const y of [0.3, 0.62]) {
+        pen.fillStyle = trim;
+        pen.fillRect(0, y, w, 0.03);
+      }
+      const many = Math.round(w / 0.14);
+      const step = w / many;
+      for (let i = 0; i < many; i++) {
+        const x = i * step;
+        piece(
+          pen,
+          [x + step / 2, 0.37, x + step * 0.9, 0.475, x + step / 2, 0.58, x + step * 0.1, 0.475],
+          trim,
+          trim,
+        );
+      }
+    }
+    ribs(pen, w, h - 0.12, 0.12, dark(top, 0.12));
+    ribs(pen, w, 0, 0.09, dark(top, 0.12));
+  },
+];
+const [ZIPPED, CHECKED, KNITTED] = [1, 3, 4];
+function checks(pen: Pen, w: number, h: number, top: string, trim: string) {
+  for (const [tone, step, wide] of [
+    [dark(top, 0.5), 0.187, 0.05],
+    [trim, 0.187, 0.012],
+  ] as const) {
+    pen.globalAlpha = 0.5;
+    pen.fillStyle = tone;
+    const off = wide > 0.02 ? 0.02 : 0.12;
+    for (let x = off; x < w; x += step) pen.fillRect(x, 0, wide, h);
+    for (let y = off; y < h; y += step) pen.fillRect(0, y, w, wide);
+    pen.globalAlpha = 1;
+  }
+}
+/** A knitted edge. */
+export function ribs(pen: Pen, w: number, y: number, high: number, colour: string) {
+  pen.fillStyle = colour;
+  pen.fillRect(0, y, w, high);
+  for (let x = 0.02; x < w; x += 0.045) path(pen, [x, y, x, y + high], dark(colour, 0.35), 0.014);
+}
+
 /** An arm to the wrist. The shoulder is at the top. */
-export function sleeve(p: Person, hasPatch: boolean): Draw {
+export function sleeve(p: Dressed, hasPatch: boolean): Draw {
   const { outfit, trim, top, skin } = p;
   const base = outfit === "apron" ? trim : top;
+  const job = jobSleeve(p);
+  if (job) return job;
   return (pen, side, w, h) => {
     if (outfit === "shirt") {
       pen.fillStyle = skin;
@@ -326,6 +499,9 @@ export function sleeve(p: Person, hasPatch: boolean): Draw {
       return;
     }
     cloth(pen, w, h, base, `arm${side}`, 4);
+    const coat = outfit === "coat" ? p.seed % COATS.length : 0;
+    if (coat === CHECKED) checks(pen, w, h, top, trim);
+    if (coat === ZIPPED || coat === KNITTED) return ribs(pen, w, h - 0.13, 0.13, dark(top, 0.2));
     if (side === "side") seam(pen, [w / 2, 0, w / 2, h], base);
     seam(pen, [0, 0.12, w, 0.12], base);
     const cuff = outfit === "suit" || outfit === "apron" ? light(base, 0.12) : trim;
@@ -339,40 +515,117 @@ export function sleeve(p: Person, hasPatch: boolean): Draw {
   };
 }
 
-export function trousers(p: Person, hasPatch: boolean): Draw {
+export function trousers(p: Dressed, hasPatch: boolean): Draw {
+  const job = jobTrousers(p);
+  if (job) return job;
   const isBare = p.outfit === "dress";
+  const style = p.outfit === "suit" ? 1 : (p.seed >>> 4) % 4;
+  const { legs } = p;
   return (pen, side, w, h) => {
-    cloth(pen, w, h, p.legs, `leg${side}`, isBare ? 0 : 6);
+    cloth(pen, w, h, legs, `leg${side}`, isBare ? 0 : style === 1 ? 2 : 6);
     if (isBare) return;
-    if (side === "side") seam(pen, [w / 2, 0, w / 2, h], p.legs);
+    if (side === "side") seam(pen, [w / 2, 0, w / 2, h], legs);
+    // Pressed, with a line down the front.
+    if (style === 1) {
+      if (side !== "side") {
+        path(pen, [w / 2, 0.06, w / 2, h], dark(legs, 0.3), 0.012);
+        path(pen, [w / 2 + 0.014, 0.06, w / 2 + 0.014, h], light(legs, 0.14), 0.01);
+      }
+      return;
+    }
+    // Pockets on the thighs, for work and for walks.
+    if (style === 2 && side === "side") {
+      piece(
+        pen,
+        [w * 0.16, 0.26, w * 0.84, 0.26, w * 0.84, 0.54, w * 0.16, 0.54],
+        light(legs, 0.07),
+      );
+      piece(
+        pen,
+        [w * 0.12, 0.24, w * 0.88, 0.24, w * 0.88, 0.34, w * 0.12, 0.34],
+        light(legs, 0.14),
+      );
+      button(pen, w / 2, 0.31, GOLD, 0.018);
+    }
+    // Turned up at the foot.
+    if (style === 3) {
+      pen.fillStyle = light(legs, 0.32);
+      pen.fillRect(0, h - 0.14, w, 0.09);
+      path(pen, [0, h - 0.14, w, h - 0.14], dark(legs, 0.4), 0.01);
+    }
     if (side === "front") {
-      seam(pen, [w * 0.12, 0, w * 0.32, 0.17], p.legs);
+      if (style !== 2) seam(pen, [w * 0.12, 0, w * 0.32, 0.17], legs);
       path(
         pen,
         [w * 0.2, h * 0.62, w * 0.5, h * 0.56, w * 0.82, h * 0.63],
         "rgba(0,0,0,.18)",
         0.014,
       );
-      if (hasPatch) patch(pen, w * 0.3, h * 0.56, 0.17, light(p.legs, 0.16));
+      if (hasPatch) patch(pen, w * 0.3, h * 0.56, 0.17, light(legs, 0.16));
     }
-    if (side === "back" && p.outfit !== "suit")
+    if (side === "back")
       piece(
         pen,
         [w * 0.22, 0.12, w * 0.8, 0.12, w * 0.76, 0.36, w * 0.5, 0.42, w * 0.26, 0.36],
-        light(p.legs, 0.07),
+        light(legs, 0.07),
       );
   };
 }
 
-export function boot({ shoes }: Person): Draw {
+export function boot({ shoes, outfit, seed }: Dressed): Draw {
+  const isFine = ["suit", "teacher", "police", "king", "grandma"].includes(outfit);
+  const isSneaker =
+    !isFine && (outfit === "hoodie" || outfit === "footballer" || (seed >>> 6) % 2 === 0);
   return (pen, side, w, h) => {
     cloth(pen, w, h, shoes, `boot${side}`, 2);
-    pen.fillStyle = light(shoes, 0.14);
-    pen.fillRect(0, 0, w, 0.07);
-    path(pen, [0, 0.075, w, 0.075], dark(shoes, 0.6), 0.01);
+    if (isSneaker) {
+      // A white sole and a white toe.
+      pen.fillStyle = "#f4f2ec";
+      pen.fillRect(0, h - 0.085, w, 0.085);
+      path(pen, [0, h - 0.088, w, h - 0.088], dark(shoes, 0.5), 0.01);
+      path(pen, [0, h - 0.045, w, h - 0.045], light(shoes, 0.25), 0.012);
+      if (side === "front") {
+        piece(
+          pen,
+          [
+            w * 0.16,
+            h,
+            w * 0.18,
+            h * 0.6,
+            w * 0.34,
+            h * 0.48,
+            w * 0.66,
+            h * 0.48,
+            w * 0.82,
+            h * 0.6,
+            w * 0.84,
+            h,
+          ],
+          "#f4f2ec",
+          "rgba(40,30,30,.35)",
+        );
+        for (const y of [0.03, 0.09]) path(pen, [w * 0.3, y, w * 0.7, y], "#ffffff", 0.024);
+      }
+      if (side === "side")
+        path(pen, [w * 0.3, h * 0.55, w * 0.5, h * 0.2, w * 0.7, h * 0.55], "#f4f2ec", 0.03);
+      return;
+    }
     pen.fillStyle = dark(shoes, 0.55);
     pen.fillRect(0, h - 0.065, w, 0.065);
     path(pen, [0, h - 0.078, w, h - 0.078], light(shoes, 0.5), 0.008, [0.03, 0.02]);
+    if (isFine) {
+      if (side === "front")
+        path(
+          pen,
+          [w * 0.12, h * 0.62, w * 0.5, h * 0.5, w * 0.88, h * 0.62],
+          light(shoes, 0.25),
+          0.012,
+        );
+      return;
+    }
+    pen.fillStyle = light(shoes, 0.14);
+    pen.fillRect(0, 0, w, 0.07);
+    path(pen, [0, 0.075, w, 0.075], dark(shoes, 0.6), 0.01);
     if (side === "front")
       for (const y of [0.11, 0.17]) {
         path(pen, [w * 0.32, y, w * 0.68, y + 0.05], light(shoes, 0.65), 0.016);
@@ -381,14 +634,28 @@ export function boot({ shoes }: Person): Draw {
   };
 }
 
-export function skirtCloth({ top, trim }: Person): Draw {
+export function skirtCloth({ top, trim, outfit, legs }: Dressed): Draw {
   return (pen, side, w, h) => {
+    if (outfit === "doctor") {
+      cloth(pen, w, h, top, `skirt${side}`, 3);
+      // Open in front, over the trousers.
+      if (side === "front")
+        piece(
+          pen,
+          [w / 2 - 0.12, 0, w / 2 + 0.12, 0, w / 2 + 0.2, h, w / 2 - 0.2, h],
+          dark(legs, 0.25),
+        );
+      seam(pen, [0, h - 0.06, w, h - 0.06], top);
+      return;
+    }
     cloth(pen, w, h, top, `skirt${side}`, 0);
     for (let i = 0; i < 7; i++) {
       const x = ((i + 0.5) / 7) * w;
       path(pen, [x, 0, x, h], "rgba(0,0,0,.2)", 0.022);
       path(pen, [x + 0.022, 0, x + 0.022, h], "rgba(255,255,255,.12)", 0.016);
     }
+    if (outfit === "grandma") flowers(pen, w, h - 0.12, trim, "skirt");
+    if (outfit === "king") return ermine(pen, 0, h - 0.17, w, 0.17);
     pen.fillStyle = trim;
     pen.fillRect(0, h - 0.13, w, 0.09);
     path(pen, [0, h - 0.15, w, h - 0.15], GOLD, 0.014);

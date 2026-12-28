@@ -48,6 +48,8 @@ export const HAIR = [
   "spikes",
   "curls",
   "sides",
+  ...(["ponytail", "pigtails", "bob", "wavy", "side-part", "slicked"] as const),
+  ...(["bowl", "afro", "dreads", "mohawk", "topknot", "buzz"] as const),
 ] as const;
 export const HATS = [
   "none",
@@ -59,9 +61,19 @@ export const HATS = [
   "straw",
   "hood",
   "helmet",
+  "chef",
+  "peaked",
+  "hard-hat",
+  "headband",
 ] as const;
 export const BEARDS = ["none", "full", "long", "moustache", "goatee"] as const;
-export const OUTFITS = ["coat", "shirt", "dress", "robe", "suit", "apron", "shawl"] as const;
+export const OUTFITS = [
+  ...(["coat", "shirt", "dress", "robe", "suit", "apron", "shawl"] as const),
+  ...(["hoodie", "baker", "police", "doctor", "teacher", "king"] as const),
+  ...(["builder", "postman", "footballer", "grandma", "ninja"] as const),
+  /** Nothing but its own fur, feathers, or metal. */
+  "fur",
+] as const;
 export const EXTRAS = [
   ...(["glasses", "blush", "freckles", "scarf", "backpack", "cape", "earrings"] as const),
   ...(["horns", "fangs", "scar", "wings", "pointed-ears"] as const),
@@ -75,22 +87,32 @@ const figure = {
   eyes: Colour.default("#6b3d1c"),
 };
 
+/** Whose head somebody has. All but the first have fur, feathers, or metal: `skin` is its colour, `hairColour` that of the belly. */
+export const HEADS = [
+  ...(["human", "dog", "cat", "wolf", "fox", "bear", "rabbit", "cow", "pig"] as const),
+  ...(["horse", "mouse", "bird", "monkey", "dinosaur", "robot"] as const),
+] as const;
 export const Person = z.strictObject({
   kind: z.literal("person"),
   ...figure,
+  /** Their own, or that of an animal or a robot on a body with two legs and two hands. */
+  head: z.enum(HEADS).default("human"),
   /** Small heads with drawn faces, or large ones with eyes that stand out. */
   look: z.enum(["classic", "big-head"]).default("classic"),
-  skin: Colour.default("#f0b48a"),
-  hair: z.enum(HAIR).default("short"),
-  hairColour: Colour.default("#4a2416"),
+  // Without a colour or a hat they get what goes with the outfit, and people differ: see `dress.ts`.
+  skin: Colour.optional(),
+  hair: z.enum(HAIR).optional(),
+  hairColour: Colour.optional(),
   beard: z.enum(BEARDS).default("none"),
-  hat: z.enum(HATS).default("none"),
-  hatColour: Colour.default("#7c2430"),
-  outfit: z.enum(OUTFITS).default("coat"),
-  top: Colour.default("#1f6f69"),
-  trim: Colour.default("#f6e6bd"),
-  legs: Colour.default("#3d4f7a"),
-  shoes: Colour.default("#2a211d"),
+  hat: z.enum(HATS).optional(),
+  hatColour: Colour.optional(),
+  outfit: z.enum(OUTFITS).optional(),
+  top: Colour.optional(),
+  trim: Colour.optional(),
+  legs: Colour.optional(),
+  shoes: Colour.optional(),
+  /** A letter or a number, large on the chest and small on the cap. */
+  sign: z.string().min(1).max(2).optional(),
   extras: z.array(z.enum(EXTRAS)).max(6).default([]),
 });
 export type Person = z.infer<typeof Person>;
@@ -106,13 +128,17 @@ export const ANIMALS = [
   "pig",
   "horse",
   "mouse",
+  "bird",
+  "monkey",
+  "dinosaur",
 ] as const;
 export const Animal = z.strictObject({
   kind: z.literal("animal"),
   ...figure,
   animal: z.enum(ANIMALS),
-  colour: Colour.default("#a8703c"),
-  belly: Colour.default("#f1dfc3"),
+  /** Without them, those of such an animal in a picture book. */
+  colour: Colour.optional(),
+  belly: Colour.optional(),
   collar: Colour.optional(),
 });
 export type Animal = z.infer<typeof Animal>;
@@ -201,6 +227,7 @@ export const FEELINGS = [
     "sleepy",
     "evil",
   ] as const),
+  ...(["shocked", "crying", "smug", "dizzy", "grinning"] as const),
 ] as const;
 const Standing = z.strictObject({
   /** x and z. */
