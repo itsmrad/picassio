@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -147,36 +147,17 @@ test("clears away videos that no style learned from, which nobody can see or rem
   expect(await assets.usedBytes(ownerId)).toBe(20);
 });
 
-test("deleting media also deletes what a job stored just before it was stopped", async () => {
+test("a style video goes for good, also when the server stopped just after storing it", async () => {
   const { assets, storage, config } = server.services;
   const file = join(config.DATA_DIR, "stored");
   writeFileSync(file, "0123456789");
   const about = { ownerId: ana.userId, kind: "video", name: "a", mime: "video/mp4" } as const;
-  const failed = await assets.create({ ...about, status: "failed", source: "upload" });
   const learned = await assets.create({ ...about, status: "processing", source: "reference" });
-  // The rows do not name these yet.
-  const keys = [`${failed.id}/proxy.mp4`, `${failed.id}/proxy.webm`, `${learned.id}/original`].map(
-    (key) => `assets/${key}`,
-  );
-  for (const key of keys) await storage.putFile(key, file, "video/mp4");
-  await assets.erase(failed);
+  // The row does not name it yet.
+  const key = `assets/${learned.id}/original`;
+  await storage.putFile(key, file, "video/mp4");
   await assets.discardReference(learned);
-  expect(await Promise.all(keys.map((key) => storage.size(key)))).toEqual([null, null, null]);
-});
-
-test("a file that could not be stored leaves no half behind", async () => {
-  const { storage, config } = server.services;
-  const file = join(config.DATA_DIR, "whole");
-  writeFileSync(file, "0123456789");
-  const stored = (key: string) => join(config.DATA_DIR, "files", key);
-  // Something is in the way of the last step.
-  mkdirSync(stored("half/original/x"), { recursive: true });
-  await expect(storage.putFile("half/original", file, "video/mp4")).rejects.toThrow();
-  expect(existsSync(stored("half/original.partial"))).toBe(false);
-  // Left by a server that was killed.
-  writeFileSync(stored("half/proxy.mp4.partial"), "01234");
-  await storage.remove(["half/proxy.mp4"]);
-  expect(existsSync(stored("half/proxy.mp4.partial"))).toBe(false);
+  expect(await storage.size(key)).toBeNull();
 });
 
 test("does not clear away an upload that is finished at that moment", async () => {

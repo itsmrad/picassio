@@ -66,8 +66,7 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
-/** Every name under which a file of an asset can be stored. */
-const FILES = ["original", "proxy.mp4", "proxy.webm", "thumb", "strip", "peaks"];
+const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "peaks"];
 const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";
@@ -421,9 +420,11 @@ export class Assets {
   /** Deletes an asset and its files at once, for one that no project can be using. */
   async erase(asset: Asset) {
     const { id } = asset;
+    // An import that stopped halfway may have stored files that the row does not name yet.
+    const files = FILES.map((name) => `assets/${id}/${name}`);
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
-    await this.storage.remove([...storedKeys(asset), ...lookKeys(asset)]);
+    await this.storage.remove([...Object.values(asset.files), ...files, ...lookKeys(asset)]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
   }
@@ -497,7 +498,8 @@ export class Assets {
   async discardReference(asset: Asset) {
     if (asset.source !== "reference") throw new Error("Only references can be discarded.");
     await rm(this.uploadPath(asset.id), { force: true });
-    await this.storage.remove(storedKeys(asset));
+    // Stored under this name before the row says so, and the server can stop in between.
+    await this.storage.remove([...Object.values(asset.files), `assets/${asset.id}/original`]);
     await this.db.delete(assets).where(eq(assets.id, asset.id));
   }
 
@@ -523,11 +525,6 @@ export class Assets {
     );
   }
 }
-
-/** Also what a job that stopped halfway stored, and the row does not name yet. */
-const storedKeys = ({ id, files }: Asset) => [
-  ...new Set([...Object.values(files), ...FILES.map((name) => `assets/${id}/${name}`)]),
-];
 
 /** True in the database while a project that people can open or restore needs the asset. */
 function usedInProject(now: number, { orHistory = false } = {}) {
