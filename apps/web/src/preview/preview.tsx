@@ -95,6 +95,8 @@ export function Preview() {
             <div className="relative" style={{ width, height }}>
               <canvas
                 ref={canvas}
+                // Letters take their shape from the page's language, which a browser that translates changes.
+                lang="en"
                 data-testid="picture"
                 role="img"
                 aria-label="Picture at the playhead"

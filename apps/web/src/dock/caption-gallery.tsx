@@ -115,6 +115,7 @@ function Sample({
     >
       <canvas
         ref={ref}
+        lang="en"
         aria-hidden
         // White letters are read on video, so also here, whatever the theme.
         className="block w-full bg-[#2b2b2b]"
