@@ -63,7 +63,7 @@ export const eventRoutes = ({ access, auth, database, events, projects }: Servic
         const unsubscribe = events.subscribe((event) => {
           if (!Events.isFor(event, userId, projectId)) return;
           if (grant && event.type === "key.revoked" && event.data.id === grant.keyId) return end();
-          if (event.type === "project.access" && event.data.id === projectId) isAccessKnown = false;
+          if (Events.isAccessTo(event, projectId)) isAccessKnown = false;
           if (hidden(event)) return wake();
           if (queue.length >= MAX_QUEUE) {
             open = false;

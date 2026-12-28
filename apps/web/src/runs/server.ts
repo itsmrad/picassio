@@ -84,6 +84,30 @@ export const redoScene = async (
   budgetUsd: number,
 ) => asRun(await read(one.scenes.$post({ param: { id }, json: { scenes: [scene], budgetUsd } })));
 
+/** Makes the picture of a shot again while the person looks at the first part. */
+export const redoPicture = async (
+  id: string,
+  { id: scene, note }: { id: string; note?: string },
+  budgetUsd: number,
+) =>
+  asRun(
+    await read(
+      one.redo.$post({ param: { id }, json: { tasks: [`frame:${scene}`], note, budgetUsd } }),
+    ),
+  );
+
+/** The id of the file that a step made, if it made one. */
+export async function madeBy(id: string, key: string): Promise<string | null> {
+  const { output } = await read(one.tasks[":key"].$get({ param: { id, key } }));
+  return (output as { asset?: { id: string } } | null)?.asset?.id ?? null;
+}
+
+/** The most that the rest costs, once the first part is there. */
+export async function restUsd(id: string): Promise<number | undefined> {
+  const { output } = await read(one.tasks[":key"].$get({ param: { id, key: "look" } }));
+  return (output as { restUsd?: number } | null)?.restUsd;
+}
+
 export const stop = async (id: string) => asRun(await read(one.cancel.$post({ param: { id } })));
 /**
  * Approves the script, or continues after a stop, a failure, or a limit. To approve, `version` is

@@ -36,6 +36,7 @@ import {
   translationOps,
 } from "../../smart/translate.ts";
 import { Draft } from "../draft.ts";
+import { musicAfterCaptions } from "../level.ts";
 import type { EditSession } from "../session.ts";
 import { sec, Time } from "../time.ts";
 import { quoted } from "../view.ts";
@@ -128,7 +129,8 @@ export const captions = defineTool({
             .filter((t) => t.id !== trackId && translationOn(t))
             .map((t) => ({ type: "track.remove" as const, trackId: t.id })),
         );
-        return say(`Add ${cues.length} captions`, `Added ${cues.length} captions.`);
+        const music = musicAfterCaptions(session, draft.doc);
+        return say(`Add ${cues.length} captions`, `Added ${cues.length} captions.${music}`);
       }
       case "style": {
         draft.do({ type: "track.update", trackId, patch: { captionStyle: style } });

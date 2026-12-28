@@ -34,6 +34,8 @@ interface Problem {
   problem: "signed_out" | "expired" | "limit" | "no_plan" | "failed" | "other_tools" | "slow";
   /** When a limit ends, as the provider writes it: "3pm (Asia/Kolkata)". */
   resets?: string;
+  /** When only this model of the plan is used up: "Opus". */
+  onlyModel?: string;
 }
 
 /** What a person saved to use their own subscription. Without it, a program uses the sign-in of this computer. */
@@ -172,7 +174,8 @@ function problemIn(text = "", status?: number | null): Problem {
   // First, because these messages also say how to upgrade.
   if (/\b(hit|reached) your\b.*\blimit|\blimit reached\b|\bout of (extra )?usage\b/i.test(text)) {
     const resets = /\bresets? (?:at )?([\w:, /+()-]{2,40})/i.exec(text)?.[1]?.trim();
-    return { problem: "limit", resets };
+    const onlyModel = /\b(?:hit|reached) your (opus|sonnet|haiku|fable)\b/i.exec(text)?.[1];
+    return { problem: "limit", resets, onlyModel };
   }
   if (
     /\b(plan|subscription|membership)\b.*\b(ended|expired|inactive|cancell?ed|lapsed|upgrade)\b/i.test(
@@ -262,17 +265,30 @@ export function lastRefusal(program: Program, tokenOf: string | null): string | 
   const last = refusals.get(account(program, tokenOf));
   return last && last.until > Date.now() ? last.why : null;
 }
-/** When an account last worked, or got another token. What started before that says nothing new. */
-const renewals = new Map<string, number>();
-export function forgetRefusal(program: Program, tokenOf: string | null) {
-  refusals.delete(account(program, tokenOf));
-  renewals.set(account(program, tokenOf), performance.now());
-}
-/** For a try with another token. Puts back what was known before. */
-export function holdRefusal(program: Program, tokenOf: string | null) {
+/** When an account got another token, or lost it. */
+const changes = new Map<string, number>();
+/** An answer that began with the earlier token says nothing about the account as it is now. */
+const isOfNow = (name: string, started: number) => started > (changes.get(name) ?? 0);
+
+/** Call it once a token was saved or removed. What the check of a new one found out stays. */
+export function tokenChanged(program: Program, tokenOf: string, checked?: { note?: string }) {
   const name = account(program, tokenOf);
-  const last = refusals.get(name);
-  return () => (last ? refusals.set(name, last) : refusals.delete(name));
+  changes.set(name, performance.now());
+  if (!checked?.note) refusals.delete(name);
+  if (!checked) limits.delete(name);
+}
+/** For a try with another token, maybe of another subscription. Returns what puts all back. */
+export function tryAnother(program: Program, tokenOf: string) {
+  const name = account(program, tokenOf);
+  const [refused, used] = [refusals.get(name), limits.get(name)];
+  refusals.delete(name);
+  limits.delete(name);
+  return () => {
+    if (refused) refusals.set(name, refused);
+    else refusals.delete(name);
+    if (used) limits.set(name, used);
+    else limits.delete(name);
+  };
 }
 
 /** How much of the subscription was used at the last answer, or null when it has not said. */
@@ -282,8 +298,6 @@ export function lastLimits(program: Program, tokenOf: string | null) {
   const windows = last?.windows.filter((w) => w.resetsAt > Date.now()) ?? [];
   return last && windows.length ? { at: last.at, windows } : null;
 }
-export const forgetLimits = (program: Program, tokenOf: string | null) =>
-  limits.delete(account(program, tokenOf));
 
 /** Why a program cannot answer now, in words for people, or null when it can. */
 export async function whyUnavailable(program: Program, config: Config, tokenOf: string | null) {
@@ -390,8 +404,9 @@ export async function runProgram(program: Program, config: Config, task: Task) {
       if (!heard || problem || ended || signal.aborted) return;
       if ("text" in heard) say(heard.text, heard.starts ?? false);
       else if ("windows" in heard) {
-        if (heard.windows.length) {
-          limits.set(account(program, own?.ownerId ?? null), { at: Date.now(), ...heard });
+        const name = account(program, own?.ownerId ?? null);
+        if (heard.windows.length && isOfNow(name, started)) {
+          limits.set(name, { at: Date.now(), ...heard });
         }
       } else if ("ended" in heard) {
         ended = true;
@@ -413,7 +428,8 @@ export async function runProgram(program: Program, config: Config, task: Task) {
     if (error || problem || !ended) {
       throw refusal(program, problem ?? { problem: "failed" }, task, started);
     }
-    forgetRefusal(program, own?.ownerId ?? null);
+    const name = account(program, own?.ownerId ?? null);
+    if (isOfNow(name, started)) refusals.delete(name);
   } finally {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -431,7 +447,7 @@ function read(program: Program, line: string) {
 /** What went wrong, as an error for people. What the provider says about the account is remembered. */
 function refusal(
   program: Program,
-  { problem, resets }: Problem,
+  { problem, resets, onlyModel }: Problem,
   { own, tools }: Task,
   started: number,
 ) {
@@ -440,7 +456,7 @@ function refusal(
     new AppError(status, code, tools ? `${why} Or pick another model.` : why);
   const ofAccount = (refused: AppError, why = refused.message) => {
     const name = account(program, own?.ownerId ?? null);
-    if (started > (renewals.get(name) ?? 0)) {
+    if (isOfNow(name, started)) {
       refusals.set(name, { until: Date.now() + REFUSED_FOR_MS, why });
     }
     return refused;
@@ -461,6 +477,11 @@ function refusal(
     }
     case "limit": {
       const until = resets ? `It resets ${resets}.` : "Try again later.";
+      if (onlyModel) {
+        // The others still answer, so this is not remembered for the account.
+        const why = `Your plan allows no more ${onlyModel} for now. ${until}`;
+        return error(429, "subscription_limit", why);
+      }
       const why = `Your ${name} subscription allows no more for now. ${until}`;
       return ofAccount(error(429, "subscription_limit", why), why);
     }
