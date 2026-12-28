@@ -1,7 +1,9 @@
 import type { Range } from "../pace.ts";
 import type { WAY_NAMES } from "../schema.ts";
 import { quiet } from "./quiet.ts";
+import { run } from "./run.ts";
 import { town } from "./town.ts";
+import { two } from "./two.ts";
 
 /** One way to tell a story: a line to choose it by, the text that is read once it is chosen, and its numbers. */
 export interface Way {
@@ -10,10 +12,12 @@ export interface Way {
   pace: Range;
   /** The courses that a story can take, by the names that the text gives them. */
   shapes?: string[];
+  /** Its shots are chosen by code from the words, so only the words can be repaired. */
+  byCode?: true;
 }
 export type WayName = (typeof WAY_NAMES)[number];
 
-export const WAYS: Record<WayName, Way> = { town, quiet };
+export const WAYS: Record<WayName, Way> = { town, quiet, run, two };
 
 /** The words a minute that a voice has when nobody says. */
 export const usualPace = (name: WayName) => {

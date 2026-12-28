@@ -69,7 +69,7 @@ export function joined(root: THREE.Object3D): THREE.Group {
 }
 
 /** `high` is the most that one line may take, in blocks. */
-function words(text: string, width: number, colour: string, high = width * 0.215) {
+export function words(text: string, width: number, colour: string, high = width * 0.215) {
   if (typeof document === "undefined") return group();
   const canvas = document.createElement("canvas");
   canvas.width = 1024;

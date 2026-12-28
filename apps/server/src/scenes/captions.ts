@@ -25,13 +25,17 @@ const LEANS =
   /^(a|an|the|and|or|but|to|of|in|on|at|by|for|from|with|is|was|are|his|her|its|my|your|their|our|no|so|as|if|than|it|he|she|we|they|you|me|him|them|us|i)$/i;
 
 /** One to three words that are read at once. Never over a rest, a comma, or a cut of the picture. */
-export function groupWords(words: SaidWord[], cuts: number[]): SaidWord[][] {
+export function groupWords(
+  words: SaidWord[],
+  cuts: number[],
+  most = { words: MOST_WORDS, letters: MOST_LETTERS },
+): SaidWord[][] {
   const groups: SaidWord[][] = [];
   const isCut = (from: number, to: number) =>
     cuts.some((cut) => cut > from + 0.5 / FPS && cut <= to + 0.5 / FPS);
   const lettersOf = (group: SaidWord[]) => group.reduce((all, { text }) => all + text.length, 0);
   const isFull = (group: SaidWord[], next: SaidWord) =>
-    group.length >= MOST_WORDS || lettersOf(group) + next.text.length > MOST_LETTERS;
+    group.length >= most.words || lettersOf(group) + next.text.length > most.letters;
   const joins = (group: SaidWord[], next: SaidWord) => {
     const last = group.at(-1)!;
     return (
@@ -71,12 +75,20 @@ export function stressed(words: SaidWord[]): SaidWord[] {
   return all;
 }
 
+/** Over a run the words are the story, so they are larger, and one or two at a time. */
+const OVER_RUN = { size: 0.078, y: 0.4, letters: 9, words: 2 };
+/** Under the board of two who explain, and under their faces. */
+const UNDER_BOARD = 0.645;
+const isRun = ({ shots }: Pick<FilmPlan, "shots">) => !!shots[0]?.course;
+
 /** Large, and only the words that count are in colour. */
-export function captionStyle(canvas: Canvas): CaptionStyle {
+export function captionStyle(canvas: Canvas, plan?: Pick<FilmPlan, "shots">): CaptionStyle {
   const { text, ...style } = captionLook({ canvas }, "bold");
+  const isLarge = plan && isRun(plan) && isTall(canvas);
   return {
     ...style,
-    text: isTall(canvas) ? { ...text, size: 0.05 } : text,
+    ...(isLarge && { y: OVER_RUN.y }),
+    text: isTall(canvas) ? { ...text, size: isLarge ? OVER_RUN.size : 0.05 } : text,
     highlight: "none",
     wordsPerCue: MOST_WORDS,
   };
@@ -96,7 +108,9 @@ export function filmCaptions(
   top: number = SAFE.top,
 ): ClipOf<"caption">[] {
   const cuts = plan.shots.map(({ from }) => from / FPS);
-  const groups = plan.sound.lines.flatMap(({ words }) => groupWords(stressed(words), cuts));
+  const groups = plan.sound.lines.flatMap(({ words }) => 
+    groupWords(stressed(words), cuts, isRun(plan) ? OVER_RUN : undefined),
+  );
   groups.sort((a, b) => a[0]!.from - b[0]!.from);
   const heights = heightsOf(plan, groups, style, canvas, top);
   const ms = (seconds: number) => Math.round(seconds * 1000);
@@ -173,10 +187,16 @@ function heightsOf(
       gain,
     ).y;
   };
+  // Words that jump about are not read, and on a course there is always room over the runner.
+  if (isRun(plan)) return groups.map(() => style.y);
   const shotOf = (group: SaidWord[]) => shotAt(cuts, group[0]!.from);
-  const byShot = plan.shots.map((_, i) => {
+  const byShot = plan.shots.map(({ board, camera }, i) => {
+    if (board && camera.from) return UNDER_BOARD;
     const here = groups.filter((group) => shotOf(group) === i);
     return here.length ? best(here) : style.y;
   });
-  return groups.map((group) => best([group], byShot[shotOf(group)], JUMP));
+  return groups.map((group) => {
+    const own = byShot[shotOf(group)]!;
+    return own === UNDER_BOARD ? own : best([group], own, JUMP);
+  });
 }

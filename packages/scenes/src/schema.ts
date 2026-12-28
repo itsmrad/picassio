@@ -289,6 +289,8 @@ export const Place = z.strictObject({
   crowd: z.number().int().min(0).max(24).optional(),
   /** What is written on the signs, boards, and screens of the ready place, by their names. */
   words: z.record(z.string().max(31), z.string().max(40)).optional(),
+  /** An endless course, on which everybody runs who is given no way to face: `run/course.ts`. */
+  course: z.strictObject({ name: z.string().min(1).max(40), runner: Name }).optional(),
 });
 export type Place = z.infer<typeof Place>;
 
@@ -478,6 +480,25 @@ export const Effect = z.strictObject({
 });
 export type Effect = z.infer<typeof Effect>;
 
+/** What is drawn on the board between two who explain something: `two/board.ts`. */
+export const Board = z.strictObject({
+  title: z.string().max(40).optional(),
+  /** The one number or word that counts, and a line under it. */
+  big: z.string().max(14).optional(),
+  small: z.string().max(48).optional(),
+  bars: z
+    .array(z.strictObject({ label: z.string().min(1).max(14), value: z.number().min(0) }))
+    .min(2)
+    .max(5)
+    .optional(),
+  /** What is written on a bar, around its number, such as "₹" before it. */
+  unit: z.string().max(6).optional(),
+  list: z.array(z.string().min(1).max(28)).min(1).max(4).optional(),
+  /** It is new in this shot, and is drawn while they speak. */
+  isNew: z.boolean().default(true),
+});
+export type Board = z.infer<typeof Board>;
+
 export const Shot = z.strictObject({
   id: Name,
   place: Name,
@@ -494,6 +515,7 @@ export const Shot = z.strictObject({
   sounds: z.array(Noise).max(8).default([]),
   ...Look,
   effects: z.array(Effect).max(6).default([]),
+  board: Board.optional(),
 });
 export type Shot = z.infer<typeof Shot>;
 
@@ -530,7 +552,7 @@ export const Score = z.strictObject({
 export type Score = z.infer<typeof Score>;
 
 /** Ways to tell a story. `ways` says what each of them is. */
-export const WAY_NAMES = ["town", "quiet"] as const;
+export const WAY_NAMES = ["town", "quiet", "run", "two"] as const;
 
 export const Film = z.strictObject({
   title: z.string().min(1).max(80),
@@ -545,6 +567,8 @@ export const Film = z.strictObject({
   score: Score.optional(),
   /** A file with music instead. */
   music: z.string().max(80).optional(),
+  /** A post with the first words, which opens a story told over a run. */
+  card: z.strictObject({ name: z.string().min(1).max(26), text: z.string().min(1).max(200) }).optional(),
   cast: z.record(Name, Figure).refine((c) => Object.keys(c).length <= 16, "at most 16 figures"),
   places: z.record(Name, Place).refine((p) => Object.keys(p).length <= 12, "at most 12 places"),
   shots: z.array(Shot).min(1).max(MAX_SHOTS),

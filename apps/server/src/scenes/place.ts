@@ -7,12 +7,13 @@ import {
   type ProjectDoc,
   SAFE,
 } from "@picassio/core";
-import { type FilmPlan, FPS, SHAPES } from "@picassio/scenes";
+import { type Film, type FilmPlan, FPS, SHAPES } from "@picassio/scenes";
 import { Acting } from "@picassio/scenes/act";
 import { isWith, letteringOf, roomFor } from "@picassio/scenes/effects/room";
 import type { Draft } from "../agent/draft.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { captionStyle, filmCaptions } from "./captions.ts";
+import { addCard } from "./card.ts";
 
 /** What voices are brought to, in LUFS, and how far below them music stays. */
 const VOICE_LUFS = -15;
@@ -31,6 +32,7 @@ export interface ToPlace {
   plan: FilmPlan;
   title: string;
   label?: string;
+  card?: Film["card"];
   music?: Asset;
   /** Steps, knocks, and doors, each at its moment and already as loud as it should be. */
   contacts?: Asset;
@@ -46,7 +48,7 @@ export interface ToPlace {
 
 /** Puts a filmed scene on the timeline: picture, voices, captions, effects, and music. */
 export function arrange(draft: Draft, given: ToPlace): string[] {
-  const { asset, plan, title, label, music, contacts, rooms, loudness, files, replaces } = given;
+  const { asset, plan, title, label, card, music, contacts, rooms, loudness, files, replaces } = given;
   const placed: string[] = [];
   const own = (id = newId("clip")) => {
     placed.push(id);
@@ -111,7 +113,14 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
   }
   const tall = isTall(canvas);
   const labelled = { y: tall ? SAFE.top + 0.02 : 0.06, size: tall ? 0.02 : 0.035 };
-  const taken = addCaptions(draft, plan, at, own, label ? labelled : undefined);
+  const taken = addCaptions(
+    draft,
+    plan,
+    at,
+    own,
+    label ? labelled : undefined,
+    card ? addCard(draft, plan, at, own, card) : 0,
+  );
 
   const add = (role: "music" | "sfx", file: Asset, startMs: number, gainDb: number) => {
     const durationMs = Math.min(file.durationMs ?? 0, at + length - startMs);
@@ -194,12 +203,16 @@ function addCaptions(
   at: number,
   own: (id: string) => string,
   label?: { y: number; size: number },
+  cardMs = 0,
 ): Taken[] {
   const { canvas } = draft.doc;
-  const style = captionStyle(canvas);
+  const style = captionStyle(canvas, plan);
   const end = at + Math.round(plan.seconds * 1000);
   const under = label && label.y + label.size;
-  const clips = filmCaptions(plan, style, canvas, at, under);
+  // The first words are read on the post.
+  const clips = filmCaptions(plan, style, canvas, at, under).filter(
+    ({ startMs, durationMs }) => startMs + durationMs / 2 >= at + cardMs,
+  );
   const taken = clips.map(({ y = style.y, startMs, durationMs, words }) => ({
     y,
     half: style.text.size * (words.length > 1 ? 1.15 : 0.6),

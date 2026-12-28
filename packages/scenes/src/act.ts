@@ -11,6 +11,7 @@ import { lipsAt, soundedAt } from "./mouth.ts";
 
 import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Face, Pose, Way } from "./pose.ts";
+import { overObstacles, standsOn } from "./run/course.ts";
 import type { FEELINGS, Prop, Standing } from "./schema.ts";
 import { clamp, during, ease, hashOf, mix, radians, seeded, spring, towards } from "./sums.ts";
 
@@ -302,6 +303,7 @@ export class Acting {
   }
 
   stand(id: string, t: number, withFacing = true): Stand {
+    if (this.shot.course) return standsOn(this.shot, id, t);
     const home = this.home(id, withFacing);
     let { x, z, up } = home;
     let yaw = withFacing ? home.yaw : 0;
@@ -516,6 +518,7 @@ export class Acting {
     if (!flat) this.brace(pose, deeds, t);
     this.startle(pose, id, own, deeds, t);
     this.gaze(pose, id, own, deeds, t, eye, flat);
+    if (shot.course) overObstacles(shot, pose, id, t);
     return pose;
   }
 

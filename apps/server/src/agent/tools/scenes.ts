@@ -5,7 +5,7 @@ import { findSound } from "@picassio/core";
 import { type FilmInput, type FilmPlan, spokenText, WAY_NAMES } from "@picassio/scenes";
 import { MADE } from "@picassio/scenes/foley/sounds";
 import { kitText } from "@picassio/scenes/kit";
-import { toldIn, usualPace, wayText } from "@picassio/scenes/ways";
+import { toldIn, usualPace, WAYS, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -53,7 +53,7 @@ const MOST_LOOKING = 2;
 /** What one frame in full size costs, in seconds of one core. */
 const CORE_SECONDS = 1.6;
 
-const SceneName = z
+export const SceneName = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,30}$/, "use small letters, digits, and -")
   .default("film")
@@ -164,30 +164,39 @@ export const scene = defineTool({
     if (!old) change.way ??= "town";
     const made = changed(old?.film, change as Change, known);
     const problems = [...made.problems, ...nameFiles(session, made.film)];
-    if (JSON.stringify(made.film).length > MAX_SCENE) {
-      throw new AppError(422, "too_large", "This scene is too large. Use fewer parts and shots.");
-    }
-    const saved = await scenes.save(ownerId, projectId, name, made.film, change.start_over);
-    const heard = await voicesOf(session, saved.film);
-    const checked = check(saved.film, heard.voices);
+    const text = await savedText(session, name, { ...made, problems }, change.start_over);
     return {
-      text: [
-        problems.length &&
-          `These parts were NOT saved. Send them again, corrected:\n${lines(problems)}`,
-        notCounted(unheard),
-        report(checked),
-        planText(checked),
-        !problems.length &&
-          !checked.problems.length &&
-          !checked.faults.length &&
-          `Next: ${next(saved, await canSpeak(session))}`,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-      said: old ? "Changed the scene" : `Wrote ${quoted(saved.film.title)}`,
+      text: [notCounted(unheard), text].filter(Boolean).join("\n\n"),
+      said: old ? "Changed the scene" : `Wrote ${quoted(made.film.title)}`,
     };
   },
 });
+
+/** Saves a scene. Answers with what is wrong with it, or with what to do next. */
+export async function savedText(
+  session: EditSession,
+  name: string,
+  { film, problems }: ReturnType<typeof changed>,
+  startOver = false,
+): Promise<string> {
+  if (JSON.stringify(film).length > MAX_SCENE) {
+    throw new AppError(422, "too_large", "This scene is too large. Use fewer parts and shots.");
+  }
+  const { ownerId, projectId } = session.options;
+  const saved = await session.services.scenes.save(ownerId, projectId, name, film, startOver);
+  const heard = await voicesOf(session, saved.film);
+  const checked = check(saved.film, heard.voices);
+  const isRight = !problems.length && !checked.problems.length && !checked.faults.length;
+  return [
+    problems.length &&
+      `These parts were NOT saved. Send them again, corrected:\n${lines(problems)}`,
+    report(checked),
+    planText(checked),
+    isRight && `Next: ${next(saved, await canSpeak(session))}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
 
 export const sceneVoices = defineTool({
   name: "scene_voices",
@@ -317,7 +326,9 @@ export const sceneLook = defineTool({
           `Each shot stands under its words, with the frames before, at, and after what happens. In [ ] is what is said during this shot. Captions and sound words are as the viewer sees them: they must hide no face and nothing that the shot is about.\n${contained(now.map(({ id, heard }) => `${id}: ${heardText(heard)}`).join("\n"))}`,
           all.length > chosen.length &&
             `${all.length - chosen.length} more are left. Call scene_look again for them.`,
-          'Judge each one as somebody without sound: {"shot","sees","tells","fix"} in saw. If tells is no, repair it with scene and look again.',
+          isByCode(film)
+            ? "Code chose these shots, so saw is not needed. Read all words and boards once more as a stranger: is each one true, clear, and worth the next one? Send the lines again if not. Then film_scene."
+            : 'Judge each one as somebody without sound: {"shot","sees","tells","fix"} in saw. If tells is no, repair it with scene and look again.',
           drawn.notes.length && `The light:\n${lines(drawn.notes)}`,
           report(checked),
         ]
@@ -375,7 +386,8 @@ export const filmScene = defineTool({
     }
     const toSee = shotsToSee(film, plan);
     const state = standing(seen, toSee);
-    refuseUnlessSeen(seen, toSee, state, answers?.problems ?? []);
+    if (!isByCode(film) || state.dark.length || state.unseen.length === toSee.length)
+      refuseUnlessSeen(seen, toSee, state, answers?.problems ?? []);
     const [before] = found.assetId ? await services.assets.getMany([found.assetId], ownerId) : [];
     const place = { ownerId, projectId, library: session.library };
     const sounds = await soundsOf(session, film);
@@ -398,6 +410,7 @@ export const filmScene = defineTool({
         plan,
         title: film.title,
         label: film.label,
+        card: film.card,
         music,
         contacts,
         rooms,
@@ -582,6 +595,9 @@ async function voicesReady(session: EditSession, { name, film }: Scene, signal: 
 function forget(film: FilmInput, ids: string[]) {
   for (const line of linesOf(film)) if (ids.includes(line.voice ?? "")) delete line.voice;
 }
+
+/** Nobody has to judge each shot of a way whose shots are chosen by code. */
+const isByCode = ({ way }: FilmInput) => !!way && !!WAYS[way].byCode;
 
 const shotsToSee = (film: FilmInput, plan: FilmPlan): ShotToSee[] =>
   heardIn(plan).map((heard, i) => {

@@ -28,6 +28,8 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
   for (const [i, shot] of shots.entries()) {
     const say = (what: string) => found!.push(`shot ${shot.id}: ${what}`);
     const refuse = (what: string) => faults!.push(`shot ${shot.id}: ${what}`);
+    // Code places everybody on a course, and whoever runs away from us shows no face.
+    if (shot.course) continue;
     const acting = new Acting(shot);
     checkFaces(shot, acting, shape, refuse, say);
     // What the camera itself finds, unless the faces told it already.
@@ -66,7 +68,7 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
         `it looks almost like shot ${last.id} before it, so the cut is a jump. Change the size or the angle.`,
       );
   }
-  if (shots.length > 3) found!.push(...checkPace(shots, sound));
+  if (shots.length > 3 && !shots[0]!.course) found!.push(...checkPace(shots, sound));
   if (!score && !hasMusic) found!.push("There is no music. Write a score, or put music in it.");
   return { faults: faults!, flaws: found! };
 }

@@ -10,10 +10,12 @@ import type { FaceBox } from "./light.ts";
 import { MOOD } from "./moods.ts";
 import type { PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
+import { buildCourse } from "./run/set.ts";
 import type { Camera, Film } from "./schema.ts";
 import { buildSet, buildSky, buildWeather, type Lamp, type StageSet } from "./set.ts";
 import { wander } from "./sums.ts";
 import { FEET, LAMPS, light, SHADOWS } from "./toy.ts";
+import { buildBoard } from "./two/board.ts";
 
 /** Draws shots in a browser without a window. Each picture depends only on its shot and its time. */
 
@@ -58,7 +60,9 @@ export function openStage(
   function build(shot: PlannedShot) {
     const mood = MOOD[shot.mood];
     const scene = new THREE.Scene();
-    const set: StageSet = buildSet(shot.place, shot.placeId);
+    const set: StageSet = shot.course
+      ? buildCourse(shot)
+      : buildSet(shot.place, shot.placeId);
     scene.add(set.root);
     const fog = shot.weather === "fog" ? 0.55 : 1;
     const away = new THREE.Color(mood.sky[1]);
@@ -87,7 +91,9 @@ export function openStage(
     scene.userData.isHeadless = headless(acting);
     const effects = buildEffects(acting, shape, width / height);
     scene.add(effects.root);
-    return { scene, set, bodies, lamps, drops, mood, acting, deeds, effects };
+    const board = shot.board && buildBoard(shot.board, acting);
+    if (board) scene.add(board.root);
+    return { scene, set, bodies, lamps, drops, mood, acting, deeds, effects, board };
   }
 
   /** Of others who stand close behind small people, the picture would show a body without a head. */
@@ -126,7 +132,7 @@ export function openStage(
       });
       now = { shot, built: build(shot) };
     }
-    const { scene, set, bodies, lamps, drops, mood, acting, deeds, effects } = now.built;
+    const { scene, set, bodies, lamps, drops, mood, acting, deeds, effects, board } = now.built;
     const view = viewAt(acting, t, shape);
     const [eye, look] = [vector(view.eye), vector(view.look)];
     camera.position.copy(eye);
@@ -141,6 +147,7 @@ export function openStage(
     for (const [id, prop] of set.props) prop.show(acting.prop(id, t));
     deeds.show(t);
     effects.show(t, view);
+    board?.show(t);
     drops?.show(t + shot.from / 24, eye, look);
 
     // Walls between the lens and the people step aside.

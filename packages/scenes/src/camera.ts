@@ -15,6 +15,7 @@ import {
 } from "./fit.ts";
 import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Pose, Way } from "./pose.ts";
+import { runView } from "./run/view.ts";
 import type { Camera, Film } from "./schema.ts";
 import { SHAPES } from "./shapes.ts";
 import { clamp, during, ease, mix, radians, spring, towards, wander } from "./sums.ts";
@@ -357,6 +358,7 @@ export function personBetween(
 /** Where the camera is at a moment. Framing is worked out from who is in the picture, not guessed. */
 export function viewAt(acting: Acting, t: number, shape: Film["shape"]): View {
   const { camera } = acting.shot;
+  if (acting.shot.course) return runView(acting, t, shape);
   const { glimpse } = camera;
   if (glimpse && t >= glimpse.at && t < glimpse.at + glimpse.for)
     return through(acting, t, shape, glimpseOf(acting));

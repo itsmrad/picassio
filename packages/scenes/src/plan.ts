@@ -7,7 +7,8 @@ import type { Before } from "./deeds/things.ts";
 import { type PlannedEffect, planEffects } from "./effects/times.ts";
 import { onContacts } from "./foley/contacts.ts";
 import { PLACES, PROPS } from "./ready.ts";
-import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
+import type { Course } from "./run/course.ts";
+import type { Board, Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
 import { MAX_SECONDS, Place } from "./schema.ts";
 import { unreadable } from "./score.ts";
 import { FPS } from "./shapes.ts";
@@ -55,6 +56,8 @@ export interface PlannedShot {
   /** What earlier shots have changed: who holds what, and what has been dug. */
   before?: Before;
   effects?: PlannedEffect[];
+  course?: Course;
+  board?: Board;
 }
 export interface FilmPlan {
   shape: Film["shape"];
@@ -254,6 +257,8 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     );
     shots.push({
       ...(effects.length && { effects }),
+      ...(place.course && { course: { ...place.course, start: from / FPS } }),
+      ...(shot.board && { board: shot.board }),
       ...{ id: shot.id, from, frames, seconds, placeId: shot.place, people, camera: shot.camera },
       place: { ...place, people: {} },
       cast: Object.fromEntries(

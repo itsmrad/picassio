@@ -69,6 +69,7 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
     words > fast,
     `It says ${words} words a minute, and this way needs ${slow} to ${fast}. Leave out words that the picture shows already.`,
   );
+  if (WAYS[way].byCode) return found;
   const [short, long] = range.shot;
   say(
     is.shot > long,
