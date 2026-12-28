@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -556,6 +556,8 @@ export class Generate {
       if (sent?.id) await recordResult(database.db, usageId, { requestId: sent.id });
     };
 
+    const path = assets.uploadPath(asset.id);
+    const own = `${path}.${generation.tryId}`;
     const folder = await mkdtemp(join(tmpdir(), "picassio-make-"));
     try {
       const sending = { ...request, prompt: fullPrompt(request) };
@@ -577,7 +579,6 @@ export class Generate {
         signal,
         progress,
       };
-      const path = assets.uploadPath(asset.id);
       const settle = (usd?: number) => reservation.settle(usd, unitsOf(request));
       const made = await runMaker(making, model, this.makers[model.provider]).catch(
         async (error) => {
@@ -603,11 +604,11 @@ export class Generate {
       // From here on it is paid for, so no error may lose the request that leads to the file.
       progress(0.92, "Saving");
       await mkdir(dirname(path), { recursive: true });
-      // An earlier try may have stored this very file, and writing would change the stored one too.
-      await rm(path, { force: true });
-      const mime = await this.saveFile(made.source, path, signal);
+      // A file of its own, because an earlier try may still be writing.
+      const mime = await this.saveFile(made.source, own, signal);
       // Refuses when another try has taken over, or both would hand in the file.
       await save(generation.sent);
+      await rename(own, path);
       const { size: sizeBytes } = await stat(path);
       const { transcript, requestId } = made;
       const madeSha256 = await hashOf(createReadStream(path));
@@ -619,6 +620,7 @@ export class Generate {
         return assets.ingest(asset, path, tx);
       });
     } finally {
+      await rm(own, { force: true });
       await rm(folder, { recursive: true, force: true });
     }
   }
