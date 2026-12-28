@@ -265,10 +265,10 @@ describe("the cleaned copy of a file", () => {
     const { ids, copies } = await recorded(1);
     const { assets, storage, database } = server.services;
     const before = await assets.usedBytes(ana.userId);
-    const create = assets.create.bind(assets);
+    const create = assets.createIfItFits.bind(assets);
     let copyId = "";
     const { body: edit } = await ana("POST", "/api/smart/cleanVoice", { projectId: ids[0] });
-    vi.spyOn(assets, "create").mockImplementationOnce(async (values) => {
+    vi.spyOn(assets, "createIfItFits").mockImplementationOnce(async (values) => {
       const copy = await create(values);
       copyId = copy.id;
       await ana("POST", `/api/jobs/${edit.id}/cancel`);
