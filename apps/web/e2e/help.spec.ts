@@ -55,3 +55,17 @@ test("finds and reads a guide from the editor and the start page, also on a phon
     await help.getByRole("button", { name: "All guides" }).click();
   }
 });
+
+test("keeps the editor when the guides do not load", async ({ page, project }) => {
+  expect(project.id).toBeTruthy();
+  const tracks = page.getByRole("grid", { name: "Tracks" });
+  await tracks.waitFor();
+  await page.route("**/assets/help*.js", (route) => route.abort());
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox", { name: "Find an action" }).fill("help");
+  await page.keyboard.press("Enter");
+  const help = page.getByRole("dialog", { name: "Help" });
+  await expect(help.getByText("This part did not load")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tracks).toBeVisible();
+});

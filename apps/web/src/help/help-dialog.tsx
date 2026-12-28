@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { create } from "zustand";
+import { Boundary } from "../ui/boundary.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { type Action, outOfFullScreen } from "../ui/shortcuts.ts";
 
@@ -18,9 +19,11 @@ export function HelpDialog() {
   const open = useHelp((s) => s.open);
   return (
     <Dialog open={open} onClose={() => useHelp.setState({ open: false })} title="Help" width={720}>
-      <Suspense fallback={<p className="text-text-2">Loading the guides.</p>}>
-        <Help />
-      </Suspense>
+      <Boundary>
+        <Suspense fallback={<p className="text-text-2">Loading the guides.</p>}>
+          <Help />
+        </Suspense>
+      </Boundary>
     </Dialog>
   );
 }
