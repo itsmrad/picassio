@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { Dialog as Radix } from "radix-ui";
 import { type ReactNode, useRef } from "react";
 import { cx } from "./cx.ts";
+import { focusHeading } from "./focus-heading.ts";
 import { IconButton } from "./icon-button.tsx";
 
 interface Props {
@@ -52,7 +53,8 @@ export function Dialog({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            openedBy.current?.focus();
+            if (openedBy.current?.isConnected) openedBy.current.focus();
+            else focusHeading();
           }}
           {...(!description && { "aria-describedby": undefined })}
           style={{ maxWidth: width }}
@@ -70,7 +72,11 @@ export function Dialog({
             </div>
             {onClose && (
               <Radix.Close asChild>
-                <IconButton label="Close" shortcut="escape">
+                <IconButton
+                  label="Close"
+                  shortcut="escape"
+                  className="-mt-0.5 -mr-1.5 max-md:-mt-2.5 max-md:-mr-3"
+                >
                   <X />
                 </IconButton>
               </Radix.Close>

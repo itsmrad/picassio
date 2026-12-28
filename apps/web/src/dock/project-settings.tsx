@@ -1,6 +1,6 @@
 import { type OpInput, projectDurationMs } from "@picassio/core";
 import { useEditor } from "../editor/store.ts";
-import { clock } from "./asset-card.tsx";
+import { clock } from "./clock.ts";
 import {
   ChoiceRow,
   ColorRow,

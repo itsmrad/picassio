@@ -1,0 +1,67 @@
+import type { Op } from "@picassio/core";
+
+/** What the chat shows. `server.ts` is the only file that knows how the server spells these. */
+
+export type Attachment =
+  | { type: "clips"; clipIds: string[] }
+  | { type: "range"; startMs: number; endMs: number }
+  | { type: "file"; assetId: string };
+
+/** `edit` changes the project. `propose` shows the change first. */
+export type Mode = "edit" | "propose";
+
+export interface Step {
+  id: string;
+  /** What is being done, or what came of it: "Removed 14 pauses, 9.2 s shorter". */
+  text: string;
+  status: "running" | "done" | "failed";
+}
+export type Part = { type: "text"; text: string } | ({ type: "step" } & Step);
+
+/** One edit a turn made, from the project's history. */
+export interface Edit {
+  revision: number;
+  label: string;
+  undone: boolean;
+}
+
+export type TurnStatus = "queued" | "running" | "done" | "stopped" | "failed";
+export const isActive = ({ status }: { status: TurnStatus }) =>
+  status === "running" || status === "queued";
+
+/** One request and the answer to it. */
+export interface Turn {
+  /** Of the answer. */
+  id: string;
+  prompt: string;
+  attachments: Attachment[];
+  mode: Mode;
+  status: TurnStatus;
+  parts: Part[];
+  error: string | null;
+  errorCode: string | null;
+  /** Its edits carry this id in the project's history. */
+  groupId: string;
+  proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
+  costUsd: number | null;
+  /** Tried again: the cost and time are of the last try only. */
+  retried: boolean;
+  startedAt: string;
+  durationMs: number | null;
+}
+
+export interface Chat {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
+export interface NewTurn {
+  /** Made here, so that a message sent twice after a lost reply is still one message. */
+  id: string;
+  text: string;
+  attachments: Attachment[];
+  mode: Mode;
+  /** Undefined until the list has loaded: the server uses its usual one. */
+  model: string | undefined;
+}

@@ -16,7 +16,7 @@ import {
 import { fillBox, line, type Point, panel, trace } from "../shapes.ts";
 import { type Box, inset, type Stage } from "../stage.ts";
 import { cue, figure, readingMs, template, words } from "../template.ts";
-import { layout, text, under } from "../text.ts";
+import { layout, type TextOptions, text, under } from "../text.ts";
 import { THING_NAMES, THINGS } from "../things.ts";
 
 const Content = z.strictObject({
@@ -149,11 +149,13 @@ function draw(s: Stage, c: Content) {
   const r = along(sizeAt);
 
   const horizon = by - way * h * 0.05 - h * s.pick(0.06, 0.04);
+  const told = wording(s, c, land, { way, counted });
+  const low = told.block.y + told.block.h + 150 * u;
   // In narrow frames the words need the whole sky, so the sun stands low behind the hills.
   const sun = s.pick(
     { x: way > 0 ? w * 0.14 : w * 0.84, y: h * 0.2 },
-    { x: w * 0.5, y: horizon - 230 * u },
-    { x: w * 0.55, y: horizon - 190 * u },
+    { x: w * 0.5, y: Math.max(horizon - 230 * u, low) },
+    { x: w * (way > 0 ? 0.8 : 0.55), y: Math.max(horizon - 190 * u, low) },
   );
   distance(s, land, { along: cx * zoom, horizon, sun });
 
@@ -219,6 +221,15 @@ function draw(s: Stage, c: Content) {
       w: size * reach * 2,
       h: tallest - size * (thing.clear ?? 0),
     },
+    steam: !thing.steams
+      ? undefined
+      : {
+          x: rest.bx - size * 1.7,
+          y: rest.height(rest.cx) - size * 3.2,
+          w: size * 3.2,
+          h: size * 3.2,
+        },
+    words: told.block,
   });
 
   // It turns by the ground it has covered, so it rolls and never slides.
@@ -256,7 +267,7 @@ function draw(s: Stage, c: Content) {
   if (place === "sea") water(s, land, by + 34 * u, cx * zoom * 1.15, true);
   foreground(s, land, cx * zoom * 1.5, Math.min((h - floor) * 0.72, h * 0.17));
   weather(s, land, cx * zoom);
-  story(s, c, land, { way, counted });
+  story(s, c, told);
 }
 
 /** Bands of water that slide past each other. */
@@ -349,8 +360,11 @@ function signs(
     places: Signpost[];
     /** Where the thing ends on screen. A sign comes up once it is past. */
     tail: number;
-    /** Where the thing is when the journey is over. */
+    /** Where the thing is when the journey is over, and the steam over it. */
     thing: Box;
+    steam?: Box;
+    /** Where the words of the story stand. */
+    words: Box;
   },
 ) {
   const { u, ctx } = s;
@@ -364,120 +378,176 @@ function signs(
     c.stops.flatMap((stop) => (stop.value === undefined ? [] : [stop.value])),
   );
   const { places } = way;
-  const counted = c.stops.every((stop) => stop.value !== undefined);
   const width = 330 * u;
-  const taken = [way.thing];
-  // Boards stay below the words of the story, which take a line less without figures.
-  const sky = s.safe.y + (s.pick(320, 500, 400) - (counted ? 0 : 70)) * u;
   // The nearest first, which gets the best place. Everything is settled for the end of the journey,
   // so no board ever moves to another height. One that finds no free place is left out.
-  const posts = places.toReversed().flatMap((place, k) => {
-    const stop = c.stops[places.length - 1 - k]!;
-    const value = stop.value === undefined ? "" : write(stop.value);
-    const room = { x: 0, y: 0, w: width, h: 52 * u };
-    const top = value ? layout(s, value, room, VALUE).box.w : 0;
-    const w = Math.max(top, layout(s, stop.label, room, LABEL).box.w) + 36 * u;
-    const h = (value ? 100 : 60) * u;
-    const boardAt = (lift: number, side: number) => ({
-      x: Math.max(s.safe.x, place.rest.x - w * side),
-      y: place.rest.y - lift - h,
-      w,
-      h,
+  const settle = (scale: number, roof: number) => {
+    const taken = [way.thing, way.words, ...(way.steam ? [way.steam] : [])];
+    return places.toReversed().flatMap((place, k) => {
+      const stop = c.stops[places.length - 1 - k]!;
+      const value = stop.value === undefined ? "" : write(stop.value);
+      const room = { x: 0, y: 0, w: width, h: 52 * u };
+      const measure = (words: string, options: typeof VALUE | typeof LABEL) =>
+        layout(s, words, room, { ...options, max: options.max * scale }).box.w;
+      const w = Math.max(value ? measure(value, VALUE) : 0, measure(stop.label, LABEL)) + 36 * u;
+      const h = (value ? 100 : 60) * u * scale;
+      for (let lift = 44 * u; place.rest.y - lift - h > roof; lift += 8 * u)
+        for (const side of [0.5, 0.97, 0.03]) {
+          const x = Math.max(s.safe.x, place.rest.x - w * side);
+          const box = { x, y: place.rest.y - lift - h, w, h };
+          const low = box.y + h > s.safe.y + s.safe.h;
+          if (low || taken.some((other) => touch(box, other, 12 * u))) continue;
+          taken.push(box);
+          return { ...place, stop, value, box, scale };
+        }
+      return [];
     });
-    for (let lift = 44 * u; place.rest.y - lift - h > sky; lift += 8 * u)
-      for (const side of [0.5, 0.97, 0.03]) {
-        const box = boardAt(lift, side);
-        const low = box.y + h > s.safe.y + s.safe.h;
-        if (low || taken.some((other) => touch(box, other, 12 * u))) continue;
-        taken.push(box);
-        return { ...place, stop, value, box };
-      }
-    return [];
-  });
+  };
+  // Boards stay below the words. Where they do not all fit, they get smaller, then stand beside them.
+  let posts: ReturnType<typeof settle> = [];
+  for (const roof of [way.words.y + way.words.h, s.safe.y])
+    for (const scale of [1, 0.85, 0.7]) {
+      if (posts.length === places.length) break;
+      const tried = settle(scale, roof);
+      if (tried.length > posts.length) posts = tried;
+    }
   const raise = 110 * u;
-  // The far ones first, so that no pole crosses the board of a nearer stop.
-  for (const { x, y, rest, stop, value, box } of posts.toReversed()) {
+  const standing = posts.toReversed().flatMap((post) => {
     // One that the thing still covers at the end comes up earlier, above it.
-    const early = Math.min(0, way.thing.x - rest.x - raise - 8 * u);
-    const p = clamp01((way.tail - x - early) / raise);
-    if (p <= 0) continue;
-    const grown = EASE.back(p);
+    const early = Math.min(0, way.thing.x - post.rest.x - raise - 8 * u);
+    const p = clamp01((way.tail - post.x - early) / raise);
+    return p > 0 ? [{ ...post, p }] : [];
+  });
+  const grow = ({ x, y, p }: (typeof standing)[number], drawn: () => void) => {
     ctx.save();
     ctx.translate(x, y);
-    ctx.scale(grown, grown);
-    const post = { color: land.wood, width: 10 * u, cap: "butt", rough: 0 } as const;
-    const place = { ...box, x: box.x - rest.x, y: box.y - rest.y };
-    line(
-      s,
-      [
-        { x: 0, y: 8 * u },
-        { x: 0, y: place.y + box.h / 2 },
-      ],
-      post,
-    );
-    // Lint reads the words of a board where they stand, once it is up.
+    ctx.scale(EASE.back(p), EASE.back(p));
     ctx.translate(-x, -y);
-    const up = { ...place, x: place.x + x, y: place.y + y };
-    up.x = Math.max(up.x, Math.min(s.safe.x, x - 20 * u));
-    panel(s, up, board, s.theme.cartoon.outline ? land.dark : undefined);
-    const rows = inset(up, 18 * u, 6 * u);
-    const motion = { at: 0, enter: "none", prop: p < 1 } as const;
-    if (value)
-      text(s, value, { ...rows, h: 48 * u }, { ...VALUE, color: letters, on: board }, motion);
-    text(
-      s,
-      stop.label,
-      value ? { ...rows, y: rows.y + 48 * u, h: 40 * u } : rows,
-      { ...LABEL, color: letters, on: board },
-      motion,
-    );
+    drawn();
     ctx.restore();
-  }
+  };
+  // Every pole before every board, so that none runs through the words of another sign.
+  for (const post of standing)
+    grow(post, () => {
+      const { x, y, rest, box } = post;
+      const ends = [
+        { x, y: y + 8 * u },
+        { x, y: y + box.y - rest.y + box.h / 2 },
+      ];
+      line(s, ends, { color: land.wood, width: 10 * u, cap: "butt", rough: 0 });
+    });
+  for (const post of standing)
+    grow(post, () => {
+      const { x, y, rest, stop, value, box, scale, p } = post;
+      // Lint reads the words of a board where they stand, once it is up.
+      const up = { ...box, x: box.x - rest.x + x, y: box.y - rest.y + y };
+      up.x = Math.max(up.x, Math.min(s.safe.x, x - 20 * u));
+      panel(s, up, board, s.theme.cartoon.outline ? land.dark : undefined);
+      const rows = inset(up, 18 * u, 6 * u * scale);
+      const motion = { at: 0, enter: "none", prop: p < 1 } as const;
+      const look = { color: letters, on: board };
+      const top = 48 * u * scale;
+      if (value)
+        text(s, value, { ...rows, h: top }, { ...VALUE, ...look, max: VALUE.max * scale }, motion);
+      text(
+        s,
+        stop.label,
+        value ? { ...rows, y: rows.y + top, h: 40 * u * scale } : rows,
+        { ...LABEL, ...look, max: LABEL.max * scale },
+        motion,
+      );
+    });
 }
 
-/** The words in the sky: what this is about, and what has been reached. */
-function story(s: Stage, c: Content, land: Land, now: { way: number; counted: boolean }) {
+/** How the words in the sky are set, and the space they take whichever stop is reached. */
+function wording(s: Stage, c: Content, land: Land, now: { way: number; counted: boolean }) {
   const { u, colors, safe } = s;
-  const right = now.way > 0 && s.shape === "wide";
-  const align = right ? "right" : "left";
+  const wide = s.shape === "wide";
+  const right = now.way > 0 && wide;
+  const align = right || s.rtl ? "right" : "left";
   const ink = readable(colors.ink, [land.sky]);
   const width = safe.w * s.pick(0.6, 1, 0.9);
-  const room = { x: right ? safe.x + safe.w - width : safe.x, y: safe.y, w: width, h: 0 };
-  let y = safe.y;
-  if (c.title) {
-    const box = { ...room, h: s.pick(84, 160, 130) * u };
-    const options = {
-      role: "heading",
-      max: 72,
-      min: 34,
-      maxLines: s.pick(1, 2, 2),
-      align,
-    } as const;
-    const title = text(s, c.title, box, { ...options, color: ink, on: land.sky }, { at: 80 });
-    y = title.box.y + title.box.h + 22 * u;
-  }
-  const i = Math.max(0, s.current(c.stops.length, 700));
-  const stop = c.stops[i]!;
-  const start = s.beat(i, c.stops.length, 700);
+  const from = (w: number) => (right || (s.rtl && !wide) ? safe.x + safe.w - w : safe.x);
+  let room = { x: from(width), y: safe.y, w: width, h: 0 };
+  const heading: TextOptions = {
+    role: "heading",
+    max: 72,
+    min: 34,
+    maxLines: s.pick(1, 2, 2),
+    align,
+    color: ink,
+    on: land.sky,
+  };
+  const title = c.title
+    ? layout(s, c.title, { ...room, h: s.pick(84, 160, 130) * u }, heading).box
+    : undefined;
+  const y = title ? title.y + title.h + 22 * u : safe.y;
+  const tall = s.pick(196, 230, 190) * u;
   // An accent that is hard to read on this sky gives way to ink, and is not muddied.
-  const accent = contrast(colors.accent, land.sky) > 2.4 ? colors.accent : ink;
-  const big = { ...room, y, h: s.pick(196, 230, 190) * u };
-  const hero = {
+  const hero: TextOptions = {
     role: "hero",
-    max: s.pick(230, 240, 210),
+    max: now.counted ? s.pick(230, 240, 210) : s.pick(170, 160, 150),
     min: 60,
     maxLines: 1,
     align,
     valign: "middle",
-    color: accent,
+    color: contrast(colors.accent, land.sky) > 2.4 ? colors.accent : ink,
     on: land.sky,
-  } as const;
-  if (!now.counted) {
-    text(s, stop.label, big, { ...hero, max: s.pick(170, 160, 150) }, { at: start });
+  };
+  const name: TextOptions = {
+    role: "label",
+    max: 54,
+    min: 28,
+    maxLines: 1,
+    align,
+    color: ink,
+    on: land.sky,
+  };
+  const big = { ...room, y, h: tall };
+  const names = c.stops.map((stop) => stop.label);
+  let shown = names;
+  let write = String as (value: number) => string;
+  if (now.counted) {
+    const values = c.stops.map((each) => each.value!);
+    write = writer(c, values, true);
+    const passed = values.flatMap((to, k) =>
+      Array.from({ length: 9 }, (_, step) => write(lerp(values[k - 1] ?? 0, to, step / 8))),
+    );
+    shown = [...new Set(passed.flatMap((t) => [..."0123456789"].map((d) => t.replace(/\d/g, d))))];
+    // One size for everything it counts through, or the figure would grow and shrink on its way.
+    hero.max = sameSize(
+      s,
+      shown.map((each) => [each, big]),
+      hero,
+    );
+  }
+  const widest = Math.max(
+    title?.w ?? 0,
+    ...shown.map((each) => layout(s, each, big, hero).box.w),
+    ...(now.counted ? names.map((each) => layout(s, each, { ...big, h: 56 * u }, name).box.w) : []),
+  );
+  // Words that read from the right keep together at the side away from the signs.
+  if (s.rtl && wide) room = { ...room, x: from(widest + 4 * u), w: widest + 4 * u };
+  const block = {
+    x: align === "right" ? room.x + room.w - widest : room.x,
+    y: safe.y,
+    w: widest,
+    h: y - safe.y + tall + (now.counted ? 74 * u : 0),
+  };
+  return { room, heading, hero, name, y, tall, write, block, counted: now.counted };
+}
+
+/** The words in the sky: what this is about, and what has been reached. */
+function story(s: Stage, c: Content, told: ReturnType<typeof wording>) {
+  const { u } = s;
+  const { room, y } = told;
+  if (c.title) text(s, c.title, { ...room, h: s.pick(84, 160, 130) * u }, told.heading, { at: 80 });
+  const big = { ...room, y, h: told.tall };
+  if (!told.counted) {
+    const i = Math.max(0, s.current(c.stops.length, 700));
+    text(s, c.stops[i]!.label, big, told.hero, { at: s.beat(i, c.stops.length, 700) });
     return;
   }
-  const values = c.stops.map((each) => each.value!);
-  const write = writer(c, values, true);
   const arrivals = arrivalsOf(s, c.stops.length);
   const { value, stop: named } = figureAt(
     s.realMs,
@@ -487,29 +557,17 @@ function story(s: Stage, c: Content, land: Land, now: { way: number; counted: bo
       return { value: each.value!, fromMs: untilMs - Math.min(COUNT_MS, free * 0.5), untilMs };
     }),
   );
-  // One size for everything it counts through, or the figure would grow and shrink on its way.
-  const passed = values.flatMap((to, k) =>
-    Array.from({ length: 9 }, (_, step) => write(lerp(values[k - 1] ?? 0, to, step / 8))),
-  );
-  const shapes = new Set(passed.flatMap((t) => ["0", "4", "8"].map((d) => t.replace(/\d/g, d))));
-  const max = sameSize(
-    s,
-    [...shapes].map((each) => [each, big]),
-    hero,
-  );
-  const drawn = text(
-    s,
-    write(value),
-    big,
-    { ...hero, max },
-    { at: 200, enter: "fade", prop: named === undefined },
-  );
+  const drawn = text(s, told.write(value), big, told.hero, {
+    at: 200,
+    enter: "fade",
+    prop: named === undefined,
+  });
   if (named === undefined) return;
   text(
     s,
     c.stops[named]!.label,
     { ...room, y: Math.max(y + big.h + 4 * u, under(s, drawn) + 12 * u), h: 56 * u },
-    { role: "label", max: 54, min: 28, maxLines: 1, align, color: ink, on: land.sky },
+    told.name,
     { at: named ? arrivals[named]! : 200, enter: "fade" },
   );
 }

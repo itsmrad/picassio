@@ -17,6 +17,8 @@ export interface GraphicTemplate<C = unknown> {
   idealMs(content: C): number;
   /** The parts that appear one by one. Each takes one of the spec's `beats`. */
   items?(content: C): { cue?: string }[];
+  /** What makes this content too thin to be worth showing, in words that say what to change. */
+  thin?(content: C): string[];
   /** Variants that suit this content, best first. All of them when missing. */
   suits?(content: C): string[];
   /** The ground when a spec names none. `none` belongs over footage, all others fill the frame. */

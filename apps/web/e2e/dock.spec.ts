@@ -58,7 +58,7 @@ test("an upload goes on only with the same file, not one of the same size", asyn
   project,
 }) => {
   const path = media("lost.wav", "sine=440:r=48000:d=420");
-  const other = media("other.wav", "sine=880:r=48000:d=420");
+  const other = media("same-size.wav", "sine=880:r=48000:d=420");
   expect(readFileSync(other).length).toBe(readFileSync(path).length);
   await loseUpload(page, path);
   await expect(page.getByText(/^Stopped at \d\d%/)).toBeVisible();
@@ -104,7 +104,7 @@ test("files that cannot be used say why, and can be removed", async ({ page, pro
     timeout: 20_000,
   });
   await page.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText("Nothing here yet.")).toBeVisible();
+  await expect(page.getByText("Nothing here yet")).toBeVisible();
   expect(Object.keys((await project.doc()).assets)).toEqual([]);
 });
 
@@ -132,4 +132,59 @@ test("clips added one after another play one after another", async ({ page, proj
   const sounds = async () =>
     (await project.doc()).tracks.find((t) => t.role === "sfx")?.clips.map((c) => c.startMs);
   await expect.poll(sounds).toEqual([0]);
+});
+
+test("a panel that stops working leaves the others, also after a reload", async ({
+  page,
+  project,
+}) => {
+  await expect(page).toHaveURL(new RegExp(project.id));
+  await upload(page, media("hum.wav", "sine=220:d=1"));
+  await expect(
+    page.getByRole("button", { name: /^Add .*hum\.wav to the timeline$/ }),
+  ).toBeVisible();
+  // No real answer looks like this.
+  await page.route("**/api/assets?projectId=*", async (route) => {
+    const assets = await (await route.fetch()).json();
+    await route.fulfill({ json: assets.map((asset: object) => ({ ...asset, generation: {} })) });
+  });
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await page.reload();
+  await expect(page.getByText("This part stopped working")).toBeVisible();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(
+    page.getByRole("button", { name: /^Add .*hum\.wav to the timeline$/ }),
+  ).toBeVisible();
+});
+
+test("a file from another project is in this one's lists as soon as it is used", async ({
+  page,
+  project,
+  baseURL,
+}) => {
+  const tone = media("tone.wav", "sine=330:d=2");
+  await upload(page, tone);
+  const card = page.getByRole("button", { name: `Add ${basename(tone)} to the timeline` });
+  await expect(card).toBeVisible();
+  const made = await page.request.post("/api/projects", {
+    headers: { origin: baseURL! },
+    data: { name: "Second" },
+  });
+  const { id } = await made.json();
+  expect(id).not.toBe(project.id);
+  await page.goto(`/project/${id}`);
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(page.getByText("Nothing here yet")).toBeVisible();
+
+  const from = async (name: string) => {
+    await page.getByRole("combobox", { name: "Show media from" }).click();
+    await page.getByRole("option", { name }).click();
+  };
+  await from("Everything");
+  await card.dblclick();
+  await from("This project");
+  await expect(card).toBeVisible();
+  await page.getByRole("button", { name: "Attach a part of the video or a file" }).click();
+  await page.getByRole("button", { name: basename(tone), exact: true }).click();
+  await expect(page.getByRole("region", { name: "Chat" }).getByText(basename(tone))).toBeVisible();
 });
