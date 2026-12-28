@@ -128,9 +128,9 @@ test("a caption with a height of its own is drawn there", () => {
 test("a large word is never written over a caption or the label", () => {
   const film = Film.parse({
     ...FILM,
-    shots: FILM.shots.map((shot) => ({
+    shots: FILM.shots.map((shot, i) => ({
       ...{ ...shot, camera: { on: "gus", size: "full" } },
-      sounds: [{ sound: "pop", word: "nine days" }],
+      sounds: [{ sound: "pop", word: "nine days", at: i ? 0.4 : 0.5 }],
     })),
   });
   const { plan } = planFilm(film, voices);
@@ -145,6 +145,11 @@ test("a large word is never written over a caption or the label", () => {
   const label = texts.find(({ text }) => text === "PART 1")!;
   const words = texts.filter((text) => text !== label);
   expect(words).toHaveLength(2);
+  // The first is still up when the picture cuts, and goes with it.
+  const [first, second] = words;
+  const cut = Math.round((plan.shots[1]!.from / 24) * 1000);
+  expect(second!.startMs).toBe(cut + 400);
+  expect(first!.startMs + first!.durationMs).toBe(cut);
   for (const word of words) {
     expect(word.transform.y - label.transform.y).toBeGreaterThan(0.06);
     for (const { clip, track } of all) {

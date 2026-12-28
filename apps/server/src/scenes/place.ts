@@ -202,6 +202,7 @@ function addCaptions(
 }
 
 const SHOWN_MS = 750;
+const SHORTEST_MS = 200;
 /** KNOCK and its like, large over the picture, a little askew, and not over a face. */
 function addWords(
   draft: Draft,
@@ -213,11 +214,15 @@ function addWords(
 ) {
   const { noises } = plan.sound;
   const shown = noises.filter((n) => n.word);
+  const cuts = plan.shots.map((shot) => shot.from / FPS);
   const tall = isTall(canvas);
   const size = tall ? 0.075 : 0.14;
   for (const [i, { word, from }] of shown.entries()) {
     const next = shown[i + 1];
-    const long = Math.min(SHOWN_MS, next ? Math.max(200, ms(next.from) - ms(from)) : SHOWN_MS);
+    // It goes with its picture, unless it came too late to be read by then.
+    const cut = cuts.find((one) => ms(one) - ms(from) >= SHORTEST_MS) ?? plan.seconds;
+    const until = Math.min(ms(cut), next ? ms(next.from) : Number.POSITIVE_INFINITY);
+    const long = Math.min(SHOWN_MS, Math.max(SHORTEST_MS, until - ms(from)));
     const usual = tall ? [0.2, 0.26, 0.23][i % 3]! : 0.2;
     const heights = tall ? [0.17, 0.33, 0.4, 0.47, 0.6] : [0.12, 0.35, 0.5, 0.62, 0.8];
     const near = taken.filter((one) => ms(from) < one.to && ms(from) + long > one.from);
@@ -226,7 +231,7 @@ function addWords(
     const free = [usual, ...heights].filter(isFree);
     const { x, y } = clearOfFaces(
       plan,
-      [0, 0.1, 0.2, 0.3, 0.5, 0.7].map((k) => from + k),
+      [0, 0.2, 0.4, 0.6, 0.8, 0.95].map((k) => from + (k * long) / 1000),
       (free.length ? free : heights).map((y) => ({
         x: [0.38, 0.6, 0.48][i % 3]!,
         y,
