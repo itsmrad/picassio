@@ -13,12 +13,13 @@ import { playback } from "../editor/playback.ts";
 import { type Editor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
+import { cx } from "../ui/cx.ts";
 import { NumberField } from "../ui/number-field.tsx";
 import { clock } from "./clock.ts";
-import { captionsOf, cutOps, cutsIn } from "./transcript.ts";
+import { cutName, cutOps, cutsIn, staysBehind } from "./transcript.ts";
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-const keyOf = (cut: Cut) => `${cut.reason} ${cut.startMs}`;
+const unlock = (name: string) => `${name} is locked. Unlock it in the timeline, then cut.`;
 
 function describe(cut: Cut) {
   const { startMs, endMs, pauseMs } = cut;
@@ -27,12 +28,12 @@ function describe(cut: Cut) {
   return cut.reason === "filler" ? `"${cut.text}"` : `Said again: "${cut.text}"`;
 }
 
-/** Cuts the video. Locked captions would stay behind and no longer fit what is said. */
+/** Cuts the video, unless a part of it is locked and would get out of step. */
 export function cutVideo(editor: Editor, label: string, ops: OpInput[]) {
   const { doc, commit, say } = editor.getState();
-  const track = captionsOf(doc);
-  if (!track?.locked || !track.clips.length) return commit(label, ops);
-  say(`${track.name} is locked. Unlock it in the timeline, then cut.`, "error");
+  const locked = staysBehind(doc);
+  if (!locked) return commit(label, ops);
+  say(unlock(locked.name), "error");
   return false;
 }
 
@@ -72,8 +73,9 @@ export function CleanUp({
     [doc, words, pauses, longest, fillers, repeats],
   );
   const found = clips ? cutsIn(clips, everywhere) : everywhere;
-  const chosen = found.filter((cut) => !kept.has(keyOf(cut)));
+  const chosen = found.filter((cut) => !kept.has(cutName(doc, cut)));
   const label = `Cut ${chosen.length === 1 ? "1 part" : `${chosen.length} parts`}`;
+  const locked = staysBehind(doc);
   const ranges = chosen.map((c): [number, number] => [c.startMs, c.endMs]);
 
   return (
@@ -107,7 +109,7 @@ export function CleanUp({
       </div>
       <ul aria-label="Parts to cut" className="flex-1 border-line border-t py-1">
         {found.map((cut) => {
-          const key = keyOf(cut);
+          const key = cutName(doc, cut);
           return (
             <li key={key} className="flex items-center gap-2 px-4 hover:bg-bg-2">
               <Checkbox
@@ -138,11 +140,13 @@ export function CleanUp({
       </ul>
       {found.length > 0 && (
         <div className="sticky bottom-0 flex items-center gap-2 border-line border-t bg-bg-1 px-4 py-2">
-          <span className="flex-1 text-sm text-text-2">{seconds(totalMs(ranges))} shorter</span>
+          <span className={cx("flex-1 text-sm", locked ? "text-warn" : "text-text-2")}>
+            {locked ? unlock(locked.name) : `${seconds(totalMs(ranges))} shorter`}
+          </span>
           <Button
             size="sm"
             look="primary"
-            disabled={!chosen.length}
+            disabled={!chosen.length || !!locked}
             onClick={() => cutVideo(editor, label, cutOps(ranges)) && onBack()}
           >
             {label}

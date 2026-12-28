@@ -5,6 +5,8 @@ import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import type { Job } from "./use-generated.ts";
 
+export const isActive = (job: Job) => job.status === "queued" || job.status === "running";
+
 /** Newest first. */
 export const reframes = (projectId: string) =>
   queryOptions({
@@ -41,6 +43,8 @@ export function useSmartNews(projectId: string) {
             queryKey,
             known.map((j) => (j.id === job.id ? { ...j, ...job } : j)),
           );
+          // A list asked for earlier may still arrive, and it would say that the job goes on.
+          if (!isActive(job)) again();
         },
       },
       again,

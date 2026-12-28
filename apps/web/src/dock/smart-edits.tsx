@@ -10,7 +10,7 @@ import { openTab, useDock } from "./open.ts";
 import { SMART, type SmartName } from "./smart.ts";
 import { type Found, speaks } from "./transcript.ts";
 import type { Job } from "./use-generated.ts";
-import { reframes } from "./use-smart-jobs.ts";
+import { isActive, reframes } from "./use-smart-jobs.ts";
 import { useTranscripts } from "./use-transcripts.ts";
 
 const SHAPES = [
@@ -35,21 +35,24 @@ const PEOPLE = [
 ] as const;
 type People = (typeof PEOPLE)[number]["value"];
 
-const isActive = (job?: Job | null) => job?.status === "queued" || job?.status === "running";
-
 /** What one press can do for the selected clips. Work that is going on stays in view. */
 export function SmartEdits({ found, locked }: { found: Found[]; locked: boolean }) {
   const doc = useEditor((s) => s.doc);
   const projectId = useEditor((s) => s.projectId);
   const { data: jobs } = useQuery(reframes(projectId));
-  const [latest] = jobs ?? [];
-  const reframe = isActive(latest) || SMART.reframe.fits(doc, found);
+  const active = jobs?.find(isActive);
+  const reframe = !!active || SMART.reframe.fits(doc, found);
   const cut = SMART.cut.fits(doc, found);
+  const wanted = useDock((s) => s.wanted);
+  const absent = wanted && !{ reframe, cut }[wanted];
+  useEffect(() => {
+    if (absent) useDock.setState({ wanted: null });
+  }, [absent]);
   if (!reframe && !cut) return null;
   return (
     <Section title="Smart edits">
       <div className="flex flex-col gap-3">
-        {reframe && <Reframe job={latest} locked={locked} />}
+        {reframe && <Reframe job={active ?? jobs?.[0]} locked={locked} />}
         {cut && <CutPauses found={found} locked={locked} />}
       </div>
     </Section>
@@ -147,10 +150,13 @@ function CutPauses({ found, locked }: { found: Found[]; locked: boolean }) {
   const selection = useEditor((s) => s.selection);
   const said = useTranscripts(projectId, doc);
   const assets = found.flatMap((f) => (speaks(doc, f) ? [f.clip.assetId] : []));
+  const files = said.files.filter((f) => assets.includes(f.assetId));
+  const loading = files.some((f) => f.loading);
+  const unread = files.find((f) => f.error)?.error;
   const missing = said.missing.filter((m) => assets.includes(m.assetId));
   const listening = missing.find((m) => m.active)?.job;
 
-  if (said.error) return <Edit name="cut" problem={said.error.message} />;
+  if (unread) return <Edit name="cut" problem={unread.message} />;
   if (listening) {
     return (
       <Edit name="cut" line="Writing down what is said first. You can go on editing.">
@@ -171,7 +177,7 @@ function CutPauses({ found, locked }: { found: Found[]; locked: boolean }) {
       />
     );
   }
-  if (!said.loading && !assets.some((id) => said.transcripts.get(id)?.length))
+  if (!loading && !assets.some((id) => said.transcripts.get(id)?.length))
     return <Edit name="cut" line="No words were found in this clip, so there is nothing to cut." />;
   return (
     <Edit
@@ -181,7 +187,7 @@ function CutPauses({ found, locked }: { found: Found[]; locked: boolean }) {
         <EditButton
           name="cut"
           disabled={locked}
-          busy={said.loading}
+          busy={loading}
           onClick={() => useDock.setState({ cutting: selection.join() })}
         >
           Choose parts
@@ -205,6 +211,10 @@ function Edit({
   action?: ReactNode;
   children?: ReactNode;
 }) {
+  // Without a button, nothing can take the focus. Later it would only be in the way.
+  useEffect(() => {
+    if (!action && useDock.getState().wanted === name) useDock.setState({ wanted: null });
+  }, [action, name]);
   return (
     <section aria-label={SMART[name].title} className="flex flex-col gap-1.5">
       <div>
@@ -220,14 +230,14 @@ function Edit({
   );
 }
 
-/** Takes the focus when the clip's menu asked for this edit. */
+/** Takes the focus when the clip's menu asked for this edit, unless the person has moved on. */
 function EditButton({ name, ...rest }: ButtonProps & { name: SmartName }) {
   const button = useRef<HTMLButtonElement>(null);
   const wanted = useDock((s) => s.wanted === name);
   useEffect(() => {
-    if (!wanted || rest.disabled || rest.busy) return;
-    button.current?.focus();
+    if (!wanted || rest.busy) return;
+    if (document.activeElement === document.body) button.current?.focus();
     useDock.setState({ wanted: null });
-  }, [wanted, rest.disabled, rest.busy]);
+  }, [wanted, rest.busy]);
   return <Button ref={button} size="sm" {...rest} />;
 }

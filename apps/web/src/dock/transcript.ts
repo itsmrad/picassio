@@ -52,16 +52,38 @@ export const cutOps = (ranges: Range[]): OpInput[] =>
     .map(([startMs, endMs]) => ({ type: "range.delete", startMs, endMs }));
 
 /** The parts of `cuts` that lie in these clips. What is left of one may be too short to matter. */
-export const cutsIn = (clips: Clip[], cuts: Cut[]): Cut[] =>
-  cuts.flatMap((cut) =>
-    clips
-      .map((clip) => ({
+export function cutsIn(clips: Clip[], cuts: Cut[]): Cut[] {
+  const chosen = mergeRanges(clips.map((clip): Range => [clip.startMs, clipEnd(clip)]));
+  return cuts.flatMap((cut) =>
+    chosen
+      .map(([from, to]) => ({
         ...cut,
-        startMs: Math.max(cut.startMs, clip.startMs),
-        endMs: Math.min(cut.endMs, clipEnd(clip)),
+        startMs: Math.max(cut.startMs, from),
+        endMs: Math.min(cut.endMs, to),
       }))
       .filter((part) => part.endMs - part.startMs >= 40),
   );
+}
+
+/** A name for a part that stays the same when its clip moves: the clip, and the time in its file. */
+export function cutName(doc: ProjectDoc, cut: Cut): string {
+  const clip = doc.tracks
+    .flatMap((track) => track.clips.map((clip): Found => ({ clip, track })))
+    .filter((found) => speaks(doc, found))
+    .map((found) => found.clip as SourcedClip)
+    .find((c) => c.startMs <= cut.startMs && cut.startMs < clipEnd(c));
+  const at = clip ? clip.inMs + (cut.startMs - clip.startMs) * clip.speed : cut.startMs;
+  return `${cut.reason} ${clip?.id} ${Math.round(at)}`;
+}
+
+/** A locked track that would stay as it is when the rest is cut, and no longer fit what is said. */
+export function staysBehind(doc: ProjectDoc): Track | undefined {
+  const captions = captionsOf(doc);
+  if (captions?.locked && captions.clips.length) return captions;
+  return doc.tracks.find(
+    (track) => track.locked && track.clips.some((clip) => speaks(doc, { clip, track })),
+  );
+}
 
 /** The captions people see. A locked track counts too, or its captions would be made twice. */
 export function captionsOf(doc: ProjectDoc): Track | undefined {

@@ -30,6 +30,8 @@ test("reframe shows its progress, can be cancelled, and is one step to undo", as
   await expect(reframe).toBeHidden();
   await page.locator("[data-clip]").click();
   await expect(reframe.getByRole("combobox", { name: "New shape" })).toBeVisible();
+  // The canceled button is long gone, so nothing takes the focus now.
+  await expect(reframe.getByRole("button", { name: "Reframe" })).not.toBeFocused();
   expect(await canvas()).toEqual([1920, 1080]);
 
   await reframe.getByRole("combobox", { name: "New shape" }).click();
@@ -44,6 +46,19 @@ test("reframe shows its progress, can be cancelled, and is one step to undo", as
   await expect(reframe.getByRole("combobox", { name: "New shape" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(canvas).toEqual([1920, 1080]);
+
+  // Again, and quick, because what was seen is stored. A list of jobs from before arrives last.
+  await page.route(/\/jobs\?type=smart\.reframe/, async (route) => {
+    const response = await route.fetch();
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.fulfill({ response });
+  });
+  await page.reload();
+  await page.locator("[data-clip]").click();
+  await reframe.getByRole("button", { name: "Reframe" }).click();
+  await expect.poll(canvas, { timeout: 30_000 }).toEqual([1080, 1920]);
+  await expect(reframe.getByRole("combobox", { name: "New shape" })).toBeVisible();
+  await expect(reframe.getByRole("button", { name: "Cancel Reframe" })).toBeHidden();
 });
 
 const SAID = "Um today we make coffee. Water goes in slowly.".split(" ").map((text, i) => ({
@@ -97,7 +112,21 @@ test("pauses are listed before they are cut, and one can be kept", async ({ page
 
   const parts = page.getByRole("list", { name: "Parts to cut" }).getByRole("listitem");
   await expect(parts).toHaveCount(3);
-  await page.getByRole("checkbox", { name: /Cut "Um"/ }).click();
+  const um = page.getByRole("checkbox", { name: /Cut "Um"/ });
+  await um.click();
+  // Someone moves the clip and locks it in another window.
+  const { id: trackId } = (await project.doc()).tracks.find((t) => t.role === "voice")!;
+  const [{ id: clipId }] = (await clips()) as [ClipOf<"audio">];
+  await project.edit({ type: "clip.move", moves: [{ clipId, trackId, startMs: 1000 }] });
+  await expect(parts.first()).toContainText("0:01");
+  await expect(um).not.toBeChecked();
+  const lock = (locked: boolean) =>
+    project.edit({ type: "track.update", trackId, patch: { locked } });
+  await lock(true);
+  await expect(page.getByText(/is locked\. Unlock it in the timeline, then cut\./)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cut 2 parts" })).toBeDisabled();
+  await lock(false);
+  await project.edit({ type: "clip.move", moves: [{ clipId, trackId, startMs: 0 }] });
   await expect(page.getByText(/^\d\.\d s shorter$/)).toBeVisible();
   await page.getByRole("button", { name: "Cut 2 parts" }).click();
   const length = async () => (await clips()).reduce((sum, c) => sum + c.durationMs, 0);

@@ -6,7 +6,7 @@ import {
   spokenWords,
   type Track,
 } from "@picassio/core";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Input } from "../ui/input.tsx";
 import { CaptionSections } from "./caption-sections.tsx";
@@ -47,6 +47,10 @@ export function Inspector() {
   const selection = useEditor((s) => s.selection);
   const cutting = useDock((s) => s.cutting);
   const found = selection.flatMap((id) => findClip(doc, id) ?? []);
+  const key = selection.join();
+  useEffect(() => {
+    if (cutting !== null && cutting !== key) useDock.setState({ cutting: null });
+  }, [cutting, key]);
   if (!found.length) {
     return (
       <div ref={toTop}>
@@ -57,7 +61,6 @@ export function Inspector() {
   }
 
   const clips = found.map((f) => f.clip);
-  const key = selection.join();
   if (cutting === key) return <PartsToCut clips={clips} />;
   const framed = all(clips, isAnimated);
   const texts = all(clips, (c) => c.type === "text");
