@@ -79,7 +79,7 @@ export async function smartEdit(
   while (work && work.key !== key) {
     if (!(await finished(work, until, signal))) {
       const text = "Another slow edit is still being worked out. Call this again to wait for it.";
-      return { text };
+      return { text, unfinished: true };
     }
     work = working.get(ownerId);
   }
@@ -100,6 +100,7 @@ export async function smartEdit(
     return {
       text: `Not done yet, and nothing has changed: ${Math.round(work.done * 100)}% is worked out. Call this again with the same input to go on.`,
       said: `${title}: ${Math.round(work.done * 100)}% done`,
+      unfinished: true,
     };
   }
   const { ops, summary, note } = await work.result.catch((error: unknown) => {

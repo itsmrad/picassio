@@ -269,9 +269,9 @@ export class EditSession {
     return all.length ? all : [this.track(ref)];
   }
 
-  /** Words on the timeline as it is now. */
-  words(): SpokenWord[] {
-    return spokenWords(this.doc, this.transcripts);
+  /** Words on the timeline as it is now, or as a draft would have them. */
+  words(doc = this.doc): SpokenWord[] {
+    return spokenWords(doc, this.transcripts);
   }
 
   /** Like `words`, but says why there are none. */
