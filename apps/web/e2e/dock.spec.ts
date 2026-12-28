@@ -266,8 +266,8 @@ test.describe("on a phone", () => {
     await expect(page.getByText("Add videos, pictures or sound.")).toBeVisible();
     await expect(page.getByText(/^Drop videos/)).toBeHidden();
 
-    await page.getByRole("tab", { name: "Inspector" }).click();
-    const fields = page.getByRole("tabpanel", { name: "Inspector" }).locator("input:visible");
+    await page.getByRole("tab", { name: "Inspect" }).click();
+    const fields = page.getByRole("tabpanel", { name: "Inspect" }).locator("input:visible");
     await expect(fields.first()).toBeVisible();
     const sizes = await fields.evaluateAll((all) =>
       all.map((e) => Number.parseFloat(getComputedStyle(e).fontSize)),
