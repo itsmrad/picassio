@@ -39,8 +39,6 @@ interface PricedModel extends MediaModel {
   mostCost?(request: FinalRequest): number;
 }
 
-export const PRICES_CHECKED = "2026-12-27";
-
 const seconds = ({ durationMs }: FinalRequest) => (durationMs ?? 0) / 1000;
 const minutes = (request: FinalRequest) => seconds(request) / 60;
 const thousandCharacters = ({ prompt }: FinalRequest) => prompt.length / 1000;
