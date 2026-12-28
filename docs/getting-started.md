@@ -47,6 +47,9 @@ In the list of projects, the menu of a project can **Rename**, **Duplicate**, or
 A project stays in the **Bin** for 7 days, and you can **Restore** it from there. To change your
 password, open **Account**, then **Settings**.
 
+**Delete account**, on the same page, deletes your projects, files, exports, styles, links, and keys for
+good. It lists what goes and asks for your password. Download what you want to keep first.
+
 To take a project out, open its menu in the list, or **Download project** in the export window.
 **Download with media (zip)** holds the project (`project.json`), your original files, the timeline
 for other editors (`.otio` and `.fcpxml`), captions (`captions.srt`, if there are any), and

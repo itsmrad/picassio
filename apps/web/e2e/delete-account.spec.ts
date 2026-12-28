@@ -1,0 +1,34 @@
+import { expect, test } from "./base.ts";
+import { newProject, PASSWORD, signUp } from "./helpers.ts";
+
+test("a person deletes their account, after reading what goes and giving the password", async ({
+  page,
+}, info) => {
+  const email = await signUp(page);
+  await newProject(page);
+  await page.goto("/settings/account");
+  await page.getByRole("button", { name: "Delete account" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete your account?" });
+  await expect(dialog).toContainText(email);
+  await expect(dialog.getByRole("list", { name: "What is deleted" })).toContainText("1 project");
+  await page.screenshot({ path: info.outputPath("dialog.png") });
+  await dialog.getByRole("button", { name: "Delete everything" }).click();
+  await expect(dialog.getByText("Enter your password.")).toBeVisible();
+  await dialog.getByLabel("Your password").fill("not my password");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByText("This is not your password.")).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.screenshot({ path: info.outputPath("phone.png") });
+  await dialog.getByLabel("Your password").fill(PASSWORD);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
+  await expect(page.getByText("Your account is deleted.")).toBeVisible();
+
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Email or password is wrong.")).toBeVisible();
+  // The address is free again, and the new account is empty.
+  await signUp(page, email);
+  await expect(page.getByText("Untitled project")).toBeHidden();
+});
