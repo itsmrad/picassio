@@ -29,6 +29,7 @@ import {
   soundEncoder,
 } from "./export-settings.ts";
 import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
+import { type Chip, chipEncoder, isWorthChip } from "./hardware.ts";
 import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
 import { mostThreads, NoMemory, renderParts, threadsWhenFree } from "./render-pool.ts";
@@ -168,7 +169,11 @@ async function resultOf(db: Db | Tx, job: Job): Promise<Asset | undefined> {
 }
 
 /** Renders a project into one file. Finished parts stay on disk, so a second try goes on from there. */
-export async function runExport(services: Services, context: JobContext) {
+export async function runExport(
+  services: Services,
+  context: JobContext,
+  chip: Promise<Chip | null>,
+) {
   const { storage, ffmpeg, projects, assets, jobs, database } = services;
   const { job, signal, progress } = context;
   const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
@@ -181,7 +186,7 @@ export async function runExport(services: Services, context: JobContext) {
     progress(0, "Getting files");
     const files = await fetchFiles(services, partOf(doc, plan), job.ownerId, work, signal);
     const output = join(work, `result.${settings.format}`);
-    await renderFile(context, { doc, plan, settings, files, work, output, services });
+    await renderFile(context, { doc, plan, settings, files, work, output, services, chip });
 
     progress(0.98, "Saving");
     const info = await ffmpeg.probe(output, { signal });
@@ -416,6 +421,8 @@ interface RenderInput {
   files: Record<string, SourceFile>;
   work: string;
   output: string;
+  /** The encoder in this machine's graphics chip, if it has one. */
+  chip: Promise<Chip | null>;
 }
 
 async function renderFile({ signal: jobSignal, progress }: JobContext, input: RenderInput) {
@@ -466,8 +473,8 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     return;
   }
 
-  const makePictures = async () => {
-    const parts = split(plan, work);
+  const makeParts = async (encoder: string[], name: string) => {
+    const parts = split(plan, work, name);
     const missing: Part[] = [];
     for (const part of parts) if (!(await exists(part.path))) missing.push(part);
     let done = missing.reduce((left, p) => left - (p.to - p.from), to - from);
@@ -477,8 +484,6 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
       signal,
       onWait: () => progress(done / (to - from), "Waiting for free memory"),
     });
-    const perThread = Math.ceil(availableParallelism() / mostThreads());
-    const encoder = pictureEncoder(settings, plan, perThread);
     await renderParts({ ...renderWork, encoder }, missing, {
       ...{ signal, threads },
       onFrames: (count) => {
@@ -487,6 +492,19 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
       },
     }).finally(over);
     return parts;
+  };
+  const makePictures = async () => {
+    const chip = isWorthChip(settings, size) && (await input.chip);
+    if (chip) {
+      try {
+        return await makeParts(chipEncoder(chip, settings.quality, fps), `-${chip}`);
+      } catch (err) {
+        signal.throwIfAborted();
+        services.log.warn({ err, chip }, "hardware encoding failed, using software");
+      }
+    }
+    const perThread = Math.ceil(availableParallelism() / mostThreads());
+    return makeParts(pictureEncoder(settings, plan, perThread), "");
   };
 
   const [loudness, parts] = await together<[Loudness | null, Part[]]>([
@@ -515,7 +533,8 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
   });
 }
 
-function split({ from, to, fps }: ExportPlan, work: string): Part[] {
+/** `name` keeps parts of different encoders apart, because those cannot be joined. */
+function split({ from, to, fps }: ExportPlan, work: string, name: string): Part[] {
   // Short videos get smaller parts, so that every thread has something to do. One thread
   // gets two, so that a second try has a finished part to go on from. Free memory has no say
   // here, or a second try would cut other parts.
@@ -525,7 +544,7 @@ function split({ from, to, fps }: ExportPlan, work: string): Part[] {
   for (let start = from; start < to; start += length) {
     const end = Math.min(to, start + length);
     // VP9 fits in MP4 too, and MP4 keeps exact times.
-    parts.push({ from: start, to: end, path: join(work, `part-${start}-${end}.mp4`) });
+    parts.push({ from: start, to: end, path: join(work, `part-${start}-${end}${name}.mp4`) });
   }
   return parts;
 }

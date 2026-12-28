@@ -128,18 +128,19 @@ const CRF = {
 /** Larger than 4K. */
 export const isHuge = ({ width, height }: Size) => width * height > 4096 * 2304;
 
+// The encoder options in BT709 do not reach frames that arrive without a label.
+const LABELS = "setparams=color_primaries=bt709:color_trc=bt709";
+export const COLOURS = `scale=out_color_matrix=bt709:out_range=tv,${LABELS},setsar=1`;
+
 /** Every part of a video uses the same arguments, so the parts can be joined as they are. */
 export function pictureEncoder(
   settings: ExportSettings,
   { fps, size }: Pick<ExportPlan, "fps" | "size">,
   threads: number,
 ): string[] {
-  // The encoder options in BT709 do not reach frames that arrive without a label.
-  const labels = "setparams=color_primaries=bt709:color_trc=bt709";
-  const colours = `scale=out_color_matrix=bt709:out_range=tv,${labels},setsar=1`;
   const common = ["-an", "-threads", String(threads), "-g", String(2 * fps), ...BT709];
   if (settings.format === "webm") {
-    return ["-vf", `${colours},format=yuv420p`, "-c:v", "libvpx-vp9", ...common].concat(
+    return ["-vf", `${COLOURS},format=yuv420p`, "-c:v", "libvpx-vp9", ...common].concat(
       ["-crf", CRF.vp9[settings.quality], "-b:v", "0", "-row-mt", "1"],
       ["-deadline", "good", "-cpu-used", "4"],
     );
@@ -149,7 +150,7 @@ export function pictureEncoder(
     settings.format === "gif" ? ["yuv444p", "8"] : ["yuv420p", CRF.h264[settings.quality]];
   // At 8K this saves a third of the memory and time of the encoder, for a file of the same size.
   const lean = isHuge(size) ? ["-bf", "0", "-refs", "1"] : [];
-  return ["-vf", `${colours},format=${pixels}`, "-c:v", "libx264", ...common, ...lean].concat(
+  return ["-vf", `${COLOURS},format=${pixels}`, "-c:v", "libx264", ...common, ...lean].concat(
     ["-preset", settings.quality === "high" ? "medium" : "veryfast", "-crf", crf],
     ["-video_track_timescale", String(fps * 1000)],
   );

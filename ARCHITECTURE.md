@@ -223,6 +223,11 @@ After a style is applied, `readCorrections` finds what the person changed by han
 could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
 how close edited footage comes to its reference.
 
+`media/hardware.ts` looks at start for a video encoder in the graphics chip, by encoding one frame. MP4
+exports above 1080p, or of high quality, use it, because there the software encoder is slower than the
+drawing. If it fails, software makes the video from the start. `HARDWARE_ENCODING=off` turns it off.
+Only encoders that have made exports on a real chip are tried. `HARDWARE_ENCODING=all` tries the others too.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. The message

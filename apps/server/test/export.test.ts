@@ -13,9 +13,10 @@ import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
-import { forgetSnapshots } from "../src/media/export.ts";
+import { forgetSnapshots, runExport } from "../src/media/export.ts";
 import { ExportSettings, expectedBytes, planExport } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
+import { type Chip, findChip, isWorthChip } from "../src/media/hardware.ts";
 import { registerMediaJobs, sweep } from "../src/media/index.ts";
 import { FrameRenderer } from "../src/media/pictures.ts";
 import {
@@ -256,17 +257,72 @@ test("drawn frames are the same frames, at another size, rate, and format", asyn
   expect(await frameNumbers(part.path)).toEqual([...count(660, 60), ...count(165, 60, 0.25)]);
 }, 60_000);
 
+const colourLabels = (path: string) => {
+  const entries = ["-show_entries", "stream=color_space,color_transfer,color_primaries"];
+  const args = ["-v", "error", "-select_streams", "v", ...entries, "-of", "csv=p=0", path];
+  return execFileSync(server.services.config.FFPROBE_PATH, args).toString().trim();
+};
+
 test("every player is told which colours the video has", async () => {
   const id = await project([cuts(film)], { width: 480, height: 270 });
   for (const format of ["mp4", "webm"]) {
     const { path } = await exported(id, { format, endMs: 500 });
-    const entries = ["-show_entries", "stream=color_space,color_transfer,color_primaries"];
-    const found = execFileSync(server.services.config.FFPROBE_PATH, [
-      ...["-v", "error", "-select_streams", "v", ...entries, "-of", "csv=p=0", path],
-    ]);
-    expect(found.toString().trim()).toBe("bt709,bt709,bt709");
+    expect(colourLabels(path)).toBe("bt709,bt709,bt709");
   }
 }, 60_000);
+
+/** Exports once with this encoder in the graphics chip. Says if software made the video instead. */
+async function exportedWith(chip: Chip | null) {
+  const { jobs } = server.services;
+  const useChip = (encoder: Chip | null) =>
+    jobs.handle("export", (job) => runExport(server.services, job, Promise.resolve(encoder)));
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  useChip(chip);
+  const { path, info } = await exported(id, { format: "mp4", quality: "high" }).finally(() =>
+    registerMediaJobs(server.services),
+  );
+  // Our software encoder signs its work.
+  return { path, info, software: readFileSync(path).includes("x264 - core") };
+}
+
+test("the graphics chip makes the same frames, sound, and colours", async (context) => {
+  const chip = await findChip(server.services.ffmpeg, "proven");
+  if (!chip) return context.skip("This machine has no video encoder.");
+  const { path, info, software } = await exportedWith(chip);
+  expect(software).toBe(false);
+  expect(info.video).toMatchObject({ codec: "h264", width: 480, height: 270, rate: "30/1" });
+  expect(await frameNumbers(path)).toEqual(cutFrames);
+  inSync(await beepsOff(path, cutBeeps), 10);
+  expect(colourLabels(path)).toBe("bt709,bt709,bt709");
+}, 60_000);
+
+test("software takes over when the graphics chip fails", async () => {
+  const missing = process.platform === "darwin" ? "h264_nvenc" : "h264_videotoolbox";
+  const { path, software } = await exportedWith(missing);
+  expect(software).toBe(true);
+  expect(await frameNumbers(path)).toEqual(cutFrames);
+}, 60_000);
+
+test("a kind of graphics chip that nobody has tested is used only when asked for", async () => {
+  // A machine where everything but Apple's encoder works.
+  const run = async (args: string[]) => {
+    if (args.includes("h264_videotoolbox")) throw new Error("No such encoder");
+    return { stdout: Buffer.alloc(0), log: "" };
+  };
+  expect(server.services.config.HARDWARE_ENCODING).toBe("proven");
+  expect(await findChip({ run }, "proven")).toBe(null);
+  expect(await findChip({ run }, "all")).toBe("h264_nvenc");
+  expect(await findChip({ run }, "off")).toBe(null);
+});
+
+test("the graphics chip is used only where it is faster", () => {
+  const worth = (format: "mp4" | "webm", quality: "standard" | "high", height: number) =>
+    isWorthChip(ExportSettings.parse({ format, quality }), { width: (height * 16) / 9, height });
+  expect(worth("mp4", "standard", 1080)).toBe(false);
+  expect(worth("mp4", "high", 1080)).toBe(true);
+  expect(worth("mp4", "standard", 2160)).toBe(true);
+  expect(worth("webm", "high", 2160)).toBe(false);
+});
 
 test("a video inside a graphic has the colours of a video", async () => {
   // Without a note about its colours, as many files are.
