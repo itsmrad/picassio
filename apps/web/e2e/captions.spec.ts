@@ -266,7 +266,7 @@ test("words in the wrong language are written down again, for a price that is sh
   const box = page.getByRole("region", { name: "Transcribe again" });
   await box.getByRole("combobox", { name: "Spoken language" }).click();
   await page.getByRole("option", { name: "French" }).click();
-  await box.getByRole("button", { name: "Transcribe$0.05" }).click();
+  await box.getByRole("button", { name: "Transcribe $0.05" }).click();
   await expect(box.getByText("Listening", { exact: true })).toBeVisible();
   expect(asked).toEqual([{ language: "fr" }]);
 

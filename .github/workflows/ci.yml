@@ -49,6 +49,9 @@ jobs:
       - uses: actions/checkout@v5
       - run: scripts/test-image
   browser:
+    strategy:
+      fail-fast: false
+      matrix: { browser: [chromium, webkit, firefox] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -67,9 +70,23 @@ jobs:
           path: ~/.cache/picassio/models
           key: models-${{ hashFiles('apps/server/src/smart/models.ts') }}
       - run: cd apps/server && npx tsx scripts/fetch-models.ts
-      - run: cd apps/web && npx playwright install --with-deps chromium-headless-shell
+      - run: cd apps/web && npx playwright install --with-deps --only-shell ${{ matrix.browser }}
+      # Firefox plays sound only when there is a sound device. This one goes nowhere. Without
+      # norewinds it takes two seconds to start, which no real device does.
+      - if: matrix.browser == 'firefox'
+        run: |
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=quick norewinds=1
+          pactl set-default-sink quick
       - run: npm run e2e
+        env: { E2E_BROWSER: "${{ matrix.browser }}" }
       # Opens with `npx playwright show-trace`. Anyone can download it: this job must never have a secret.
       - if: failure()
         uses: actions/upload-artifact@v7
-        with: { name: failed-browser-tests, path: apps/web/test-results, retention-days: 5 }
+        with:
+          {
+            name: "failed-browser-tests-${{ matrix.browser }}",
+            path: apps/web/test-results,
+            retention-days: 5,
+          }

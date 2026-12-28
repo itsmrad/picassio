@@ -6,7 +6,15 @@ import { expect, media, test, upload } from "./setup.ts";
 
 const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
-test("an upload survives a lost connection and a reload", async ({ page, project }) => {
+test("an upload survives a lost connection and a reload", async ({
+  page,
+  project,
+  browserName,
+}) => {
+  test.skip(
+    browserName === "webkit",
+    "Tests run in a private window, where Safari keeps no files.",
+  );
   const path = media("long.wav", "sine=440:r=48000:d=420");
   const name = basename(path);
   let parts = 0;
