@@ -15,7 +15,7 @@ import {
 } from "./fit.ts";
 import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Pose, Way } from "./pose.ts";
-import type { Camera, Film } from "./schema.ts";
+import type { Camera, Figure, Film } from "./schema.ts";
 import { SHAPES } from "./shapes.ts";
 import { clamp, during, ease, mix, radians, spring, towards, wander } from "./sums.ts";
 
@@ -46,8 +46,15 @@ interface Subject {
   /** Whoever lies looks up, so the camera has to look down at them. */
   isFlat?: boolean;
   hasSmallFace?: boolean;
+  /** How far a hat stands over the head. */
+  hat?: number;
   id?: string;
 }
+
+/** Hats that are higher than hair, in blocks above the head, as `hats.ts` makes them. */
+const HATS: Record<string, number> = { witch: 0.6, top: 0.42, chef: 0.38, crown: 0.2 };
+const hatOver = (figure: Figure) =>
+  figure.kind === "person" ? (HATS[figure.hat ?? "none"] ?? 0) * figure.size : 0;
 
 /** How much of a person each size shows, in persons: height, width, and where the face is from the top. */
 const SHOWS: Record<Exclude<Camera["size"], "place">, Way> = {
@@ -104,6 +111,7 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
           yaw,
           isPerson: true,
           hasSmallFace: figure.kind === "person" && figure.look === "classic",
+          hat: hatOver(figure),
           isFlat,
           id,
         },
@@ -476,7 +484,7 @@ function framed(
   const around = (s: Subject, all: boolean): Way[] => {
     const sides = [-1, 1].map((n) => s.face.map((v, i) => v + right[i]! * n * s.half) as Way);
     const [x, , z] = s.face;
-    return all ? [...sides, [x, s.floor + s.high, z], [x, s.floor, z]] : sides;
+    return all ? [...sides, [x, s.floor + s.high + (s.hat ?? 0), z], [x, s.floor, z]] : sides;
   };
 
   if (c.size === "place") {
@@ -507,10 +515,10 @@ function framed(
   const deep = list.map((s) => s.face[0] * Math.sin(angle) + s.face[2] * Math.cos(angle));
   const left = Math.min(...across.map((a, i) => a - list[i]!.half));
   const broad = Math.max(...across.map((a, i) => a + list[i]!.half)) - left;
-  const top = Math.max(...list.map((s) => s.floor + s.high));
+  const top = Math.max(...list.map((s) => s.floor + s.high + (s.hat ?? 0)));
   const low = Math.min(...list.map((s) => s.floor));
   const person = one?.isPerson ?? true;
-  const needs = person
+  const bare = person
     ? Math.max(
         tall * needH,
         (one ? tall * needW : broad + tall * 0.06 + (needW - 0.5) * tall * 0.25) / aspect,
@@ -523,7 +531,12 @@ function framed(
   const faceY = Math.max(...list.map((s) => s.face[1]));
   // Faces stand above the middle, so that there is room for words below them.
   // What room is left over goes above and below them alike.
-  const drop = (0.5 - from) * (one ? needs : Math.min(needs, tall * needH));
+  const room = (one ? bare : Math.min(bare, tall * needH)) * from;
+  // A hat is whole, except where only the eyes matter.
+  const over = person && c.size !== "eyes" ? Math.max(0, top + tall * 0.04 - faceY - room) : 0;
+  const more = one ? over : Math.max(0, over - (bare - Math.min(bare, tall * needH)) / 2);
+  const needs = bare + more;
+  const drop = (0.5 - from) * (one ? bare : Math.min(bare, tall * needH)) - more / 2;
   const far = (needs / wide) * zoom + (one ? 0 : (Math.max(...deep) - Math.min(...deep)) * 0.5);
   const flat = deep.reduce((a, b) => a + b, 0) / deep.length;
   // While it comes closer, the face stays where it is in the picture.
