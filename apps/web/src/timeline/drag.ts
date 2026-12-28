@@ -15,7 +15,7 @@ import { accepts, moveClips, newTrack, trimClip, tryOps } from "./edit.ts";
 import { createSnapper } from "./snap.ts";
 import {
   endDrag,
-  HEADER_PX,
+  headerPx,
   ROW_GAP_PX,
   rowHeight,
   rowsOf,
@@ -171,14 +171,14 @@ function scrollAtEdge(scroller: HTMLElement, { x, y }: Point): boolean {
         ? (at - high + EDGE_PX) / 3
         : 0;
   const before = [scroller.scrollLeft, scroller.scrollTop];
-  scroller.scrollLeft += Math.max(-24, Math.min(24, push(x, box.left + HEADER_PX, box.right)));
+  scroller.scrollLeft += Math.max(-24, Math.min(24, push(x, box.left + headerPx(), box.right)));
   scroller.scrollTop += Math.max(-8, Math.min(8, push(y, box.top + TOP_PX, box.bottom)));
   return before[0] !== scroller.scrollLeft || before[1] !== scroller.scrollTop;
 }
 
 /** Time under the pointer. Can be negative while it is over the track names. */
 export function timeAt(scroller: HTMLElement, x: number): number {
-  const left = scroller.getBoundingClientRect().left + HEADER_PX;
+  const left = scroller.getBoundingClientRect().left + headerPx();
   return (x - left + scroller.scrollLeft) / view.getState().pxPerMs;
 }
 

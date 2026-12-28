@@ -8,6 +8,7 @@ import {
 } from "@picassio/core";
 import { useEffect, useMemo } from "react";
 import { useEditor } from "../editor/store.ts";
+import { clipName } from "../timeline/clip.tsx";
 import { Input } from "../ui/input.tsx";
 import { CaptionSections } from "./caption-sections.tsx";
 import { CleanUp } from "./clean-up.tsx";
@@ -131,7 +132,7 @@ function Heading({
   if (clips.length > 1 || !only) {
     return (
       <div className="px-4 pt-1.5 pb-2.5">
-        <h2 className="font-semibold">{clips.length} clips</h2>
+        <h2 className="font-semibold leading-7 touch:leading-11">{clips.length} clips</h2>
         <p className="text-sm text-text-3">
           {alike
             ? "Changes apply to all of them."
@@ -154,6 +155,7 @@ function Heading({
 /** Looks like a title until it is edited. */
 function NameField({ clip }: { clip: Clip }) {
   const { save } = useClipEdit([clip]);
+  const assets = useEditor((s) => s.doc.assets);
   const { typed, setTyped, end } = useTyping((next) => {
     const name = next.trim();
     if (name !== clip.name) save("Rename clip", () => ({ name }));
@@ -161,8 +163,8 @@ function NameField({ clip }: { clip: Clip }) {
   return (
     <Input
       aria-label="Clip name"
-      className="-mx-2 w-[calc(100%+16px)] bg-transparent font-semibold"
-      placeholder={clip.type === "text" ? clip.text.replace(/\s+/g, " ") : KIND[clip.type]}
+      className="-mx-2 w-[calc(100%+16px)] text-ellipsis bg-transparent font-semibold not-focus:placeholder:text-text-1"
+      placeholder={clipName({ ...clip, name: "" }, assets)}
       maxLength={200}
       value={typed ?? clip.name}
       onChange={(event) => setTyped(event.target.value)}

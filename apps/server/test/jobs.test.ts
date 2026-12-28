@@ -1,7 +1,9 @@
-import { and, eq } from "drizzle-orm";
+import { readFile } from "node:fs/promises";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { jobs as rows } from "../src/db/schema.ts";
 import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
+import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -28,6 +30,10 @@ beforeAll(async () => {
     count(ctx);
     throw new PermanentError("The file is damaged.");
   });
+  jobs.handle("breaks", async ({ job }) => {
+    await BREAKS[job.payload.how as keyof typeof BREAKS]();
+    return {};
+  });
   jobs.handle(
     "slow",
     ({ signal, progress }) =>
@@ -50,6 +56,14 @@ beforeAll(async () => {
   await jobs.start(3);
 });
 afterAll(() => server.close());
+
+const BREAKS = {
+  file: () => readFile("/no/such/folder/secret"),
+  database: () => server.services.database.db.execute(sql`select * from no_such_table`),
+  ffmpeg: () => Promise.reject(new FfmpegError("[error] /data/work/a.mp4: Invalid data")),
+  "ffmpeg in another thread": () => Promise.reject(new Error("[error] /data/work/a.mp4: Invalid")),
+  "our own words": () => Promise.reject(new Error("The website is busy. Try again.")),
+};
 
 const enqueue = (type: string, extra = {}) =>
   server.services.jobs.enqueue({ type, ownerId: ana.userId, payload: {}, ...extra });
@@ -97,6 +111,19 @@ test("tries again after a failure, but not a permanent one", async () => {
   expect(attempts[hopeless.id]).toBe(1);
   expect((await reach(flaky.id, "succeeded")).error).toBeNull();
   expect(attempts[flaky.id]).toBe(2);
+});
+
+test("a failed job does not name files, queries, or programs of the server", async () => {
+  const told: Record<string, string> = {};
+  for (const how of Object.keys(BREAKS)) {
+    const { id } = await enqueue("breaks", { payload: { how }, maxAttempts: 1 });
+    told[how] = (await reach(id, "failed")).error;
+  }
+  const { "our own words": ours, ...inside } = told;
+  expect(ours).toBe("The website is busy. Try again.");
+  expect(new Set(Object.values(inside))).toEqual(
+    new Set(["Something went wrong on our side. Please try again."]),
+  );
 });
 
 test("reports progress, cancels, and runs again on request", async () => {

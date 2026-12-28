@@ -1,5 +1,6 @@
 import { Check, Search } from "lucide-react";
 import { type KeyboardEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { helpAction } from "../help/help-dialog.tsx";
 import { themeActions } from "../lib/theme.ts";
 import { cx } from "./cx.ts";
 import { Dialog } from "./dialog.tsx";
@@ -27,7 +28,7 @@ export const findAction: Action = {
   // Holding the keys that just closed it must not open it again.
   run: (event) => event.repeat || outOfFullScreen(() => useCommandMenu.setState({ open: true })),
 };
-const ALWAYS = [findAction, ...themeActions];
+const ALWAYS = [findAction, helpAction, ...themeActions];
 
 /** Finds and runs every action by its name. Panels add theirs with `useActions`. Render it once. */
 export function CommandMenu() {

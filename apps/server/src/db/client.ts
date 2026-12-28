@@ -52,13 +52,18 @@ const HELD_FOR_MS = 12_000;
 /**
  * Embedded Postgres does not notice a second process in its folder, and the two would overwrite each
  * other's data. The system frees a socket when its process dies, however that happens.
- * shortcut: processes with different temporary folders do not see each other, move the socket if
+ * shortcut: containers that share a folder do not see each other, use a lock inside the folder if
  * that ever matters.
  */
 async function holdFolder(dir: string): Promise<() => Promise<void>> {
   const name = `picassio-${createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 24)}`;
-  const isWindows = process.platform === "win32";
-  const path = isWindows ? `\\\\.\\pipe\\${name}` : join(tmpdir(), `${name}.sock`);
+  // On Linux and Windows the name is no file, so a process that dies leaves nothing behind.
+  const names: Partial<Record<NodeJS.Platform, string>> = {
+    linux: `\0${name}`,
+    win32: `\\\\.\\pipe\\${name}`,
+  };
+  const noFile = names[process.platform];
+  const path = noFile ?? join(tmpdir(), `${name}.sock`);
   const deadline = Date.now() + HELD_FOR_MS;
   for (;;) {
     const holder = createServer((socket) => socket.destroy()).unref();
@@ -67,20 +72,23 @@ async function holdFolder(dir: string): Promise<() => Promise<void>> {
     });
     if (!problem) return () => new Promise((resolve) => holder.close(() => resolve()));
     if (problem.code !== "EADDRINUSE") throw problem;
-    const isLeftOver = await new Promise<boolean>((resolve) => {
-      const socket = connectTo(path, () => {
-        socket.destroy();
-        resolve(false);
-      });
-      socket.once("error", ({ code }: NodeJS.ErrnoException) =>
-        resolve(code === "ECONNREFUSED" || code === "ENOENT"),
-      );
-    });
-    if (isLeftOver) await rm(path, { force: true });
+    // shortcut: two processes that find the same left-over file at once can both get in, use a
+    // system lock if servers ever run where the name is a file.
+    if (!noFile && (await isLeftOver(path))) await rm(path, { force: true });
     else if (Date.now() < deadline) await sleep(200);
     else throw new Error(`Another server is using the database in ${dir}. Stop it first.`);
   }
 }
+
+const isLeftOver = (file: string) =>
+  new Promise<boolean>((resolve) => {
+    const socket = connectTo(file, () => {
+      socket.destroy();
+      resolve(false);
+    });
+    // A file that is gone was removed by its owner or by another process, which may hold it by now.
+    socket.once("error", ({ code }: NodeJS.ErrnoException) => resolve(code === "ECONNREFUSED"));
+  });
 
 async function openEmbedded(dir?: string): Promise<Database> {
   if (dir) mkdirSync(dir, { recursive: true });

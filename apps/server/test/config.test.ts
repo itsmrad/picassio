@@ -23,6 +23,11 @@ test("refuses settings that would lose data or break later", () => {
   expect(load({ ...secrets, ENCRYPTION_KEY: "too short" })).toThrow("32 bytes");
   const key = Buffer.alloc(32, 1).toString("base64");
   expect(load({ ...secrets, ENCRYPTION_KEY: key })).not.toThrow();
+  // On a public address, the looser rules of development would be open to everyone.
+  const APP_URL = "https://app.example.com";
+  expect(load({ APP_URL })).toThrow("NODE_ENV=production");
+  expect(load({ ...secrets, ENCRYPTION_KEY: key, APP_URL })).not.toThrow();
+  expect(load({ APP_URL: "http://192.168.1.20:5173" })).not.toThrow();
 });
 
 test("limits the size of every request that is not an upload", async () => {
@@ -67,19 +72,27 @@ test("cookies of a server on https are kept from scripts, other sites, and plain
   }
 }, 30_000);
 
-test("a live server on plain http says at start what to do about it", async () => {
+test("a live server says at start which settings are not safe for others", async () => {
   const secret = Buffer.alloc(32, 1).toString("base64");
-  const startedWith = async (NODE_ENV: string, APP_URL: string) => {
+  const startedWith = async (NODE_ENV: string, APP_URL: string, more = {}) => {
     let logged = "";
     const write = (line: string) => {
       logged += line;
     };
     const log = pino({}, { write });
-    const settings = { NODE_ENV, APP_URL, AUTH_SECRET: secret, ENCRYPTION_KEY: secret };
+    const settings = { NODE_ENV, APP_URL, AUTH_SECRET: secret, ENCRYPTION_KEY: secret, ...more };
     await (await testServer(settings, { log })).close();
     return logged;
   };
   expect(await startedWith("production", "http://app.example.com")).toMatch(/set APP_URL to/);
   expect(await startedWith("production", "https://app.example.com")).not.toMatch(/APP_URL/);
   expect(await startedWith("development", "http://localhost:5173")).not.toMatch(/APP_URL/);
+
+  const live = (more = {}) => startedWith("production", "https://app.example.com", more);
+  expect(await live()).toMatch(/TRUSTED_PROXY is not set/);
+  expect(await live({ TRUSTED_PROXY: "10.0.0.1" })).not.toMatch(/TRUSTED_PROXY/);
+  const open = { ALLOW_LOCAL_MODELS: "true", WEBHOOK_ALLOW_PRIVATE: "true" };
+  const warned = await live(open);
+  for (const name of Object.keys(open)) expect(warned).toContain(`${name} is on`);
+  expect(await startedWith("production", "http://localhost:8787", open)).not.toMatch(/is on/);
 }, 60_000);

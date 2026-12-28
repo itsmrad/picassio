@@ -1,6 +1,4 @@
-import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
-
 import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -84,7 +82,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           throw new AppError(413, "part_too_large", `Send parts of up to ${MAX_PART_BYTES} bytes.`);
         }
         if (!c.req.raw.body) throw new AppError(400, "empty", "The part has no data.");
-        const body = Readable.fromWeb(c.req.raw.body as ReadableStream);
+        const body = c.req.raw.body as ReadableStream;
         return c.json({
           received: await assets.appendPart(asset, c.req.valid("query").offset, body),
         });
