@@ -234,8 +234,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 
 - Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
-- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit.
-  To propose instead, the same tools build on a draft, and the edits wait for a yes.
+- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit
+  or undo. To propose instead, the same tools build on a draft, and the edits wait for a yes.
 - When somebody else changes the project during an answer, further edits are refused until the agent
   has read it again, even if the change had nothing to do with the edit before.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
@@ -245,8 +245,9 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   takes its edits back but keeps what was paid for. The new try is told to use that, and has a budget of
   its own.
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
-  marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
-  video can at worst spoil the open project, and spend what one message may.
+  marked part it sees only short ids. All of it is cut to a length, because a project can come from
+  anybody. Tools take no project, owner, address, or command, so a hostile video can at worst spoil the
+  open project, and spend what one message may.
 - `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
   job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key

@@ -10,12 +10,12 @@ import { newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
-import type { SpendContext, Spending } from "../ai/spending.ts";
+import { checkJob, type SpendContext, type Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
-import { AppError } from "../errors.ts";
+import { AppError, inQuotes } from "../errors.ts";
 import type { Job, JobContext, Jobs } from "../jobs/queue.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import { convert, isSeeThrough } from "../media/convert.ts";
@@ -310,6 +310,9 @@ export class Generate {
     const generation = await this.setAside(context, request, newId("tsk"));
     try {
       return await database.db.transaction(async (tx) => {
+        // Again, in the step that makes the asset. Whoever takes over after a stop looks for it, and
+        // orders another when it is not there yet.
+        if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
         const asset = await assets.create(
           {
             id,
@@ -578,8 +581,8 @@ export class Generate {
     return ids.map((id) => {
       const asset = found.find((a) => a.id === id);
       if (!asset) throw new AppError(404, "not_found", `There is no asset ${id}.`);
-      if (asset.status !== "ready") refuse(`"${asset.name}" is not ready yet.`);
-      if (asset.kind === "audio") refuse(`"${asset.name}" is not a picture or a video.`);
+      if (asset.status !== "ready") refuse(`${inQuotes(asset.name)} is not ready yet.`);
+      if (asset.kind === "audio") refuse(`${inQuotes(asset.name)} is not a picture or a video.`);
       return asset;
     });
   }
