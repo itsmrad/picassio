@@ -60,9 +60,11 @@ export function addText(editor: Editor) {
 
 /** `flip` does the opposite of the "close gaps" setting, once. */
 export function remove(editor: Editor, flip = false) {
-  const { doc, selection, commit } = editor.getState();
+  const { doc, selection, commit, say } = editor.getState();
   const main = mainTrack(doc);
-  if (!selection.length && main) return closeGap(editor, main.id);
+  if (!selection.length) {
+    return main && inGap(doc, main.id) ? closeGap(editor, main.id) : say("Select a clip first.");
+  }
   const ops = removeClips(
     doc,
     selection,

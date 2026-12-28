@@ -2,6 +2,13 @@ import { type ProjectDoc, projectDurationMs, type Track } from "@picassio/core";
 import { createStore, useStore } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 
+export interface Arriving {
+  assetId: string;
+  name: string;
+  trackId: string;
+  ms: number;
+}
+
 /** How the timeline is being looked at, and what is being dragged on it. Nothing here is saved. */
 export interface ViewState {
   pxPerMs: number;
@@ -29,6 +36,8 @@ export interface ViewState {
   newTrack: "above" | "below" | null;
   /** Shown by the preview instead of the playhead position, so a trim can be seen. */
   peekMs: number | null;
+  /** Files dropped from the computer that still have to arrive. */
+  arriving: Arriving[];
   dragging: boolean;
 }
 
@@ -50,6 +59,7 @@ export const view = createStore<ViewState>()(
       marquee: null,
       newTrack: null,
       peekMs: null,
+      arriving: [],
       dragging: false,
     }),
   ),
@@ -69,7 +79,7 @@ export const endDrag = () =>
 
 export const HEADER_PX = 152;
 export const RULER_PX = 22;
-export const MARKERS_PX = 20;
+export const MARKERS_PX = 24;
 export const ROW_GAP_PX = 3;
 /** Above the first track. This part stays in place while the tracks scroll. */
 export const TOP_PX = RULER_PX + MARKERS_PX + ROW_GAP_PX;

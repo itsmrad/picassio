@@ -207,7 +207,7 @@ test("volume, fades, speed, detached sound, and transitions", async ({ project }
   await page.getByRole("menuitemcheckbox", { name: "2x", exact: true }).click();
   await expect.poll(async () => (await clip("c")).durationMs).toBe(2000);
 
-  await page.getByRole("button", { name: "Add transition" }).first().click({ force: true });
+  await page.locator("[data-cut]").first().click({ force: true });
   await page.getByRole("menuitemcheckbox", { name: "Crossfade" }).click();
   await expect
     .poll(async () => (await clip("b")).transitionIn)
@@ -441,6 +441,29 @@ test("the ruler and the waveforms follow the theme", async ({ project }) => {
   await expect.poll(drawn).not.toBe(dark);
 });
 
+test("arrow keys reach clips that are too far away or too narrow to be drawn", async ({
+  project,
+}) => {
+  const { page, open } = project;
+  const text = { type: "text", text: "Title" } as const;
+  await open(
+    [0, 1_200_000, 1_200_400].map((startMs, i) => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { id: `t${i}`, startMs, durationMs: 400, ...text },
+    })),
+  );
+  // The whole video fits, so each title is less than a pixel wide.
+  await expect(project.clip("t0")).toHaveCount(0);
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await expect(project.clip("t0")).toBeFocused();
+  for (const id of ["t1", "t2"]) {
+    await page.keyboard.press("ArrowRight");
+    await expect(project.clip(id)).toBeFocused();
+    await expect(project.clip(id)).toBeInViewport();
+  }
+});
+
 test("pictures stretch during a zoom and are drawn again when it stops", async ({ project }) => {
   const { page, open } = project;
   await open(three(project));
@@ -556,6 +579,9 @@ test("the focused clip keeps focus while it is out of sight", async ({ project }
   await expect(project.clip("v1")).toBeFocused();
   // Once the zoom is over too, and on to a clip that was not drawn.
   await page.waitForTimeout(300);
+  await expect(project.clip("v1")).toBeFocused();
+  // Another window comes to the front: the browser says the clip lost focus, but it is still active.
+  await project.clip("v1").dispatchEvent("focusout");
   await expect(project.clip("v1")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(project.clip("v2")).toBeFocused();

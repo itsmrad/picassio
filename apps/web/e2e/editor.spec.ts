@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./base.ts";
 import { addTitle, newProject, renameTo, savedTitles, signUp, titles } from "./helpers.ts";
 
 const widthOf = (page: Page, panel: string) =>
@@ -41,6 +41,29 @@ test("shortcuts are listed, and stay quiet while typing", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("Undo");
 });
 
+test("undo and redo are off when there is nothing, and say so", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  const undo = page.getByRole("button", { name: "Undo" });
+  const redo = page.getByRole("button", { name: "Redo" });
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+  await undo.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Nothing to undo");
+  await addTitle(page, "Hello");
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect.poll(() => titles(page)).toEqual([]);
+  await expect(undo).toBeDisabled();
+  await redo.click();
+  await expect.poll(() => titles(page)).toEqual(["Hello"]);
+  await expect(redo).toBeDisabled();
+  // Redo does not wait for a slow history.
+  await page.route("**/history*", () => {});
+  await undo.click();
+  await expect(redo).toBeEnabled();
+});
+
 test("a change in one window reaches the other", async ({ page }) => {
   await signUp(page);
   await newProject(page);
@@ -70,7 +93,36 @@ test("the sample opens, and history and versions bring earlier states back", asy
   await expect.poll(clips).toBe(0);
   await page.getByRole("button", { name: "History" }).click();
   await page.getByRole("button", { name: "Restore As it was" }).click();
+  await expect(page.getByText("Undo brings back what you had.").first()).toBeVisible();
   await expect.poll(clips).toBe(4);
+  await page.getByRole("button", { name: "Restore As it was" }).click();
+  await expect(page.getByText("Nothing changed.").first()).toBeVisible();
+});
+
+test("a version name typed while another one is being saved stays", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await page.getByRole("button", { name: "History" }).click();
+  await page.getByRole("tab", { name: "Versions" }).click();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/versions", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  const name = page.getByLabel("Version name");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await name.fill("First");
+  await save.click();
+  await name.fill("Second");
+  answer();
+  await expect(page.getByRole("button", { name: "Restore First" })).toBeVisible();
+  await expect(name).toHaveValue("Second");
+  await save.click();
+  await expect(page.getByRole("button", { name: "Restore Second" })).toBeVisible();
+  await expect(name).toHaveValue("");
 });
 
 test("on a phone the offline warning can be read, and buttons fit a finger", async ({ page }) => {
@@ -82,7 +134,9 @@ test("on a phone the offline warning can be read, and buttons fit a finger", asy
   const text = page.getByText("Not saved. No connection, keep this tab open.");
   await expect(text).toBeVisible();
   expect(await text.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-  for (const button of await page.getByRole("banner").getByRole("button").all()) {
+  const buttons = page.locator("header").first().getByRole("button");
+  await expect(buttons).toHaveCount(6);
+  for (const button of await buttons.all()) {
     const box = (await button.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
   }

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { History as HistoryIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
@@ -21,7 +22,12 @@ export function History() {
       label="History"
       open={open}
       onOpenChange={setOpen}
-      trigger={<Button look="quiet">History</Button>}
+      trigger={
+        <Button look="quiet" aria-label="History" className="max-md:w-11 max-md:px-0">
+          <HistoryIcon aria-hidden className="md:hidden" />
+          <span className="max-md:hidden">History</span>
+        </Button>
+      }
       className="w-85 p-0!"
     >
       <Tabs
@@ -49,7 +55,13 @@ function Changes() {
   });
   const rows = historyRows(history.data ?? []);
   if (history.error)
-    return <EmptyState title="The history did not load" hint={history.error.message} />;
+    return (
+      <EmptyState
+        title="The history did not load"
+        hint={history.error.message}
+        action={<Button onClick={() => history.refetch()}>Try again</Button>}
+      />
+    );
   if (history.data && !rows.length) {
     return (
       <EmptyState title="No changes yet" hint="Everything you or the agent edits is listed here." />
@@ -62,10 +74,11 @@ function Changes() {
           <div className={cx("min-w-0 flex-1", row.undone && "text-text-2")}>
             <p className={cx("truncate", row.undone && "line-through")}>
               {row.label}
-              {row.count > 1 && !row.byAgent && ` (${row.count} times)`}
+              {row.count > 1 &&
+                (row.byAgent ? ` and ${row.count - 1} more` : ` (${row.count} times)`)}
             </p>
             <p className="truncate text-sm text-text-2">
-              {row.byAgent && `Agent, ${row.count === 1 ? "1 change" : `${row.count} changes`}, `}
+              {row.byAgent && "Agent, "}
               {ago(row.createdAt)}
               {row.undone && ", undone"}
             </p>
@@ -97,8 +110,9 @@ function Versions() {
   const save = useMutation({
     mutationFn: (json: { name: string }) =>
       read(api.projects[":id"].versions.$post({ param: { id }, json })),
-    onSuccess: () => {
-      setName("");
+    onSuccess: (_, saved) => {
+      // Another name may have been typed while this one was being saved.
+      setName((typed) => (typed.trim() === saved.name ? "" : typed));
       void queries.invalidateQueries({ queryKey: key });
     },
     onError: complain,
@@ -106,9 +120,15 @@ function Versions() {
   const restore = useMutation({
     mutationFn: async (version: { id: string; name: string }) => {
       const param = { id, versionId: version.id };
-      await read(api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }));
+      const { effects } = await read(
+        api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }),
+      );
       await catchUp();
-      toast(`Back to "${version.name}". Undo brings back what you had.`);
+      toast(
+        effects.length
+          ? `Back to "${version.name}". Undo brings back what you had.`
+          : `Nothing changed. The project is the same as "${version.name}".`,
+      );
     },
     onError: complain,
   });
@@ -132,7 +152,11 @@ function Versions() {
         </Button>
       </form>
       {versions.error && (
-        <EmptyState title="The versions did not load" hint={versions.error.message} />
+        <EmptyState
+          title="The versions did not load"
+          hint={versions.error.message}
+          action={<Button onClick={() => versions.refetch()}>Try again</Button>}
+        />
       )}
       {versions.data?.length === 0 && (
         <EmptyState

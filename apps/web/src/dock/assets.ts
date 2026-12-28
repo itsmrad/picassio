@@ -13,13 +13,46 @@ const EVERYTHING = "everything";
 const keyOf = (projectId: string | null) => ["assets", projectId ?? EVERYTHING] as const;
 
 // shortcut: the server lists the newest 500 files. Add paging when someone has more.
-/** Media added in one project, or with `null` everything the person has. */
+/** Media added or used in one project, or with `null` everything the person has. */
 export const useAssets = (projectId: string | null) =>
   useQuery({
     queryKey: keyOf(projectId),
     queryFn: (): Promise<Asset[]> =>
       read(api.assets.$get({ query: projectId ? { projectId } : {} })),
   });
+
+/**
+ * Waits until an asset is ready or has failed. null when it was removed, or when `signal` says that
+ * nobody waits any more.
+ */
+export function whenReady(
+  queries: QueryClient,
+  projectId: string,
+  assetId: string,
+  signal: AbortSignal,
+): Promise<Asset | null> {
+  const cache = queries.getQueryCache();
+  let listed = false;
+  return new Promise((resolve) => {
+    const done = (asset: Asset | null) => {
+      stop();
+      signal.removeEventListener("abort", check);
+      resolve(asset);
+    };
+    const check = () => {
+      if (signal.aborted) return done(null);
+      const list = queries.getQueryData<Asset[]>(keyOf(projectId));
+      if (!list) return;
+      const asset = list.find((a) => a.id === assetId);
+      if (asset?.status === "ready" || asset?.status === "failed") return done(asset);
+      if (listed && !asset) return done(null);
+      listed ||= !!asset;
+    };
+    const stop = cache.subscribe(check);
+    signal.addEventListener("abort", check);
+    check();
+  });
+}
 
 /** Puts a new or changed asset into every list it belongs to. */
 export function applyAsset(queries: QueryClient, asset: Asset) {

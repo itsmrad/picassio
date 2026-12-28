@@ -2,13 +2,16 @@ import { Ellipsis, Film } from "lucide-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
+import { ACCEPT } from "../dock/uploads.ts";
 import { ago, length } from "../lib/format.ts";
+import { inkOn } from "../lib/ink.ts";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
+import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
 import {
   FORMATS,
@@ -25,20 +28,28 @@ const SEARCH_FROM = 8;
 export function ProjectsPage() {
   const projects = useProjects();
   const create = useCreateProject();
+  const picker = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const all = projects.data ?? [];
   const words = search.trim().toLowerCase();
   const found = all.filter((project) => project.name.toLowerCase().includes(words));
 
+  const startFrom = (files: File[]) => {
+    if (files.length && !create.isPending) create.mutate({ ...MATCH_FIRST, files });
+  };
   const newProject = (
     <Menu
       align="end"
-      items={[MATCH_FIRST, ...FORMATS].map((format) => ({
-        label: format.label,
-        onSelect: () => create.mutate(format),
-      }))}
+      items={[
+        ...[MATCH_FIRST, ...FORMATS].map((format) => ({
+          label: format.label,
+          onSelect: () => create.mutate(format),
+        })),
+        "separator",
+        { label: "From my files", onSelect: () => picker.current?.click() },
+      ]}
     >
-      <Button look={all.length ? "primary" : "secondary"} busy={create.isPending}>
+      <Button look={projects.data?.length === 0 ? "secondary" : "primary"} busy={create.isPending}>
         New project
       </Button>
     </Menu>
@@ -46,7 +57,20 @@ export function ProjectsPage() {
 
   return (
     <Page wide>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <DropToStart onFiles={startFrom} />
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        accept={ACCEPT}
+        aria-label="Files for a new project"
+        className="hidden"
+        onChange={({ target }) => {
+          startFrom([...(target.files ?? [])]);
+          target.value = "";
+        }}
+      />
+      <div className="mb-4 flex flex-wrap items-center gap-2 max-md:-mt-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Projects
         </h1>
@@ -62,7 +86,7 @@ export function ProjectsPage() {
         )}
         <Link
           href="/bin"
-          className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Bin
         </Link>
@@ -82,7 +106,7 @@ export function ProjectsPage() {
         <EmptyState
           className="py-24"
           title="Make your first video"
-          hint="Open the sample to see how the editor works. It takes a minute, and you can change anything in it."
+          hint="Open the sample to see how the editor works, or drop your videos, pictures, and music here."
           action={
             <Button
               look="primary"
@@ -110,13 +134,14 @@ export function ProjectsPage() {
   );
 }
 
-const GRID = "grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-4 gap-y-6";
+const GRID =
+  "grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-4 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-y-6";
 
 /** Grey cells, but only when loading is slow enough to notice. */
 const Loading = () => (
   <div role="status" aria-label="Loading projects" className={`${GRID} animate-late`}>
     {["a", "b", "c", "d", "e"].map((key) => (
-      <div key={key} className="h-48 rounded-control bg-bg-2" />
+      <div key={key} className="h-48 rounded-control bg-bg-0" />
     ))}
   </div>
 );
@@ -172,7 +197,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
                 ref={options}
                 type="button"
                 aria-label={`Options for ${project.name}`}
-                className="grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
+                className="-mr-1.5 grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
               >
                 <Ellipsis aria-hidden className="size-4" />
               </button>
@@ -201,14 +226,16 @@ function ProjectCell({ project }: { project: ProjectItem }) {
 /** The first picture of the project, in the project's own shape. */
 function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) {
   const [broken, setBroken] = useState(false);
-  const wide = canvas.width >= canvas.height;
+  const shape = canvas.width / canvas.height;
   return (
     <div
       style={{
-        aspectRatio: `${canvas.width} / ${canvas.height}`,
+        aspectRatio: shape,
+        // The cell is 168 pixels high inside its padding.
+        width: `min(100%, ${168 * shape}px)`,
         backgroundColor: canvas.background,
       }}
-      className={`grid place-items-center overflow-hidden rounded-clip outline outline-line ${wide ? "w-full" : "h-full"}`}
+      className="grid place-items-center overflow-hidden rounded-clip outline outline-line"
     >
       {coverAssetId && !broken ? (
         <img
@@ -221,7 +248,8 @@ function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) 
       ) : (
         <Film
           aria-hidden
-          className="size-5 text-[#fff]/40 mix-blend-difference"
+          className="size-5 opacity-40"
+          color={inkOn(canvas.background)}
           strokeWidth={1.5}
         />
       )}

@@ -1,6 +1,7 @@
 import { del, get as getFile, set as keepFile, keys, createStore as openFiles } from "idb-keyval";
 import { create } from "zustand";
 import { ApiError, api, read } from "../lib/api.ts";
+import { toast } from "../ui/toast.tsx";
 
 /**
  * Sends files in parts, two files at a time. A lost connection pauses an upload; the file is kept
@@ -73,12 +74,25 @@ export function mediaType(file: Pick<File, "name" | "type">): string | null {
 }
 
 /** Starts uploading. Returns one sentence for each file that could not be added. */
-export async function addFiles(chosen: File[], projectId: string): Promise<string[]> {
+export async function addFiles(
+  chosen: File[],
+  projectId: string,
+  onStart?: (assetId: string, file: File) => void,
+): Promise<string[]> {
   const problems: string[] = [];
   for (const file of chosen) {
     const mime = mediaType(file);
     if (!mime) {
       problems.push(`We can't read ${file.name}. Use MP4, MOV, WebM, JPG, PNG, MP3 or WAV.`);
+      continue;
+    }
+    // A folder can be named like a video. Only reading it tells.
+    const readable = await file
+      .slice(0, 1)
+      .arrayBuffer()
+      .then(Boolean, () => false);
+    if (!readable) {
+      problems.push(`We can't open ${file.name}. If it is a folder, add the files in it.`);
       continue;
     }
     if (!file.size) {
@@ -90,6 +104,7 @@ export async function addFiles(chosen: File[], projectId: string): Promise<strin
         api.assets.$post({ json: { name: file.name, mime, sizeBytes: file.size, projectId } }),
       );
       begin(asset.id, file);
+      onStart?.(asset.id, file);
       if (file.size <= MAX_KEPT_BYTES) {
         // A full disk or a private window only means the file must be chosen again after a reload.
         void keepFile(asset.id, file, files)
@@ -103,6 +118,15 @@ export async function addFiles(chosen: File[], projectId: string): Promise<strin
     }
   }
   return problems;
+}
+
+/** Says what `addFiles` returned: a message for each file, and never so many that they hide the work. */
+export function sayProblems(problems: string[]) {
+  const shown =
+    problems.length > 3
+      ? [...problems.slice(0, 2), `${problems.length - 2} more files were not added.`]
+      : problems;
+  for (const text of shown) toast(text, { kind: "error" });
 }
 
 function begin(assetId: string, file: File) {
