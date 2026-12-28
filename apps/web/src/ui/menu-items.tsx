@@ -122,3 +122,8 @@ export function MenuItems({ parts, items, later }: Props) {
     );
   });
 }
+
+/** Makes the items only when the menu is there to hold them. */
+export const LateItems = ({ items, ...rest }: Omit<Props, "items"> & { items(): MenuEntry[] }) => (
+  <MenuItems items={items()} {...rest} />
+);

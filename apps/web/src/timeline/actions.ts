@@ -176,6 +176,14 @@ export function timelineActions(editor: Editor) {
       keys: ["m"],
       blocked: () => act.cannotMark(editor),
     }),
+    comment: action(
+      "Add comment",
+      () => {
+        playback.getState().pause();
+        view.setState({ comment: act.playheadFrame(doc()) });
+      },
+      { keys: ["c"] },
+    ),
     snapping: action(
       "Snapping on or off",
       () => view.setState((s) => ({ snapping: !s.snapping })),
