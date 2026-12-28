@@ -80,6 +80,8 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
             event.dataTransfer.effectAllowed = "copy";
           }}
           onDoubleClick={() => add(asset)}
+          // A screen reader sends a click that no pointer made. One of a pointer counts from 1.
+          onClick={(event) => event.detail === 0 && add(asset)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             event.preventDefault();

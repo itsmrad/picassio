@@ -1,6 +1,7 @@
 import { clipEnd, findClip, frameMs, projectDurationMs } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type MouseEvent, useState } from "react";
+import { flushSync } from "react-dom";
 import { clock } from "../dock/clock.ts";
 import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
 import { MissingLetters } from "../dock/missing-letters.tsx";
@@ -82,7 +83,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const captions = doc.tracks.some((t) => t.role === "captions" && !t.hidden && t.clips.length > 0);
   const chosen = selection.flatMap((id) => findClip(doc, id)?.clip ?? []);
 
-  const start = async () => {
+  const start = async ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
     setBusy(true);
     try {
       // After playing, the playhead rests at the very end, where there is no picture.
@@ -106,7 +107,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     } catch (error) {
       setProblem((error as Error).message);
     }
-    setBusy(false);
+    flushSync(() => setBusy(false));
+    // A busy button cannot hold the focus.
+    if (document.activeElement === document.body) button.focus();
   };
 
   const saveCaptions = async (kind: "srt" | "vtt") => {

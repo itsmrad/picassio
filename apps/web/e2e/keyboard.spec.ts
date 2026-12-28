@@ -2,6 +2,7 @@ import type { ProjectDoc } from "@picassio/core";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { PASSWORD } from "./helpers.ts";
 import { makeImage, makeVideo } from "./media.ts";
+import { test as inProject, media, upload } from "./setup.ts";
 
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
@@ -190,4 +191,33 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Projects" })).toBeFocused();
   await tabTo(page, page.getByRole("link", { name: "Keys only" }));
+});
+
+inProject(
+  "a click that no pointer made adds a file, and a double-click adds it once",
+  async ({ page, project }) => {
+    const count = async () => (await project.doc()).tracks.flatMap((t) => t.clips).length;
+    await upload(page, media("beach.mp4", "testsrc2=s=320x180:r=30:d=2"));
+    const card = page.getByRole("button", { name: /^Add .*beach\.mp4 to the timeline$/ });
+    await card.evaluate((e: HTMLElement) => e.click());
+    await expect.poll(count).toBe(1);
+    await card.click();
+    await card.dblclick();
+    await expect.poll(count).toBe(2);
+    // Each clip is one step, so a second undo that empties the timeline proves there were two.
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect.poll(count).toBe(1);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect.poll(count).toBe(0);
+  },
+);
+
+inProject("the focus stays in the side panel after adding a graphic", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add Title", exact: true }).press("Enter");
+  await expect(page.getByRole("tab", { name: "Inspect" })).toHaveAttribute("aria-selected", "true");
+  await expectFocusIn(page, "Side panel");
+  await expect
+    .poll(async () => (await project.doc()).tracks.flatMap((t) => t.clips).length)
+    .toBe(1);
 });
