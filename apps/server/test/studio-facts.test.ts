@@ -4,6 +4,7 @@ import {
   hiddenFigures,
   inventedFigures,
   misspelledNames,
+  otherFigures,
   shows,
   thinProblems,
 } from "../src/studio/facts.ts";
@@ -196,22 +197,33 @@ test("a chart may start from nothing, and has notes on its first line only", () 
   expect(trend({ y: 12000, y2: 17300, note: "Here" })[0]).toContain("first line only");
 });
 
-test("a picture says something new, in words that can be understood", () => {
-  expect(thinProblems("compare", { rows: [{}] })).toHaveLength(1);
+test("words on screen are said once, and a bar has a name", () => {
   const twice = { rows: [{ left: "The smaller part" }, { left: "The smaller part" }] };
-  expect(thinProblems("compare", twice)[0]).toContain("twice");
-  const both = { rows: [{ left: "$100 a month", right: "$100 a month" }, {}] };
-  expect(thinProblems("compare", both)).toEqual([]);
-  const balls = {
-    ...{ left: { name: "Small ball" }, right: { name: "Giant ball" } },
-    rows: [
-      { left: "Small", right: "Giant" },
-      { left: "A handful", right: "A truckload" },
-    ],
-  };
-  expect(thinProblems("compare", balls)).toHaveLength(2);
+  expect(thinProblems(twice)[0]).toContain("twice");
+  const both = { rows: [{ left: "$100 a month", right: "$100 a month" }] };
+  expect(thinProblems(both)).toEqual([]);
   const labels = [{ label: "$17,300" }, { label: "1990" }, { label: "Growth on $262,000" }];
-  expect(thinProblems("bars", { bars: labels })).toEqual([expect.stringContaining('"$17,300"')]);
+  expect(thinProblems({ bars: labels })).toEqual([expect.stringContaining('"$17,300"')]);
+});
+
+test("a figure on screen is the figure that is said in its scene", () => {
+  const scene = {
+    narration: "At sixty he has about $122,000. About $86,000 of it is growth.",
+    mustShow: ["$36,000 paid in"],
+  };
+  const number = (value: number) =>
+    otherFigures("number", { value, prefix: "$", label: "Growth", from: 122000 }, scene);
+  expect(number(86000)).toEqual([]);
+  expect(number(36000)).toEqual([]);
+  expect(number(17300)[0]).toContain("$17300 while the narrator says sixty and 122,000 and 86,000");
+  const parts = (...values: number[]) =>
+    otherFigures("share", { parts: values.map((value) => ({ label: "Part", value })) }, scene);
+  expect(parts(86000, 36000)).toEqual([]);
+  expect(parts(5300, 12000)).toHaveLength(1);
+  // Nothing to disagree with: small counts, and pictures without figures.
+  const quiet = { narration: "Three things matter here.", mustShow: [] };
+  expect(otherFigures("number", { value: 17300, label: "Growth" }, quiet)).toEqual([]);
+  expect(otherFigures("title", { title: "Growth" }, scene)).toEqual([]);
 });
 
 test("a label does not say its own figure again", () => {

@@ -1,6 +1,7 @@
 import { type Canvas, createCanvas } from "@napi-rs/canvas";
 import { drawGraphic, type GraphicSpec, paletteFor, resolveTheme } from "@picassio/graphics";
 import { registerFonts } from "@picassio/render/node";
+import { isSaid } from "./facts.ts";
 
 /** Something must be on screen by now, whatever the narrator is saying. */
 const FIRST_ITEM_MS = 200;
@@ -9,6 +10,12 @@ const EMPTY = 0.4;
 /** From one item to the next while the picture is empty. */
 const HURRY_MS = 750;
 const STEP_MS = 250;
+/** A figure that nothing explains counts up right away. */
+const LONE_FIGURE_MS = 1700;
+/** Draws the empty places of its items from the start, so there is something to look at. */
+const SHOWS_ITS_PLACES = new Set(["bars"]);
+/** How long after its last part a ring shows its first part again. */
+const RING_RETURNS_MS = 1400;
 /** Small enough to draw many frames at once. */
 const WIDTH = 256;
 /** Pixels on a side of the squares in which something is looked for. */
@@ -71,9 +78,12 @@ const hex = (color: string) => [1, 3, 5].map((i) => Number.parseInt(color.slice(
  * while most of the picture is missing.
  */
 export function fillEarly(graphic: GraphicSpec, shot: Shot): GraphicSpec {
-  // A single item, such as a figure that counts up, fills the frame until its word.
-  if (!graphic.beats || graphic.beats.length < 2) return graphic;
+  if (!graphic.beats || SHOWS_ITS_PLACES.has(graphic.template)) return graphic;
   const beats = [...graphic.beats];
+  if (graphic.template === "number" && !graphic.content.context)
+    return { ...graphic, beats: beats.map((ms) => Math.min(ms, LONE_FIGURE_MS)) };
+  // A single item fills the frame until its word.
+  if (beats.length < 2) return graphic;
   for (let next = 0; next < beats.length; next++) {
     const early = next ? beats[next - 1]! + HURRY_MS : FIRST_ITEM_MS;
     if (beats[next]! <= early) continue;
@@ -82,6 +92,27 @@ export function fillEarly(graphic: GraphicSpec, shot: Shot): GraphicSpec {
     beats[next] = early;
   }
   return { ...graphic, beats };
+}
+
+/**
+ * The middle of a ring shows one part's figure at a time. A part that nobody says must not take it while
+ * the narrator says another, so the ring is complete before the first figure is said, or a block is drawn.
+ */
+export function keepWithVoice(
+  graphic: GraphicSpec,
+  narration: string,
+  language: string,
+): GraphicSpec {
+  const { beats, content } = graphic;
+  if (graphic.template !== "share" || !beats) return graphic;
+  const said = (content.parts as { value: number }[]).map((p) =>
+    isSaid(p.value, narration, language),
+  );
+  if (said.every(Boolean) || !said.some(Boolean)) return graphic;
+  const early = beats.map((_, i) => FIRST_ITEM_MS + i * HURRY_MS);
+  const inTime = early.at(-1)! + RING_RETURNS_MS <= beats[0]!;
+  if (said.lastIndexOf(true) > 0 || !inTime) return { ...graphic, variant: "block" };
+  return { ...graphic, variant: "ring", beats: early };
 }
 
 /**

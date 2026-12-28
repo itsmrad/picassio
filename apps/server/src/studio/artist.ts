@@ -16,12 +16,13 @@ import {
   hiddenFigures,
   inventedFigures,
   misspelledNames,
+  otherFigures,
   plain,
   repeatsNarration,
   shows,
   thinProblems,
 } from "./facts.ts";
-import { fillEarly, longestEmptyMs } from "./pace.ts";
+import { fillEarly, keepWithVoice, longestEmptyMs } from "./pace.ts";
 import { DRAWN, mostOfOne, type Plan, type Scene } from "./plan.ts";
 import { appErrorIn } from "./runs.ts";
 import { tidy } from "./tidy.ts";
@@ -69,6 +70,7 @@ const RULES = `You make the pictures for a narrated video. The script is finishe
 - The parts of a "share" add up to the whole, so the whole is never one of them. The notes of a "trend" belong to its first line.
 - In a "compare", every row tells the viewer something that the two names at the top do not. Leave out a row that has nothing true to say about one side.
 - A label says what a figure is, for someone who has not heard the narrator: "Growth on $17,300", and never "$17,300" as the name of a bar worth $1,200. The title says what is measured.
+- A figure stands on screen while the narrator says it. A "number" shows a figure from the narration of its own scene. When that figure comes late in the scene, give the "number" a "context", which stands there first.
 - An item with a "value" shows that figure by itself. Its label never says it again: "Paid in", and never "Paid in: $12,000".
 - A list of phrases needs punctuation to be read as phrases: "Let go."
 - Everything listed under "Must be on screen" must be there.
@@ -318,7 +320,7 @@ function checkScene(
   const timed = timeToNarration({ ...parsed.spec, content: honest }, words, durationMs);
   const { missedCues } = timed;
   const shot = { ...canvas, durationMs };
-  const spec = fillEarly(timed.spec, shot);
+  const spec = keepWithVoice(fillEarly(timed.spec, shot), scene.narration, language);
   const { content } = spec;
   const known = [
     brief,
@@ -333,12 +335,14 @@ function checkScene(
       (n) => `it shows ${n}, which is not in the script. Use only figures from the script`,
     ),
     ...chartProblems(spec.template, content, said, language),
+    ...otherFigures(spec.template, content, scene, language),
   ];
   // Only English number words can be read, so elsewhere a figure may be right after all.
   const readable = language.startsWith("en");
   const names = misspelledNames(content, known);
   const wrongName = (n: (typeof names)[number]) =>
     `it shows "${n.wrong}". Did you mean "${n.right}"?`;
+  const thin = TEMPLATES[spec.template]?.thin?.(content) ?? [];
   const wrong = [
     ...(speaker && !shows({ known }, speaker, language)
       ? [`it quotes "${speaker}", who is not in the script. Use another template`]
@@ -346,6 +350,7 @@ function checkScene(
     ...(readable ? figures : []),
     ...names.filter((n) => n.sure).map(wrongName),
     ...hiddenFigures(spec.template, content),
+    ...thin,
   ];
   const small = [
     ...(readable ? [] : figures),
@@ -353,9 +358,11 @@ function checkScene(
     ...scene.mustShow
       .filter((wanted) => !shows(content, wanted, language))
       .map((wanted) => `"${wanted}" must be on screen`),
-    ...lintGraphic(spec, { ...canvas, durationMs: Math.max(durationMs, shortestMs(spec)) }),
+    ...lintGraphic(spec, { ...canvas, durationMs: Math.max(durationMs, shortestMs(spec)) }).filter(
+      (problem) => !thin.includes(problem),
+    ),
+    ...thinProblems(content),
   ];
-  small.push(...thinProblems(spec.template, content));
   const emptyMs = longestEmptyMs(spec, {
     ...canvas,
     durationMs: Math.max(durationMs, shortestMs(spec)),

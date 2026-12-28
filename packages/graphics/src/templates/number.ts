@@ -216,7 +216,8 @@ function onPlate(s: Stage, c: Content) {
   });
   if (c.context)
     text(s, c.context, { ...room, y: contextTop }, context, {
-      at: 120,
+      // The block has to be behind it.
+      at: 300,
       enter: "fade",
     });
 }

@@ -116,13 +116,40 @@ function theWhole(parts: { label: string; value: number }[], spoken: Figure[]) {
   return parts.find((p) => near(p.value, sum - p.value))?.label;
 }
 
-interface Sides {
-  left?: { name?: string };
-  right?: { name?: string };
-  rows?: { left?: string; right?: string }[];
+interface Named {
   bars?: { label?: string }[];
   parts?: { label?: string }[];
 }
+
+const isSmall = ({ values, units }: Figure) => !units.length && values.every((n) => n <= HARMLESS);
+
+/**
+ * Nobody hears one figure and reads another: a "number" shows a figure of its own scene, and a chart
+ * holds at least one of them. What the script asks for by name may always be there.
+ */
+export function otherFigures(
+  template: string,
+  content: unknown,
+  { narration, mustShow }: { narration: string; mustShow: string[] },
+  language = "en",
+): string[] {
+  const spoken = figuresIn(narration, language).filter((f) => !isSmall(f));
+  if (!spoken.length) return [];
+  const { from: _, ...now } = content as { from?: number };
+  const drawn = drawnFigures(now);
+  const written = textsOf(now).flatMap(({ text }) => figuresIn(text, language));
+  const wanted = [...spoken, ...mustShow.flatMap((text) => figuresIn(text, language))];
+  const fits = (f: Figure) => wanted.some((w) => overlap(f.values, w.values));
+  if (!drawn.length || (template === "number" ? drawn : [...drawn, ...written]).some(fits))
+    return [];
+  return [
+    `it shows ${drawn[0]!.text} while the narrator says ${spoken.map((f) => f.text.trim()).join(" and ")}. Show the figure that is said in this scene`,
+  ];
+}
+
+/** Whether the narrator says this value. */
+export const isSaid = (value: number, narration: string, language: string) =>
+  figuresIn(narration, language).some((f) => overlap(f.values, [value]));
 
 /** A journey shows its figures only when every stop has one. */
 export function hiddenFigures(template: string, content: unknown): string[] {
@@ -134,35 +161,14 @@ export function hiddenFigures(template: string, content: unknown): string[] {
   ];
 }
 
-/** What makes a picture say too little: nothing to compare, names without meaning, or the same words again. */
-export function thinProblems(template: string, content: unknown): string[] {
-  const { left, right, rows, bars = [], parts = [] } = content as Sides;
+/** What makes a picture say too little: names without meaning, or the same words again. */
+export function thinProblems(content: unknown): string[] {
+  const { bars = [], parts = [] } = content as Named;
   const problems: string[] = [];
-  if (template === "compare")
-    for (const row of rows ?? [])
-      for (const [cell = "", name = ""] of [
-        [row.left, left?.name],
-        [row.right, right?.name],
-      ]) {
-        const known = plain(name).split(" ");
-        if (
-          cell &&
-          plain(cell)
-            .split(" ")
-            .every((word) => known.includes(word))
-        )
-          problems.push(
-            `"${cell}" under "${name}" says nothing new. Give this row other answers, or leave it out`,
-          );
-      }
   // A year can be the name of a bar, and an amount cannot.
   for (const { label = "" } of [...bars, ...parts])
     if (/[\p{Sc}%,]/u.test(label) && !/\p{L}/u.test(label))
       problems.push(`nobody can tell what "${label}" is the name of. Say it in words`);
-  if (template === "compare" && rows?.length === 1)
-    problems.push(
-      "one row is not much of a comparison. Give at least two, or use another template",
-    );
   const texts = textsOf(content).map(({ text }) => plain(text));
   // Two people can both pay "$100 a month".
   const long = (text: string) => text.length >= 10 && !/\d/.test(text);
