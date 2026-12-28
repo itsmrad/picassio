@@ -84,11 +84,13 @@ test("a graphic whose picture does not load leaves the timeline as it is", async
 
 test("on a phone, a graphic added from another tab has its picture on the timeline", async ({
   page,
+  project,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("tab", { name: "Timeline" }).click();
   await page.getByRole("tab", { name: "Graphics" }).click();
   await page.getByRole("button", { name: "Add List" }).click();
+  await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
   // It is drawn while the timeline is out of sight.
   const canvas = page.locator("[data-clip] canvas");
   await expect(canvas).toHaveCount(1);
