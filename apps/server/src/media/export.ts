@@ -34,6 +34,8 @@ interface ExportPayload {
   revision: number;
   /** Storage key of the project as it was when the export was asked for. */
   snapshot: string;
+  /** About how large the file gets. */
+  bytes: number;
 }
 
 /** Queues an export of the project as it is now. Later edits do not change it. */
@@ -49,7 +51,8 @@ export async function requestExport(
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
   await sources(services, project.doc, ownerId);
-  await services.assets.checkRoom(ownerId, expectedBytes(plan, settings));
+  const bytes = expectedBytes(plan, settings);
+  await services.assets.checkRoom(ownerId, bytes + (await unfinishedBytes(services, ownerId)));
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");
@@ -61,8 +64,23 @@ export async function requestExport(
   } finally {
     await rm(file, { force: true });
   }
-  const payload: ExportPayload = { settings, revision: project.revision, snapshot };
+  const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes };
   return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } });
+}
+
+/** The room that this person's other exports will take once they are done. */
+async function unfinishedBytes({ database: { db } }: Services, ownerId: string): Promise<number> {
+  const [row] = await db
+    .select({ bytes: sql<number>`coalesce(sum((${jobTable.payload}->>'bytes')::float8), 0)` })
+    .from(jobTable)
+    .where(
+      and(
+        eq(jobTable.ownerId, ownerId),
+        eq(jobTable.type, "export"),
+        inArray(jobTable.status, ["queued", "running"]),
+      ),
+    );
+  return row!.bytes;
 }
 
 /** The files a project plays. Fails when one of them cannot be used. */
