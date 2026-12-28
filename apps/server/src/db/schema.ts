@@ -18,6 +18,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { InvitedRole } from "../access/project.ts";
 import type { Scope } from "../access/service.ts";
+import type { SeenShots } from "../scenes/seen.ts";
 import type { Analysis } from "../style/analyse.ts";
 import type { StyleReport } from "../style/apply.ts";
 import type { Measures, StyleValues } from "../style/fields.ts";
@@ -314,6 +315,8 @@ export const scenes = pgTable(
     assetId: text("asset_id").references(() => assets.id, { onDelete: "set null" }),
     /** Clips that were put on the timeline for it. */
     placed: jsonb("placed").$type<string[]>().notNull().default([]),
+    /** What the assistant saw in each shot, by its id. It films nothing that it did not see. */
+    seen: jsonb("seen").$type<SeenShots>().notNull().default({}),
     createdAt,
     updatedAt,
   },

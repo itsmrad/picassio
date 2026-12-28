@@ -87,7 +87,29 @@ test("a story becomes a film on the timeline, and a change films only the shot t
     writeFileSync(join(SCENE_OUT, "look.jpg"), seen.images![0]!.data);
   }
 
-  const filming = await use("film_scene", {});
+  // Seen is not enough: it has to say what each shot shows. One that shows nothing goes back.
+  expect(seen.text).toContain('both: ivy: "This cake is [alive.]"');
+  const saw = (shot: string, tells: string, sees: string) => ({
+    ...{ shot, sees, tells },
+    ...(tells !== "yes" && { fix: "show the cake moving" }),
+  });
+  await expect(use("film_scene", {})).rejects.toThrow("Say in saw what you see");
+  const shows = [
+    saw("claim", "partly", "a woman with curls talks to somebody"),
+    saw("both", "yes", "a boy looks at the counter, and she stands beside him"),
+    saw("end", "no", "a boy looks to the side"),
+  ];
+  await expect(use("film_scene", { saw: shows })).rejects.toThrow(
+    "You saw: a boy looks to the side",
+  );
+  await use("scene", { shots: [{ id: "end", camera: { angle: 30 } }] });
+  await expect(use("film_scene", {})).rejects.toThrow("since they last changed: end.");
+  const closer = await use("scene_look", {});
+  expect(closer.said).toBe("Looked at 1 shots");
+  const filming = await use("film_scene", {
+    saw: [saw("end", "yes", "a scared boy pulls at a door that stays shut")],
+  });
+  expect(filming.text).toContain("show theirs only in part: claim. Say so.");
   expect(filming.text).toContain("Filming 3 shots");
   const main = () => session.doc.tracks.find((t) => t.role === "main")!.clips;
   const [clip] = main();
@@ -120,7 +142,7 @@ test("a story becomes a film on the timeline, and a change films only the shot t
   // One shot changes. Its cast is not sent again, and the other shots are taken from the first film.
   await use("scene", { shots: [{ id: "end", camera: { angle: -20 } }] });
   await use("scene_look", { shots: ["end"] });
-  await use("film_scene", {});
+  await use("film_scene", { saw: [saw("end", "yes", "the boy looks round at the closed door")] });
   expect(main()).toHaveLength(1);
   const again = (main()[0] as { assetId: string }).assetId;
   expect(again).not.toBe(id);

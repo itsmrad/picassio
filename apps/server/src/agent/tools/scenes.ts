@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { cpus } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findSound } from "@picassio/core";
-import type { FilmInput } from "@picassio/scenes";
+import type { FilmInput, FilmPlan } from "@picassio/scenes";
 import { kitText } from "@picassio/scenes/kit";
 import { MADE } from "@picassio/scenes/score";
 import { z } from "zod";
@@ -12,8 +11,21 @@ import { AppError } from "../../errors.ts";
 import { GenerateRequest } from "../../generate/request.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
-import { FILM_JOB, isFilmed, sceneOf, sizeAt, startFilming } from "../../scenes/film.ts";
+import { FILM_JOB, isFilmed, sceneOf, startFilming } from "../../scenes/film.ts";
 import { arrange } from "../../scenes/place.ts";
+import {
+  Answer,
+  answered,
+  heardIn,
+  heardText,
+  looked,
+  lookOf,
+  REPAIRS,
+  type SeenShots,
+  type ShotToSee,
+  standing,
+} from "../../scenes/seen.ts";
+import { storySheets } from "../../scenes/sheet.ts";
 import { madeSound, musicFor } from "../../scenes/sounds.ts";
 import type { Scene } from "../../scenes/store.ts";
 import { type Heard, listenTo } from "../../scenes/voices.ts";
@@ -31,7 +43,6 @@ const NEVER = new AbortController().signal;
 const MAX_SCENE = 200_000;
 const MAX_SHOWN = 24_000;
 const MAX_KNOWN = 4000;
-const MOST_FRAMES = 12;
 /** Browsers for looking, on this server at the same time. Each takes several cores for seconds. */
 const MOST_LOOKING = 2;
 /** What one frame in full size costs, in seconds of one core. */
@@ -42,6 +53,13 @@ const SceneName = z
   .regex(/^[a-z][a-z0-9-]{0,30}$/, "use small letters, digits, and -")
   .default("film")
   .describe("Leave out unless the project has several");
+const saw = z
+  .array(Answer)
+  .max(80)
+  .optional()
+  .describe(
+    "What you saw in each shot that scene_look showed you, honestly. Those that say no are repaired before filming",
+  );
 const parts = z.record(z.string(), z.looseObject({}).nullable()).optional();
 
 export const sceneKit = defineTool({
@@ -105,27 +123,31 @@ export const scene = defineTool({
     score: z.looseObject({}).optional().describe("Music that is played for it"),
     music: z.string().max(80).optional().describe("A music file instead of a score"),
     start_over: z.boolean().default(false).describe("Forget its shots, cast, and places first"),
+    saw,
   }),
   does: "edit",
-  async run(session, { scene: name, ...change }) {
+  async run(session, { scene: name, saw = [], ...change }) {
     const { scenes } = session.services;
     const { ownerId, projectId } = session.options;
     const [old, known] = await Promise.all([
       scenes.get(ownerId, projectId, name),
       scenes.known(ownerId, projectId),
     ]);
+    // They are about the shots as they were until now.
+    const unheard = old && saw.length ? (await keepAnswers(session, old, saw)).problems : [];
     const made = changed(old?.film, change as Change, known);
     const problems = [...made.problems, ...nameFiles(session, made.film)];
     if (JSON.stringify(made.film).length > MAX_SCENE) {
       throw new AppError(422, "too_large", "This scene is too large. Use fewer parts and shots.");
     }
-    const saved = await scenes.save(ownerId, projectId, name, made.film);
+    const saved = await scenes.save(ownerId, projectId, name, made.film, change.start_over);
     const heard = await voicesOf(session, saved.film);
     const checked = check(saved.film, heard.voices);
     return {
       text: [
         problems.length &&
           `These parts were NOT saved. Send them again, corrected:\n${lines(problems)}`,
+        notCounted(unheard),
         report(checked),
         planText(checked),
         !problems.length &&
@@ -207,35 +229,36 @@ export const sceneLook = defineTool({
   name: "scene_look",
   title: "Looking at the scene",
   description:
-    "See frames of a scene before it is filmed, with their light checked. Always look after writing or changing it, with your own eyes: is each face seen and whole, is somebody doing something, does each shot tell the story without words, is anything cut off, empty, or strange? Repair it with scene, and look again at those shots.",
+    "See each shot of a scene before it is filmed: three frames, before, at, and after what happens, under the words that are spoken in it. Always look after writing or changing it. Would somebody without sound know the sentence from the picture? Is each face whole, does the thing that is told really happen, is anything cut off, empty, or strange? Then answer for each shot in saw of your next scene or film_scene. It shows all new and changed shots in one call.",
   input: z.object({
     scene: SceneName,
     shots: z
       .array(z.string())
-      .max(MOST_FRAMES)
+      .max(80)
       .optional()
-      .describe("Up to 4 shows three moments of each, more shows one. All if not given"),
+      .describe("Leave out for those that you have not judged yet. Up to 4 are shown larger"),
+    saw,
   }),
   does: "read",
   async run(session, input, signal = NEVER) {
     const { config, scenes } = session.services;
     const { ownerId, projectId } = session.options;
-    const { film, name } = await sceneCalled(session, input.scene);
+    const found = await sceneCalled(session, input.scene);
+    const { film, name } = found;
     const heard = await voicesOf(session, film);
     const checked = check(film, heard.voices);
     const { plan } = checked;
     if (!plan) throw new AppError(422, "bad_scene", report(checked));
-    const chosen = plan.shots.flatMap(({ id }, i) =>
-      !input.shots || input.shots.includes(id) ? [i] : [],
-    );
+    const kept = await keepAnswers(session, found, input.saw ?? [], plan);
+    const toSee = shotsToSee(film, plan);
+    const { unseen, unanswered } = standing(kept.seen, toSee);
+    const open = [...unseen, ...unanswered];
+    const wanted = input.shots ?? (open.length ? open : toSee.map(({ id }) => id));
+    const chosen = plan.shots.flatMap(({ id }, i) => (wanted.includes(id) ? [i] : []));
     if (!chosen.length) {
       const ids = plan.shots.map((shot) => shot.id).join(", ");
       throw new AppError(422, "unknown_ref", `There is no such shot. There are: ${ids}.`);
     }
-    const moments = chosen.length <= 4 ? [0.12, 0.5, 0.88] : [0.55];
-    const all = chosen.flatMap((shot) =>
-      moments.map((part) => ({ shot, frame: Math.floor(plan.shots[shot]!.frames * part) })),
-    );
     if (looking.has(ownerId)) {
       throw new AppError(429, "one_at_a_time", "Ask for all shots in one call.");
     }
@@ -244,38 +267,33 @@ export const sceneLook = defineTool({
     }
     looking.add(ownerId);
     try {
-      const isTall = plan.shape === "9:16" || plan.shape === "4:5";
       const camera = await openCamera(config, signal);
-      const sheets = [];
-      try {
-        await camera.open(plan.shots, sizeAt(plan.shape, isTall ? 480 : 300));
-        for (let i = 0; i < all.length; i += MOST_FRAMES) {
-          sheets.push(await camera.sheet(all.slice(i, i + MOST_FRAMES), isTall ? 4 : 3));
-        }
-      } finally {
-        await camera.close();
-      }
-      const notes = sheets.flatMap((sheet) => sheet.notes);
-      const key = `${projectId}/${name}`;
-      const seen = scenes.seen.get(key) ?? new Map();
-      for (const { id } of chosen.map((i) => plan.shots[i]!)) {
-        const dark = sheets.flatMap((sheet) => sheet.dark).find((one) => one.shot === id)?.why;
-        seen.set(id, { look: lookOf(film, id), dark });
-      }
-      scenes.seen.set(key, seen);
+      const drawn = await storySheets(
+        camera,
+        plan,
+        toSee.map((shot) => shot.heard),
+        chosen,
+      ).finally(camera.close);
+      const now = chosen.map((i) => toSee[i]!);
+      const seen: SeenShots = Object.fromEntries(
+        now.map(({ id, look }) => [id, looked(kept.seen[id], look, drawn.dark.get(id))]),
+      );
+      await scenes.keepSeen(ownerId, projectId, name, seen);
       return {
         text: [
-          "Here are the frames, each with its shot and time. Captions come later.",
-          notes.length && `The light:\n${lines(notes)}`,
+          notCounted(kept.problems),
+          `Each shot stands under its words, with the frames before, at, and after what happens. In [ ] is what is said during this shot. Captions come later.\n${contained(now.map(({ id, heard }) => `${id}: ${heardText(heard)}`).join("\n"))}`,
+          'Judge each one as somebody without sound: {"shot","sees","tells","fix"} in saw. If tells is no, repair it with scene and look again.',
+          drawn.notes.length && `The light:\n${lines(drawn.notes)}`,
           report(checked),
         ]
           .filter(Boolean)
           .join("\n\n"),
         said: `Looked at ${chosen.length} shots`,
-        images: sheets.map(({ picture }, i) => ({
+        images: drawn.pictures.map((data, i) => ({
           mime: "image/jpeg",
-          data: Buffer.from(picture, "base64"),
-          caption: i ? "More:" : "Frames:",
+          data,
+          caption: i ? "More:" : "Shots:",
         })),
       };
     } finally {
@@ -288,9 +306,10 @@ export const filmScene = defineTool({
   name: "film_scene",
   title: "Filming the scene",
   description:
-    "Film a scene and put it on the timeline with its voices, captions, effects, and music. After a change it takes the place of the last film, and only shots that changed are filmed again. Look at it with scene_look first. It goes on in the background: first a small draft, then full size.",
+    "Film a scene and put it on the timeline with its voices, captions, effects, and music. After a change it takes the place of the last film, and only shots that changed are filmed again. Look at it with scene_look first, and answer in saw what each shot shows. It goes on in the background: first a small draft, then full size.",
   input: z.object({
     scene: SceneName,
+    saw,
     captions_only: z.boolean().default(false).describe("Only if the user wants no voices"),
   }),
   does: "edit",
@@ -301,6 +320,7 @@ export const filmScene = defineTool({
     const { ownerId, projectId } = session.options;
     const found = await sceneCalled(session, input.scene);
     const { film, name } = found;
+    const answers = input.saw?.length ? await keepAnswers(session, found, input.saw) : undefined;
     const mute = silentLines(film).length;
     if (mute && !input.captions_only && (await canSpeak(session))) {
       const text = `${mute} lines have no voice yet, and a voice service is connected. Make them with scene_voices.`;
@@ -313,18 +333,10 @@ export const filmScene = defineTool({
     const checked = check(film, heard.voices);
     const { plan } = checked;
     if (!plan || checked.faults.length) throw new AppError(422, "bad_scene", report(checked));
-    const seen = scenes.seen.get(`${projectId}/${name}`);
-    const ids = plan.shots.map((shot) => shot.id);
-    const unseen = ids.filter((id) => seen?.get(id)?.look !== lookOf(film, id));
-    if (unseen.length) {
-      const text = `You have not seen these shots since they last changed: ${unseen.join(", ")}. Look at them with scene_look, and repair what is wrong.`;
-      throw new AppError(409, "look_first", text);
-    }
-    const dark = ids.flatMap((id) => seen?.get(id)?.dark ?? []);
-    if (dark.length) {
-      const text = `It cannot be filmed until this is right:\n${lines(dark)}`;
-      throw new AppError(422, "too_dark", text);
-    }
+    const seen = answers?.seen ?? found.seen;
+    const toSee = shotsToSee(film, plan);
+    const state = standing(seen, toSee);
+    refuseUnlessSeen(seen, toSee, state, answers?.problems ?? []);
     const [before] = found.assetId ? await services.assets.getMany([found.assetId], ownerId) : [];
     const place = { ownerId, projectId, library: session.library };
     const sounds = await soundsOf(session, film, signal);
@@ -350,7 +362,8 @@ export const filmScene = defineTool({
     const text = isSame
       ? `Its pictures are the same as before, so only sound and words were changed.`
       : `Filming ${plan.shots.length} shots, ${sec(plan.seconds * 1000)}s, as file ${file}. It is on the timeline already, and shows its pictures as soon as they are there: a small draft first, all in about ${minutes(session, plan.seconds)}. progress with this file waits for the draft. Then check it with look.`;
-    return { text: `${text}${silent} ${change}`, said: `Filming ${quoted(film.title)}` };
+    const honest = weakText(seen, toSee, state);
+    return { text: `${text}${silent}${honest} ${change}`, said: `Filming ${quoted(film.title)}` };
   },
 });
 
@@ -472,17 +485,83 @@ function forget(film: FilmInput, ids: string[]) {
     for (const line of shot.says ?? []) if (ids.includes(line.voice ?? "")) delete line.voice;
 }
 
-/** What the pictures of a shot depend on, to know whether somebody saw them since the last change. */
-const lookOf = ({ cast, places, shots }: FilmInput, id: string) => {
-  const { sounds: _, says, ...shot } = shots.find((one) => one.id === id)!;
-  const said = says?.map(({ who, text, at, unseen }) => [who, text, at, unseen]);
-  const shown = JSON.stringify([places[shot.place], shot, said]);
-  // Somebody else's new hat does not change this shot.
-  const there = Object.entries(cast).filter(([who]) => shown.includes(`"${who}"`));
-  return createHash("sha256")
-    .update(JSON.stringify([shown, there]))
-    .digest("hex");
-};
+const shotsToSee = (film: FilmInput, plan: FilmPlan): ShotToSee[] =>
+  heardIn(plan).map((heard, i) => {
+    const { id } = plan.shots[i]!;
+    return { id, heard, look: lookOf(film, id, heard) };
+  });
+
+/** Keeps what was answered about the shots as they are now. */
+async function keepAnswers(
+  session: EditSession,
+  { film, name, seen }: Scene,
+  answers: Answer[],
+  known?: FilmPlan,
+) {
+  if (!answers.length) return { seen, problems: [] };
+  const plan = known ?? check(film, (await voicesOf(session, film)).voices).plan;
+  if (!plan) return { seen, problems: [] };
+  const all = answered(seen, shotsToSee(film, plan), answers);
+  const { ownerId, projectId } = session.options;
+  await session.services.scenes.keepSeen(ownerId, projectId, name, all.seen);
+  return all;
+}
+const notCounted = (problems: string[]) =>
+  problems.length && `These answers in saw do NOT count:\n${lines(problems)}`;
+
+const aboutShots = (seen: SeenShots, shots: ShotToSee[], ids: string[]) =>
+  lines(
+    shots
+      .filter(({ id }) => ids.includes(id))
+      .map(({ id, heard }) => {
+        const { sees, fix } = seen[id]!;
+        return contained(`${id}: ${heardText(heard)} You saw: ${sees} To change: ${fix}`);
+      }),
+  );
+
+/** A film goes out only when each shot was seen as it is, and shows what is said. */
+function refuseUnlessSeen(
+  seen: SeenShots,
+  shots: ShotToSee[],
+  { unseen, unanswered, dark, toRepair }: ReturnType<typeof standing>,
+  problems: string[],
+) {
+  if (unseen.length) {
+    const text = `You have not seen these shots since they last changed: ${unseen.join(", ")}. Look at them with scene_look, and repair what is wrong.`;
+    throw new AppError(409, "look_first", text);
+  }
+  if (dark.length) {
+    const text = `It cannot be filmed until this is right:\n${lines(dark.map((id) => seen[id]!.dark!))}`;
+    throw new AppError(422, "too_dark", text);
+  }
+  if (toRepair.length) {
+    const text = `These shots do not show their sentence:\n${aboutShots(seen, shots, toRepair)}\nRepair them with scene: show the thing itself happening, not a sign of it. Then look at them again. After ${REPAIRS} repairs a shot is filmed as it is.`;
+    throw new AppError(409, "not_shown", text);
+  }
+  if (unanswered.length) {
+    const text = [
+      notCounted(problems),
+      `Say in saw what you see in these shots, and whether it tells their sentence: ${unanswered.join(", ")}.`,
+    ];
+    throw new AppError(409, "say_what_you_see", text.filter(Boolean).join("\n"));
+  }
+}
+
+function weakText(
+  seen: SeenShots,
+  shots: ShotToSee[],
+  { weak, partly }: ReturnType<typeof standing>,
+) {
+  const told = [
+    weak.length &&
+      `Tell the user honestly that these shots still do not show their sentence:\n${aboutShots(seen, shots, weak)}\n`,
+    partly.length && `These shots show theirs only in part: ${partly.join(", ")}. Say so.`,
+  ];
+  return told
+    .filter(Boolean)
+    .map((one) => ` ${one}`)
+    .join("");
+}
 
 const lines = (all: string[]) => all.map((one) => `- ${one}`).join("\n");
 
