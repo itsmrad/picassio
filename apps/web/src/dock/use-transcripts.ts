@@ -195,13 +195,18 @@ export function useWriteDown(
     asking: estimates.some((e) => e.isFetching),
     /** Says whether all of them started. */
     async start() {
-      try {
-        for (const { assetId } of priced) await transcribe(assetId, spoken);
-        return true;
-      } catch (error) {
-        editor.getState().say((error as Error).message, "error");
-        return false;
+      let all = true;
+      for (const { assetId } of priced) {
+        try {
+          await transcribe(assetId, spoken);
+        } catch (error) {
+          all = false;
+          editor.getState().say((error as Error).message, "error");
+          // Somebody else may be writing down this file, and not the next one.
+          if ((error as ApiError).code !== "already_running") break;
+        }
       }
+      return all;
     },
   };
 }

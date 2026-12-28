@@ -1,7 +1,7 @@
 import type { OpInput, Track } from "@picassio/core";
 import { Eye, EyeOff, Lock, LockOpen, Plus, Volume2, VolumeX } from "lucide-react";
 import { memo } from "react";
-import { useEditorStore } from "../editor/store.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
 import { options, useOptions } from "../preview/options.ts";
 import { cx } from "../ui/cx.ts";
 import { Field } from "../ui/field.tsx";
@@ -18,6 +18,7 @@ type Patch = Extract<OpInput, { type: "track.update" }>["patch"];
 
 export function AddTrack() {
   const editor = useEditorStore();
+  if (useEditor((s) => s.role === "viewer")) return null;
   return (
     <Menu items={addTrackActions(editor).map(menuItem)}>
       <button
@@ -32,6 +33,7 @@ export function AddTrack() {
 
 export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }) {
   const editor = useEditorStore();
+  const isViewer = useEditor((s) => s.role === "viewer");
   const change = (label: string, patch: Patch) =>
     editor.getState().commit(label, [{ type: "track.update", trackId: track.id, patch }]);
   const { mute, hide, lock } = trackActions(editor, track);
@@ -54,6 +56,13 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
     );
   };
 
+  if (isViewer && track.role === "captions") {
+    return (
+      <div className="flex h-full w-full items-center bg-bg-1 px-3 text-sm text-text-2">
+        <span className="truncate">{track.name}</span>
+      </div>
+    );
+  }
   return (
     <div className="flex h-full w-full items-center bg-bg-1 pr-1 pl-2 text-sm">
       <Popover
@@ -64,29 +73,43 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
           <button
             type="button"
             className="mr-auto h-6 max-sm:w-full max-sm:text-left touch:h-full min-w-0 touch:min-w-11 truncate rounded-control px-1 text-text-2 hover:bg-bg-3 hover:text-text-1"
-            title={`${track.name}: name, volume, order`}
+            title={isViewer ? track.name : `${track.name}: name, volume, order`}
           >
             {track.name}
           </button>
         }
       >
-        <TrackSettings track={track} change={change} />
+        {isViewer ? <Solo track={track} /> : <TrackSettings track={track} change={change} />}
       </Popover>
-      {/* On a phone they are in the track's settings only. */}
-      <span className="flex h-full items-center max-sm:hidden">
-        {toggle(mute, !track.muted, [Volume2, VolumeX])}
-        {toggle(hide, !track.hidden, [Eye, EyeOff])}
-        {toggle(lock, !track.locked, [LockOpen, Lock])}
-      </span>
+      {!isViewer && (
+        // On a phone they are in the track's settings only.
+        <span className="flex h-full items-center max-sm:hidden">
+          {toggle(mute, !track.muted, [Volume2, VolumeX])}
+          {toggle(hide, !track.hidden, [Eye, EyeOff])}
+          {toggle(lock, !track.locked, [LockOpen, Lock])}
+        </span>
+      )}
     </div>
   );
 });
+
+/** Changes nothing in the project, so a viewer has it too. */
+function Solo({ track }: { track: Track }) {
+  const solo = useOptions((s) => s.solo);
+  return (
+    <Switch
+      label="Hear only this track"
+      className="mt-1 w-full"
+      checked={solo === track.id}
+      onChange={(on) => options.setState({ solo: on ? track.id : null })}
+    />
+  );
+}
 
 function TrackSettings(props: { track: Track; change(label: string, patch: Patch): void }) {
   const { track, change } = props;
   const editor = useEditorStore();
   const { commit, preview } = editor.getState();
-  const solo = useOptions((s) => s.solo);
   const volume = (gainDb: number): OpInput[] => [
     { type: "track.update", trackId: track.id, patch: { gainDb } },
   ];
@@ -128,12 +151,7 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
             onDrag={(db) => preview(db === null ? null : volume(db))}
             onChange={(db) => commit("Change track volume", volume(db))}
           />
-          <Switch
-            label="Hear only this track"
-            className="mt-1 w-full"
-            checked={solo === track.id}
-            onChange={(on) => options.setState({ solo: on ? track.id : null })}
-          />
+          <Solo track={track} />
         </div>
       )}
       <div className="hidden touch:flex flex-col border-line border-t pt-2">

@@ -61,7 +61,7 @@ function fakeServer() {
     remote,
     failures,
     lostAnswers,
-    start: { id: "prj", ownerId: "usr", name: "Test", doc, revision },
+    start: { id: "prj", userId: "usr", name: "Test", doc, revision },
     agent: (ops: OpInput[], clientId: string | null = null) =>
       save(applyOps(doc, ops as never), clientId).revision,
     doc: () => doc,
@@ -330,7 +330,7 @@ test("says so when another window removes the clip someone works on", async () =
   await remove("b", "window:other");
   expect(editor.getState().notice, "nobody was working on that one").toBeNull();
   await remove("a", "window:other");
-  expect(editor.getState().notice?.text).toBe("That clip was removed in another window.");
+  expect(editor.getState().notice?.text).toBe("That clip was just removed.");
   expect(editor.getState().selection).toEqual([]);
   dismiss();
   select(["c"]);
@@ -344,6 +344,19 @@ test("says so when another window removes the clip someone works on", async () =
   expect(editor.getState().notice?.text).toBe(
     '"Trim clip" was not saved. This clip or track was just deleted.',
   );
+});
+
+test("whoever may only view is told so, and nothing is changed or sent", async () => {
+  const server = fakeServer();
+  const editor = createEditor({ ...server.start, role: "viewer" }, server.remote);
+  const before = editor.getState().doc;
+  expect(editor.getState().preview([text("a", 0)])).toBe(false);
+  expect(editor.getState().commit("Add title", [text("a", 0)])).toBe(false);
+  expect(await editor.getState().undo()).toBe(false);
+  expect(await editor.getState().redo()).toBe(false);
+  expect(editor.getState().notice?.text).toContain("You can only view this");
+  expect(editor.getState().doc).toBe(before);
+  expect(editor.getState().status).toBe("saved");
 });
 
 const offline = () => Object.assign(new Error("Offline."), { status: 0 });

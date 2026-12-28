@@ -126,6 +126,12 @@ function SignInForm({ again }: { again?: string }) {
           {isNew ? "Create your account" : "Sign in to Picassio"}
         </h1>
       )}
+      {!again && window.location.pathname === "/join" && (
+        <p className="text-text-2">
+          You have an invitation to a project. {isNew ? "Create the account" : "Sign in"} with the
+          address it was sent to.
+        </p>
+      )}
       <Field label="Email" error={error?.field === "email" ? error.text : null}>
         <Input
           size="lg"

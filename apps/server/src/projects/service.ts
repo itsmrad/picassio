@@ -49,6 +49,7 @@ import {
   type RevisionAuthor,
   revisions,
   shares,
+  user,
   versions,
 } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -808,9 +809,11 @@ export class Projects {
         groupId: revisions.groupId,
         undone: revisions.undone,
         mine: sql<boolean>`${isBy(ownerId, project)}`,
+        person: user.name,
         createdAt: revisions.createdAt,
       })
       .from(revisions)
+      .leftJoin(user, eq(user.id, sql`coalesce(${revisions.userId}, ${project.ownerId})`))
       .where(
         and(
           eq(revisions.projectId, projectId),

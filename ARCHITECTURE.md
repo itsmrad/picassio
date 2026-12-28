@@ -309,6 +309,8 @@ A project has one owner. Others join it by an invitation, as an editor or a view
 - A write to a project holds the member's row, so a request held open cannot outlast the removal.
   Changing a file's name or tags, making a public link, and sending a part of an upload look only
   before they start.
+- The page hides what a viewer cannot do (`useEditor((s) => s.role)`), and the editor's store refuses
+  their edits before they are sent. The server decides all the same.
 
 ## AI and money
 

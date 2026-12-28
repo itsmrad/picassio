@@ -23,7 +23,8 @@ test("connects again after an error page, from the last event it saw", async () 
   vi.stubGlobal("EventSource", FakeSource);
   const seen: unknown[] = [];
   const onOpen = vi.fn();
-  const stop = listen("prj_1", { job: (event) => seen.push(event) }, onOpen);
+  const onRefused = vi.fn();
+  const stop = listen("prj_1", { job: (event) => seen.push(event) }, onOpen, onRefused);
   const [first] = FakeSource.all;
   // Something may have changed before the first connection too.
   first!.dispatchEvent(new Event("open"));
@@ -35,10 +36,12 @@ test("connects again after an error page, from the last event it saw", async () 
   first!.dispatchEvent(new Event("error"));
   await vi.advanceTimersByTimeAsync(20_000);
   expect(FakeSource.all).toHaveLength(1);
+  expect(onRefused).not.toHaveBeenCalled();
 
   first!.close();
   first!.dispatchEvent(new Event("error"));
   await vi.advanceTimersByTimeAsync(20_000);
+  expect(onRefused).toHaveBeenCalledTimes(1);
   expect(FakeSource.all[1]!.url).toBe("/api/events?projectId=prj_1&after=41");
   FakeSource.all[1]!.dispatchEvent(new Event("open"));
   expect(onOpen).toHaveBeenCalledTimes(2);

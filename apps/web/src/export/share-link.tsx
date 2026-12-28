@@ -24,10 +24,12 @@ interface Props {
   allows: string;
   /** Only a video can have them. */
   takesComments?: boolean;
+  /** Only the owner of a project makes, changes, and ends the links to its videos. */
+  isOwner?: boolean;
 }
 
 /** A public link that works until the person stops sharing. */
-export function ShareLink({ shares, which, allows, takesComments }: Props) {
+export function ShareLink({ shares, which, allows, takesComments, isOwner = true }: Props) {
   const queries = useQueryClient();
   const [told, setTold] = useState("");
   const query = "styleId" in shares ? shares : { assetId: shares.assetId };
@@ -62,6 +64,8 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
       </p>
     );
   if (share === undefined) return null;
+  if (!share && !isOwner)
+    return <p className="text-sm text-text-3">Ask the project's owner to make a public link.</p>;
   if (!share)
     return (
       <>
@@ -99,20 +103,22 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
         <Button aria-label={`Copy the link to ${which}`} onClick={() => copy(share)}>
           Copy
         </Button>
-        <Button
-          look="quiet"
-          aria-label={`Stop sharing ${which}`}
-          onClick={() =>
-            attempt(async () => {
-              await read(api.shares[":id"].$delete({ param: { id: share.id } }));
-              queries.setQueryData(queryKey, null);
-              void queries.invalidateQueries({ queryKey: ["comments"] });
-              setTold("Sharing stopped. The link no longer works.");
-            })
-          }
-        >
-          Stop sharing
-        </Button>
+        {isOwner && (
+          <Button
+            look="quiet"
+            aria-label={`Stop sharing ${which}`}
+            onClick={() =>
+              attempt(async () => {
+                await read(api.shares[":id"].$delete({ param: { id: share.id } }));
+                queries.setQueryData(queryKey, null);
+                void queries.invalidateQueries({ queryKey: ["comments"] });
+                setTold("Sharing stopped. The link no longer works.");
+              })
+            }
+          >
+            Stop sharing
+          </Button>
+        )}
       </div>
       {share.hidden && (
         <p className="text-danger text-sm">
@@ -120,7 +126,7 @@ export function ShareLink({ shares, which, allows, takesComments }: Props) {
           it.
         </p>
       )}
-      {takesComments && "assetId" in shares && (
+      {isOwner && takesComments && "assetId" in shares && (
         <>
           <Switch
             label={

@@ -6,6 +6,7 @@ import { ACCEPT } from "../dock/uploads.ts";
 import { projectDownloads } from "../export/project-downloads.ts";
 import { ago, length } from "../lib/format.ts";
 import { inkOn, onBlack } from "../lib/ink.ts";
+import { People } from "../people/people.tsx";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
@@ -231,14 +232,21 @@ function ProjectCell({ project }: { project: ProjectItem }) {
   const actions = useProjectActions();
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [people, setPeople] = useState(false);
   const options = useRef<HTMLButtonElement>(null);
+  const { role } = project;
   const items: MenuEntry[] = [
-    { label: "Rename", movesFocus: true, onSelect: () => setRenaming(true) },
+    role !== "viewer" && {
+      label: "Rename",
+      movesFocus: true,
+      onSelect: () => setRenaming(true),
+    },
+    { label: "People", onSelect: () => setPeople(true) },
     { label: "Duplicate", onSelect: () => void actions.duplicate(project.id) },
     "separator",
     ...projectDownloads(project),
-    "separator",
-    { label: "Move to bin", danger: true, onSelect: () => setRemoving(true) },
+    role === "owner" && "separator",
+    role === "owner" && { label: "Move to bin", danger: true, onSelect: () => setRemoving(true) },
   ];
   const href = `/project/${project.id}`;
   return (
@@ -271,6 +279,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
                 </Link>
               )}
               <p className="truncate text-sm text-text-2">
+                {role !== "owner" && (role === "viewer" ? "View only, " : "Shared, ")}
                 {project.durationMs > 0 && `${length(project.durationMs)}, `}
                 {ago(project.updatedAt)}
               </p>
@@ -288,6 +297,16 @@ function ProjectCell({ project }: { project: ProjectItem }) {
           </div>
         </li>
       </ContextMenu>
+      {people && (
+        <People
+          project={project}
+          onClose={() => setPeople(false)}
+          onLeft={() => {
+            setPeople(false);
+            void actions.refresh();
+          }}
+        />
+      )}
       <Dialog
         open={removing}
         onClose={() => setRemoving(false)}

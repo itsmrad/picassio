@@ -6,7 +6,7 @@ import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { KIND_ICON, Picture, SoundPicture } from "./asset-card.tsx";
+import { KIND_ICON, Picture, SoundPicture, useRights } from "./asset-card.tsx";
 import { type Asset, applyAsset, applyStarted, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
 import {
@@ -86,6 +86,8 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     }
   };
   const show = (started: unknown) => applyStarted(queries, started as Asset);
+  // Trying again uses the money of whoever made it.
+  const { isMine, mayDelete } = useRights(asset);
   const again = () =>
     attempt(async () =>
       show(
@@ -170,7 +172,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
               ...(ready && asset.kind === "video"
                 ? [{ label: "Change it with words", onSelect: () => startFrom("video") }]
                 : []),
-              "separator",
+              (ready || mayDelete) && "separator",
               ...(ready
                 ? [
                     {
@@ -179,7 +181,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
                     },
                   ]
                 : []),
-              {
+              mayDelete && {
                 label: "Remove",
                 danger: true,
                 disabled: !ready && !failed,
@@ -214,7 +216,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
               <Plus /> Add to timeline
             </Button>
           )}
-          {failed && (
+          {failed && isMine && (
             <Button size="sm" onClick={again}>
               Try again
             </Button>

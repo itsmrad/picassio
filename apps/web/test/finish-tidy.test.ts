@@ -36,7 +36,7 @@ function open() {
     emptyProject(),
     ops.map((op) => Op.parse(op)),
   );
-  return createEditor({ id: "p", ownerId: "u", name: "Test", doc, revision: 1 }, remote);
+  return createEditor({ id: "p", userId: "u", name: "Test", doc, revision: 1 }, remote);
 }
 const second: OpInput[] = [
   { type: "track.add", track: { id: "trk_ben", kind: "audio", role: "voice", name: "Ben" } },

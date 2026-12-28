@@ -44,6 +44,7 @@ function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
   const param = { id };
   const projectId = useEditor((s) => s.projectId);
   const title = useEditor((s) => s.name);
+  const isOwner = useEditor((s) => s.role === "owner");
   const deleted = useIsDeleted(projectId, assetId);
   const file = status === "succeeded" && !deleted ? assetId : null;
   const row = useRef<HTMLLIElement>(null);
@@ -103,6 +104,7 @@ function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
           shares={{ assetId: file, title }}
           which={which}
           allows="watch"
+          isOwner={isOwner}
           takesComments={settings.format !== "gif"}
         />
       )}

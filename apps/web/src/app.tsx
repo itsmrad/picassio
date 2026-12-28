@@ -38,6 +38,9 @@ function framed<P extends object>(load: () => Promise<{ default: ComponentType<P
 const SettingsPage = framed(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
 }));
+const JoinPage = framed(async () => ({
+  default: (await import("./people/join-page.tsx")).JoinPage,
+}));
 const StylesPage = framed(async () => ({
   default: (await import("./styles-ui/styles-page.tsx")).StylesPage,
 }));
@@ -170,6 +173,7 @@ function SignedIn() {
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
         <Route path="/clips" component={ClipsPage} />
         <Route path="/clips/:id">{({ id }) => <RunPage key={id} id={id} />}</Route>
+        <Route path="/join" component={JoinPage} />
         <Route path="/styles" component={StylesPage} />
         <Route path="/styles/:id">{({ id }) => <StylePage id={id} />}</Route>
         <Route>

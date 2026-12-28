@@ -11,8 +11,18 @@ const edit = (revision: number, more: Partial<Revision>): Revision => ({
   groupId: null,
   undone: false,
   mine: true,
+  person: "Ana",
   createdAt: at(revision),
   ...more,
+});
+
+it("keeps the same edit by two people apart, and names the other one", () => {
+  const theirs = { mine: false, person: "Ed" };
+  const rows = historyRows([edit(3, {}), edit(2, theirs), edit(1, theirs)]);
+  expect(rows.map((r) => [r.key, r.count, r.person])).toEqual([
+    [3, 1, null],
+    [2, 2, "Ed"],
+  ]);
 });
 
 it("shows an agent turn and a repeated edit as one row each", () => {
