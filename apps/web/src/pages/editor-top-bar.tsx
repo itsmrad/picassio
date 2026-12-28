@@ -1,47 +1,63 @@
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { usePossibleSteps } from "../editor/history.ts";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
-import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
+import { themeActions, useTheme } from "../lib/theme.ts";
+import { findAction } from "../ui/command-menu.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { Menu, type MenuEntry } from "../ui/menu.tsx";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { Menu, menuItem } from "../ui/menu.tsx";
+import { type Action, asButton, useActions } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
 import { History } from "./editor-history.tsx";
+import { useProjectFinder } from "./project-finder.ts";
 import { useLeave } from "./use-leave.ts";
 
-export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
+export function TopBar({ view = [] }: { view?: Action[] }) {
   const leave = useLeave();
-  const theme = useTheme((s) => s.theme);
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
+  // The menu shows which theme is on.
+  useTheme((s) => s.theme);
+  const projects = { label: "All projects", group: "Editor", run: () => leave() };
   const possible = usePossibleSteps();
-  useShortcut("mod+z", "Undo", () => void undo());
-  useShortcut("mod+shift+z", "Redo", () => void redo());
+  const back = {
+    label: "Undo",
+    group: "Editor",
+    keys: ["mod+z"],
+    run: () => void undo(),
+    blocked: () => !possible.undo && "Nothing to undo",
+  };
+  const again = {
+    label: "Redo",
+    group: "Editor",
+    keys: ["mod+shift+z"],
+    run: () => void redo(),
+    blocked: () => !possible.redo && "Nothing to redo",
+  };
+  const settings = { label: "Settings", group: "Editor", run: () => leave("/settings") };
+  useActions([back, again, projects, settings]);
+  useProjectFinder(
+    leave,
+    useEditor((s) => s.projectId),
+  );
 
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-4 pl-2 max-md:gap-0 max-md:px-0">
-      <IconButton label="All projects" onClick={() => leave()}>
+      <IconButton {...asButton(projects)}>
         <ChevronLeft />
       </IconButton>
       <ProjectName />
       <Menu
         items={[
-          ...view,
-          view.length > 0 && "separator",
-          {
-            label: "Theme",
-            items: THEMES.map(({ value, label }) => ({
-              label,
-              checked: theme === value,
-              onSelect: () => setTheme(value),
-            })),
-          },
-          { label: "Settings", onSelect: () => leave("/settings") },
+          menuItem(findAction),
+          ...view.map(menuItem),
+          "separator",
+          { label: "Theme", items: themeActions.map(menuItem) },
+          menuItem(settings),
         ]}
       >
         <button
@@ -54,20 +70,10 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
       </Menu>
       <SaveState />
       <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
-      <IconButton
-        label="Undo"
-        shortcut="mod+z"
-        off={possible.undo ? undefined : "Nothing to undo"}
-        onClick={() => undo()}
-      >
+      <IconButton {...asButton(back)} off={back.blocked() || undefined}>
         <Undo2 />
       </IconButton>
-      <IconButton
-        label="Redo"
-        shortcut="mod+shift+z"
-        off={possible.redo ? undefined : "Nothing to redo"}
-        onClick={() => redo()}
-      >
+      <IconButton {...asButton(again)} off={again.blocked() || undefined}>
         <Redo2 />
       </IconButton>
       <History />
@@ -88,7 +94,6 @@ const SaveState = () => {
   const stuck = status === "offline" || status === "signed-out";
   return (
     <span
-      role="status"
       className={cx(
         // As wide as "Saving", so that the buttons after it stay still.
         "ml-1 min-w-9 text-sm",
@@ -98,7 +103,9 @@ const SaveState = () => {
           : "text-text-3 max-md:sr-only",
       )}
     >
-      {STATES[status]}
+      {/* Only trouble is read out. "Saved" would be, after every edit. */}
+      <span role="status">{stuck && STATES[status]}</span>
+      {!stuck && STATES[status]}
     </span>
   );
 };
@@ -109,6 +116,8 @@ function ProjectName() {
   const name = useEditor((s) => s.name);
   const setName = useEditor((s) => s.setName);
   const [typed, setTyped] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  useActions([{ label: "Rename the project", group: "Editor", run: () => field.current?.focus() }]);
   useEffect(() => {
     document.title = `${name} - Picassio`;
     return () => {
@@ -130,6 +139,7 @@ function ProjectName() {
   };
   return (
     <input
+      ref={field}
       aria-label="Project name"
       maxLength={200}
       value={typed ?? name}
