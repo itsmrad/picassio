@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import {
@@ -420,7 +420,11 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     report();
     const { threads, done: over } = await threadsWhenFree(size, {
       signal,
-      onWait: () => progress(done / (to - from), "Waiting for free memory"),
+      onWait: () =>
+        progress(
+          done / (to - from),
+          "Waiting for free memory. To go on now, cancel and choose a smaller size.",
+        ),
     });
     await renderParts({ ...renderWork, encoder }, missing, {
       ...{ signal, threads },
@@ -438,7 +442,13 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
         return await makeParts(chipEncoder(chip, settings.quality, fps), `-${chip}`);
       } catch (err) {
         signal.throwIfAborted();
+        // It has waited long enough, and software needs as much.
+        if (err instanceof NoMemory) throw err;
         services.log.warn({ err, chip }, "hardware encoding failed, using software");
+        // Software makes all parts again, and the disk may be what was full.
+        for (const name of await readdir(work)) {
+          if (name.includes(chip)) await rm(join(work, name), { force: true });
+        }
       }
     }
     const perThread = Math.ceil(availableParallelism() / mostThreads());
