@@ -17,8 +17,8 @@ const settings = (more: Record<string, string> = {}) =>
 const SMALL = { width: 1080, height: 1920, scale: 0.1 };
 const never = new AbortController().signal;
 
-async function film(code: string, times = [0], more?: Record<string, string>) {
-  const camera = await openShots(settings(more), SMALL, never);
+async function film(code: string, times = [0], size = SMALL) {
+  const camera = await openShots(settings(), size, never);
   try {
     const page = await camera.open({ id: "a", code, duration: 3, words: [] });
     const pictures: Buffer[] = [];
@@ -43,9 +43,22 @@ test("the same moment is the same picture, also for what moves by itself", async
           draw={(pen, now, ball) => { pen.fillStyle = "red"; pen.fillRect(400, 800 + ball.y, 200, 200); }} />
       </>;
     }`;
-  const [walked, jumped] = await Promise.all([film(code, [0, 0.4, 1.1, 2]), film(code, [2])]);
+  // In full size, as smaller pictures round their edges by what was drawn before.
+  const full = { ...SMALL, scale: 1 };
+  const [walked, jumped] = await Promise.all([
+    film(code, [0, 0.4, 1.1, 2], full),
+    film(code, [2], full),
+  ]);
   expect(walked.pictures[3]).toEqual(jumped.pictures[0]);
   expect(walked.pictures[1]).not.toEqual(walked.pictures[2]);
+});
+
+test("a picture has the size that was asked for", async () => {
+  const { pictures } = await film(drawing(""));
+  const jpeg = pictures[0]!;
+  // The frame header of a JPEG holds the height and then the width.
+  const header = jpeg.indexOf(Buffer.from([0xff, 0xc0]));
+  expect([jpeg.readUInt16BE(header + 7), jpeg.readUInt16BE(header + 5)]).toEqual([108, 192]);
 });
 
 test("a page reaches nothing, and what it tries does not stop the film", async () => {

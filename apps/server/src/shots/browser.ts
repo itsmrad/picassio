@@ -21,6 +21,9 @@ const HOME = "http://shots.invalid";
 const ARGUMENTS = [
   ...["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
   ...["--disable-gpu-watchdog", "--js-flags=--max-old-space-size=512"],
+  // There is no graphics card, so the processor paints best without acting as one. 3D still does.
+  ...["--disable-gpu-compositing", "--disable-gpu-rasterization"],
+  "--disable-accelerated-2d-canvas",
   // Even a page that got around the rules would find nobody: all of it goes to a closed door.
   ...["--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=<-loopback>"],
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
@@ -221,6 +224,7 @@ export async function openShots(settings: Settings, size: Size, signal: AbortSig
           await ask(`await show(${Number(t)})`);
           const { data } = await eye.send("Page.captureScreenshot", {
             ...{ format: "jpeg", quality, optimizeForSpeed: true },
+            clip: { ...{ x: 0, y: 0, scale: size.scale }, width: size.width, height: size.height },
           });
           return Buffer.from(data, "base64");
         }),

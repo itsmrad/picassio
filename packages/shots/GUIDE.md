@@ -12,6 +12,20 @@ time. You write what is seen at the second `t`. The pages in `examples/ocean` ar
    "a waterfall". The thing that is told does what is told, at the moment its word is said.
 3. **The code**, one shot at a time.
 4. **Look** at 8 pictures of each shot, and repair. Nobody gets the first try right.
+5. **Film** only when each shot has passed the questions at the end of this page.
+
+This is the plan of the film in `examples/ocean`. Write one like it: a real subject for each sentence,
+what it does, and the word on which it does it.
+
+| Said | Subject and deed | On the word |
+|---|---|---|
+| The tallest waterfall on Earth is under the ocean. | A turtle rides the stream and is swept over the edge; the camera falls with it | "under" |
+| It drops three and a half kilometres, in the dark. | The water falls past the tallest one on land while a ruler counts; then the lights go out and a submarine turns its lamp on | "half", "dark" |
+| This shrimp snaps its claw, and the bubble gets almost as hot as the sun. | The claw opens, snaps, and shoots a bubble; hard cut into the bubble, which burns | "snaps", "bubble", "hot" |
+| The longest mountain range? Also down here. It circles the whole planet. | A flight over peaks in 3D; hard cut to the planet, and a glowing line runs around it | "circles" |
+| When this jellyfish gets old or hurt, it turns back into a baby. | It swims, wrinkles, sinks, and in a flash stands there as a polyp | "old", "turns", "baby" |
+| And the deep sea floor? We have seen less than one percent of it. | A lamp finds a crab; the camera goes up until that light is a dot on a huge dark map | "seen", "less" |
+| So what else is falling in the dark? | The turtle from the start still falls, and a giant eye opens behind it | "falling", after "dark" |
 
 ## What a shot knows
 
@@ -58,8 +72,12 @@ Fonts: Montserrat to read, Anton for a large number, Fraunces, Space Grotesk, Ca
 - **One idea grows in each shot**, or two pictures with a hard cut on a word: mountains, then the planet.
 - **Change the world from shot to shot**: colour, size, 2D and 3D. The same hero looks the same when it
   comes back, so copy its component word for word.
+- **The subject has the free space.** It stands in the middle between the top and the captions, and
+  looks, swims, or shines into the picture, never out of it.
 - **Eyes** on what lives. Round, dark, with a white spot, and they look at what happens.
 - **One number for a shot**, 125 to 210 pixels, in one colour, and not what the captions say already.
+  If it counts up, it arrives before its word is said and then stays: people stop a film to read it.
+- **Show where we are in a list.** "5 facts" needs a small 1 to 5, so that people wait for the last one.
 
 ## What went wrong, and how to avoid it
 
@@ -67,12 +85,23 @@ Fonts: Montserrat to read, Anton for a large number, Fraunces, Space Grotesk, Ca
   no ruler, no face, no foot of a waterfall. Leave 100 pixels at each side, and 250 at the top.
 - **A deed at the edge.** Work out where it is seen: `540 + (x - cameraX) * zoom`. The claw snapped just
   outside of the picture.
+- **An empty half.** The submarine sat at the side and shone out of the picture, and the lower half was
+  black. When the light goes out, what is left has to fill the picture.
+- **Something cut off that is not meant to be.** A crab and a turtle lost a part at the left edge. Either
+  it is whole, or it is so large that it is clearly a close shot.
+- **Small print.** A label under 45 pixels cannot be read on a phone.
 - **Things that hang in the air.** Water comes from somewhere, a stalk stands on something. Draw where
   it begins and where it ends.
 - **A camera in 3D that goes through the land.** Stay higher than the highest top, and look down a
   little. Say how high the land can be, and add 2.
+- **A 3D camera that stands too near.** An upright picture is narrow: with `fov` 50 it shows a width of
+  only half the distance. For two people beside each other, stand 2 to 3 times their height away.
 - **A picture that says it wrong.** The baby of that jellyfish is a stalk on a rock, not a small
   jellyfish. Ask yourself what the thing really looks like.
+- **A sentence that is almost true.** "As hot as the sun" is true for its surface only. Say so, in the
+  words or beside the number.
+- **The second picture too early.** The bubble looked like the sun while "the bubble" was said. Keep the
+  first thing until its word is over.
 - **A bar or a number that does not fit its drawing.** Use one value for all of them.
 - **An animal that turns around** is mirrored, not turned by 180 degrees, or it lies on its back.
 - `-(x ** 2)` needs these brackets. `t` in `<Paint>` is there already, so do not give it in `values`.
@@ -80,5 +109,24 @@ Fonts: Montserrat to read, Anton for a large number, Fraunces, Space Grotesk, Ca
 
 ## Look, and be hard
 
-Cover the words. Would a stranger know the sentence from the picture? Is each thing whole, joined to
-what holds it, and away from the captions? Is anything the same as a second ago? Is it the real thing?
+For each shot, at 8 moments, answer yes or repair it:
+
+1. Cover the words. Would a stranger know the sentence from the picture?
+2. Is each thing whole, joined to what holds it, and away from the captions and the edges?
+3. Does the deed happen on its word, and does something act in each second?
+4. Is it the real thing, and is each number right, also in a picture taken while it counts?
+5. Is the subject in the middle of the free space, facing into it, and is no half of the picture empty?
+6. Do the last picture of a shot and the first of the next differ at a glance?
+
+## Where the time goes
+
+The film in `examples/ocean`, 888 pictures of 1080 by 1920, took 5.8 minutes in three browsers on a
+server with 16 very busy processors and no graphics card. Your code takes 2 to 30 milliseconds for a
+picture. Painting it takes 70 to 180 on a calmer server, and several times that on a busy one. So what
+counts is how much is painted:
+
+- `<Paint>` over the whole picture with several `clouds`, and `<Canvas>` with a thousand strokes, are the
+  dearest. The waterfall, which has both, was the slowest shot in nearly every measurement.
+- Leave `sharp` of `<Paint>` at 0.4 for water, sky, and light. Only fire and sharp lines need 0.6.
+- Look at a quarter of the size, 8 pictures for each shot, and film the whole once.
+- 24 pictures a second instead of 30 save a fifth.
