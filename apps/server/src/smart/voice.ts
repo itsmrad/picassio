@@ -4,10 +4,10 @@ import { setPriority } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AssetRef, Clip, Op, ProjectDoc, SourcedClip, Track } from "@picassio/core";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
-import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
+import { assets as assetTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
@@ -90,22 +90,11 @@ export async function cleanVoice(
 function jobFor({ database, jobs }: Services, { id, ownerId, projectId }: Asset) {
   return database.db.transaction(async (tx) => {
     await lockOwner(tx, ownerId);
-    const [running] = await tx
-      .select()
-      .from(jobTable)
-      .where(
-        and(
-          eq(jobTable.ownerId, ownerId),
-          eq(jobTable.type, CLEAN_FILE),
-          inArray(jobTable.status, ["queued", "running"]),
-          eq(jobTable.cancelRequested, false),
-          sql`${jobTable.payload}->>'assetId' = ${id}`,
-        ),
-      )
-      .limit(1);
+    const work = { type: CLEAN_FILE, ownerId, payload: { assetId: id } };
+    const running = await jobs.unfinished(work, tx);
     if (running) return running;
     if (await findCopy({ database: { db: tx } }, ownerId, { from: id, how: HOW })) return;
-    return jobs.enqueue({ type: CLEAN_FILE, ownerId, projectId, payload: { assetId: id } }, tx);
+    return jobs.enqueue({ ...work, projectId }, tx);
   });
 }
 
