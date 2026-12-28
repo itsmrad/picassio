@@ -2,7 +2,7 @@ import { APICallError, generateText, streamText } from "ai";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { estimateTokens, mayBeCharged } from "../src/ai/ai.ts";
-import { usage } from "../src/db/schema.ts";
+import { jobs as jobRows, usage } from "../src/db/schema.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -37,6 +37,20 @@ test("this server's keys stop at their limit, but users' own keys do not", async
   await paid("platform");
   await expect(paid("platform")).rejects.toMatchObject({ code: "platform_limit" });
   await paid("user");
+});
+
+test("calls of several people cannot pass this server's limit together", async () => {
+  const { spending } = server.services;
+  const people = [ownerId, (await server.signUp("eve")).userId];
+  const results = await Promise.allSettled(
+    Array.from({ length: 12 }, (_, i) =>
+      spending.reserve(
+        { ownerId: people[i % 2]!, purpose: "test" },
+        { ...call, provider: "elevenlabs", paidBy: "platform" },
+      ),
+    ),
+  );
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(5);
 });
 
 test("a cost that makes no sense counts as what was set aside", async () => {
@@ -291,12 +305,17 @@ test("a call that a crash left open is closed after a day, unless its job still 
   await (await reserve("old, its job is deleted", 25, "job_deleted")).sent();
   await (await reserve("old, its job goes on", 25, job.id)).sent();
   await (await reserve("new", 23)).sent();
+  const ended = await jobs.enqueue({ type: "nobody", ownerId, payload: {} });
+  await database.db.update(jobRows).set({ status: "failed" }).where(eq(jobRows.id, ended.id));
+  await reserve("its job ended, not sent", 0, ended.id);
+  await (await reserve("its job ended, sent", 0, ended.id)).sent();
   await spending.closeJobs();
   const rows = await database.db.select().from(usage).where(eq(usage.runId, "run_crashed"));
   expect(Object.fromEntries(rows.map((r) => [r.purpose, r.status]))).toEqual({
     "old, sent": "unknown",
     "old, its job is deleted": "unknown",
     "old, its job goes on": "sent",
+    "its job ended, sent": "unknown",
     new: "sent",
   });
 });
