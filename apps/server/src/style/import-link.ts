@@ -52,6 +52,8 @@ export function readLink(text: string): VideoLink {
     const at = path.findIndex((p) => ["reel", "reels", "p", "tv"].includes(p));
     const id = path[at + 1];
     if (at < 0 || at > 1 || !id || !/^[\w-]{5,40}$/.test(id)) throw refuse();
+    // The id in a "share" link is not the video's own, and "reels/audio" is a list.
+    if (path[0] === "share" || id === "audio") throw refuse();
     return { site: "Instagram", url: `https://www.instagram.com/reel/${id}/` };
   }
   throw refuse();
@@ -77,8 +79,9 @@ export async function importLink(link: VideoLink, options: Options) {
     const { code, output, errors, tooLarge } = await download(link, gate.port, options);
     if (tooLarge) throw new PermanentError(TOO_LONG);
     if (code !== 0) throw new PermanentError(explain(link, errors));
-    const file = (await readdir(options.dir)).find((name) => name.startsWith("video."));
-    // The program ends normally when the video is over a limit.
+    // The program ends normally when the video is over a limit. When only the picture is, its sound
+    // is left under a longer name, such as "video.f140.m4a".
+    const file = (await readdir(options.dir)).find((name) => /^video\.\w+$/.test(name));
     if (!file) throw new PermanentError(TOO_LONG);
     const path = join(options.dir, file);
     return { path, title: output.trim().split("\n")[0]?.slice(0, 200) || link.site };
