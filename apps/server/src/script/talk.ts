@@ -9,7 +9,7 @@ OUT GO greetings, the name of the show, "um" and "you know", sentences begun and
 
 ONE REEL, 20 to 45 seconds
 1. Open with the strongest thing: a small scene that is whole in itself, a mistake, a confession, a number, a claim. A stranger understands it.
-2. Go on from there at once. What one has to know comes later, where it is needed, as short as they said it. If the second sentence is background, change the order.
+2. Go on from there at once. Background stands right before the sentence that needs it, as short as they said it, and a reason before its advice. If the second sentence is background, change the order.
 3. End on the sentence that one would repeat to somebody: a picture, a turn, a joke, the answer to the opening. Advice only if it is better than that. Nothing after it.
 
 SHORTS OUT OF A LONG TALK, 15 to 50 seconds each, never cut a good story to a number
