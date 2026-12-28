@@ -212,7 +212,9 @@ export class Player {
       ),
     );
     onScreen = this;
-    this.redraw();
+    // Another layout brings another player, which goes on with what was playing.
+    if (playback.getState().playing) this.follow();
+    else this.redraw();
   }
 
   private get doc() {

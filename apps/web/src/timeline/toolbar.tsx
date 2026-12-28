@@ -8,7 +8,7 @@ import {
   Type,
   UnfoldHorizontal,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
@@ -52,13 +52,15 @@ export function Toolbar() {
   const width = useView((s) => s.width);
   const { least, most } = zoomRange(doc, width);
   const position = (STEPS * Math.log(pxPerMs / least)) / Math.log(most / least);
+  /** What to go back to when a drag is interrupted. */
+  const before = useRef<number | null>(null);
   const zoom = (to: number) => zoomTo(doc, to, undefined, playback.getState().timeMs);
 
   return (
     <div
       role="toolbar"
       aria-label="Timeline"
-      className="flex h-9 shrink-0 items-center gap-0.5 bg-bg-1 px-2"
+      className="flex h-9 touch:h-11 shrink-0 items-center gap-0.5 bg-bg-1 px-2"
     >
       <Tooltip label="Add text at the playhead" shortcut="t">
         <Button
@@ -110,7 +112,11 @@ export function Toolbar() {
         label="Zoom"
         className="w-28!"
         value={Math.max(0, Math.min(STEPS, position))}
-        onDrag={(step) => step !== null && zoom(least * (most / least) ** (step / STEPS))}
+        onDrag={(step) => {
+          before.current ??= pxPerMs;
+          zoom(step === null ? before.current : least * (most / least) ** (step / STEPS));
+          if (step === null) before.current = null;
+        }}
         onChange={(step) => zoom(least * (most / least) ** (step / STEPS))}
       />
       <IconButton label="Zoom in" shortcut="=" onClick={() => zoom(pxPerMs * 1.4)}>

@@ -89,7 +89,7 @@ export function CleanUp({
               />
               <button
                 type="button"
-                className="flex max-md:min-h-11 max-md:items-center min-w-0 flex-1 gap-2 py-1 text-left"
+                className="flex touch:min-h-11 touch:items-center min-w-0 flex-1 gap-2 py-1 text-left"
                 title="Go there"
                 onClick={() => playback.getState().seek(Math.max(0, cut.startMs - 500))}
               >

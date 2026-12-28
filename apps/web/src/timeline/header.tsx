@@ -31,7 +31,7 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
         size="sm"
         label={label}
         // The row is lower than a fingertip, and the name needs the room.
-        className={cx("max-md:size-6!", on ? "text-text-3!" : "text-text-1!")}
+        className={cx("touch:size-6!", on ? "text-text-3!" : "text-text-1!")}
         onClick={() => change(on ? turnOff : turnOn, patch)}
       >
         <Icon />

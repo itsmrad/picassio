@@ -237,6 +237,20 @@ test("a title can be dragged, resized, turned, and typed on the picture", async 
   await expect.poll(async () => (await title()).transform.x).toBeCloseTo(0.5 + 10 / 1920, 4);
 });
 
+test("playing goes on when the window becomes narrow", async ({ project }) => {
+  const { page, open } = project;
+  await open(onMain(project, pieces(16)));
+  const frame = () => page.getByTestId("picture").getAttribute("data-frame").then(Number);
+  await page.keyboard.press("Space");
+  await expect.poll(frame).toBeGreaterThan(5);
+  // The other layout has a picture of its own.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+  const before = await frame();
+  await expect.poll(frame).toBeGreaterThan(before + 10);
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+});
+
 test("a drag ends when playing starts, and a deleted clip says so", async ({ project }) => {
   const { page, open, saved, elsewhere } = project;
   await open([

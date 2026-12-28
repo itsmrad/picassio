@@ -91,7 +91,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
           {audio ? <Waves asset={asset} /> : <Picture asset={asset} />}
         </div>
         {audio && <ListenTo asset={asset} />}
-        <span className="absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 max-md:opacity-100">
+        <span className="absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 touch:opacity-100">
           {/* For a pointer. The picture does the same for keys and screen readers. */}
           <IconButton
             size="sm"
@@ -138,7 +138,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
           <button
             type="button"
             aria-label={`More for ${asset.name}`}
-            className="grid size-6 max-md:size-11 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
+            className="grid size-6 touch:size-11 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
           >
             <Ellipsis className="size-3.5" />
           </button>

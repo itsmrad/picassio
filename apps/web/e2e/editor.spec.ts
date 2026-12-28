@@ -227,6 +227,58 @@ test("on a phone the offline warning can be read, and buttons fit a finger", asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test("on the smallest phones the bar is one line, and the time can be read", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    expect((await page.getByRole("banner").boundingBox())!.height).toBe(44);
+    const time = page.getByTestId("time").locator("..");
+    expect(await time.evaluate((e) => e.scrollWidth <= e.clientWidth), `${width}`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await expect(page.getByRole("button", { name: "Full screen" })).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test.describe("with a finger", () => {
+  test.use({ hasTouch: true });
+
+  for (const [name, width, height] of [
+    ["a phone held sideways", 844, 390],
+    ["a tablet", 1180, 820],
+  ] as const) {
+    test(`on ${name} buttons fit a finger`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await signUp(page);
+      await newProject(page);
+      await page.getByRole("tab", { name: "Library", exact: true }).click();
+      const chooser = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "Upload", exact: true }).click();
+      await (await chooser).setFiles(await makeImage("still.png"));
+      const add = page.getByLabel("Add to timeline", { exact: true });
+      await expect(add.locator("..")).toHaveCSS("opacity", "1");
+      await add.click();
+      await expect(page.locator("[data-clip]")).toHaveCount(1);
+      const region = (name: string) => page.getByRole("region", { name, exact: true });
+      const areas = {
+        bar: page.getByRole("banner"),
+        library: region("Side panel"),
+        playback: page.getByRole("toolbar", { name: "Playback" }),
+        timeline: page.getByRole("toolbar", { name: "Timeline" }),
+      };
+      for (const [area, locator] of Object.entries(areas)) {
+        expect(await tooSmall(locator), area).toEqual([]);
+        const cut = await locator.evaluate((e) => [
+          e.scrollWidth - e.clientWidth,
+          e.scrollHeight - e.clientHeight,
+        ]);
+        if (area !== "library") expect(cut, `${area} is cut off`).toEqual([0, 0]);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    });
+  }
+});
+
 test("a light page is light from the first paint", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("picassio.theme", "light"));
   // Without the app's own code, only the page itself can set the theme.

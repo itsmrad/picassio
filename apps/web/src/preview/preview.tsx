@@ -8,6 +8,7 @@ import { inkOn } from "../lib/ink.ts";
 import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
@@ -205,10 +206,14 @@ function Transport(props: { vertical: boolean; full: boolean }) {
     <div
       role="toolbar"
       aria-label="Playback"
-      className="@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3 max-md:h-11 max-md:gap-0 max-md:pr-0"
+      className={cx(
+        "@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3 touch:h-11 touch:gap-0 touch:pr-0",
+        // On the smallest phones the seven buttons share what the time leaves.
+        "touch:@max-[23.5rem]:[&_button]:w-[calc((100cqw-5rem)/7)] touch:@max-[23.5rem]:[&_button]:min-w-0 touch:@max-[23.5rem]:[&_button]:px-0!",
+      )}
     >
       <Clock />
-      <div className="flex items-center gap-1 max-md:gap-0">
+      <div className="flex items-center gap-1 touch:gap-0">
         <IconButton label="Previous cut" shortcut="up" onClick={() => jumpToCut(editor, -1)}>
           <SkipBack />
         </IconButton>
@@ -219,7 +224,7 @@ function Transport(props: { vertical: boolean; full: boolean }) {
           <SkipForward />
         </IconButton>
       </div>
-      <div className="flex items-center justify-end gap-1 max-md:gap-0">
+      <div className="flex items-center justify-end gap-1 touch:gap-0">
         <Menu
           side="top"
           align="end"
@@ -232,7 +237,7 @@ function Transport(props: { vertical: boolean; full: boolean }) {
           <Button
             look="quiet"
             size="sm"
-            className="px-1.5! max-md:min-w-11"
+            className="px-1.5! touch:min-w-11"
             aria-label={`Speed: ${speed}×`}
           >
             {speed}×
@@ -260,7 +265,7 @@ function Transport(props: { vertical: boolean; full: boolean }) {
             <Button
               look="quiet"
               size="sm"
-              className="px-1.5! max-md:min-w-11"
+              className="px-1.5! touch:min-w-11"
               aria-label={`Size of the picture: ${size}`}
             >
               {size}

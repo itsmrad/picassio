@@ -32,7 +32,7 @@ export const menuSurface = cx(
   "bg-bg-2 min-w-44 max-w-80 max-h-[min(480px,80vh)] overflow-y-auto p-1",
 );
 const row =
-  "flex h-7 max-md:h-11 w-full select-none items-center gap-2 rounded-clip px-2 outline-none data-highlighted:bg-bg-3 data-disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0";
+  "flex h-7 touch:h-11 w-full select-none items-center gap-2 rounded-clip px-2 outline-none data-highlighted:bg-bg-3 data-disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0";
 
 /** Runs `movesFocus` items when the menu has closed, instead of giving the focus back. */
 export function useAfterClose() {

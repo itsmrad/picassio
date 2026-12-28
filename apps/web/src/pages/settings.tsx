@@ -37,7 +37,7 @@ export function SettingsPage({ section }: { section?: string }) {
               href={`/settings/${id}`}
               aria-current={id === chosen.id ? "page" : undefined}
               className={cx(
-                "flex items-center whitespace-nowrap rounded-control px-3 py-1.5 max-md:h-11 font-medium text-text-2 hover:text-text-1",
+                "flex items-center whitespace-nowrap rounded-control px-3 py-1.5 touch:h-11 font-medium text-text-2 hover:text-text-1",
                 "aria-[current=page]:bg-bg-3 aria-[current=page]:text-text-1",
               )}
             >

@@ -28,13 +28,13 @@ export function Tabs<T extends string>({ value, onChange, tabs, label, className
     >
       <Radix.List
         aria-label={label}
-        className="flex h-9 shrink-0 overflow-x-auto px-2.5 max-md:h-11"
+        className="flex h-9 shrink-0 overflow-x-auto px-2.5 touch:h-11"
       >
         {tabs.map((tab) => (
           <Radix.Trigger
             key={tab.value}
             value={tab.value}
-            className="relative shrink-0 select-none px-1.5 font-medium max-md:min-w-11 text-text-2 -outline-offset-2 hover:text-text-1 data-[state=active]:text-text-1 data-[state=active]:after:absolute data-[state=active]:after:inset-x-1.5 data-[state=active]:after:bottom-1 data-[state=active]:after:h-0.5 data-[state=active]:after:bg-text-1"
+            className="relative shrink-0 select-none px-1.5 font-medium touch:min-w-11 text-text-2 -outline-offset-2 hover:text-text-1 data-[state=active]:text-text-1 data-[state=active]:after:absolute data-[state=active]:after:inset-x-1.5 data-[state=active]:after:bottom-1 data-[state=active]:after:h-0.5 data-[state=active]:after:bg-text-1"
           >
             {tab.label}
           </Radix.Trigger>

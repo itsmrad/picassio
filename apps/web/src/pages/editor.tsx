@@ -152,8 +152,8 @@ interface Layout extends Partial<Sizes> {
   hidden?: Partial<Record<keyof Sizes, boolean>>;
 }
 const savedLayout = (): Layout => JSON.parse(localStorage.getItem(LAYOUT) ?? "{}");
-/** The timeline keeps its toolbar when hidden. */
-const HIDDEN = { chat: 0, dock: 0, timeline: 36 };
+/** The timeline keeps its toolbar when hidden. It is higher for a finger. */
+const HIDDEN = { chat: 0, dock: 0, timeline: matchMedia("(pointer: coarse)").matches ? 44 : 36 };
 const remember =
   (panel: keyof Sizes) =>
   ({ inPixels }: PanelSize) => {

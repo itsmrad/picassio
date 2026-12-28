@@ -11,10 +11,10 @@ const LOOKS = {
 };
 /** On a phone every button is as tall as a fingertip. */
 const SIZES = {
-  sm: "h-6 px-2 text-sm max-md:h-11",
-  md: "h-7 px-3 text-md max-md:h-11",
+  sm: "h-6 px-2 text-sm touch:h-11",
+  md: "h-7 px-3 text-md touch:h-11",
   /** Pages used on a phone. */
-  lg: "h-9 px-4 text-md max-md:h-11",
+  lg: "h-9 px-4 text-md touch:h-11",
 };
 
 export interface ButtonProps extends ComponentProps<"button"> {
