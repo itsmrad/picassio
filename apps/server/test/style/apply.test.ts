@@ -605,6 +605,24 @@ describe("applying a style", () => {
     }
   });
 
+  test("music set by hand or off already is not mistaken for the style's, or for a problem", () => {
+    for (const { id, values } of PRESETS) {
+      const about = (patch: object) => {
+        const doc = applyOps(project(), [{ type: "track.update", trackId: "trk_music", patch }]);
+        return planStyle(doc, values, { ...context, parts: ["music"] }).parts[0]!;
+      };
+      if (!values["music.on"]) {
+        expect(about({ muted: true, locked: true }), id).toMatchObject({ result: "same" });
+        continue;
+      }
+      for (const gainDb of [-30, -20, -14, -7, 3, 8]) {
+        const { result, why } = about({ gainDb });
+        expect(result, `${id} ${gainDb}`).not.toBe("same");
+        if (result === "left") expect(why).toBe("You set this by hand, so it stays.");
+      }
+    }
+  });
+
   test("a locked take stays as it is", () => {
     const doc = project();
     track(doc, "trk_main").locked = true;

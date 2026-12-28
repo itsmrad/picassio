@@ -738,7 +738,7 @@ function setMusic(edit: Edit) {
   }
   const tracks = edit.tracks("music").filter((t) => t.clips.length);
   if (!tracks.length) {
-    if (edit.doc.tracks.some((t) => t.role === "music" && t.clips.length))
+    if (edit.doc.tracks.some((t) => t.role === "music" && t.clips.length && (on || !t.muted)))
       edit.stop("Its track is locked.");
     else if (on) edit.stop(`This style has music${tempo(style)}. Add a track to get its sound.`);
     return;
