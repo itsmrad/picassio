@@ -6,9 +6,16 @@ import {
   type OpInput,
   type ProjectDoc,
 } from "@picassio/core";
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { createEditor } from "../src/editor/store.ts";
 import type { Change, Remote } from "../src/editor/sync.ts";
+import { toast } from "../src/ui/toast.tsx";
+
+vi.mock("../src/ui/toast.tsx", () => ({ toast: vi.fn() }));
+beforeEach(() => {
+  vi.mocked(toast).mockClear();
+  vi.stubGlobal("window", new EventTarget());
+});
 
 /** A server in memory, whose answers can be held back, lost, or refused. */
 function fakeServer() {
@@ -352,10 +359,41 @@ test("says which edits were lost when the server stays away after leaving", asyn
     await vi.advanceTimersByTimeAsync(60_000);
     expect(closed).toHaveBeenCalled();
     expect(ids(server.doc())).toEqual([]);
-    expect(editor.getState().notice?.text).toBe('"Add" and 1 more were not saved. Offline.');
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      'Test: "Add" and 1 more were not saved. Offline.',
+      { kind: "error" },
+    );
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("closing the tab after leaving warns until the edits are saved", async () => {
+  const closingTabWarns = () =>
+    !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(offline());
+  editor.getState().commit("Add", [text("a", 0)]);
+  const closed = editor.getState().close();
+  expect(closingTabWarns()).toBe(true);
+  await closed;
+  expect(ids(server.doc())).toEqual(["a"]);
+  expect(closingTabWarns()).toBe(false);
+});
+
+test("each edit refused after leaving is told", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const locked = () => Object.assign(new Error("Track is locked."), { status: 422 });
+  server.failures.push(locked(), locked());
+  editor.getState().commit("Add", [text("a", 0)]);
+  editor.getState().commit("Trim", [text("b", 2000)]);
+  await editor.getState().close();
+  expect(vi.mocked(toast).mock.calls.map(([told]) => told)).toEqual([
+    'Test: "Add" was not saved. Track is locked.',
+    'Test: "Trim" was not saved. Track is locked.',
+  ]);
 });
 
 test("undo of an edit that is then refused leaves the edit before it alone", async () => {
@@ -384,5 +422,5 @@ test("undo of an edit that someone left behind does not reach an older one", asy
   await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
   await editor.getState().close();
   expect(undo).not.toHaveBeenCalled();
-  expect(editor.getState().notice).toBeNull();
+  expect(toast).not.toHaveBeenCalled();
 });
