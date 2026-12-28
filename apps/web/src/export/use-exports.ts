@@ -31,11 +31,15 @@ export function useIsDeleted(projectId: string, assetId: string | null): boolean
 }
 const keyOf = (projectId: string) => ["exports", projectId];
 
-/** This project's exports, newest first, kept up to date by events. */
-export const useExports = (projectId: string) =>
+/**
+ * This project's exports, newest first. Events keep them up to date in its editor; `ask` is for a
+ * page with many projects, which cannot listen to each.
+ */
+export const useExports = (projectId: string, ask = false) =>
   useQuery({
     queryKey: keyOf(projectId),
     queryFn: () => read(api.projects[":id"].exports.$get({ param: { id: projectId }, query: {} })),
+    refetchInterval: ({ state }) => ask && !!state.data?.some(isActive) && 2000,
   });
 
 /** Follows the exports for as long as the project is open, and says when one is ready. */

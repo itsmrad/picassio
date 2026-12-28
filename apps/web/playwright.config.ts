@@ -6,8 +6,11 @@ process.env.E2E_PORT ??= String(await freePort());
 const env = serverEnv(process.env.E2E_PORT, "node_modules/.e2e");
 process.env.SCRIPTED_PORT ??= String(await freePort());
 const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
-/** These need a language model, so they use a second server whose model follows a script. */
-const needsModel = /(chat|moments|runs|styles)\.spec/;
+/**
+ * These need a language model, so they use a second server whose model follows a script. It sends no
+ * email either, so the page shows the link of an invitation.
+ */
+const needsModel = /(chat|clips|moments|people|runs|styles)\.spec/;
 
 /** E2E_BROWSER picks another browser: webkit or firefox. */
 const browserName = (process.env.E2E_BROWSER ||

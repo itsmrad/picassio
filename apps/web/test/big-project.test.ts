@@ -36,7 +36,7 @@ const doc = change(emptyProject(), [
   ...bigProject(files),
 ]);
 const editorOf = (doc: ProjectDoc) =>
-  createEditor({ id: "p", ownerId: "o", name: "Big", doc, revision: 1 }, {} as never);
+  createEditor({ id: "p", userId: "o", name: "Big", doc, revision: 1 }, {} as never);
 
 const draw = (editor: Editor, what: ReactNode) =>
   renderToString(

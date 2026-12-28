@@ -42,7 +42,7 @@ export function PublishKit() {
   );
 }
 
-function Kit() {
+export function Kit() {
   const projectId = useEditor((s) => s.projectId);
   const { data: jobs = [] } = useQuery({
     queryKey: ["jobs", projectId, WRITE],

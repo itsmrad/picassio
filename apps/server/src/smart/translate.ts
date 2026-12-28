@@ -456,7 +456,7 @@ export async function startTranslation(
   projectId: string,
   input: Translation,
 ): Promise<Job> {
-  const { doc } = await projects.get(projectId, ownerId);
+  const { doc } = await projects.get(projectId, ownerId, "edit");
   refuseIfLocked(captionsToTranslate(doc).track, input.show);
   await ai.describe(ownerId, input.model);
   // Says at once that a key is missing, instead of in a failed job.
@@ -502,7 +502,7 @@ export async function translateJob(
   const done = new Translated();
   try {
     for (let i = 0; i < TRIES; i++) {
-      const { doc, revision } = await projects.get(projectId, ownerId);
+      const { doc, revision } = await projects.get(projectId, ownerId, "edit");
       const { track, cues } = captionsToTranslate(doc);
       refuseIfLocked(track, input.show);
       await translateSentences(services, sentencesOf(cues), done, input, {

@@ -8,13 +8,14 @@ import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useOptions } from "../preview/options.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
+import { loadEarly } from "../ui/part.tsx";
 import { useActions, useFinder } from "../ui/shortcuts.ts";
-import { timelineActions, trackActions } from "./actions.ts";
+import { timelineActions, trackActions, watchingActions } from "./actions.ts";
 import { clipMenu } from "./clip-menu.ts";
 import { Comments } from "./comments.tsx";
 import { cancelDrag, rowAt, rowTops, startDrag, timeAt } from "./drag.ts";
 import { useDrop } from "./drop.ts";
-import { AddTrack, TrackHeader } from "./header.tsx";
+import { AddTrack, TrackHeader, TrackSettings } from "./header.tsx";
 import { endKeyMode, gridKey, keepFocus, menuCloses, menuOpens } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
@@ -78,8 +79,14 @@ export function Timeline() {
   const width = contentWidth(duration, pxPerMs, viewWidth);
   const drop = useDrop(scroller);
   const { fps } = doc.canvas;
-  useActions(useMemo(() => Object.values(timelineActions(editor)).flat(), [editor]));
-  useActions(useMemo(() => smartActions(editor), [editor]));
+  const isViewer = useEditor((s) => s.role === "viewer");
+  useActions(
+    useMemo(
+      () => (isViewer ? watchingActions(editor) : Object.values(timelineActions(editor)).flat()),
+      [editor, isViewer],
+    ),
+  );
+  useActions(useMemo(() => (isViewer ? [] : smartActions(editor)), [editor, isViewer]));
   useFinder(
     () =>
       doc.markers.map(({ name, atMs }) => ({
@@ -90,12 +97,16 @@ export function Timeline() {
       })),
     doc.markers,
   );
-  useFinder(() => rows.flatMap((track) => Object.values(trackActions(editor, track))), doc.tracks);
+  useFinder(
+    () => (isViewer ? [] : rows.flatMap((track) => Object.values(trackActions(editor, track)))),
+    doc.tracks,
+  );
 
   const seen = useSize(scroller, rows.length);
   useZoomAndScroll(scroller);
   useFollow(scroller);
   useEffect(() => cancelDrag, []);
+  useEffect(() => loadEarly(TrackSettings), []);
 
   // The first look at a project shows all of it.
   const hasClips = duration > 0;
@@ -144,6 +155,7 @@ export function Timeline() {
     <div className="relative flex h-full min-h-0 flex-col bg-bg-1">
       <Toolbar />
       <ContextMenu
+        disabled={isViewer}
         items={() => clipMenu(editor, clickedTrack.current)}
         onOpenChange={(open) => !open && menuCloses()}
       >
@@ -164,7 +176,7 @@ export function Timeline() {
             const scrollLeft = rounded ? exact : whole;
             view.setState({ scrollLeft, moreBelow: countBelow(e.currentTarget, doc) });
           }}
-          {...drop}
+          {...(isViewer ? {} : drop)}
         >
           <div className="relative min-h-full" style={{ width: width + headerWidth }}>
             {/* Behind the tracks, so that a press between or below them is one on an empty place. */}
@@ -221,7 +233,11 @@ export function Timeline() {
               ref={grid}
               role="grid"
               aria-label="Tracks"
-              aria-description="Arrow keys go from clip to clip. Space selects, G moves, T trims, Shift+F10 opens the menu."
+              aria-description={
+                isViewer
+                  ? "Arrow keys go from clip to clip."
+                  : "Arrow keys go from clip to clip. Space selects, G moves, T trims, Shift+F10 opens the menu."
+              }
               aria-multiselectable
               tabIndex={0}
               className={`-outline-offset-2 ${carrying ? "making-room" : ""}`}
@@ -286,9 +302,11 @@ export function Timeline() {
                         className="pointer-events-none sticky grid h-full place-items-center text-text-2"
                         style={{ left: headerWidth, width: viewWidth }}
                       >
-                        {phone
-                          ? "Add media from the library."
-                          : "Drag media here, then ask for changes in the chat."}
+                        {isViewer
+                          ? "Nothing is here yet."
+                          : phone
+                            ? "Add media from the library."
+                            : "Drag media here, then ask for changes in the chat."}
                       </p>
                     )}
                   </div>

@@ -10,7 +10,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { clock } from "../dock/clock.ts";
-import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
+import { NumberCell, Row } from "../dock/fields.tsx";
 import { LostGraphics } from "../dock/lost-graphics.tsx";
 import { MissingLetters } from "../dock/missing-letters.tsx";
 import { UploadMedia } from "../dock/upload-media.tsx";
@@ -26,41 +26,26 @@ import { ExportList } from "./export-list.tsx";
 import { projectDownloads } from "./project-downloads.ts";
 import { PublishKit } from "./publish-kit.tsx";
 import { saveFile } from "./save-file.ts";
+import { SettingRows } from "./setting-rows.tsx";
 import {
   type Choice,
-  FORMATS,
   fileSize,
-  hasQuality,
-  isMoving,
   isSound,
   lastChoice,
   likelyBytes,
-  PLACES,
   pixels,
-  placeOf,
-  type Quality,
-  RATES,
   rememberChoice,
-  sizesFor,
-  usualSize,
+  requestOf,
+  sizeOf,
   within,
 } from "./settings.ts";
 
-const QUALITIES: { value: Quality; label: string }[] = [
-  { value: "small", label: "Small file" },
-  { value: "standard", label: "Standard" },
-  { value: "high", label: "High" },
-];
 const WAITS = {
   saving: "Saving your changes",
   offline: "No connection",
   "signed-out": "Sign in to export",
 };
-const OWN = "own";
 const nothing = () => {};
-const Hint = ({ children }: { children: string }) => (
-  <p className="-mt-1 pl-21 text-sm text-text-3">{children}</p>
-);
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const queries = useQueryClient();
@@ -81,16 +66,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     rememberChoice({ ...choice, ...some });
     setProblem(null);
   };
-  const { format, quality, evenLoudness } = choice;
-  const place = placeOf(choice);
+  const { format, evenLoudness } = choice;
   const { canvas } = doc;
   const lengthMs = projectDurationMs(doc);
   // A picture has no part. Someone else may have made the project shorter since it was chosen.
   const part = format === "png" ? null : chosenPart && within(chosenPart, lengthMs);
   const [startMs, endMs] = part ?? [0, lengthMs];
-  const sizes = sizesFor(format, canvas);
-  const short = sizes.find((s) => s === choice.resolution) ?? usualSize(format, canvas);
-  const size = pixels(canvas, short);
+  const size = pixels(canvas, sizeOf(choice, canvas));
   const fps = choice.fps ?? canvas.fps;
   const bytes = likelyBytes(choice, size, fps, (endMs - startMs) / 1000);
   const captions = doc.tracks.filter((t) => t.role === "captions" && !t.hidden && t.clips.length);
@@ -115,14 +97,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       const { id } = await read(
         api.projects[":id"].exports.$post({
           param: { id: projectId },
-          json: {
-            format,
-            quality,
-            evenLoudness,
-            ...(!isSound(format) && { resolution: short }),
-            ...(isMoving(format) && format !== "gif" && { fps }),
-            ...(still ?? (part && { startMs, endMs })),
-          },
+          json: { ...requestOf(choice, canvas), ...(still ?? (part && { startMs, endMs })) },
         }),
       );
       setStartedId(id);
@@ -173,56 +148,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           className="flex flex-col gap-2"
           onSubmit={(event) => event.preventDefault()}
         >
-          <ChoiceRow
-            label="For"
-            value={place?.value ?? OWN}
-            options={[
-              ...PLACES.map((p) => [p.value, p.label] as const),
-              ...(place ? [] : [[OWN, "Your own settings"] as const]),
-            ]}
-            onSave={(value) => {
-              const next = PLACES.find((p) => p.value === value);
-              if (next) change({ fps: undefined, ...next.choice });
-            }}
-          />
-          {place && <Hint>{place.hint}</Hint>}
-          <ChoiceRow
-            label="Format"
-            value={format}
-            options={FORMATS.map((f) => [f.value, f.label] as const)}
-            onSave={(format) => change({ format })}
-          />
-          {!place && <Hint>{FORMATS.find((f) => f.value === format)!.hint}</Hint>}
-          {!isSound(format) && (
-            <ChoiceRow
-              label="Size"
-              value={String(short)}
-              options={sizes.map((s) => {
-                const { width, height } = pixels(canvas, s);
-                return [String(s), `${width} x ${height}`] as const;
-              })}
-              onSave={(resolution) => change({ resolution: Number(resolution) })}
-            />
-          )}
-          {isMoving(format) && format !== "gif" && (
-            <ChoiceRow
-              label="Frame rate"
-              value={String(fps)}
-              options={RATES.map((rate) => [String(rate), `${rate} fps`] as const)}
-              onSave={(rate) => change({ fps: Number(rate) as (typeof RATES)[number] })}
-            />
-          )}
-          {hasQuality(format) && (
-            <Row label="Quality">
-              <Segmented
-                label="Quality"
-                className="w-full"
-                value={quality ?? "standard"}
-                onChange={(quality) => change({ quality })}
-                options={QUALITIES}
-              />
-            </Row>
-          )}
+          <SettingRows choice={choice} canvas={canvas} onChange={change} />
           {format !== "png" && (
             <Row label="Part">
               <Segmented

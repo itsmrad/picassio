@@ -4,7 +4,6 @@ import {
   clipEnd,
   findClip,
   findWords,
-  isSourced,
   mergeRanges,
   newId,
   type OpInput,
@@ -15,7 +14,10 @@ import {
   type SpokenWord,
   Track,
 } from "@picassio/core";
-import { MOST_WORDS, rewordCue } from "./clip-edits.ts";
+import { MOST_WORDS, rewordCue } from "./cues.ts";
+import { type Found, speaks } from "./speaks.ts";
+
+export { type Found, speaks };
 
 /** Where something is said. Without a match of whole words, the words that contain it. */
 export function search(words: SpokenWord[], text: string): SpokenWord[][] {
@@ -24,18 +26,6 @@ export function search(words: SpokenWord[], text: string): SpokenWord[][] {
   if (whole.length || !part) return whole;
   return words.filter((word) => plain(word.text).includes(part)).map((word) => [word]);
 }
-
-export interface Found<C extends Clip = Clip> {
-  clip: C;
-  track: Track;
-}
-
-/** Whether someone may be talking in a clip. */
-export const speaks = (doc: ProjectDoc, found: Found): found is Found<SourcedClip> => {
-  const { clip, track } = found;
-  if (track.muted || track.role === "music" || track.role === "sfx") return false;
-  return isSourced(clip) && !clip.muted && doc.assets[clip.assetId]?.hasAudio !== false;
-};
 
 /** Files in the project where someone may be talking. */
 export function talkingAssets(doc: ProjectDoc): string[] {

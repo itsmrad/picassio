@@ -30,11 +30,22 @@ const script = (show: string) => ({
   ],
 });
 
-/** The lines are those of the talk in `moments.spec.ts`. */
+/** The clip whose project fails the first time, in `scripted-server.ts`. */
+export const UNREADABLE = "What it cost in the end";
+/** What is heard in any file: a line every six seconds. */
+export const HEARD = ["Hello", "Nobody", "Always", "So", "Here", "Two", "It", "That", "Then", "Bye"]
+  .flatMap((first, line) => [first, ...[1, 2, 3, 4].map((i) => `word${line * 6 + i}`), "end."])
+  .map((text, i) => ({ type: "word", text, start: i + 0.2, end: i + 0.7 }));
+
+/** The lines are those of the talk in `moments.spec.ts`. The last one is only in `HEARD`. */
 const MOMENTS = [
   { firstLine: 1, lastLine: 2, firstWords: "Nobody", title: "The one rule nobody tells you" },
   { firstLine: 4, lastLine: 5, firstWords: "Here", title: "Two pans are enough" },
-].map((clip, i) => ({ ...clip, reason: "It opens on a surprising claim.", score: 90 - i }));
+  { firstLine: 7, lastLine: 8, firstWords: "That", title: UNREADABLE },
+].map((clip, i) => ({
+  ...{ ...clip, unclear: "", reason: "It opens on a surprising claim." },
+  scores: { hook: 96 - i, flow: 90 - i, value: 88 - i, share: 84 - i },
+}));
 
 /** Words with an id that a brief can hold. The first request with them is refused. */
 const TROUBLE = /(empty account|broken pictures) \w+/;
@@ -77,8 +88,11 @@ export async function answerForStudio(system: string, request: string): Promise<
     }));
     return streamed(JSON.stringify({ lines }));
   }
-  if (system.startsWith("You pick the parts of a long recording"))
-    return streamed(JSON.stringify({ clips: MOMENTS }));
+  if (/^You (pick the parts of a long recording|are the last editor)/.test(system)) {
+    if (request.includes("nothing")) return streamed(JSON.stringify({ clips: [] }));
+    const all = request.includes("trouble") || request.includes(UNREADABLE);
+    return streamed(JSON.stringify({ clips: MOMENTS.slice(0, all ? 3 : 2) }));
+  }
   if (system.startsWith("You see a finished video"))
     return streamed(JSON.stringify({ scenes: [] }));
   return null;

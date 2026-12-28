@@ -1,9 +1,11 @@
 import type { AssetRef } from "@picassio/core";
-import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
+import { useEffect } from "react";
 import { api, read } from "../lib/api.ts";
-import type { ServerEvent } from "../lib/events.ts";
-import { dropOldAnswer } from "../lib/queries.ts";
+import { listen, type ServerEvent } from "../lib/events.ts";
+import { dropOldAnswer, readAgain } from "../lib/queries.ts";
+import type { Role } from "../people/roles.ts";
 
 type Listed = InferResponseType<typeof api.assets.$get>[number];
 export type PreviewFile = Listed["files"][number];
@@ -81,7 +83,39 @@ export function applyStarted(queries: QueryClient, asset: Asset) {
   if (!lists.some(([, list]) => list?.some((a) => a.id === asset.id))) applyAsset(queries, asset);
 }
 
-export const applyAssetEvent = (queries: QueryClient, event: ServerEvent) =>
+/** Keeps the lists right while a project is open, also for somebody who may only look. */
+export function useAssetNews(projectId: string) {
+  const queries = useQueryClient();
+  useEffect(
+    () =>
+      listen(
+        projectId,
+        { asset: (event) => applyAssetEvent(queries, event) },
+        () => void readAgain(queries, ["assets"]),
+      ),
+    [projectId, queries],
+  );
+}
+
+/**
+ * What this person may do with a file here. One that somebody brought from another project of theirs
+ * is only theirs to change. Only who added a file, or the project's owner, deletes it. The server
+ * has the same rules.
+ */
+export function rightsTo(
+  asset: Pick<Asset, "ownerId" | "projectId">,
+  { me, role, projectId }: { me?: string; role: Role; projectId: string },
+) {
+  const isMine = asset.ownerId === me;
+  const isOfThisProject = asset.projectId === projectId;
+  return {
+    isMine,
+    mayChange: isMine || isOfThisProject,
+    mayDelete: isMine || (isOfThisProject && role === "owner"),
+  };
+}
+
+const applyAssetEvent = (queries: QueryClient, event: ServerEvent) =>
   applyAsset(queries, event as unknown as Asset);
 
 export const fileUrl = (assetId: string, file: PreviewFile) =>

@@ -60,14 +60,15 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
         async (c) => {
           const { assetId, styleId } = c.req.valid("query");
           const ownerId = c.get("userId");
+          // Whoever may see the video may see its link. A style is for its owner only.
+          if (assetId && !(await assets.getMany([assetId], ownerId)).length) return c.json(null);
           const [share] = await db
             .select()
             .from(shares)
             .where(
-              and(
-                styleId ? eq(shares.styleId, styleId) : eq(shares.assetId, assetId!),
-                eq(shares.ownerId, ownerId),
-              ),
+              styleId
+                ? and(eq(shares.styleId, styleId), eq(shares.ownerId, ownerId))
+                : eq(shares.assetId, assetId!),
             );
           if (!share) return c.json(null);
           const title = share.title ?? (await styles.get(share.styleId!, ownerId)).name;
@@ -96,6 +97,7 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
             return c.json(await link(await make(c.get("asker"), what), name), 201);
           }
           const asset = await assets.get(what.assetId, c.get("userId"));
+          await assets.checkMayPublish(asset, c.get("userId"));
           if (asset.status !== "ready" || asset.kind !== "video") {
             throw new AppError(422, "not_shareable", "Only a finished video can be shared.");
           }
@@ -114,14 +116,20 @@ export const shareRoutes = ({ assets, styles, config, database: { db } }: Servic
         c.json(shownStyle(await styles.copyShared(c.req.param("id"), c.get("userId"))), 201),
       )
       .delete("/:id", requireScope("export", "filtered"), async (c) => {
-        const mine = and(eq(shares.id, c.req.param("id")), eq(shares.ownerId, c.get("userId")));
-        const [share] = await db.select().from(shares).where(mine);
-        if (!share) throw notFound("Link");
+        const userId = c.get("userId");
+        const [share] = await db
+          .select()
+          .from(shares)
+          .where(eq(shares.id, c.req.param("id")));
+        const [asset] = share?.assetId ? await assets.getMany([share.assetId], userId) : [];
+        if (!share || !(asset || (share.styleId && share.ownerId === userId)))
+          throw notFound("Link");
         const grant = c.get("grant");
         // One of the two is set. A style is in no project, so a key for one project cannot end its link.
         if (grant)
           await c.get("access").requireInProject(grant, [(share.assetId ?? share.styleId)!]);
-        await db.delete(shares).where(mine);
+        if (asset) await assets.checkMayPublish(asset, userId);
+        await db.delete(shares).where(eq(shares.id, share.id));
         return c.json({ ok: true });
       })
   );

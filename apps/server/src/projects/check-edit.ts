@@ -20,7 +20,7 @@ export async function checkEdit(
   }
   const added = ops.flatMap(filesIn);
   if (!added.length && !baseRevision) return;
-  const { revision, doc } = await projects.get(projectId, ownerId);
+  const { revision, doc } = await projects.get(projectId, ownerId, "edit");
   if (baseRevision > revision) {
     throw new AppError(
       400,

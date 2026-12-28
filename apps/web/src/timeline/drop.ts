@@ -71,6 +71,18 @@ export const useDroppedFiles = () =>
     };
   }, []);
 
+/** For somebody who may only look. Without this, the browser would leave the page to open the file. */
+export const useNoFiles = () =>
+  useEffect(() => {
+    const refuse = (event: globalThis.DragEvent) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", refuse);
+    return () => window.removeEventListener("dragover", refuse);
+  }, []);
+
 /** Waits for a dropped file. Returns a sentence when it will not come. */
 async function arrival(
   queries: QueryClient,

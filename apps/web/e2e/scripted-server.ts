@@ -1,9 +1,10 @@
 /**
- * The real app and server for browser tests, on a throwaway database. Only the language model is
- * a script: it answers in the provider's own format, so everything around it is the real thing.
+ * The real app and server for browser tests, on a throwaway database. Only the language model, the
+ * service that listens, and the program that fetches links are scripts: they answer in their own
+ * formats, so everything around them is the real thing.
  * Playwright starts it. By hand: `PORT=23456 npx tsx e2e/scripted-server.ts` in apps/web, after a build.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,18 +14,27 @@ import { AssetRef, Op, type TranscriptWord } from "@picassio/core";
 import { createApp } from "@picassio/server/app";
 import { Assets } from "../../server/src/assets/service.ts";
 import { loadConfig } from "../../server/src/env.ts";
+import { PermanentError } from "../../server/src/jobs/queue.ts";
 import { registerMediaJobs } from "../../server/src/media/index.ts";
 import { createServices } from "../../server/src/services.ts";
 import { shownJob } from "../../server/src/shown.ts";
 import { registerSmartJobs } from "../../server/src/smart/index.ts";
 import { endListening, startListening } from "../../server/test/listening.ts";
 import { scriptModel } from "./script-model.ts";
+import { UNREADABLE } from "./script-studio.ts";
 
 const port = Number(process.env.PORT);
 /** `LIVE_AI=1` asks the real model, which costs money. */
 const liveKey = process.env.LIVE_AI ? process.env.ANTHROPIC_API_KEY : undefined;
 const dataDir = mkdtempSync(join(tmpdir(), "picassio-e2e-"));
 process.on("exit", () => rmSync(dataDir, { recursive: true, force: true }));
+const fetchLinks = join(dataDir, "fetch-links");
+const film = "-f lavfi -i testsrc2=s=320x180:r=10:d=62 -f lavfi -i sine=220:d=62 -pix_fmt yuv420p";
+writeFileSync(
+  fetchLinks,
+  `#!/bin/sh\n"${process.env.FFMPEG_PATH || "ffmpeg"}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
+  { mode: 0o755 },
+);
 const services = await createServices(
   loadConfig({
     NODE_ENV: "test",
@@ -33,6 +43,7 @@ const services = await createServices(
     APP_URL: `http://localhost:${port}`,
     ANTHROPIC_API_KEY: liveKey ?? "scripted",
     PLATFORM_LIMIT_USD: "100",
+    YTDLP_PATH: fetchLinks,
     ...(process.env.FFMPEG_PATH && { FFMPEG_PATH: process.env.FFMPEG_PATH }),
     ...(process.env.FFPROBE_PATH && { FFPROBE_PATH: process.env.FFPROBE_PATH }),
   }),
@@ -42,6 +53,15 @@ if (!liveKey) scriptModel();
 registerMediaJobs(services);
 services.styles.registerJobs();
 registerSmartJobs(services);
+const { projects } = services;
+const create = projects.create.bind(projects);
+let refused = false;
+/** The first project of this name cannot be made. */
+projects.create = (ownerId, name, ...rest) => {
+  if (name !== UNREADABLE || refused) return create(ownerId, name, ...rest);
+  refused = true;
+  throw new PermanentError("This part of the video could not be read.");
+};
 await services.jobs.start(4);
 services.runs.start();
 

@@ -51,6 +51,7 @@ export function Toolbar() {
   const text = asButton(actions.text);
   const doc = useEditor((s) => s.doc);
   const some = useEditor((s) => s.selection.length > 0);
+  const isViewer = useEditor((s) => s.role === "viewer");
   const snapping = useView((s) => s.snapping);
   const closeGaps = useView((s) => s.closeGaps);
   const pxPerMs = useView((s) => s.pxPerMs);
@@ -67,46 +68,54 @@ export function Toolbar() {
       aria-label="Timeline"
       className="flex h-9 touch:h-11 shrink-0 items-center gap-0.5 bg-bg-1 px-2"
     >
-      {/* On a phone these are under the picture, for every tab. */}
-      <div className="flex items-center gap-0.5 max-sm:hidden">
-        <Tooltip label={text.label} shortcut={text.shortcut}>
-          <Button look="quiet" onClick={text.onClick} className="px-2! text-sm! [&_svg]:size-3.5!">
-            <Type aria-hidden /> Text
-          </Button>
-        </Tooltip>
-        <span className="mx-1 h-4 w-px bg-line" />
-        <IconButton {...asButton(actions.split)}>
-          <SquareSplitHorizontal />
-        </IconButton>
-        <IconButton
-          {...asButton(actions.remove)}
-          aria-disabled={!some}
-          className="aria-disabled:opacity-45"
-        >
-          <Trash2 />
-        </IconButton>
-      </div>
-      <IconButton {...asButton(actions.marker)}>
-        <BookmarkPlus />
-      </IconButton>
-      <IconButton {...asButton(actions.comment)}>
-        <MessageCirclePlus />
-      </IconButton>
-      <span className="mx-1 h-4 w-px bg-line" />
-      <Toggle
-        on={snapping}
-        hint="Edges stick to the playhead, clips, and markers. Hold Alt while dragging to turn off."
-        action={actions.snapping}
-        icon={<Magnet aria-hidden />}
-        name="Snap"
-      />
-      <Toggle
-        on={closeGaps}
-        hint="Main clips stay together: deleting or trimming moves what follows."
-        action={actions.closeGaps}
-        icon={<UnfoldHorizontal aria-hidden />}
-        name="Close gaps"
-      />
+      {!isViewer && (
+        <>
+          {/* On a phone these are under the picture, for every tab. */}
+          <div className="flex items-center gap-0.5 max-sm:hidden">
+            <Tooltip label={text.label} shortcut={text.shortcut}>
+              <Button
+                look="quiet"
+                onClick={text.onClick}
+                className="px-2! text-sm! [&_svg]:size-3.5!"
+              >
+                <Type aria-hidden /> Text
+              </Button>
+            </Tooltip>
+            <span className="mx-1 h-4 w-px bg-line" />
+            <IconButton {...asButton(actions.split)}>
+              <SquareSplitHorizontal />
+            </IconButton>
+            <IconButton
+              {...asButton(actions.remove)}
+              aria-disabled={!some}
+              className="aria-disabled:opacity-45"
+            >
+              <Trash2 />
+            </IconButton>
+          </div>
+          <IconButton {...asButton(actions.marker)}>
+            <BookmarkPlus />
+          </IconButton>
+          <IconButton {...asButton(actions.comment)}>
+            <MessageCirclePlus />
+          </IconButton>
+          <span className="mx-1 h-4 w-px bg-line" />
+          <Toggle
+            on={snapping}
+            hint="Edges stick to the playhead, clips, and markers. Hold Alt while dragging to turn off."
+            action={actions.snapping}
+            icon={<Magnet aria-hidden />}
+            name="Snap"
+          />
+          <Toggle
+            on={closeGaps}
+            hint="Main clips stay together: deleting or trimming moves what follows."
+            action={actions.closeGaps}
+            icon={<UnfoldHorizontal aria-hidden />}
+            name="Close gaps"
+          />
+        </>
+      )}
       <span className="flex-1" />
       {/* On a phone two fingers do this. */}
       <IconButton {...asButton(actions.zoomOut)} className="max-sm:hidden">

@@ -41,6 +41,9 @@ const ProjectSummary = z.strictObject({
   durationMs: z.int(),
   coverAssetId: nullableText,
   canvas: Canvas,
+  role: z
+    .enum(["owner", "editor", "viewer"])
+    .describe("What you are in it. Viewers cannot change anything."),
   createdAt: date,
   updatedAt: date,
 });
@@ -56,6 +59,10 @@ const Revision = z.strictObject({
   label: z.string(),
   groupId: nullableText.describe("Edits with the same one are undone together."),
   undone: z.boolean(),
+  mine: z
+    .boolean()
+    .describe("Whether it is an edit of yours. Undo and redo go only through these."),
+  person: nullableText.describe("The name of whoever made it, or whose agent did."),
   createdAt: date,
 });
 const effects = z
@@ -74,7 +81,13 @@ const Commit = z.strictObject({
   ),
   kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
-const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
+const Change = Revision.omit({
+  createdAt: true,
+  groupId: true,
+  undone: true,
+  mine: true,
+  person: true,
+}).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
   effects,
 });
@@ -94,9 +107,11 @@ const Comment = z.strictObject({
   text: z.string(),
   done: z.boolean(),
   createdAt: date,
+  mayDelete: z.boolean().describe("Whether you may: an editor only their own, the owner any."),
 });
 const Asset = z.strictObject({
   id: z.string(),
+  ownerId: z.string().describe("Whoever added it. Only they can try again what failed."),
   projectId: nullableText,
   kind: z.enum(["video", "image", "audio"]),
   name: z.string(),
@@ -122,7 +137,10 @@ const Asset = z.strictObject({
     ),
   hasTranscript: z.boolean(),
   generation: z
-    .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
+    .strictObject({
+      request: z.record(z.string(), z.unknown()),
+      costUsd: z.number().nullable().describe("Null for a file that another person made."),
+    })
     .nullable()
     .describe("How it was made here, or null."),
   copyOf: z
@@ -662,6 +680,12 @@ export const NOTES: Record<string, Note> = {
     about: "Then send the file in parts of up to partBytes, and finish.",
     answer: Upload,
   },
+  "POST /assets/from-link": {
+    title: "Add a video from a link",
+    about:
+      "One YouTube or Instagram video of up to 3 hours. Use videos you own or may reuse. The media is there at once: wait until its status is ready, or failed, with the reason as error.",
+    answer: z.strictObject({ asset: Asset, job: Job }),
+  },
   "GET /assets/:id": {
     title: "Read media details",
     about: "After an upload, wait until status is ready.",
@@ -715,10 +739,27 @@ export const NOTES: Record<string, Note> = {
     about: "A key limited to one project has to name it as projectId.",
     answer: z.array(SmartEdit),
   },
+  "GET /smart/clips": {
+    title: "List the clips you had made",
+    about: "Your newest 20 jobs from POST /smart/clips.",
+    answer: z.array(Job),
+  },
+  "POST /smart/clips/estimate": {
+    title: "Ask what making clips would cost",
+    about:
+      "Everything together, also the transcript if there is none. About what it costs in dollars, and how many seconds it takes. Nothing is charged.",
+    answer: Estimate.omit({ model: true }),
+  },
+  "POST /smart/clips": {
+    title: "Make clips from a long video",
+    about:
+      "One job that writes down what is said if nobody has, picks the best parts, and makes a project of each, with captions. This can cost money. When it is done, its result has aspect, captionStyle, and clips, best first. A clip has what a highlight has, and projectId, or problem with the reason why it has no project. Asking for the same again while it runs answers with the same job.",
+    answer: Job,
+  },
   "POST /smart/highlights": {
     title: "Find the best short clips in a long video",
     about:
-      "The video needs a transcript. This can cost money. When the job is done, its result has highlights: startMs, endMs, title, opening, reason, and score, best first.",
+      "The video needs a transcript. This can cost money. When the job is done, its result has highlights: startMs, endMs, title, opening, reason, score, and scores, best first. scores has four sides, each 0 to 100: hook, flow, value, and share. score is worked out from them.",
     answer: Job,
   },
   "POST /smart/highlights/estimate": {

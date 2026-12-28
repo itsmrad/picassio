@@ -1,12 +1,12 @@
-import { findClip, type Op, type ProjectDoc } from "@picassio/core";
-import { sql } from "drizzle-orm";
+import { type CaptionLook, findClip, type Op, type ProjectDoc } from "@picassio/core";
 import { z } from "zod";
 import type { ProviderId } from "../ai/providers.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
-import { type EnqueueInput, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
+import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { author, type Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
+import { CLIPS_JOB, clipsStopped, makeClips, Shape } from "./clips.ts";
 import {
   copyFile,
   copyFileJob,
@@ -31,18 +31,22 @@ import {
   makeHighlightProject,
   mustBeVideo,
   SHORTEST_CUT_MS,
+  Wishes,
 } from "./highlights.ts";
 import { lookAt } from "./look.ts";
 import { publishEstimate, writePublishText } from "./publish.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
+import { MAKE, startOnce } from "./start.ts";
 import { type CopyEdit, type Stretch, stretchOf } from "./stored.ts";
 import { registerTranslationJobs } from "./translate.ts";
 import { CLEAN_VOICE, clipsToClean } from "./voice.ts";
 
+export { CLIPS_JOB, ClipsRequest, estimateClips, newestClips, startClips } from "./clips.ts";
+
 /** What an edit is given to work with. */
 export interface SmartContext {
   ownerId: string;
-  project: Pick<Project, "doc">;
+  project: Pick<Project, "doc"> & { id?: string };
   signal: AbortSignal;
   progress: (fraction: number, message?: string) => void;
 }
@@ -98,6 +102,7 @@ const reframe = edit({
       for (const range of ranges.get(asset.id)!) {
         seen.push(
           await lookAt(services, asset, range, {
+            place: { ownerId, projectId: project.id },
             signal,
             progress: (part) => progress((done + part) / total, "Finding people"),
           }),
@@ -145,7 +150,8 @@ const cleanVoiceEdit = edit({
     on: z.boolean().default(true).describe("false brings the original sound back"),
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
   }),
-  async plan(services, { ownerId, project: { doc }, signal, progress }, { on, clipIds }) {
+  async plan(services, { ownerId, project, signal, progress }, { on, clipIds }) {
+    const { doc, id: projectId = null } = project;
     if (!on) {
       return takeBack(services, ownerId, doc, clipIds, {
         edit: "cleanVoice",
@@ -170,6 +176,7 @@ const cleanVoiceEdit = edit({
       clips,
     }));
     const { swaps } = await copyAll(services, CLEAN_VOICE, files, {
+      place: { ownerId, projectId },
       signal,
       progress: (part) => progress(part, "Cleaning the voice"),
     });
@@ -191,7 +198,8 @@ const cutOut = edit({
     on: z.boolean().default(true).describe("false brings the background back"),
     clipIds: z.array(z.string()).min(1).max(100).describe("Videos or pictures with people in them"),
   }),
-  async plan(services, { ownerId, project: { doc }, signal, progress }, { on, clipIds }) {
+  async plan(services, { ownerId, project, signal, progress }, { on, clipIds }) {
+    const { doc, id: projectId = null } = project;
     if (!on) {
       return takeBack(services, ownerId, doc, clipIds, {
         edit: "cutOut",
@@ -216,6 +224,7 @@ const cutOut = edit({
     });
     progress(0, "Getting ready");
     const { swaps, problem } = await copyAll(services, CUT_OUT, files, {
+      place: { ownerId, projectId },
       signal,
       progress: (part) => progress(part, "Cutting out the people"),
     });
@@ -246,14 +255,25 @@ async function copyAll(
   services: Services,
   recipe: Recipe,
   files: { asset: Asset; stretch: Stretch | null; clips: FileClip[] }[],
-  { signal, progress }: Required<Options>,
+  {
+    place,
+    signal,
+    progress,
+  }: Required<Options> & { place: { ownerId: string; projectId: string | null } },
 ) {
   const swaps: Swap[] = [];
   let problem: PermanentError | undefined;
   for (const [i, { asset, stretch, clips }] of files.entries()) {
     const report = (part: number) => progress((i + part) / files.length);
     try {
-      const made = await copyFile(services, recipe, asset, stretch, { signal, progress: report });
+      const made = await copyFile(
+        services,
+        recipe,
+        // The copy of somebody else's file belongs to whoever asks for it, and stays in the project.
+        asset.ownerId === place.ownerId ? asset : { ...asset, ...place },
+        stretch,
+        { signal, progress: report },
+      );
       const copy = Assets.ref(made);
       const has = stretchOf(made);
       for (const clip of clips) {
@@ -302,8 +322,6 @@ export type SmartEditName = keyof typeof SMART_EDITS;
 
 const FIND = "highlights.find";
 const PUBLISH = "publish.write";
-/** Changes nothing but projects, so it takes the same permission as an edit. */
-const MAKE = "smart.highlight";
 const jobType = (name: string) => `smart.${name}`;
 
 function find(name: string): SmartEdit {
@@ -347,40 +365,39 @@ export async function startSmartEdit(
 
 export const HighlightProjects = z.object({
   assetId: z.string().max(64),
-  aspect: reframe.input.shape.aspect,
+  ...Shape.shape,
   clips: z.array(Cut).min(1).max(20),
 });
 
+export const HighlightsRequest = Wishes.extend({ assetId: z.string().max(64) });
+type HighlightsRequest = z.output<typeof HighlightsRequest>;
+
 /** What finding highlights would cost. Nothing is started. */
-export async function estimateHighlights(services: Services, ownerId: string, assetId: string) {
+export async function estimateHighlights(
+  services: Services,
+  ownerId: string,
+  { assetId, ...wishes }: HighlightsRequest,
+) {
   const asset = await services.assets.get(assetId, ownerId);
   await checkTalk(services, asset);
-  return highlightsEstimate(services, asset);
-}
-
-/** Starts a job, or answers with the one that is already doing the same, so a double click is free. */
-function startOnce({ database, jobs }: Services, input: EnqueueInput) {
-  const same = JSON.stringify([input.type, input.ownerId, input.payload]);
-  return database.db.transaction(async (tx) => {
-    // The same requests wait for each other here.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${same}, 0))`);
-    return (await jobs.unfinished(input, tx)) ?? jobs.enqueue(input, tx);
-  });
+  return highlightsEstimate(services, asset, wishes);
 }
 
 /** Finds the best short clips in a long video. The job's result is `{ highlights }`. */
 export async function startHighlights(
   services: Services,
-  { ownerId, assetId }: { ownerId: string; assetId: string },
+  ownerId: string,
+  payload: HighlightsRequest,
 ): Promise<Job> {
   const { ai, assets } = services;
-  const asset = await assets.get(assetId, ownerId);
+  const asset = await assets.get(payload.assetId, ownerId);
+  const projectId = await assets.placeToEdit(asset, ownerId);
   await checkTalk(services, asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
   return startOnce(services, {
-    ...{ type: FIND, ownerId, projectId: asset.projectId },
-    payload: { assetId },
+    ...{ type: FIND, ownerId, projectId },
+    payload,
     // The second try is only for a server that stopped in the middle.
     maxAttempts: 2,
   });
@@ -392,7 +409,8 @@ export async function estimatePublishText(
   ownerId: string,
   { projectId, model }: { projectId: string; model: string },
 ) {
-  return publishEstimate(services, await services.projects.get(projectId, ownerId), model);
+  const project = await services.projects.get(projectId, ownerId);
+  return publishEstimate(services, project, { ownerId, model });
 }
 
 /** Writes the text to publish a video with. The job's result is a `PublishText`. */
@@ -401,6 +419,7 @@ export async function startPublishText(
   ownerId: string,
   payload: { projectId: string; model: string },
 ): Promise<Job> {
+  await services.projects.get(payload.projectId, ownerId, "edit");
   await estimatePublishText(services, ownerId, payload);
   await services.ai.keyFor(ownerId, payload.model.split("/")[0] as ProviderId);
   return startOnce(services, {
@@ -415,7 +434,7 @@ export async function startPublishText(
 export async function startHighlightProjects(
   services: Services,
   ownerId: string,
-  { assetId, aspect, clips }: z.output<typeof HighlightProjects>,
+  { assetId, aspect, captionStyle, clips }: z.output<typeof HighlightProjects>,
 ): Promise<Job[]> {
   const asset = await services.assets.get(assetId, ownerId);
   mustBeVideo(asset);
@@ -424,7 +443,11 @@ export async function startHighlightProjects(
   }
   return Promise.all(
     clips.map((clip) =>
-      startOnce(services, { type: MAKE, ownerId, payload: { assetId, aspect, clip } }),
+      startOnce(services, {
+        type: MAKE,
+        ownerId,
+        payload: { assetId, aspect, captionStyle, clip },
+      }),
     ),
   );
 }
@@ -452,7 +475,8 @@ export function registerSmartJobs(services: Services) {
     if (job.attempts > 1) await spending.closeJobs(job.id);
     const asset = await services.assets.get(job.payload.assetId as string, job.ownerId);
     progress(0.1, "Reading what is said");
-    return { highlights: await findHighlights(services, asset, { job, signal }) };
+    const wishes = Wishes.parse(job.payload);
+    return { highlights: await findHighlights(services, asset, { job, signal, wishes }) };
   };
   jobs.handle(FIND, findClips, {
     perPerson: 1,
@@ -473,16 +497,17 @@ export function registerSmartJobs(services: Services) {
 
   const makeProject = async ({ job, signal, progress }: JobContext) => {
     const { ownerId } = job;
-    const { assetId, aspect, clip } = job.payload as {
+    const { assetId, aspect, captionStyle, clip } = job.payload as {
       assetId: string;
       aspect: Aspect;
+      /** Missing in a job from before it could be chosen. */
+      captionStyle?: CaptionLook;
       clip: Cut;
     };
     const asset = await services.assets.get(assetId, ownerId);
     let note: string | undefined;
     const project = await makeHighlightProject(services, asset, clip, {
-      job,
-      signal,
+      ...{ job, signal, captionStyle },
       reframe: async (doc) => {
         const context = { ownerId, project: { doc }, signal, progress };
         const plan = await reframe.plan(services, context, reframe.input.parse({ aspect }));
@@ -493,6 +518,10 @@ export function registerSmartJobs(services: Services) {
     return { projectId: project.id, note };
   };
   jobs.handle(MAKE, makeProject, { perPerson: 1 });
+  jobs.handle(CLIPS_JOB, (context) => makeClips(services, context), {
+    ...{ waitsForJobs: true, perPerson: 2 },
+    stopped: (job) => clipsStopped(services, job),
+  });
 }
 
 const TRIES = 5;

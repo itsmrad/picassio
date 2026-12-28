@@ -5,6 +5,7 @@ import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
 import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
 import { graphic, graphicTemplates } from "./graphics.ts";
 import { exportVideo, generateMedia, look, progress, transcribe } from "./making.ts";
+import { makeClips } from "./many-clips.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
@@ -35,6 +36,7 @@ export function agentTools(_services: Services): AgentTool[] {
     reframe,
     markers,
     generateMedia,
+    makeClips,
     progress,
     exportVideo,
     undo,

@@ -37,7 +37,7 @@ function bytes(names: Set<string>): number {
 const EDITOR = "src/pages/editor.tsx";
 const editor = needs(["index.html", EDITOR]);
 const sizes: Record<string, number> = {
-  "sign-in and start": bytes(needs(["index.html"])),
+  "sign-in and start": bytes(needs(["index.html", "src/pages/projects.tsx"])),
   editor: bytes(editor),
   "editor with every panel": bytes(needs([...editor, ...manifest[EDITOR]!.dynamicImports!])),
 };
