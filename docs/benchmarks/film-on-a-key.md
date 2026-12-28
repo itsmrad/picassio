@@ -19,7 +19,7 @@ Voices are extra. Without a single repair a film takes about half the steps and 
 |---|---|
 | Instructions | 4,153 |
 | 32 tools | 39,716 |
-| `scene_kit` | 15,650 |
+| `scene_kit` | 16,039 |
 | A way of telling | 1,902 to 6,261 |
 | A finished film of 36 to 41 shots | 11,800 to 15,200 |
 
