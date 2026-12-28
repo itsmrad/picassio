@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { html } from "hono/html";
 import type { Db } from "../db/client.ts";
@@ -11,7 +11,7 @@ import type { Storage } from "../storage.ts";
 export function sharePages(db: Db, storage: Storage) {
   const find = async (id: string) => {
     const [row] = await db
-      .select({ title: shares.title, asset: assets })
+      .select({ title: sql<string>`${shares.title}`, asset: assets })
       .from(shares)
       .innerJoin(assets, eq(assets.id, shares.assetId))
       .where(and(eq(shares.id, id), isNull(assets.deletedAt)));

@@ -14,6 +14,20 @@ Show Picassio videos you like. It measures how they are edited and keeps that as
 Each value says how sure Picassio is, and often shows the pictures it was read from. You can change a
 value, or lock it so that new videos do not change it.
 
+## Share a style
+
+Open the style, choose **Share**, then **Create a public link**. Anyone with the link sees what the style
+does, without an account. With an account, **Copy to my styles** gives them a style of their own.
+
+- The page shows the name of your style, so choose one you want others to read.
+- It shows the values as they are now, also after you change them. A copy does not follow your changes.
+- Your videos, their names, pictures, and links stay with you, and so do your name and email. Values
+  written in words, such as the tone or the order of parts, are left out, because they could name someone.
+- **Stop sharing** ends the link at once. Copies that people took stay with them.
+
+In a copy, the values count as set by you. Add your own videos, and they fill in only what is missing.
+Unlock a value to remove it.
+
 ## Edit a project in a style
 
 There is no button for this in the app yet. Use the [API](api.md) with a key that may read and edit.

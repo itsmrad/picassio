@@ -12,7 +12,7 @@ import { valid } from "./valid.ts";
 const Name = z.string().trim().min(1).max(120);
 
 /** What an editor needs to show each field: its label and what it accepts. */
-const FIELD_LIST = FIELD_KEYS.map((key) => {
+export const FIELD_LIST = FIELD_KEYS.map((key) => {
   const { $schema, ...accepts } = z.toJSONSchema(FIELDS[key].schema);
   return { key, label: FIELDS[key].label, accepts };
 });

@@ -146,7 +146,7 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     if (
       method === "ALL" ||
       !path.startsWith("/api/") ||
-      /^\/api\/(auth|health|ready|setup|openapi\.json)(\/|$)/.test(path)
+      /^\/api\/(auth|health|ready|setup|shared-styles|openapi\.json)(\/|$)/.test(path)
     )
       continue;
     const name = `${method} ${path}`;
