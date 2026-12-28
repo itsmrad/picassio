@@ -314,12 +314,13 @@ export class Stock {
       const found = await this.deps.ai.keys.find(ownerId, provider);
       if (found) return { source, key: found.key, shared: found.paidBy === "platform" };
     }
-    if (wanted && !this.sources[wanted].kinds.includes(kind)) {
+    // Every kind has a source without a key, so only one that was asked for by name comes here.
+    const { kinds, provider } = this.sources[wanted!];
+    if (!kinds.includes(kind) || !provider) {
       throw new AppError(422, "wrong_kind", "This source does not have that kind of file.");
     }
-    const provider = wanted && this.sources[wanted].provider;
-    const which = provider ? PROVIDERS[provider].label : "Pexels or Pixabay";
-    throw new AppError(422, "no_key", `Add a free ${which} key in Settings to search there.`);
+    const { label } = PROVIDERS[provider];
+    throw new AppError(422, "no_key", `Add a free ${label} key in Settings to search there.`);
   }
 
   private async runJob({ job, signal, progress }: JobContext) {
