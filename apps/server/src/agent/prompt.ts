@@ -3,7 +3,7 @@ import type { ModelMessage } from "ai";
 import type { ChatContext, ChatOffer, ChatPart, chatMessages } from "../db/schema.ts";
 import { MADE, type Ready } from "../generate/ready.ts";
 import { MediaKind } from "../generate/request.ts";
-import { type EditSession, MEDIA_LIMIT_USD } from "./session.ts";
+import type { EditSession } from "./session.ts";
 import { sec, span } from "./time.ts";
 import { agentTools } from "./tools/index.ts";
 import { planLines } from "./tools/plan.ts";
@@ -182,12 +182,14 @@ interface Work {
   plan?: ChatOffer;
   /** What the user agreed to, if they did. */
   limitUsd?: number;
+  /** What new media may cost without one. */
+  usualUsd: number;
   spentUsd: number;
   /** Then the sum holds what the model itself costs, too. */
   isForFilm?: boolean;
 }
 
-function planOf({ plan: shown, limitUsd, spentUsd, isForFilm }: Work) {
+function planOf({ plan: shown, limitUsd, usualUsd, spentUsd, isForFilm }: Work) {
   const plan = shown ? `<plan>\n${planLines(shown).map(contained).join("\n")}\n</plan>\n` : "";
   if (shown?.status === "open") {
     return `${plan}The user has not agreed to this yet. Only the button under the plan does that. If they say yes in words, ask them to press it.`;
@@ -202,7 +204,10 @@ function planOf({ plan: shown, limitUsd, spentUsd, isForFilm }: Work) {
       return `${plan}${saidNo}They agreed to go on with what they asked for since. ${used}`;
     return `${plan}The user agreed to this. ${used} Go on until the whole plan is done, and do not ask about the price again. Files that were made for it are in the project.`;
   }
-  return `${plan}${saidNo}Nothing is agreed, so new media for this message may cost ${dollars(MEDIA_LIMIT_USD)}. For more, call show_plan.`;
+  const most = Number.isFinite(usualUsd)
+    ? `so new media for this message may cost ${dollars(usualUsd)}. For more, call show_plan`
+    : "and the user set no limit for what a message costs. Still call show_plan before you make many things";
+  return `${plan}${saidNo}Nothing is agreed, ${most}.`;
 }
 
 /** Said for every message, because an earlier answer may have said something else. */

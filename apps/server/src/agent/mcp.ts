@@ -49,7 +49,7 @@ export function mcpRoutes(services: Services, limits: Limits) {
       }
       await next();
     })
-    .use(limitCaller(limits))
+    .use(limitCaller(services, limits))
     .all("/", async (c) => {
       const body: unknown = await c.req.raw
         .clone()
@@ -117,7 +117,7 @@ function serverFor(services: Services, limits: Limits, grant: Grant, actor: stri
       async (input, signal) => {
         // An id can hide anywhere in the input, and none may lead out of the key's project.
         await access.requireInProject(grant, access.idsIn(input), { alsoUsed: true });
-        const wait = takeWork(limits, ownerId, tool.needs);
+        const wait = await takeWork(services, limits, ownerId, tool.needs);
         if (wait) throw tooMany(wait);
         return run(input as z.output<Input>, signal);
       },

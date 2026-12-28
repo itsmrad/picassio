@@ -8,16 +8,17 @@ import {
   tool,
 } from "ai";
 import { actAs, currentKeyId } from "../access/current.ts";
+import { atYourLimit, YOUR_LIMIT } from "../access/usage-limits.ts";
 import type { ChatOffer, ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { whatIsReady } from "../generate/ready.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
-import type { Chat, ChatMessage } from "./chats.ts";
+import { type Chat, type ChatMessage, TURN_JOB } from "./chats.ts";
 import { causeOf, forLog } from "./errors.ts";
 import { CUT_OFF, learnedBefore } from "./learned.ts";
-import { findProgram, type Program, runProgram } from "./programs.ts";
+import { findProgram, type LimitWindow, lastLimits, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession, mediaRun, TURN_LIMIT_USD } from "./session.ts";
 import { type Call, serveTools } from "./tool-server.ts";
@@ -31,13 +32,10 @@ import { dollars } from "./tools/waiting.ts";
 
 /** Steps of a model. A film of 13 shots takes about 35 with its repairs. */
 const MAX_STEPS = 80;
-/**
- * For programs. Their steps cost nothing, so this only ends one that goes round in circles: a whole
- * video of drawn scenes takes a hundred or more.
- */
-const MAX_CALLS = 1000;
-/** The same call this often in a row leads nowhere. */
+/** For programs, which may have no other limit: the same call this often in a row leads nowhere. */
 const MOST_ALIKE = 20;
+/** Uses of a tool after the last one that was allowed. Most programs say what is done, and end. */
+const MOST_REFUSED = 5;
 /** For one step: enough to write a whole story, but only a part of the answer's money. */
 const OUTPUT = { least: 8000, most: 32_000, share: 0.2 };
 /** Longest silence of a model. Some think for minutes and say nothing, as programs do. */
@@ -107,12 +105,13 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       learned: await learnedBefore(session, older),
       ready: await whatIsReady(services, job.ownerId),
       work: {
-        ...{ plan, limitUsd: budget?.limitUsd, spentUsd: await session.mediaSpent() },
+        ...{ plan, limitUsd: budget?.limitUsd, usualUsd: session.limitUsd },
+        spentUsd: await session.mediaSpent(),
         isForFilm: !!session.filmBudget,
       },
     });
     if (program) {
-      await converseWithProgram(program, session, answer, messages, results, signal);
+      stopped = await converseWithProgram(program, session, answer, messages, results, signal);
     } else {
       const context = {
         ownerId: job.ownerId,
@@ -123,11 +122,12 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       };
       const { info, paidBy } = thinker!;
       const left = await session.leftForFilm();
-      const limits = left
-        ? { budgetId: budget!.id, sharedLimitUsd: TURN_LIMIT_USD }
-        : { runLimitUsd: TURN_LIMIT_USD };
-      const model = await services.ai.model({ ...context, ...limits }, message.model!);
-      const share = (left || TURN_LIMIT_USD) * OUTPUT.share;
+      const limits = left ? { budgetId: budget!.id } : { runLimitUsd: session.answerUsd };
+      const model = await services.ai.model(
+        { ...context, ...limits, sharedLimitUsd: TURN_LIMIT_USD },
+        message.model!,
+      );
+      const share = (left || (session.answerUsd ?? Number.POSITIVE_INFINITY)) * OUTPUT.share;
       // A small window has to hold the question too.
       const most = Math.min(OUTPUT.most, info.contextTokens / 4);
       const affordable = Math.min(most, (share / info.price.output) * 1_000_000);
@@ -135,16 +135,18 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       const refuse = filmGate(session, thinker!, left);
       const chosen = { model, maxOutputTokens, refuse, isPaid: left > 0 };
       stopped = await converse(chosen, session, answer, messages, results, signal);
-      if (stopped) {
+      if (stopped && !stopped.isYours) {
         const text = `${stopped.why} What is done is kept.`;
         const canAgree = stopped.atLimit && paidBy === "user" && (left || answer.hasFilm());
         if (canAgree)
           await answer.offer(`${text} Press the button to go on.`, restOfFilm(session, info));
         else {
           const most = left
-            ? "within what you agreed to"
-            : `for at most ${dollars(TURN_LIMIT_USD)} more`;
-          answer.say(`${text} Say "go on" and I will continue, ${most}.`);
+            ? ", within what you agreed to"
+            : session.answerUsd
+              ? `, for at most ${dollars(session.answerUsd)} more`
+              : "";
+          answer.say(`${text} Say "go on" and I will continue${most}.`);
         }
       }
     }
@@ -156,8 +158,11 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
           status: "open" as const,
         }
       : null;
-    const errorCode = stopped ? CUT_OFF : null;
-    await answer.finish({ status: "done", errorCode, proposal, ...(await cost()) });
+    // The chat shows a limit of their own as one line, with a button to change it.
+    const ending = stopped?.isYours
+      ? { errorCode: YOUR_LIMIT, error: stopped.why }
+      : { errorCode: stopped ? CUT_OFF : null };
+    await answer.finish({ status: "done", ...ending, proposal, ...(await cost()) });
     return {};
   } catch (error) {
     await session?.settled();
@@ -192,9 +197,14 @@ interface Stopped {
   why: string;
   /** At the limit of the money, which the person can raise. */
   atLimit?: boolean;
+  /** At a limit that they set. */
+  isYours?: boolean;
 }
 /** Not a failure once something is done, because trying again would take that back. */
-const GOES_ON = ["run_limit", "platform_limit", "rate_limit", "unavailable", "too_slow"];
+const GOES_ON = [
+  ...["run_limit", "platform_limit", "rate_limit", "unavailable", "too_slow"],
+  YOUR_LIMIT,
+];
 
 /** Lets the model answer and use tools until it is finished, or something stops it. */
 async function converse(
@@ -225,7 +235,8 @@ async function converse(
     tools: Object.fromEntries(
       list.map((t) => [t.name, asSdkTool(t, session, results, refuse)]),
     ) as ToolSet,
-    stopWhen: isStepCount(MAX_STEPS),
+    // Without a limit on the money, there is none on the steps that it buys.
+    stopWhen: isStepCount(session.answerUsd === undefined ? Number.POSITIVE_INFINITY : MAX_STEPS),
     reasoning: "medium",
     maxOutputTokens,
     abortSignal: signal,
@@ -244,7 +255,8 @@ async function converse(
     const cause = causeOf(error);
     const isOurs = cause instanceof AppError && GOES_ON.includes(cause.code);
     const atLimit = isOurs && cause.code === "run_limit";
-    if (isOurs && (steps || (isPaid && atLimit))) return { why: cause.message, atLimit };
+    const isYours = isOurs && cause.code === YOUR_LIMIT;
+    if (isOurs && (steps || (isPaid && atLimit))) return { why: cause.message, atLimit, isYours };
     throw error;
   };
   for await (const part of result.stream) {
@@ -296,10 +308,23 @@ async function converseWithProgram(
   messages: ModelMessage[],
   results: Results,
   signal: AbortSignal,
-) {
+): Promise<Stopped | undefined> {
   const { services } = session;
   const own = await services.programTokens.find(session.options.ownerId, program);
   const keyId = currentKeyId();
+  const { steps, waiting, stopAtPlanLeft } = session.limits.program;
+  let stopped: Stopped | undefined;
+  /** Ends a program that goes on although it reached a limit. */
+  const enough = new AbortController();
+  const checkPlan = (windows: LimitWindow[]) => {
+    if (stopAtPlanLeft === null) return;
+    if (!windows.some(({ used }) => (1 - used) * 100 <= stopAtPlanLeft)) return;
+    const why = `Stopped because ${stopAtPlanLeft}% or less of your plan is left. Change it in Settings.`;
+    stopped ??= { why, isYours: true };
+    enough.abort();
+  };
+  checkPlan(lastLimits(program, own?.ownerId ?? null)?.windows ?? []);
+  if (stopped) return stopped;
   let calls = 0;
   let last = "";
   let alike = 0;
@@ -308,13 +333,16 @@ async function converseWithProgram(
   const use: Call = async (tool, { revision, ...input }, callSignal) => {
     signal.throwIfAborted();
     over.signal.throwIfAborted();
-    if (++calls > MAX_CALLS) {
-      const text =
-        "This message may take no more steps. Tell the user what is done and what is left.";
-      throw new AppError(429, "too_many_steps", text);
+    if (steps !== null && ++calls > steps) {
+      const refused = atYourLimit(steps === 1 ? "1 step" : `${steps} steps`);
+      stopped ??= { why: refused.message, isYours: true };
+      if (calls > steps + MOST_REFUSED) enough.abort();
+      const text = `${refused.message}\nTell the user what is done and what is left, and end your answer.`;
+      throw new AppError(429, YOUR_LIMIT, text);
     }
+    // Waiting for a long film is the same call again and again, and leads somewhere.
     const call = JSON.stringify([tool.name, input]);
-    alike = call === last ? alike + 1 : 1;
+    alike = call === last && !tool.waits ? alike + 1 : 1;
     last = call;
     if (alike > MOST_ALIKE) {
       const text = `This is the same call ${MOST_ALIKE} times in a row. Tell the user what is done and what is left, and end your answer.`;
@@ -329,6 +357,13 @@ async function converseWithProgram(
         session.nextStep();
         session.refuseIfNot(revision as number);
       };
+      if (waiting !== null && ["generate", "export"].includes(tool.does)) {
+        const { ownerId } = session.options;
+        if ((await services.jobs.countGoing(ownerId, TURN_JOB)) >= waiting)
+          throw atYourLimit(
+            `${waiting} ${waiting === 1 ? "thing" : "things"} being made at the same time`,
+          );
+      }
       const result = await actAs(keyId, () =>
         act(session, tool, tool.input.parse(input), results, id, both, planned),
       );
@@ -354,18 +389,23 @@ async function converseWithProgram(
       own,
       instructions: PROGRAM_INSTRUCTIONS,
       prompt: asOneText(messages, session.revision),
-      signal,
+      signal: AbortSignal.any([signal, enough.signal]),
+      isWaiting: () => open.size > 0,
+      onUsed: checkPlan,
       say: (text, starts) => {
         if (starts) answer.newText();
         if (text) answer.type(text);
       },
     });
+  } catch (error) {
+    if (!stopped || signal.aborted) throw error;
   } finally {
     // A program that left in the middle of an edit does not call it back, so the answer waits.
     over.abort();
     await Promise.allSettled(open);
     tools.close();
   }
+  return stopped;
 }
 
 /** Uses one tool, after the ones before it. An edit is refused if it was planned on an old state. */
@@ -588,7 +628,8 @@ class Answer {
     const cause = causeOf(error);
     const offer = cause instanceof NeedsYes ? cause.offer : undefined;
     const isOrder = part?.type === "tool" && ["generate_media", "scene_voices"].includes(part.name);
-    if (part?.type === "tool" && (offer || (isOrder && code !== "review_first"))) {
+    const isAtLimit = code === YOUR_LIMIT;
+    if (part?.type === "tool" && (offer || isAtLimit || (isOrder && code !== "review_first"))) {
       part.why = message.split("\n")[0]!;
     }
     await this.toolEnded(id, "failed", { text: message, offer });

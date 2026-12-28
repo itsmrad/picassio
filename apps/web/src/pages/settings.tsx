@@ -9,6 +9,7 @@ import { SETTINGS, type SettingsId } from "../settings/names.ts";
 import { ProgramToken } from "../settings/program-token.tsx";
 import { ProviderKeys } from "../settings/provider-keys.tsx";
 import { Spending } from "../settings/spending.tsx";
+import { UsageLimits } from "../settings/usage-limits.tsx";
 import { Webhooks } from "../settings/webhooks.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
@@ -23,6 +24,7 @@ const SECTIONS: Record<SettingsId, ComponentType> = {
   account: Account,
   appearance: Appearance,
   "your-keys": ProviderKeys,
+  "usage-limits": UsageLimits,
   spending: Spending,
   "api-keys": ApiKeys,
   webhooks: Webhooks,

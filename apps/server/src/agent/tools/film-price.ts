@@ -22,7 +22,8 @@ import { dollars } from "./waiting.ts";
  */
 export function filmGate(session: EditSession, { info, paidBy }: Answering, leftUsd: number) {
   const { filmBudget } = session;
-  const isDear = filmLimit(info) > TURN_LIMIT_USD;
+  // Told before, also to somebody who set a higher limit or none.
+  const isDear = filmLimit(info) > Math.min(session.answerUsd ?? TURN_LIMIT_USD, TURN_LIMIT_USD);
   return async ({ name }: AgentTool, input: Record<string, unknown>) => {
     const isOfFilm = FILM_TOOLS.includes(name);
     const why = isOfFilm

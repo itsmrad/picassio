@@ -45,6 +45,7 @@ import { soundRoutes } from "./routes/sounds.ts";
 import { stockRoutes } from "./routes/stock.ts";
 import { styleRoutes } from "./routes/styles.ts";
 import { usageRoutes } from "./routes/usage.ts";
+import { usageLimitRoutes } from "./routes/usage-limits.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { linkComments } from "./share/comments.ts";
@@ -255,7 +256,7 @@ export function createApp(services: Services) {
     })
     .use((c, next) => (usesKey(c) ? next() : fromOurPages(c, next)))
     .use(signIn(services, noRoute))
-    .use(limitCaller(limits))
+    .use(limitCaller(services, limits))
     // After sign-in, because a body without a stated length is read into memory to measure it.
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
@@ -272,6 +273,7 @@ export function createApp(services: Services) {
     .route("/providers", providerRoutes(services))
     .route("/stock", stockRoutes(services))
     .route("/usage", usageRoutes(services))
+    .route("/usage-limits", usageLimitRoutes(services))
     .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))

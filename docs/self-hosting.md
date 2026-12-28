@@ -75,6 +75,7 @@ and the server says so when it starts.
 |---|---|
 | `STORAGE_LIMIT_GB` | Media one person may keep. Default 100, `0` for no limit |
 | `WORKER_CONCURRENCY` | Jobs a worker does at a time. Exports leave one place free for shorter jobs. Default 3 |
+| `WAITING_JOBS` | Chat answers and other work that only waits, at the same time and for everyone. Default 16 of each sort, or no limit with `LOCAL_AGENTS=true` |
 | `SMTP_URL`, `MAIL_FROM` | Your mail server, to [confirm addresses and reset passwords](../DEPLOYMENT.md#email) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Adds "Continue with Google" |
 | `WEBHOOK_ALLOW_PRIVATE` | `true` lets [webhooks](webhooks.md) call your own network. Keep it off if strangers can sign up |
@@ -110,7 +111,7 @@ that such films cannot be made, and everything else works.
 |---|---|
 | `SCENES_BROWSERS` | How many Chromiums film one scene at the same time, each with about two cores. Default: a quarter of the cores, at most 4 |
 | `SCENES_MEMORY_GB` | Memory for each. Default 1.5 |
-| `SCENES_MINUTES_A_DAY` | Minutes that the server films for one person in 24 hours. Default 120 |
+| `SCENES_MINUTES_A_DAY` | Minutes that the server films for one person in 24 hours. Default 120, or no limit with `LOCAL_AGENTS=true` |
 | `SCENES_CHROMIUM` | Another Chromium, by its full path |
 
 Without Docker, run `npx playwright-core install --with-deps --only-shell chromium` in `apps/server`. Some

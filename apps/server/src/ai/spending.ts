@@ -15,6 +15,7 @@ import {
 } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import { startOfMonth } from "../access/service.ts";
+import { atYourLimit, usageLimitsOf } from "../access/usage-limits.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { apiKeys, budgets, jobs, runs, usage, user } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
@@ -31,7 +32,7 @@ export interface SpendContext {
   runLimitUsd?: number;
   /** What a person agreed to in a chat. It counts instead of `runLimitUsd`. */
   budgetId?: string;
-  /** The most of `budgetId` that this server's own key pays. Its owner agreed to nothing. */
+  /** The most of it that this server's own key pays. Its owner agreed to nothing. */
   sharedLimitUsd?: number;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
@@ -124,7 +125,13 @@ export class Spending {
         }
       }
       if (keyId) await checkKey(tx, keyId, call.maxUsd);
+      if (call.paidBy === "user") await checkMonth(tx, context.ownerId, call.maxUsd);
       const limit = run?.budgetUsd ?? context.runLimitUsd;
+      const ofWork = context.budgetId
+        ? eq(usage.budgetId, context.budgetId)
+        : context.runId
+          ? and(eq(usage.runId, context.runId), isNull(usage.budgetId))
+          : undefined;
       if (context.budgetId) {
         const { budgetId, ownerId } = context;
         const [agreed] = await tx
@@ -132,18 +139,16 @@ export class Spending {
           .from(budgets)
           .where(and(eq(budgets.id, budgetId), eq(budgets.ownerId, ownerId)))
           .for("share");
-        const ofBudget = eq(usage.budgetId, budgetId);
-        await checkLimit(tx, ofBudget, call.maxUsd, agreed?.limitUsd ?? 0);
-        if (call.paidBy === "platform" && context.sharedLimitUsd !== undefined) {
-          const ours = and(ofBudget, eq(usage.paidBy, "platform"))!;
-          if (!fits(await total(tx, ours), call.maxUsd, context.sharedLimitUsd)) {
-            const text = `This server pays at most $${context.sharedLimitUsd.toFixed(2)} for this. Add your own key in Settings.`;
-            throw new AppError(402, "platform_limit", text);
-          }
+        await checkLimit(tx, ofWork!, call.maxUsd, agreed?.limitUsd ?? 0);
+      } else if (ofWork && limit !== undefined) {
+        await checkLimit(tx, ofWork, call.maxUsd, limit);
+      }
+      if (ofWork && call.paidBy === "platform" && context.sharedLimitUsd !== undefined) {
+        const ours = and(ofWork, eq(usage.paidBy, "platform"));
+        if (!fits(await total(tx, ours), call.maxUsd, context.sharedLimitUsd)) {
+          const text = `This server pays at most $${context.sharedLimitUsd.toFixed(2)} for this. Add your own key in Settings.`;
+          throw new AppError(402, "platform_limit", text);
         }
-      } else if (context.runId && limit !== undefined) {
-        const ofRun = and(eq(usage.runId, context.runId), isNull(usage.budgetId))!;
-        await checkLimit(tx, ofRun, call.maxUsd, limit);
       }
       await tx.insert(usage).values({
         id,
@@ -321,6 +326,15 @@ async function checkKey(tx: Tx, keyId: string, maxUsd: number) {
       `This API key has reached its limit of $${key.monthlyLimitUsd.toFixed(2)} a month.`,
     );
   }
+}
+
+/** What a person lets their own keys cost in a month, in the chat, the studio, and everywhere else. */
+async function checkMonth(tx: Tx, ownerId: string, maxUsd: number) {
+  const { perMonth } = (await usageLimitsOf(tx, ownerId)).money;
+  if (perMonth === null) return;
+  const mine = and(eq(usage.ownerId, ownerId), eq(usage.paidBy, "user"));
+  const spent = await total(tx, and(mine, gte(usage.createdAt, startOfMonth())));
+  if (!fits(spent, maxUsd, perMonth)) throw atYourLimit(`$${perMonth.toFixed(2)} a month`, 402);
 }
 
 /** Counts every call until it is known that it was not sent, however old it is. */

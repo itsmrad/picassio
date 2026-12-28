@@ -6,8 +6,11 @@ import { createInterface } from "node:readline";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 
-/** Longest silence before we give up. Codex says nothing while it thinks. */
-const SILENCE_MS = 5 * 60_000;
+/**
+ * A program that says nothing may be thinking, or waiting for a tool. So it is looked at, and only one
+ * that shows no sign of life so many times in a row is ended.
+ */
+export const SILENCE = { lookEveryMs: 5 * 60_000, mostLooks: 6 };
 const STOP_WITHIN_MS = 3000;
 /** For what still holds the output of a program that has ended. */
 const CLOSE_WITHIN_MS = 1000;
@@ -332,6 +335,10 @@ interface Task {
   instructions: string;
   prompt: string;
   signal: AbortSignal;
+  /** It waits for one of our tools, however long that takes. */
+  isWaiting?(): boolean;
+  /** How much of the plan is used, whenever it says so. */
+  onUsed?(windows: LimitWindow[]): void;
   say(text: string, starts: boolean): void;
 }
 
@@ -380,10 +387,17 @@ export async function runProgram(program: Program, config: Config, task: Task) {
       kill("SIGINT");
       force ??= setTimeout(() => kill("SIGKILL"), STOP_WITHIN_MS);
     };
-    const silence = setTimeout(() => {
+    let deadLooks = 0;
+    let worked: string | undefined;
+    const silence = setInterval(async () => {
+      const before = worked;
+      worked = await timeWorked(child.pid);
+      const isAlive = task.isWaiting?.() || (worked !== undefined && worked !== before);
+      deadLooks = isAlive ? 0 : deadLooks + 1;
+      if (deadLooks < SILENCE.mostLooks || ended) return;
       problem = { problem: "slow" };
       stop();
-    }, SILENCE_MS);
+    }, SILENCE.lookEveryMs);
     signal.addEventListener("abort", stop, { once: true });
     // It may have been stopped while the folder was made.
     if (signal.aborted) stop();
@@ -399,6 +413,7 @@ export async function runProgram(program: Program, config: Config, task: Task) {
     });
     child.stdin.on("error", () => {}).end(harmless(prompt));
     createInterface({ input: child.stdout }).on("line", (line) => {
+      deadLooks = 0;
       if (!ended) silence.refresh();
       const heard = read(program, line);
       if (!heard || problem || ended || signal.aborted) return;
@@ -408,10 +423,11 @@ export async function runProgram(program: Program, config: Config, task: Task) {
         if (heard.windows.length && isOfNow(name, started)) {
           limits.set(name, { at: Date.now(), ...heard });
         }
+        task.onUsed?.(heard.windows);
       } else if ("ended" in heard) {
         ended = true;
         // The answer is complete, whether or not the program can bring itself to leave.
-        clearTimeout(silence);
+        clearInterval(silence);
         leave = setTimeout(stop, STOP_WITHIN_MS);
       } else {
         problem = heard;
@@ -419,7 +435,7 @@ export async function runProgram(program: Program, config: Config, task: Task) {
       }
     });
     const error = await closed;
-    clearTimeout(silence);
+    clearInterval(silence);
     clearTimeout(force);
     clearTimeout(leave);
     signal.removeEventListener("abort", stop);
@@ -434,6 +450,14 @@ export async function runProgram(program: Program, config: Config, task: Task) {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 });
   }
 }
+
+/** How long the processor has worked for it, as this system writes it. undefined when nobody can say. */
+const timeWorked = (pid: number | undefined) =>
+  new Promise<string | undefined>((resolve) => {
+    execFile("ps", ["-o", "time=", "-p", String(pid)], { timeout: 10_000 }, (error, said) =>
+      resolve(error ? undefined : said.trim()),
+    );
+  });
 
 function read(program: Program, line: string) {
   try {

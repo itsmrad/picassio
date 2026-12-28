@@ -4,7 +4,7 @@ import type { ChatOffer, OfferItem } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
 import { MADE, type Ready, whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
-import { type EditSession, MEDIA_LIMIT_USD } from "../session.ts";
+import type { EditSession } from "../session.ts";
 import { defineTool } from "./tool.ts";
 import { dollars } from "./waiting.ts";
 
@@ -61,7 +61,9 @@ export const showPlan = defineTool({
       ? `about ${dollars(usd)}, never more than ${dollars(upToUsd)}`
       : "nothing to pay";
     if (session.options.actor) {
-      const each = `Each call of generate_media may spend ${dollars(MEDIA_LIMIT_USD)}.`;
+      const each = Number.isFinite(session.limitUsd)
+        ? `Each call of generate_media may spend ${dollars(session.limitUsd)}.`
+        : "The user set no limit for each call of generate_media.";
       return { text: [...planLines(offer), `Price: ${price}. ${each}`].join("\n") };
     }
     session.waitsForYes = true;
@@ -228,8 +230,8 @@ export async function checkLimit(session: EditSession, next: OfferItem, mostUsd 
   const { actor, budget } = session.options;
   // A program outside has no chat to show a button in. Its limit is for each call.
   if (actor) {
-    if (next.usd <= MEDIA_LIMIT_USD) return;
-    const text = `This would cost about ${dollars(next.usd)}. One call may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or do it in the editor.`;
+    if (next.usd <= session.limitUsd) return;
+    const text = `This would cost about ${dollars(next.usd)}. One call may spend ${dollars(session.limitUsd)}. Make it shorter, or do it in the editor.`;
     throw new AppError(402, "too_expensive", text);
   }
   if ((await session.mediaSpent()) + mostUsd <= session.limitUsd) return;
@@ -264,7 +266,7 @@ async function limitReached(session: EditSession, next: OfferItem, mostUsd: numb
   return new LimitReached(session.limitUsd, {
     ...{ kind: "more", lines: [], notes: [], status: "open", usd: usd + (words?.usd ?? 0) },
     items: words ? [...items, wordsOfFilm(info, words.usd, "The rest of the 3D film")] : items,
-    upToUsd: budget ? more : Math.max(more, MEDIA_LIMIT_USD),
+    upToUsd: budget ? more : Math.max(more, session.limitUsd),
     budgetId: budget?.id,
   });
 }

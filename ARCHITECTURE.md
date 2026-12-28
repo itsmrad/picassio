@@ -414,7 +414,13 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   has read it again, even if the change had nothing to do with the edit before.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
-- An answer with a key stops at 80 steps or $0.50. A 3D film that would pass that money is not begun:
+- How much an answer may use is each person's choice (`access/usage-limits.ts`, Settings, Usage limits). It is
+  read when an answer begins. A linked program has no limit unless its owner sets one, and what whoever
+  runs a server for others allows (`machineLimit`, `PER_MINUTE`) stays above any choice. An answer that
+  such a limit stopped ends as `done` with `your_limit`, and the chat shows a button to Settings.
+- A program that says nothing is looked at every 5 minutes, and ended only after 6 looks in a row
+  without any sign of life (`SILENCE`). Waiting for one of our tools is one.
+- An answer with a key stops at 80 steps or $0.50 by default. A 3D film dearer than that is not begun:
   `tools/film-price.ts` shows its price first, on the same card and with the same yes as a plan. That sum is
   the most that the whole film can cost, and the words of the model, the voices, and pictures all count
   towards it. It holds for the model that the price was for, and for one film. At the end of it, one button
