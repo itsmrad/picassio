@@ -1,13 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  AssetRef,
-  Clip,
-  clipEnd,
-  isVisual,
-  newId,
-  type TranscriptWord,
-} from "@picassio/core";
+import { AssetRef, Clip, clipEnd, isVisual, newId, type TranscriptWord } from "@picassio/core";
 import { type GraphicSpec, type Hit, hitsIn, timeToNarration } from "@picassio/graphics";
 import { z } from "zod";
 import { type Asset, Assets } from "../../assets/service.ts";
@@ -76,16 +69,23 @@ export const speakDrawings = defineTool({
       const requests = missing.map(({ text, name }) =>
         GenerateRequest.parse({ kind: "voice", prompt: text, name, projectId, ...chosen }),
       );
-      let [usd, mostUsd] = [0, 0];
+      let [usd, mostUsd, model] = [0, 0, ""];
       for (const request of requests) {
         const price = await generate.estimateMost(request, ownerId);
         usd += price.usd;
+        model = price.model;
         mostUsd += price.mostUsd;
       }
       refuseWhileClosed(session);
       await checkLimit(
         session,
-        { kind: "voice", count: requests.length, what: "the words of the film", usd, model: requests[0]!.model },
+        {
+          kind: "voice",
+          count: requests.length,
+          what: "the words of the film",
+          usd,
+          model: requests[0]!.model,
+        },
         mostUsd,
       );
       const spend = { ownerId, projectId, purpose: "voice", ...session.mediaSpend };
