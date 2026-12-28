@@ -222,3 +222,21 @@ test("figures with tails do not touch the name under them", () => {
   const red = data.filter((value, i) => i % 4 === 0 && value - data[i + 1]! > 90).length;
   expect(red).toBe(0);
 });
+
+test("every theme has room for all signs of a journey down, also in a square with captions", () => {
+  const bad: string[] = [];
+  const years = ["Year 1", "Year 10", "Year 20", "Year 25", "Year 30"];
+  const amounts = [1200, 17300, 54000, 122000, 198000];
+  for (const theme of Object.keys(THEMES))
+    for (const thing of ["ball", "train"])
+      for (const labels of [years.slice(0, 4), years, arabic]) {
+        const stops = labels.map((label, i) => ({ label, value: amounts[i]! }));
+        const title = labels === arabic ? "رحلة طويلة عبر البلاد" : "Small savings pick up *speed*";
+        const spec = journey({ title, thing, prefix: "$", stops }, { theme });
+        const frame = { localMs: 9600, durationMs: 10000, width: 270, height: 270, captions: true };
+        const shown = textsIn(context(270, 270).ctx, spec, frame).map((r) => r.text);
+        const lost = labels.filter((label) => !shown.includes(label));
+        if (lost.length) bad.push(`${theme} ${thing} of ${labels.length}: ${lost}`);
+      }
+  expect(bad).toEqual([]);
+}, 60_000);
