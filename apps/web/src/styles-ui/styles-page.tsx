@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
+import { ago } from "../lib/format.ts";
 import { Page } from "../pages/page.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -24,7 +25,7 @@ export function StylesPage() {
   return (
     <Page>
       <div className="flex flex-col gap-8">
-        <header className="flex items-center gap-2">
+        <header className="flex items-center gap-2 max-md:-mt-2">
           <h1 className="flex-1 font-semibold text-xl">Styles</h1>
           <Button
             look="primary"
@@ -48,7 +49,7 @@ export function StylesPage() {
           />
         )}
         {!!styles.data?.length && (
-          <ul className="flex flex-col divide-y divide-bg-3">
+          <ul className="-mx-2 flex flex-col divide-y divide-line">
             {styles.data.map(({ id, name, examples, updatedAt }) => (
               <li key={id}>
                 <Link
@@ -57,11 +58,8 @@ export function StylesPage() {
                 >
                   <span className="truncate font-medium">{name}</span>
                   <span className="shrink-0 text-sm text-text-2">
-                    {examples === 1 ? "1 video" : `${examples} videos`}, changed{" "}
-                    {new Date(updatedAt).toLocaleDateString(undefined, {
-                      day: "numeric",
-                      month: "short",
-                    })}
+                    {examples > 0 && (examples === 1 ? "1 video, " : `${examples} videos, `)}
+                    {ago(updatedAt)}
                   </span>
                 </Link>
               </li>
@@ -72,7 +70,7 @@ export function StylesPage() {
           <h2 id="presets" className="mb-2 font-semibold text-lg">
             Or start from one of these
           </h2>
-          <ul className="flex flex-wrap gap-4">
+          <ul className="-mx-2 flex flex-wrap gap-4">
             {PRESETS.map(({ name, about, values }) => (
               <li key={name}>
                 <button
