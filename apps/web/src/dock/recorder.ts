@@ -293,7 +293,9 @@ function record(live: Live) {
     // The video is a moment further by now, and the voice belongs to what it shows.
     if (isVoice) take.atMs = playback.getState().timeMs;
     save(take.id, take);
-    if (useRecorder.getState().step === "starting") show({ step: "recording", ...live, startedAt });
+    if (useRecorder.getState().step !== "starting") return;
+    show({ step: "recording", ...live, startedAt });
+    editor?.getState().tell("Recording");
   };
   recorder.ondataavailable = ({ data }) => {
     if (data.size) save([take.id, pieces.push(data)], data);
@@ -336,6 +338,8 @@ export function stop(why?: string) {
 function review(take: Take, pieces: Blob[], lengthMs: number, note?: string) {
   const file = new File(pieces, take.name, { type: take.type });
   show({ step: "done", take, file, url: URL.createObjectURL(file), lengthMs, note });
+  // The recorder may be out of sight, behind another panel.
+  editor?.getState().say(note ?? "Recording stopped. Keep or discard it in the Library.");
 }
 
 /** Uploads the take. A voice-over lands on the timeline where it was spoken. */
