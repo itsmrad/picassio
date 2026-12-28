@@ -144,7 +144,7 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
                 ? "Ready"
                 : cost.data.highUsd === 0
                   ? "Uses your own plan, ready"
-                : `Usually ${dollars(cost.data.lowUsd)} to ${dollars(cost.data.highUsd)}, ready`}{" "}
+                  : `Usually ${dollars(cost.data.lowUsd)} to ${dollars(cost.data.highUsd)}, ready`}{" "}
               in about {Math.max(1, Math.round(cost.data.minutes))} min. It stops at{" "}
               {dollars(limit)} and asks you.
               {cost.data.priceUnknown && (

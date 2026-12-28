@@ -28,6 +28,11 @@ export const MADE: Record<MediaKind, string> = {
 const SILENT =
   "The free ElevenLabs plan makes no music. The music that comes with Picassio is free.";
 const anyOf = new Intl.ListFormat("en", { type: "disjunction" });
+/** The services that make these, such as "fal, OpenAI, or Google Gemini", to add a key for. */
+export const makersOf = (models: MediaModel[]) =>
+  named(
+    [...new Set(models.filter((m) => !m.old).map((m) => m.provider))].filter((p) => p !== "server"),
+  );
 const named = (providers: ProviderId[]) => anyOf.format(providers.map((p) => PROVIDERS[p].label));
 
 /** Never remembered: a key can come or go between two messages. */

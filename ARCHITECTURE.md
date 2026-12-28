@@ -473,6 +473,11 @@ sign-in of the computer.
   because it has no setting for that.
 - `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
   the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
+- Without a key for Anthropic, Claude Code also answers our own questions: scripts, translations, clips from
+  long videos, texts to publish with, and what a style or recipe shows (`ai/linked.ts`). `Ai.standIn` picks
+  its model of the same size, and `Ai.ready` says at once what is missing. Call one of them when the person
+  asks, and keep the answer in the job. It is a run without tools, two at a time, and free. Requests from
+  other computers never use it.
 - It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
   an answer that was interrupted goes on.
 - Codex sends each paragraph when it is finished, so its text does not appear word by word.
@@ -513,8 +518,11 @@ Before each paid try, a cheap model reads the words of the request, and the name
 it starts from (`generate/people.ts`). It refuses those that ask to show, or speak as, a real person.
 Only Anthropic, OpenAI, or Google may answer, each when the one before it cannot, never a service of the
 person's own or one of their fallback models. Without a clear answer nothing is made. `estimate`
-includes the most that one answer can cost. Without a key for the check it refuses, and so does a run
-with a voice or media, before its script is paid for.
+includes the most that one answer can cost. Without a key for one of them, the Claude Code that the person
+linked is asked (`askLinked`): in a run of its own, with the same rules, without tools, and for a minute at
+most, so the assistant in the chat never judges its own words. Its whole answer must be one verdict with a
+code that is new each time, so words copied out of a request do not count. Anything else means no. With
+neither it refuses, and so does a run with a voice or media, before its script is paid for.
 Faces in the pictures a request starts from are not looked at yet; that check belongs in
 `refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
 

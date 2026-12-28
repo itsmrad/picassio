@@ -540,7 +540,9 @@ const ChatModels = z.strictObject({
   default: z.string(),
   defaultOutsideChat: z
     .string()
-    .describe("The usual one for texts, translations, and scripts. Without a key, a linked program."),
+    .describe(
+      "The usual one for texts, translations, and scripts. Without a key, a linked program.",
+    ),
   models: z.array(
     z.strictObject({
       id: z.string(),
