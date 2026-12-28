@@ -35,7 +35,7 @@ test("a long video becomes a page of finished clips with one press", async ({
   await expect(clips).toHaveCount(3);
   await expect(clips.first()).toContainText("The one rule nobody tells you");
   await expect(clips.first()).toContainText("0:20 long, from 0:10");
-  await expect(clips.first()).toContainText("91 of 100");
+  await expect(clips.first()).toContainText("Score 91 of 100");
   await expect(clips.first()).toContainText("Opening96");
   // Each shows its own picture, and no video is open.
   await expect(clips.locator("img[src^=blob]")).toHaveCount(2, { timeout: 20_000 });

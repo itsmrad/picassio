@@ -114,7 +114,7 @@ export function ClipPlayer({ editor, title }: { editor: Editor; title: string })
       {problem && (
         <span
           role="alert"
-          className="absolute inset-x-0 bottom-0 bg-black/80 p-2 text-sm text-white"
+          className="absolute inset-x-0 bottom-0 bg-[#000c] p-2 text-[#fff] text-sm"
         >
           {problem}
         </span>
@@ -126,7 +126,7 @@ export function ClipPlayer({ editor, title }: { editor: Editor; title: string })
 /** Over a video, so its colours do not follow the theme. */
 export const Badge = (props: { hidden?: boolean; children: React.ReactNode }) => (
   <span
-    className={`grid size-11 place-items-center rounded-full bg-black/65 text-white ${props.hidden ? "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" : ""}`}
+    className={`grid size-11 place-items-center rounded-full bg-[#000a] text-[#fff] ${props.hidden ? "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" : ""}`}
   >
     {props.children}
   </span>

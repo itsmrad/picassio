@@ -84,7 +84,7 @@ export function standInClips(services: Services) {
     return c.json({ usd: transcript ? 0.04 : 0.31, seconds: 240 });
   });
   routes.post("/api/smart/clips", async (c) => {
-    const payload = await c.req.json();
+    const payload = await c.req.json<Record<string, unknown>>();
     const job = await jobs.enqueue({ type: TYPE, ownerId: c.get("ownerId"), payload });
     return c.json(shownJob(job), 202);
   });

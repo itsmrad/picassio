@@ -56,6 +56,14 @@ export function ClipCard(props: Props) {
     playback.getState().pause();
     setDialog(which);
   };
+  const name = (
+    <span className="min-w-0 wrap-anywhere">
+      <span className="block font-medium">{title}</span>
+      <span className="block text-sm text-text-2 tabular-nums">
+        {clock(endMs - startMs)} long, from {clock(startMs)}
+      </span>
+    </span>
+  );
   return (
     <li className={`min-w-0 ${tall ? "grid grid-cols-[2fr_3fr] gap-3 sm:block" : ""}`}>
       <div
@@ -92,14 +100,11 @@ export function ClipCard(props: Props) {
             className="w-full items-start"
             checked={props.chosen}
             onChange={props.onChoose}
-            label={<span className="min-w-0 font-medium wrap-anywhere">{title}</span>}
+            label={name}
           />
         ) : (
-          <p className="font-medium wrap-anywhere">{title}</p>
+          name
         )}
-        <p className="text-sm text-text-2 tabular-nums">
-          {clock(endMs - startMs)} long, from {clock(startMs)}
-        </p>
         <Score score={score} scores={scores} />
         <p className="text-sm text-text-2 wrap-anywhere">{reason}</p>
         {clip.note && <p className="text-sm text-text-2">{clip.note}</p>}
@@ -142,6 +147,8 @@ export function ClipCard(props: Props) {
             <ExportDialog onClose={() => setDialog(null)} />
           ) : (
             <Dialog open onClose={() => setDialog(null)} title="Text to post with" width={480}>
+              {/* The parts of the kit are one level below this. */}
+              <h3 className="sr-only">Words and cover</h3>
               <Kit />
             </Dialog>
           )}
@@ -153,23 +160,26 @@ export function ClipCard(props: Props) {
 
 /** The four parts are missing in clips that were found before they were counted. */
 const Score = ({ score, scores }: Pick<MadeClip, "score" | "scores">) => (
-  <div className="w-full">
-    <p className="text-sm">
-      <span className="font-semibold text-lg tabular-nums">{Math.round(score)}</span>{" "}
-      <span className="text-text-2">of 100</span>
-      <span className="sr-only"> is the score</span>
+  <div className="w-full text-sm text-text-2">
+    <p>
+      Score{" "}
+      <span className="font-semibold text-lg text-text-1 tabular-nums">{Math.round(score)}</span> of
+      100
     </p>
     {scores && (
-      <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm text-text-2">
+      <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1">
         {PARTS.map(([part, name]) => (
-          <div key={part}>
-            <div className="flex justify-between gap-1">
-              <dt>{name}</dt>
-              <dd className="tabular-nums">{Math.round(scores[part])}</dd>
-            </div>
-            <div aria-hidden className="h-0.75 overflow-hidden rounded-full bg-bg-3">
-              <div className="h-full bg-text-2" style={{ width: `${scores[part]}%` }} />
-            </div>
+          <div key={part} className="relative flex justify-between gap-1 pb-1">
+            <dt>{name}</dt>
+            <dd className="tabular-nums">
+              {Math.round(scores[part])}
+              <span
+                aria-hidden
+                className="absolute inset-x-0 bottom-0 h-0.75 overflow-hidden rounded-full bg-bg-3"
+              >
+                <span className="block h-full bg-text-2" style={{ width: `${scores[part]}%` }} />
+              </span>
+            </dd>
           </div>
         ))}
       </dl>
