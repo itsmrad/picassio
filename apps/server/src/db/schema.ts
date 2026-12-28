@@ -131,6 +131,8 @@ export const revisions = pgTable(
     kind: text("kind").$type<"edit" | "undo" | "redo">().notNull(),
     author: text("author").$type<RevisionAuthor>().notNull(),
     label: text("label").notNull(),
+    /** Whose edit it is, also when their agent made it. null: from before, so the owner's. */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     /** Edits that belong together, such as one agent turn, are undone together. */
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */

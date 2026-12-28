@@ -214,6 +214,8 @@ A project has one owner. Others join it by an invitation, as an editor or a view
   project; in `jobs`, `runs`, `chats`, and `usage`, whoever started it; in `assets`, whoever added it.
 - Chats, runs, jobs, and money stay with whoever started them. Nobody can spend another person's money:
   only the person who made a file can try it again.
+- Undo and redo go through one's own edits (`revisions.user_id`). Another person's can be taken back
+  only by choosing it in the history.
 - A file can be read by those who can see the project it was added in. A file from elsewhere is shared
   through `project_assets`, only by its owner. The id of a file in a project's document opens nothing.
 - Without a role, a project answers 404. A viewer who edits gets 403 `view_only`, and anyone but the
