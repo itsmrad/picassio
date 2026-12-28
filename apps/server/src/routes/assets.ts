@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
 import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
@@ -7,7 +10,8 @@ import { requireScope } from "../access/scope.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
-import { shownAsset } from "../shown.ts";
+import { shownAsset, shownJob } from "../shown.ts";
+import { plainName } from "../text.ts";
 import type { AppEnv } from "./context.ts";
 import { hasCopy, sendFile } from "./send-file.ts";
 import { before, valid } from "./valid.ts";
@@ -19,7 +23,7 @@ const DERIVED_TYPES = {
   peaks: "application/octet-stream",
 };
 
-export const assetRoutes = ({ assets, projects, storage }: Services) =>
+export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/",
@@ -64,6 +68,19 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ ...shownAsset(asset), transcript: asset.transcript });
     })
+    .get(
+      "/:id/jobs",
+      requireScope("read", { param: "id" }),
+      valid("query", z.object({ type: z.string().optional() })),
+      async (c) => {
+        const { id } = await assets.get(c.req.param("id"), c.get("userId"));
+        const { type } = c.req.valid("query");
+        // A key for one project may read a file of another that is used there, but not its work.
+        const projectId = c.get("grant")?.projectId;
+        const rows = await jobs.ofAsset(c.get("userId"), id, { type, projectId });
+        return c.json(rows.map(shownJob));
+      },
+    )
     .get("/:id/upload", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
@@ -106,7 +123,9 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       ),
       async (c) => {
         await assets.get(c.req.param("id"), c.get("userId"));
-        return c.json(shownAsset(await assets.update(c.req.param("id"), c.req.valid("json"))));
+        const { name, tags } = c.req.valid("json");
+        const change = { ...(name && { name: plainName(name) }), ...(tags && { tags }) };
+        return c.json(shownAsset(await assets.update(c.req.param("id"), change)));
       },
     )
     .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {
@@ -154,4 +173,21 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           `attachment; filename*=UTF-8''${encodeURIComponent(asset.name)}`;
       }
       return sendFile(c, storage, key, size, headers);
+    })
+    .get("/:id/parts/:name", requireScope("read", { param: "id" }), async (c) => {
+      const name = c.req.param("name");
+      if (!/^(parts\.m3u8|init\.mp4|parts\d+\.m4s)$/.test(name)) throw notFound("File");
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
+      // Read at once, because the list is replaced while the copy is made. A part has a few seconds.
+      const data = await readFile(join(assets.partsPath(asset.id), name)).catch(() => null);
+      if (!data) throw notFound("File");
+      const read = (_: string, range = { start: 0, end: data.length - 1 }) =>
+        Readable.from([data.subarray(range.start, range.end + 1)]);
+      return sendFile(c, { read }, name, data.length, {
+        "content-type": name.endsWith("u8") ? "application/vnd.apple.mpegurl" : "video/mp4",
+        // Another try makes them again under the same names.
+        "cache-control": "no-store",
+        "content-security-policy": "sandbox; default-src 'none'",
+        "x-content-type-options": "nosniff",
+      });
     });

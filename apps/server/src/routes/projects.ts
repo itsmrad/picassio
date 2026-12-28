@@ -2,6 +2,7 @@ import { Canvas, MAX_OPS, Op, TOO_MANY_OPS } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
+import { checkEdit } from "../projects/check-edit.ts";
 import type { Services } from "../services.ts";
 import { shownCommit, shownJob, shownProject } from "../shown.ts";
 import { storable } from "../text.ts";
@@ -13,7 +14,7 @@ const clientId = z.string().max(64).optional();
 /** Stays the same when a request is sent again, so that it is done once. */
 const commitId = z.string().min(1).max(64).optional();
 
-export const projectRoutes = ({ projects, jobs }: Services) =>
+export const projectRoutes = ({ assets, projects, jobs }: Services) =>
   new Hono<AppEnv>()
     .get("/", requireScope("read", "filtered"), async (c) => {
       const only = c.get("grant")?.projectId;
@@ -26,7 +27,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .post(
       "/",
       requireScope("edit"),
-      valid("json", z.object({ name, canvas: Canvas.partial().optional() })),
+      valid("json", z.object({ name, canvas: Canvas.partial().strict().optional() })),
       async (c) => {
         const body = c.req.valid("json");
         const project = await projects.create(c.get("userId"), body.name, body.canvas);
@@ -62,7 +63,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
       valid(
         "json",
         z
-          .object({
+          .strictObject({
             ops: z.array(Op).min(1).max(MAX_OPS, TOO_MANY_OPS),
             label: z.string().min(1).max(200),
             clientId,
@@ -73,11 +74,17 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
           .transform(storable),
       ),
       async (c) => {
+        const [projectId, ownerId, edit] = [
+          c.req.param("id"),
+          c.get("userId"),
+          c.req.valid("json"),
+        ];
+        await checkEdit({ assets, projects }, projectId, ownerId, edit);
         const result = await projects.commit({
-          projectId: c.req.param("id"),
-          ownerId: c.get("userId"),
+          projectId,
+          ownerId,
           author: c.get("grant") ? "agent" : "user",
-          ...c.req.valid("json"),
+          ...edit,
         });
         return c.json(shownCommit(result));
       },
@@ -100,8 +107,17 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
       requireScope("edit", { param: "id" }),
       valid(
         "json",
-        z.object({
+        z.strictObject({
           clientId,
+          revision: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_REVISION)
+            .optional()
+            .describe(
+              "The edit to undo, with the rest of its group. Use the revision your commit answered only if its effects were not empty. Otherwise it may be somebody else's edit: find yours in the history.",
+            ),
           commitId,
           groupId: z.string().max(64).optional(),
           /** Passes over edits that cannot be undone because later ones are in the way. */
@@ -116,7 +132,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .post(
       "/:id/redo",
       requireScope("edit", { param: "id" }),
-      valid("json", z.object({ clientId, commitId })),
+      valid("json", z.strictObject({ clientId, commitId })),
       async (c) =>
         c.json(
           shownCommit(await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),

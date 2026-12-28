@@ -52,8 +52,13 @@ const GONE = "This clip or track was just deleted.";
 const isGone = (error: Error & { code?: string; status?: number }) =>
   error.code === "not_found" && error.status !== 404;
 
-/** Long enough for a slow connection. Sending an edit again is safe. */
-const LONGEST_SAVE_MS = 30_000;
+/** Long enough for a slow connection. Every request is safe to send again. */
+const LONGEST_REQUEST_MS = 30_000;
+/**
+ * shortcut: a save that needs more than this stays unsaved, and the top bar says so. 2 MB, a project
+ * of two hours, fits from 9 KB a second. For more, raise the server's own limit of five minutes too.
+ */
+const LONGEST_PATIENCE_MS = 240_000;
 /** Someone else has signed in since. */
 const OTHER_PERSON = "other_person";
 
@@ -209,12 +214,25 @@ export const useEditor = <T>(select: (state: EditorState) => T): T =>
 function serverRemote({ id, ownerId }: { id: string; ownerId: string }): Remote {
   const project = api.projects[":id"];
   const param = { id };
+  // Later edits wait for each request, so none may go unanswered for ever.
+  const limited = (ms = LONGEST_REQUEST_MS) => ({ init: { signal: AbortSignal.timeout(ms) } });
+  let patience = LONGEST_REQUEST_MS;
+  /** Gives the next try longer when this one runs out of time, for much data on a slow connection. */
+  const patiently = async <T>(ask: (options: ReturnType<typeof limited>) => Promise<T>) => {
+    const options = limited(patience);
+    try {
+      const answer = await ask(options);
+      patience = LONGEST_REQUEST_MS;
+      return answer;
+    } catch (error) {
+      if (options.init.signal.aborted) patience = Math.min(patience * 2, LONGEST_PATIENCE_MS);
+      throw error;
+    }
+  };
   return {
     commit: async (json) => {
-      const send = () => {
-        const signal = AbortSignal.timeout(LONGEST_SAVE_MS);
-        return read(project.commits.$post({ param, json }, { init: { signal } }));
-      };
+      const send = () =>
+        patiently((options) => read(project.commits.$post({ param, json }, options)));
       try {
         return await send();
       } catch (error) {
@@ -231,8 +249,11 @@ function serverRemote({ id, ownerId }: { id: string; ownerId: string }): Remote 
         throw new ApiError(401, OTHER_PERSON, "Sign in again to save this.");
       }
     },
-    undo: (json) => read(project.undo.$post({ param, json })),
-    redo: (json) => read(project.redo.$post({ param, json })),
-    changes: (after) => read(project.changes.$get({ param, query: { after: String(after) } })),
+    undo: (json) => read(project.undo.$post({ param, json }, limited())),
+    redo: (json) => read(project.redo.$post({ param, json }, limited())),
+    changes: (after) =>
+      patiently((options) =>
+        read(project.changes.$get({ param, query: { after: String(after) } }, options)),
+      ),
   };
 }
