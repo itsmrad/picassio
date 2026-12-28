@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ADD COLUMN "doc_behind" integer DEFAULT 0 NOT NULL;

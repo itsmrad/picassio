@@ -36,6 +36,11 @@ Each server process remembers the projects it used last (`projects/recent.ts`), 
 checking a project costs far more than an edit. The locked row still decides: if its revision or time
 differs, the content is read again. So nothing may write to `projects.doc` without a new `updatedAt`.
 
+`projects.doc` may lack the newest edits of clips: `doc_behind` says how many, and `Projects` completes
+it from the effects of those revisions. So read a project through `Projects`. A query of its own may
+read only the media and canvas in `doc`. This version reads that form but always saves the whole
+document. A later one may save less, once no server runs that cannot read it.
+
 ## Drawing
 
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.

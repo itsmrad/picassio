@@ -1,4 +1,5 @@
 import {
+  applyEffects,
   applyOps,
   Canvas,
   diffDocs,
@@ -21,6 +22,7 @@ import {
   inArray,
   isNull,
   lt,
+  lte,
   max,
   ne,
   or,
@@ -163,7 +165,7 @@ export class Projects {
   async get(projectId: string, ownerId: string): Promise<Project> {
     const known = this.recent.get(projectId);
     const [row] = await this.query(this.db, projectId, ownerId, known);
-    return this.complete(row, known);
+    return this.complete(this.db, row, known);
   }
 
   /** Leaves the content out when it is still what we know, because it can be large. */
@@ -181,16 +183,40 @@ export class Projects {
       );
   }
 
-  private complete(
+  private async complete(
+    db: Db | Tx,
     row: Awaited<ReturnType<Projects["query"]>>[number] | undefined,
     known?: Known,
-  ): Project {
+  ): Promise<Project> {
     if (!row) throw notFound("Project");
     // Fields added to the project format since this one was saved get their defaults.
-    const doc = row.doc ? ProjectDoc.parse(row.doc) : known!.doc;
+    const doc = row.doc ? await this.newest(db, row, ProjectDoc.parse(row.doc)) : known!.doc;
     const project = { ...row, doc };
     this.recent.keep(row.id, project);
     return project;
+  }
+
+  /** Completes a saved document with the revisions it lacks. */
+  private async newest(
+    db: Db | Tx,
+    { id, revision, docBehind }: Pick<Project, "id" | "revision" | "docBehind">,
+    doc: ProjectDoc,
+  ) {
+    if (!docBehind) return doc;
+    const missing = await db
+      .select({ effects: revisions.effects })
+      .from(revisions)
+      .where(
+        and(
+          eq(revisions.projectId, id),
+          gt(revisions.revision, revision - docBehind),
+          lte(revisions.revision, revision),
+        ),
+      )
+      .orderBy(asc(revisions.revision));
+    if (missing.length !== docBehind) throw new Error(`Project ${id} lacks some of its revisions.`);
+    const effects = missing.flatMap((r) => r.effects);
+    return ProjectDoc.parse(applyEffects(doc, effects));
   }
 
   async rename(projectId: string, ownerId: string, name: string) {
@@ -243,7 +269,7 @@ export class Projects {
     const { updatedAt, ...result } = await this.db.transaction(async (tx) => {
       const known = this.recent.get(projectId);
       const [row] = await this.query(tx, projectId, ownerId, known).for("update");
-      return edit(tx, this.complete(row, known));
+      return edit(tx, await this.complete(tx, row, known));
     });
     this.recent.keep(projectId, { ...result, updatedAt });
     return result;
@@ -262,6 +288,7 @@ export class Projects {
       .update(projects)
       .set({
         doc,
+        docBehind: 0,
         revision,
         durationMs: projectDurationMs(doc),
         coverAssetId: coverOf(doc),

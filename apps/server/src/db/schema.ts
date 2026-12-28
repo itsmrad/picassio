@@ -107,6 +107,12 @@ export const projects = pgTable(
     name: text("name").notNull(),
     doc: jsonb("doc").$type<ProjectDoc>().notNull(),
     revision: integer("revision").notNull().default(0),
+    /**
+     * How many of the newest revisions `doc` lacks. Their effects complete it. Those may only be of
+     * clips, because queries read the media and the canvas in `doc`. Always 0 in this version: only
+     * once every server can read such a project may one write it.
+     */
+    docBehind: integer("doc_behind").notNull().default(0),
     durationMs: integer("duration_ms").notNull().default(0),
     /** Asset whose thumbnail stands for the project. */
     coverAssetId: text("cover_asset_id"),
