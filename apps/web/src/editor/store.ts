@@ -46,6 +46,9 @@ export interface EditorState {
   close(): Promise<unknown>;
 }
 
+const GONE = "This clip or track was just deleted.";
+const isGone = (error: Error) => (error as { code?: string }).code === "not_found";
+
 export function createEditor(
   project: { id: string; ownerId: string; name: string; doc: ProjectDoc; revision: number },
   remote: Remote = serverRemote(project),
@@ -67,7 +70,16 @@ export function createEditor(
         }));
       },
       onStatus: (status) => set({ status }),
-      onRefused: (text, label) => get().say(`"${label}" was not saved. ${text}`, "error"),
+      onRefused: (error, label) =>
+        get().say(`"${label}" was not saved. ${isGone(error) ? GONE : error.message}`, "error"),
+      onRemoved(clipIds) {
+        // Whoever has a clip selected was working on it.
+        const mine = get().selection.filter((id) => clipIds.includes(id)).length;
+        if (mine)
+          get().say(
+            `${mine > 1 ? "Those clips were" : "That clip was"} removed in another window.`,
+          );
+      },
     });
 
     const step = async (done: string, run: () => Promise<{ kept?: number }>) => {
@@ -104,8 +116,7 @@ export function createEditor(
           set((s) => ({ doc: s.settled }));
           if (!(error instanceof OpError)) throw error;
           // Most likely someone else, or an agent, deleted it a moment ago.
-          const gone = error.code === "not_found";
-          get().say(gone ? "This clip or track was just deleted." : error.message, "error");
+          get().say(isGone(error) ? GONE : error.message, "error");
           return false;
         }
       },

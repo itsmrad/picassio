@@ -16,8 +16,10 @@ import { chapter } from "./templates/chapter.ts";
 import { chat } from "./templates/chat.ts";
 import { code } from "./templates/code.ts";
 import { compare } from "./templates/compare.ts";
+import { crowd } from "./templates/crowd.ts";
 import { dialogue } from "./templates/dialogue.ts";
 import { end } from "./templates/end.ts";
+import { fill } from "./templates/fill.ts";
 import { hook } from "./templates/hook.ts";
 import { list } from "./templates/list.ts";
 import { lowerThird } from "./templates/lower-third.ts";
@@ -51,6 +53,8 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     trend,
     travel,
     dialogue,
+    crowd,
+    fill,
     share,
     rank,
     map,
@@ -448,9 +452,10 @@ function shorthand(schema: JsonSchema): string {
   return (schema.type ?? "any") + note;
 }
 
-/** The catalogue for a model's prompt: what each template is for, and what to fill in. */
-export function describeTemplates(): string {
-  const templates = Object.values(TEMPLATES).map((t) => {
+/** For a model's prompt: what templates are for, and what to fill in. All of them without `only`. */
+export function describeTemplates(only = Object.keys(TEMPLATES)): string {
+  const templates = only.map((id) => {
+    const t = TEMPLATES[id]!;
     const content = shorthand(z.toJSONSchema(t.content, { io: "input" }) as JsonSchema);
     const variants = Object.entries(t.variants).map(([name, what]) => `${name} = ${what}`);
     return `${t.id}: ${t.useFor}\n  content ${content}\n  variants ${variants.join("; ")}`;

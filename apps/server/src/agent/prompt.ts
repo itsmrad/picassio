@@ -18,7 +18,7 @@ export const HOW_TO_EDIT = `How to work
 - Times are where things are on the timeline now. After a cut they shift, so put everything one cut needs in one call, and read the project again if you need new times.
 - "Subtitles" and "captions" mean the captions tool. "Vertical" and "short vertical video" mean shape 9:16.
 - To shorten a talking video a lot, choose the best parts from the whole transcript and pass them to cut as keep. If you were given only its beginning, read the rest first: the best part may be near the end. Keep whole sentences that make sense together. A length in the request, such as "30-second", is exact: finish with set_length.
-- When the user names a line by some of its words, they mean the whole sentence.
+- A "line" is a sentence that somebody says, also when the user names it by only some of its words. Cut or move that whole sentence. Do not add a file that shows the same thing.
 - For repeated takes, list them first and leave out any that look intended.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.
 - If something needs a file or an ability you do not have, do the rest and say in one sentence what is missing.
@@ -78,7 +78,7 @@ export function turnMessages(
   session: EditSession,
   history: Message[],
   request: Message,
-  alreadyDone: string[],
+  { alreadyDone, exportedBefore }: { alreadyDone: string[]; exportedBefore: string[] },
 ): ModelMessage[] {
   const messages: ModelMessage[] = [];
   let edits: string[] = [];
@@ -99,12 +99,22 @@ export function turnMessages(
   }
   const words = transcriptView(session);
   const pointed = pointedAt(session, request.context ?? {});
+  const paid = session.mediaOfEarlierTries.map(
+    (a) =>
+      `${a.kind} file ${session.assets.of(a.id)}, ${a.name}: ${a.status === "ready" ? "ready" : "still being made"}`,
+  );
   const parts = [
     editsNote(edits),
     `<project>\n${contained(`${projectView(session)}\n\nWhat is said:\n${words}${pointed.details}`)}\n</project>`,
     pointed.refs,
     alreadyDone.length
       ? `${material("already_done", alreadyDone)}\nYou were interrupted while working on this message. What is in <already_done> is done, so do not do it again.`
+      : "",
+    paid.length
+      ? `${material("already_made", paid)}\nThe user asked you to try this message again. Your edits were taken back, but what is in <already_made> was made for it, is paid for, and is kept. Use it instead of making it again. If it is still being made, wait for it with progress.`
+      : "",
+    exportedBefore.length
+      ? `${material("already_exported", exportedBefore)}\nAn earlier try at this message started what is in <already_exported>, with the edits of that try. Export again only if the video is different now.`
       : "",
     session.options.propose
       ? "The user wants to review the edits before they are made. Call the editing tools now, exactly as you would to make the edits: each call is collected, and the user gets a button to accept them. Describing an edit without calling its tool proposes nothing. Afterwards, say what you suggest, not that it is done."

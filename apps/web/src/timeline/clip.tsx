@@ -3,10 +3,12 @@ import { VolumeX } from "lucide-react";
 import { memo } from "react";
 import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
 import { gainToY } from "./drag.ts";
-import { HEADER_PX, spoken, useView } from "./view.ts";
+import { HEADER_PX, SOUND_PX, spoken, useView } from "./view.ts";
 
 const LABEL_PX = 16;
 const COLORLESS_PX = 24;
+/** Below this there would be nothing left between the handles to move a clip by. */
+const HANDLES_MIN_PX = 16;
 
 const clipKind = (clip: Clip, track: Track) =>
   clip.type === "video" || clip.type === "image"
@@ -52,7 +54,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const { clip, track, asset, name, fps, pxPerMs, selected, from, to } = props;
   const lifted = useView((s) => (s.lifted?.id === clip.id ? s.lifted.startMs : null));
   // Leaving the handles out makes a zoom much smoother. A press ends the zoom, so it finds them.
-  const grabbable = useView((s) => !s.zooming) && !track.locked;
+  const still = useView((s) => !s.zooming);
   const left = (lifted ?? clip.startMs) * pxPerMs;
   const width = Math.max(2, clip.durationMs * pxPerMs - 1);
   const kind = clipKind(clip, track);
@@ -64,7 +66,9 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const missing = "assetId" in clip && !asset;
   const sounds = isSourced(clip) && (clip.type === "audio" || !!asset?.hasAudio);
   const off = track.hidden || (sounds && (track.muted || clip.muted) && clip.type === "audio");
-  const handle = Math.min(8, width / 4);
+  const grabbable = still && !track.locked && width >= HANDLES_MIN_PX;
+  // Speech is cut by its sound, so the main track shows it below the pictures.
+  const soundHeight = track.role === "main" && sounds && !clip.muted ? SOUND_PX : 0;
   const speed = isSourced(clip) && clip.speed !== 1 ? `${clip.speed}x` : "";
   const silent = sounds && clip.muted ? "Muted" : "";
   const title = [name, speed, silent].filter(Boolean).join(" ");
@@ -98,8 +102,19 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
               sourceMs={asset.durationMs ?? clip.durationMs}
               ratio={(asset.width || 16) / (asset.height || 9)}
               span={span}
-              height={inner - LABEL_PX - 1}
+              height={inner - LABEL_PX - soundHeight - 1}
+              bottom={soundHeight + 1}
               pxPerMs={pxPerMs}
+            />
+          )}
+          {clip.type === "video" && asset && soundHeight > 0 && (
+            <Waveform
+              clip={clip}
+              sourceMs={asset.durationMs ?? clip.durationMs}
+              span={span}
+              height={soundHeight - 1}
+              pxPerMs={pxPerMs}
+              color="--clip-video-edge"
             />
           )}
           {clip.type === "image" && asset && (
@@ -122,7 +137,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
           )}
           {"transitionIn" in clip && clip.transitionIn && (
             <i
-              className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-black/70 to-transparent"
+              className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-bg-1/90 to-transparent"
               style={{ width: clip.transitionIn.durationMs * pxPerMs }}
             />
           )}
@@ -145,8 +160,8 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
       <i className="clip-edge pointer-events-none absolute inset-0 rounded-clip" />
       {grabbable && (
         <>
-          <i data-part="trim-start" className="clip-handle left-0" style={{ width: handle }} />
-          <i data-part="trim-end" className="clip-handle right-0" style={{ width: handle }} />
+          <i data-part="trim-start" className="clip-handle left-0" />
+          <i data-part="trim-end" className="clip-handle right-0" />
         </>
       )}
       {sounds && isSourced(clip) && grabbable && width > 48 && (
@@ -168,11 +183,17 @@ function Fades(props: {
   return (
     <svg
       aria-hidden
-      className="pointer-events-none absolute inset-0 h-full w-full fill-black/55"
+      className="pointer-events-none absolute inset-0 h-full w-full"
       viewBox={`0 0 ${width} 100`}
       preserveAspectRatio="none"
     >
-      <path d={`M0 0H${up}L0 100ZM${width} 0H${down}L${width} 100Z`} />
+      {/* In the colour of the track, so the clip itself seems to thin out in either theme. */}
+      <path className="fill-bg-1/80" d={`M0 0H${up}L0 100ZM${width} 0H${down}L${width} 100Z`} />
+      <path
+        className="fill-none stroke-on-clip/70"
+        vectorEffect="non-scaling-stroke"
+        d={`M0 100L${up} 0M${width} 100L${down} 0`}
+      />
     </svg>
   );
 }

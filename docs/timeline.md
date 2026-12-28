@@ -44,6 +44,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | M | Add a marker (double-click a marker to rename it) |
 | N | Snapping on or off |
 | P | Close gaps on or off |
+| , and . | Move the clip one frame earlier or later |
 | = and - | Zoom in and out |
 | Shift+Z | Zoom to fit |
 | Esc | Select nothing |
@@ -66,6 +67,9 @@ Press Enter when you are done.
 
 With **Close gaps** on, the clips on the main track stay together: when you delete or shorten one,
 the later clips move left. Turn it off to leave an empty space.
+
+To close an empty space later, right-click it and choose **Close this gap**. Titles, captions, and
+sounds of the later clips move with them. What stands over the space stays if there is room.
 
 ## Tracks
 
