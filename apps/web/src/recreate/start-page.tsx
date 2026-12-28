@@ -1,6 +1,7 @@
 import { Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
+import { dollars } from "../chat/words.ts";
 import { ago } from "../lib/format.ts";
 import { DropToStart } from "../pages/drop-to-start.tsx";
 import { Page } from "../pages/page.tsx";
@@ -8,10 +9,11 @@ import { uploadReference } from "../styles-ui/server.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { addVideo, useRecreations } from "./server.ts";
+import { addVideo, useRecipeLimits, useRecreations } from "./server.ts";
 
 export function RecreateStartPage() {
   const [, go] = useLocation();
+  const limits = useRecipeLimits();
   const earlier = useRecreations();
   const [link, setLink] = useState("");
   const [adding, setAdding] = useState(false);
@@ -20,6 +22,7 @@ export function RecreateStartPage() {
   const chooser = useRef<HTMLInputElement>(null);
 
   const open = async (from: () => Promise<Parameters<typeof addVideo>[0] | null>) => {
+    if (adding || !limits.data) return;
     setAdding(true);
     setRefused(null);
     try {
@@ -32,7 +35,7 @@ export function RecreateStartPage() {
     setAdding(false);
   };
   const addFile = ([file]: File[]) => {
-    if (!file || adding) return;
+    if (!file || adding || !limits.data) return;
     if (!file.type.startsWith("video/")) return setRefused("This is not a video. Choose one.");
     const stopping = new AbortController();
     const shown = (sent: number) =>
@@ -51,8 +54,7 @@ export function RecreateStartPage() {
         Make a video like this one
       </h1>
       <p className="mb-6 max-w-140 text-text-2">
-        Show us a video you like. We look at its characters, its look, and every shot. Then you make
-        your own with the same feel.
+        Paste a YouTube or Instagram link, or upload a video. Check the characters, look and shots, then make your own.
       </p>
       <div className="flex max-w-140 flex-col gap-3">
         <form
@@ -66,7 +68,7 @@ export function RecreateStartPage() {
             size="lg"
             type="url"
             aria-label="Link to a video"
-            placeholder="Paste a YouTube or Instagram link"
+            placeholder="Paste a video link"
             value={link}
             onChange={(event) => setLink(event.target.value)}
           />
@@ -74,7 +76,7 @@ export function RecreateStartPage() {
             type="submit"
             size="lg"
             look="primary"
-            disabled={!link.trim()}
+            disabled={!link.trim() || adding || !limits.data}
             busy={adding && !upload}
           >
             Look at it
@@ -96,7 +98,7 @@ export function RecreateStartPage() {
         ) : (
           <div className="flex items-center gap-2">
             <span className="text-text-2">or</span>
-            <Button size="lg" disabled={adding} onClick={() => chooser.current?.click()}>
+            <Button size="lg" disabled={adding || !limits.data} onClick={() => chooser.current?.click()}>
               <Upload aria-hidden /> Choose a video
             </Button>
             <span className="text-text-2 max-sm:hidden">or drop one here</span>
@@ -119,10 +121,10 @@ export function RecreateStartPage() {
           </p>
         )}
         <p className="text-sm text-text-2">
-          Looking at a video costs up to $0.10. Up to 3 minutes long. We delete our copy of the
-          video afterwards and keep one small picture of each shot.
+          {limits.data ? `Looking at a video costs up to ${dollars(limits.data.mostUsd)}. Up to ${limits.data.longestMs.recipe / 60_000} minutes long. We delete our copy afterwards and keep one small picture of each shot.` : limits.error ? "The video limits did not load. Reload to try again." : "Getting the video limits…"}
         </p>
       </div>
+      {earlier.error && <p role="alert">Your earlier videos did not load. <Button onClick={() => void earlier.refetch()}>Try again</Button></p>}
       {!!earlier.data?.length && (
         <section aria-labelledby="earlier" className="mt-10">
           <h2 id="earlier" className="mb-2 font-semibold text-lg">

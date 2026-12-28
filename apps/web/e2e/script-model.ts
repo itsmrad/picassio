@@ -60,6 +60,7 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 export function scriptModel() {
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://api.fal.ai/v1/models/pricing")) return Response.json({});
     if (String(url).startsWith("https://api.elevenlabs.io/")) {
       if (String(url).endsWith("/user/subscription"))
         return Response.json({ tier: "free", character_count: 0, character_limit: 10_000 });

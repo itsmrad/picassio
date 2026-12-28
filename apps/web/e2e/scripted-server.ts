@@ -32,7 +32,11 @@ const fetchLinks = join(dataDir, "fetch-links");
 const film = "-f lavfi -i testsrc2=s=320x180:r=10:d=62 -f lavfi -i sine=220:d=62 -pix_fmt yuv420p";
 writeFileSync(
   fetchLinks,
-  `#!/bin/sh\n"${process.env.FFMPEG_PATH || "ffmpeg"}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
+  `#!/bin/sh
+case "$*" in
+  *retry123456*) if mkdir "${dataDir}/first-try" 2>/dev/null; then echo private >&2; exit 1; fi ;;
+esac
+"${process.env.FFMPEG_PATH || "ffmpeg"}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
   { mode: 0o755 },
 );
 const services = await createServices(
@@ -49,7 +53,10 @@ const services = await createServices(
   }),
 );
 services.styleUse.registerJobs();
-if (!liveKey) scriptModel();
+if (!liveKey) {
+  await import("./stand-in-provider.ts");
+  scriptModel();
+}
 registerMediaJobs(services);
 services.styles.registerJobs();
 registerSmartJobs(services);

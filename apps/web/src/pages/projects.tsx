@@ -153,7 +153,7 @@ export function ProjectsPage() {
 
       <ul
         aria-label="Other ways to start"
-        className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        className="mb-6 grid gap-3 sm:grid-cols-2"
       >
         <li>
           <Link
@@ -169,10 +169,10 @@ export function ProjectsPage() {
             </span>
           </Link>
         </li>
-      </ul>
+      <li>
       <Link
         href="/clips"
-        className="mb-6 flex items-center gap-3 rounded-control bg-bg-2 px-4 py-3 hover:bg-bg-3"
+        className="flex h-full items-center gap-3 rounded-control bg-bg-2 px-4 py-3 hover:bg-bg-3"
       >
         <Scissors aria-hidden className="size-4 shrink-0 text-text-2" />
         <span className="min-w-0">
@@ -182,6 +182,8 @@ export function ProjectsPage() {
           </span>
         </span>
       </Link>
+      </li>
+      </ul>
 
       {projects.error && !projects.data && (
         <EmptyState

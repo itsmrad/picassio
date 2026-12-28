@@ -1,110 +1,107 @@
-import type { Page } from "@playwright/test";
-import { BLOCKY_JOKE } from "../../server/src/style/recipe-examples.ts";
-import type { Recreation } from "../src/recreate/recipe.ts";
-import { expect, test } from "./base.ts";
 import { signUp } from "./helpers.ts";
 import { check } from "./readable.ts";
+import { expect, media, test } from "./setup.ts";
 
-const PIXEL = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-  "base64",
-);
-
-/** Stands in for the server's part, which is not built yet. Keeps changes, as the server will. */
-async function standIn(page: Page, first: Partial<Recreation> = {}) {
-  const item: Recreation = {
-    id: "one",
-    name: "Short from YouTube",
-    status: "ready",
-    progress: 1,
-    message: null,
-    error: null,
-    recipe: BLOCKY_JOKE,
-    mine: { about: "", sameStory: false, cast: {} },
-    costs: { pictures: 0.24, shot: 0.65, all: [2.1, 3.4], minutes: 9 },
-    projectId: null,
-    updatedAt: new Date().toISOString(),
-    ...first,
-  };
-  const asked: { method: string; path: string; body: unknown }[] = [];
-  await page.route(/\/api\/recreations/, async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname.replace("/api/recreations", "");
-    if (path.includes("/shots/")) return route.fulfill({ body: PIXEL, contentType: "image/png" });
-    const body = request.postDataJSON();
-    if (request.method() !== "GET") asked.push({ method: request.method(), path, body });
-    if (request.method() === "PATCH") Object.assign(item, body);
-    if (path === "/one/retry") Object.assign(item, { status: "ready", recipe: BLOCKY_JOKE });
-    if (path === "/one/make") {
-      const project = await page.request.post("/api/projects", { data: { name: "Mine" } });
-      return route.fulfill({ json: { projectId: (await project.json()).id } });
-    }
-    if (path === "") {
-      return route.fulfill({ json: request.method() === "POST" ? { id: "one" } : [item] });
-    }
-    return route.fulfill({ json: item });
-  });
-  return { item, asked };
-}
-
-test("a link becomes a project of one's own, and the price comes first", async ({ page }) => {
+test.beforeEach(async ({ page }) => {
+  test.slow();
   await signUp(page);
-  const { asked, item } = await standIn(page);
-  await page.getByRole("link", { name: "Make a video like this one" }).click();
-  await check(page);
-  await page.getByLabel("Link to a video").fill("https://youtube.com/shorts/abcdefghijk");
-  await page.getByRole("button", { name: "Look at it" }).click();
-  await expect(page.getByRole("heading", { name: "Characters" })).toBeVisible();
-  await check(page);
+  await page.getByRole("link", { name: /^Make a video like this one/ }).click();
+  const limits = await (await page.request.get("/api/styles/recipe")).json();
+  await expect(page.getByText(/Looking at a video costs/)).toContainText(
+    `$${limits.mostUsd.toFixed(2)}. Up to ${limits.longestMs.recipe / 60_000} minutes`,
+  );
+});
 
-  await page.getByRole("button", { name: "Next: make it yours" }).click();
+test("an upload becomes a project after corrections and a choice of price", async ({page, baseURL}) => {
+  const key = await page.request.put("/api/providers/fal/key", {
+    headers: { origin: baseURL! }, data: { key: "scripted-for-pictures-only" },
+  });
+  expect(key.ok()).toBe(true);
+  await check(page);
+  await capture(page);
+  await page.getByLabel("Video file").setInputFiles(media("joke.mp4","testsrc2=s=320x180:r=10:d=8"));
+  await expect(page.getByRole("progressbar")).toBeVisible();
+  const doubt = page.getByText(/It might be a story or a joke/);
+  await expect(doubt).toBeVisible({timeout: 40_000});
+  const shot = page.getByLabel("Shot 1", {exact:true}).locator("img");
+  await shot.scrollIntoViewIfNeeded();
+  await expect.poll(() => shot.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await check(page);
+  await capture(page);
+  const kind = page.getByRole("textbox", {name:"What kind of video it is"});
+  const answer = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith("/recipe"));
+  await kind.fill("Two friends tell a joke.");
+  await kind.blur();
+  const saved = await answer;
+  expect(saved.ok()).toBe(true);
+  expect(saved.request().postDataJSON()).toEqual({kind:"Two friends tell a joke."});
+  await page.reload();
+  await expect(kind).toHaveValue("Two friends tell a joke.");
+  await expect(doubt).toBeHidden();
+  await page.getByRole("button",{name:"Next: make it yours"}).click();
   await page.getByLabel("What is your video about?").fill("Two bakers argue");
   await page.getByLabel("Who plays Boaster").fill("A tall baker");
   await check(page);
-  await page.getByRole("button", { name: "Next: see the price" }).click();
-  await expect(page.getByRole("heading", { name: "$2.10 to $3.40" })).toBeVisible();
+  await capture(page);
+  const starts: unknown[] = [];
+  page.on("request", r => { if (r.url().endsWith("/make") && r.method()==="POST") starts.push(r.postDataJSON()); });
+  await page.getByRole("button",{name:"Next: see the price"}).click();
+  const heading = page.getByRole("heading",{ name:/The whole video: \$.* to \$/ });
+  await expect(heading).toBeVisible();
+  const still = await heading.innerText();
+  const move = page.getByRole("switch",{name:"Make the shots move"});
+  await expect(move).not.toBeChecked();
+  const estimate = page.waitForResponse("**/make/estimate");
+  await move.click();
+  const costs = await (await estimate).json();
+  expect(costs.parts.clips).toBeGreaterThan(0);
+  await expect(heading).toBeVisible();
+  await expect(heading).not.toHaveText(still);
+  await expect(page.getByText(/min for the whole video/)).toContainText(`${costs.minutes} min`);
+  await page.getByRole("radio",{name:/One shot first/}).check();
+  const make = page.getByRole("button",{ name:/Make one shot, up to/ });
+  await expect(make).toBeEnabled();
   await check(page);
-  expect(item.mine).toMatchObject({
-    about: "Two bakers argue",
-    cast: { boaster: { words: "A tall baker" } },
-  });
-
-  await page.getByRole("radio", { name: "One shot first" }).check();
-  expect(asked.some(({ path }) => path.endsWith("/make"))).toBe(false);
-  await page.getByRole("button", { name: "Make one shot, up to $0.65" }).click();
-  await expect(page).toHaveURL(/\/project\/\w+#video$/);
-  expect(asked.at(-1)).toEqual({
-    method: "POST",
-    path: "/one/make",
-    body: { first: "shot", budgetUsd: 0.65 },
-  });
-  await expect(page.getByRole("heading", { name: "A whole video" })).toBeVisible();
+  await capture(page);
+  expect(starts).toEqual([]);
+  const made = page.waitForResponse("**/make");
+  await make.click();
+  const {projectId,runId} = await (await made).json();
+  expect(starts).toEqual([{mine:{about:"Two bakers argue",sameStory:false,cast:{boaster:{words:"A tall baker",pictures:[]}}},clips:true,first:"shot",budgetUsd:costs.shot}]);
+  await expect(page).toHaveURL(`/project/${projectId}#video`);
+  await expect(page.getByRole("heading",{name:"A whole video"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Two bakers"})).toBeVisible({timeout:15000});
+  expect(await (await page.request.get(`/api/runs/${runId}`)).json()).toMatchObject({projectId});
+  await page.goto("/recreate");
+  await page.getByRole("link",{name:/joke.mp4/}).click();
+  await page.getByRole("link",{name:/Make it/}).click();
+  await page.getByRole("button",{name:/Open the project/}).click();
+  await expect(page).toHaveURL(`/project/${projectId}#video`);
 });
 
-test("a guess says why, and correcting it ends the doubt, also after a reload", async ({
-  page,
-}) => {
-  await signUp(page);
-  const { item } = await standIn(page);
-  await page.goto("/recreate/one");
-  const doubt = page.getByText("The music is very quiet, so its tempo may be wrong.");
-  await expect(doubt).toBeVisible();
-  await page.getByLabel("How the music sounds").fill("Fast drums");
-  await page.getByLabel("How the music sounds").blur();
-  await expect(doubt).toBeHidden();
-  await expect.poll(() => item.recipe!.music.mood).toBe("Fast drums");
-  // Only what was changed is different.
-  expect(item.recipe!.shots).toEqual(BLOCKY_JOKE.shots);
-  await page.reload();
-  await expect(page.getByLabel("How the music sounds")).toHaveValue("Fast drums");
-  await expect(doubt).toBeHidden();
+test("a refused link leaves no style, and a failed download can be tried again", async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  const link = page.getByLabel("Link to a video");
+  const add = page.getByRole("button",{name:"Look at it"});
+  await link.fill("https://example.com/video");
+  await add.click();
+  await expect(page.getByRole("alert")).toContainText("Paste the link");
+  expect(await (await page.request.get("/api/styles")).json()).toEqual([]);
+  await link.fill("https://youtube.com/shorts/retry123456");
+  await add.click();
+  await expect(page.getByRole("alert")).toContainText("private",{timeout:15000});
+  await page.getByRole("button",{name:"Try again"}).click();
+  await expect(page.getByRole("heading",{name:"Characters"})).toBeVisible({timeout:60000});
+  await check(page);
+  await capture(page);
 });
 
-test("a video that could not be read says why and can be tried again", async ({ page }) => {
-  await signUp(page);
-  await standIn(page, { status: "failed", recipe: null, error: "This video is private." });
-  await page.goto("/recreate/one");
-  await expect(page.getByRole("alert")).toContainText("This video is private.");
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("heading", { name: "Characters" })).toBeVisible();
-});
+async function capture(page: import("@playwright/test").Page){
+ const original = page.viewportSize()!;
+ const name = page.url().split("/").at(-1)!.slice(0,8);
+ for(const width of [1280,390]){
+  await page.setViewportSize({width,height:840});
+  await page.screenshot({path: `test-results/${name}-${width}.png`});
+ }
+ await page.setViewportSize(original);
+}

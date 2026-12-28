@@ -1,3 +1,5 @@
+import type { Seen } from "../../server/src/style/read-recipe.ts";
+import { BLOCKY_JOKE } from "../../server/src/style/recipe-examples.ts";
 import { streamed } from "../../server/test/provider.ts";
 
 /** What the scripted model answers while it makes a whole video. The brief chooses what goes wrong. */
@@ -55,8 +57,56 @@ const refuse = (message: string) => {
   return Response.json({ type: "error", error }, { status: 400 });
 };
 
+/** The analyser asks for one answer, without streaming. */
+const described = (answer: unknown) => Response.json({
+    type: "message", id: "msg", model: "scripted", role: "assistant",
+    content: [{ type: "text", text: JSON.stringify(answer) }],
+    stop_reason: "end_turn", stop_sequence: null,
+    usage: { input_tokens: 1000, output_tokens: 500 },
+});
+
+/** Describe the shots the analyser found, including one uncertain detail. */
+function describeShots(request: string): Seen {
+  const { cast, places, look, format, kind, medium } = BLOCKY_JOKE;
+  const sure = { sure: 0.95, shot: "s01", unclear: "" };
+  return {
+    kind, medium, look,
+    cast: cast.map((c) => ({ ...c, voice: c.voice ?? "", bestShot: "s01" })),
+    places: places.map((place) => ({ ...place, bestShot: "s01" })),
+    format: { ...format, beats: [{ name: "claim", startsAtSecond: 0 }] },
+    shots: [...request.matchAll(/Shot (s\d+), from/g)].map(([, id]) => ({
+      id: id!, framing: "Both figures", camera: "Still", moves: true,
+      cast: cast.map((c) => c.id), place: places[0]!.id, action: "The tall one jumps.",
+      text: "", sound: "", layout: "full", beside: "",
+    })),
+    speakers: [], wordsFit: true, narratorManner: "", musicMood: "",
+    sure: {
+      kind: { ...sure, sure: 0.5, unclear: "It might be a story or a joke." },
+      medium: sure, look: sure, cast: sure, places: sure, format: sure, shots: sure, speakers: sure,
+    },
+  };
+}
+
 /** null when the request is not for the studio. */
 export async function answerForStudio(system: string, request: string): Promise<Response | null> {
+  if (system.startsWith("You describe how a video is made"))
+    return described({
+      madeWith: "animated", layout: "drawings", subjectSize: 0.4, subjectX: 0.5, fill: "flat",
+      hasCaptions: false, lettering: "sans", background: "plain", characterHeads: 3, sure: 0.8,
+      characters: "", opening: "story", beats: ["problem"], tone: "dry", energy: 3, writing: "",
+      callToAction: false,
+    });
+  if (system.startsWith("You read a short video")) return described(describeShots(request));
+  if (system.startsWith("You write short videos")) {
+    const { cast, places } = BLOCKY_JOKE;
+    return streamed(JSON.stringify({
+      title: "Two bakers", message: "Share the bread", music: "calm", cast: cast.map(({ id, look }) => ({ id, look })), places,
+      shots: [...request.matchAll(/^\d+\. [\d.]+ s,/gm)].map(() => ({
+        name: "The loaf", framing: "Both bakers", action: "The bakers pull the bread apart.",
+        cast: cast.map((c) => c.id), place: places[0]!.id, says: [], text: "", sound: "",
+      })),
+    }));
+  }
   const trouble = request.match(TROUBLE)?.[0];
   if (system.startsWith("You are the lead")) {
     if (trouble?.startsWith("empty") && isFirst(trouble))

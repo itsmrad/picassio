@@ -67,7 +67,7 @@ export function Yours({ item, onChange }: StepProps) {
                 <img
                   alt={`${name} in the video`}
                   src={pictureOf(id, person.bestShot ?? recipe.shots[0]!.id)}
-                  className="h-32 w-18 shrink-0 rounded-clip bg-bg-0 object-cover"
+                  className="max-h-40 w-24 shrink-0 self-start rounded-clip object-contain sm:w-32"
                 />
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <h3>
@@ -107,7 +107,7 @@ function Pictures(props: { name: string; ids: string[]; onChange(ids: string[]):
     const added: string[] = [];
     try {
       for (const file of files.slice(0, MOST_PICTURES - ids.length)) {
-        const assetId = await uploadReference(file, () => {}, new AbortController().signal);
+        const assetId = await uploadReference(file, () => {}, new AbortController().signal, false);
         if (assetId) added.push(assetId);
       }
     } catch (error) {

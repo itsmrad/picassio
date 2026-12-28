@@ -196,10 +196,11 @@ export async function uploadReference(
   file: File,
   onSent: (part: number) => void,
   signal: AbortSignal,
+  reference = true,
 ) {
   const { asset, partBytes } = await read(
     api.assets.$post({
-      json: { name: file.name, mime: file.type, sizeBytes: file.size, reference: true },
+      json: { name: file.name, mime: file.type, sizeBytes: file.size, reference },
     }),
   );
   for (let sent = 0, tries = 0; sent < file.size; ) {

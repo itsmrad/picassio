@@ -1,4 +1,4 @@
-import type { Recipe } from "@picassio/server/recipe";
+import type { Recipe, RecipeChange } from "@picassio/server/recipe";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ApiError } from "../lib/api.ts";
@@ -11,7 +11,7 @@ import { Progress } from "../ui/progress.tsx";
 import { toast } from "../ui/toast.tsx";
 import { MakeIt } from "./make-it.tsx";
 import type { Mine, Recreation } from "./recipe.ts";
-import { readAgain, useChange, useRecreation } from "./server.ts";
+import { readAgain, useChange, useRecreation, useStory } from "./server.ts";
 import { Understood } from "./understood.tsx";
 import { Yours } from "./yours.tsx";
 
@@ -24,15 +24,18 @@ const STEPS = [
 /** What every step gets. A change is shown at once and saved. */
 export interface StepProps {
   item: Recreation & { recipe: Recipe };
-  onChange(change: { recipe?: Recipe; mine?: Mine }): void;
+  onChange(change: { recipe: RecipeChange } | { mine: Mine }): void;
 }
 
 export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
   const [, go] = useLocation();
   const { data: item, error, refetch } = useRecreation(id);
   const change = useChange(id);
-  const save: StepProps["onChange"] = (what) =>
-    void change(what).catch((problem: Error) => toast(problem.message, { kind: "error" }));
+  const story = useStory(id);
+  const save: StepProps["onChange"] = (what) => {
+    if ("mine" in what) return story(what.mine);
+    change.mutate(what.recipe, {onError: (problem) => toast(problem.message, {kind:"error"})});
+  };
 
   if (!item) {
     const missing = error instanceof ApiError && error.status === 404;
@@ -95,10 +98,10 @@ export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
       </nav>
       {at === 0 && <Understood {...props} />}
       {at === 1 && <Yours {...props} />}
-      {at === 2 && <MakeIt {...props} />}
+      {at === 2 && (change.isPending ? <Loading /> : <MakeIt {...props} />)}
       {next && (
         <div className="sticky bottom-0 -mx-4 mt-8 -mb-8 flex items-center justify-end gap-3 border-line border-t bg-bg-1 px-4 py-3 sm:-mx-6 sm:px-6">
-          <span className="text-sm text-text-2 max-sm:hidden">Your changes are saved.</span>
+          <span className="text-sm text-text-2 max-sm:hidden">{change.isPending ? "Saving…" : "Your changes are saved."}</span>
           <Button
             look="primary"
             size="lg"
@@ -129,7 +132,7 @@ function Reading({ item, onAgain }: { item: Recreation; onAgain(): void }) {
           hint={item.error}
           action={
             <>
-              <Button
+              {item.canRetry && <Button
                 look="primary"
                 busy={busy}
                 onClick={async () => {
@@ -142,7 +145,7 @@ function Reading({ item, onAgain }: { item: Recreation; onAgain(): void }) {
                 }}
               >
                 Try again
-              </Button>
+              </Button>}
               <Link
                 href="/recreate"
                 className="inline-flex h-7 touch:h-11 items-center px-3 font-medium text-text-2 hover:text-text-1"

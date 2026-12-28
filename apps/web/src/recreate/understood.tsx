@@ -1,4 +1,4 @@
-import { MEDIUMS, type Medium, type Recipe, type RecipePart } from "@picassio/server/recipe";
+import { MEDIUMS, type Medium, type RecipeChange, type RecipePart } from "@picassio/server/recipe";
 import type { ReactNode } from "react";
 import { clock } from "../chat/words.ts";
 import { length } from "../lib/format.ts";
@@ -19,17 +19,9 @@ const MEDIUM_OPTIONS = Object.entries(MEDIUMS).map(([value, label]) => ({
 export function Understood({ item, onChange }: StepProps) {
   const { id, recipe } = item;
   const { cast, places, look, format, shots, narrator, music } = recipe;
-  /** What the person has corrected or agreed to is no longer a guess. */
-  const save = (part: RecipePart, change: Partial<Recipe>) =>
-    onChange({
-      recipe: {
-        ...recipe,
-        ...change,
-        sure: { ...recipe.sure, [part]: { ...recipe.sure[part], sure: 1, unclear: "" } },
-      },
-    });
+  const save = (recipe: RecipeChange) => onChange({recipe});
   const doubt = (part: RecipePart) => (
-    <NotSure id={id} recipe={recipe} part={part} onRight={() => save(part, {})} />
+    <NotSure id={id} recipe={recipe} part={part} onRight={() => save({[part]:recipe[part]})} />
   );
   const unsure = guesses(recipe).length;
   const speaker = (who: string) => (who === "narrator" ? "The narrator" : nameOf(who));
@@ -50,7 +42,7 @@ export function Understood({ item, onChange }: StepProps) {
           className="max-w-160 text-lg"
           value={recipe.kind}
           max={300}
-          onSave={(kind) => save("kind", { kind })}
+          onSave={(kind) => save({ kind })}
         />
         <div className="mt-2 flex max-w-160 flex-wrap items-center gap-3">
           <Select
@@ -58,7 +50,7 @@ export function Understood({ item, onChange }: StepProps) {
             className="w-52"
             value={recipe.medium}
             options={MEDIUM_OPTIONS}
-            onChange={(medium) => save("medium", { medium })}
+            onChange={(medium) => save({ medium })}
           />
           <span className="text-text-2">
             {length(recipe.durationMs)}, {shots.length === 1 ? "1 shot" : `${shots.length} shots`},{" "}
@@ -73,7 +65,7 @@ export function Understood({ item, onChange }: StepProps) {
             {cast.map((person) => {
               const name = nameOf(person.id);
               const change = (what: Partial<typeof person>) =>
-                save("cast", { cast: cast.map((c) => (c === person ? { ...c, ...what } : c)) });
+                save({ cast: cast.map((c) => (c === person ? { ...c, ...what } : c)) });
               return (
                 <Pictured
                   key={person.id}
@@ -124,7 +116,7 @@ export function Understood({ item, onChange }: StepProps) {
                   value={place.look}
                   max={800}
                   onSave={(text) =>
-                    save("places", {
+                    save({
                       places: places.map((p) => (p === place ? { ...p, look: text } : p)),
                     })
                   }
@@ -145,7 +137,7 @@ export function Understood({ item, onChange }: StepProps) {
                 label={LOOK[name]}
                 value={look[name]}
                 max={name === "rendering" ? 400 : 300}
-                onSave={(text) => save("look", { look: { ...look, [name]: text } })}
+                onSave={(text) => save({ look: { ...look, [name]: text } })}
               />
             </Line>
           ))}
@@ -177,14 +169,14 @@ export function Understood({ item, onChange }: StepProps) {
                 label={STORY[name]}
                 value={format[name]}
                 max={400}
-                onSave={(text) => save("format", { format: { ...format, [name]: text } })}
+                onSave={(text) => save({ format: { ...format, [name]: text } })}
               />
             </Line>
           ))}
           <Switch
             label="The end leads back to the start"
             checked={format.loops}
-            onChange={(loops) => save("format", { format: { ...format, loops } })}
+            onChange={(loops) => save({ format: { ...format, loops } })}
           />
         </Lines>
       </Part>
@@ -197,7 +189,7 @@ export function Understood({ item, onChange }: StepProps) {
             <Switch
               label="A narrator speaks"
               checked={narrator.present}
-              onChange={(present) => save("narrator", { narrator: { ...narrator, present } })}
+              onChange={(present) => save({ narrator: { ...narrator, present } })}
             />
             {narrator.present && (
               <SavedText
@@ -206,7 +198,7 @@ export function Understood({ item, onChange }: StepProps) {
                 label="How the narrator speaks"
                 value={narrator.manner}
                 max={300}
-                onSave={(manner) => save("narrator", { narrator: { ...narrator, manner } })}
+                onSave={(manner) => save({ narrator: { ...narrator, manner } })}
               />
             )}
           </div>
@@ -214,7 +206,7 @@ export function Understood({ item, onChange }: StepProps) {
             <Switch
               label="Music"
               checked={music.present}
-              onChange={(present) => save("music", { music: { ...music, present } })}
+              onChange={(present) => save({ music: { ...music, present } })}
             />
             {music.present && (
               <SavedText
@@ -223,7 +215,7 @@ export function Understood({ item, onChange }: StepProps) {
                 label="How the music sounds"
                 value={music.mood}
                 max={200}
-                onSave={(mood) => save("music", { music: { ...music, mood } })}
+                onSave={(mood) => save({ music: { ...music, mood } })}
               />
             )}
           </div>
@@ -234,7 +226,7 @@ export function Understood({ item, onChange }: StepProps) {
         <ol className="grid gap-x-8 gap-y-6 lg:grid-cols-2">
           {shots.map((shot, i) => {
             const change = (what: Partial<typeof shot>) =>
-              save("shots", { shots: shots.map((s) => (s === shot ? { ...s, ...what } : s)) });
+              save({ shots: shots.map((s) => (s === shot ? { ...s, ...what } : s)) });
             return (
               <Pictured key={shot.id} label={`Shot ${i + 1}`} picture={pictureOf(id, shot.id)}>
                 <p className="px-2 text-sm text-text-2">
@@ -309,9 +301,9 @@ const Line = ({ name, children }: { name: string; children: ReactNode }) => (
 function Pictured(props: { picture?: string; label?: string; children: ReactNode }) {
   return (
     <li aria-label={props.label} className="flex gap-3">
-      <span className="h-32 w-18 shrink-0 overflow-hidden rounded-clip bg-bg-0">
+      <span className="w-24 shrink-0 sm:w-32">
         {props.picture && (
-          <img alt="" loading="lazy" src={props.picture} className="size-full object-cover" />
+          <img alt="" loading="lazy" src={props.picture} className="max-h-40 w-full rounded-clip object-contain" />
         )}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">{props.children}</div>

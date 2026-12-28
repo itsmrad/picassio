@@ -17,10 +17,8 @@ export interface Recreation {
   error: string | null;
   recipe: Recipe | null;
   mine: Mine;
-  /** The most that each way to begin can cost, and what the whole video usually does. */
-  costs: { pictures: number; shot: number; all: [low: number, high: number]; minutes: number };
   projectId: string | null;
-  updatedAt: string;
+  canRetry: boolean;
 }
 
 export const LOOK = {
