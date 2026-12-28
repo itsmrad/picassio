@@ -272,8 +272,8 @@ test("a key for one project cannot reach another through any route", async () =>
     const answer = await key(method, path, bodyFor(method, ids));
     if (name === "GET /api/projects") {
       expect(answer.body.map((p: { id: string }) => p.id)).toEqual([mine]);
-    } else if (name === "GET /api/generate/models") {
-      // The same list for everybody.
+    } else if (["GET /api/generate/models", "GET /api/chats/models"].includes(name)) {
+      // They name models, and nothing of any project.
       expect(answer.status).toBe(200);
     } else if (name === "GET /api/stock") {
       // Open to every key, and it holds nothing of anybody's. Here it is asked for nothing.
@@ -337,6 +337,88 @@ test("a key for one project works in that project, and cannot pull in outside me
   expect((await key("DELETE", `/api/assets/${library}`)).status).toBe(404);
   const history = (await ana("GET", `/api/projects/${mine}/history`)).body;
   expect(history.map((r: { author: string }) => r.author)).toEqual(["user", "agent"]);
+});
+
+test("a key for one project takes back a public link of that project only", async () => {
+  const mine = await makeProject("mine");
+  const key = await makeKey({ scopes: ["read", "export"], projectId: mine });
+  const publish = async (projectId: string) => {
+    const assetId = await makeAsset(projectId);
+    await server.services.assets.update(assetId, { status: "ready" });
+    const { status, body } = await ana("POST", "/api/shares", { assetId, title: "A video" });
+    expect(status).toBe(201);
+    return { assetId, path: `/api/shares/${body.id}` };
+  };
+  const [inside, outside] = [await publish(mine), await publish(await makeProject("other"))];
+  expect((await key("DELETE", outside.path)).status).toBe(404);
+  expect((await ana("GET", `/api/shares?assetId=${outside.assetId}`)).body).not.toBeNull();
+  expect((await key("DELETE", inside.path)).status).toBe(200);
+  expect((await ana("GET", `/api/shares?assetId=${inside.assetId}`)).body).toBeNull();
+});
+
+test("a key for one project uses a style there, and learns which models a chat has", async () => {
+  const [mine, other] = [await makeProject("mine"), await makeProject("other")];
+  const { id } = (await ana("POST", "/api/styles", { name: "Calm" })).body;
+  const key = await makeKey({ scopes: ["read", "edit"], projectId: mine });
+  const apply = (projectId: string) => key("POST", `/api/styles/${id}/apply`, { projectId });
+  const corrections = (projectId: string) =>
+    key("GET", `/api/styles/${id}/corrections?projectId=${projectId}`);
+  expect((await corrections(mine)).body.error.code).toBe("not_applied");
+  expect((await corrections(other)).status).toBe(404);
+  const started = await apply(mine);
+  expect(started.status).toBe(202);
+  await ana("POST", `/api/jobs/${started.body.id}/cancel`);
+  expect((await apply(other)).status).toBe(404);
+  expect((await key("GET", "/api/chats/models")).status).toBe(200);
+  expect((await key("GET", "/api/styles")).status).toBe(403);
+});
+
+test("a program undoes and redoes its own edits, and never what a person did by hand", async () => {
+  const id = await makeProject("shared");
+  const key = await makeKey({ scopes: ["read", "edit"] });
+  type Send = (method: string, path: string, body?: unknown) => ReturnType<typeof key>;
+  const add = async (send: Send, clipId: string, startMs: number) => {
+    const clip = { type: "text", id: clipId, text: clipId, startMs, durationMs: 1000 };
+    const ops = [{ type: "clip.add", trackId: "trk_overlay", clip }];
+    const { status, body } = await send("POST", `/api/projects/${id}/commits`, { label: "x", ops });
+    expect(status).toBe(200);
+    return body.revision as number;
+  };
+  const step = async (send: Send, what: "undo" | "redo", body = {}) => {
+    const answer = await send("POST", `/api/projects/${id}/${what}`, body);
+    return answer.status === 200 ? "done" : answer.body.error.code;
+  };
+  const clips = async () => {
+    const { tracks } = (await ana("GET", `/api/projects/${id}`)).body.doc;
+    const overlay = tracks.find((t: { id: string }) => t.id === "trk_overlay");
+    return overlay.clips.map((clip: { id: string }) => clip.id);
+  };
+  const first = await add(key, "clp_first", 0);
+  await add(key, "clp_second", 2000);
+  const byHand = await add(ana, "clp_hand", 4000);
+
+  expect(await step(key, "undo")).toBe("done");
+  expect(await clips()).toEqual(["clp_first", "clp_hand"]);
+  // An edit by hand does not end the chance to redo.
+  await add(ana, "clp_later", 6000);
+  expect(await step(key, "redo")).toBe("done");
+  expect(await clips()).toEqual(["clp_first", "clp_second", "clp_hand", "clp_later"]);
+
+  // The one it names, also when it made others since.
+  expect(await step(key, "undo", { revision: first })).toBe("done");
+  expect(await clips()).toEqual(["clp_second", "clp_hand", "clp_later"]);
+  expect(await step(key, "undo", { revision: first })).toBe("nothing_to_undo");
+  // The person may bring it back. Then there is nothing left for the program to redo.
+  await ana("POST", `/api/projects/${id}/redo`, {});
+  expect(await step(key, "redo")).toBe("nothing_to_redo");
+
+  expect(await step(key, "undo")).toBe("done");
+  expect(await step(key, "undo")).toBe("done");
+  expect(await step(key, "undo")).toBe("nothing_to_undo");
+  expect(await clips()).toEqual(["clp_hand", "clp_later"]);
+  // Somebody may still ask a program to take back an edit by hand.
+  expect(await step(key, "undo", { revision: byHand })).toBe("done");
+  expect(await clips()).toEqual(["clp_later"]);
 });
 
 const call = { provider: "test", model: "m", paidBy: "user", maxUsd: 1 } as const;

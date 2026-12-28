@@ -25,7 +25,8 @@ Nothing else writes to a document.
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
 what you changed by hand afterwards. If a clip it would move or trim was itself moved or trimmed
-since, the undo is refused. Commits with the same `groupId` are undone together. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+since, the undo is refused. Commits with the same `groupId` are undone together. With an
+API key, undo without a choice takes back only what programs or the chat did, never an edit by hand. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again

@@ -101,6 +101,13 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
         "json",
         z.object({
           clientId,
+          revision: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_REVISION)
+            .optional()
+            .describe("The edit to undo, as its commit answered. The rest of its group goes too."),
           groupId: z.string().max(64).optional(),
           /** Passes over edits that cannot be undone because later ones are in the way. */
           skip: z.boolean().optional(),

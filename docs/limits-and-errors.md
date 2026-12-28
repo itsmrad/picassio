@@ -44,7 +44,15 @@ This protects edits made in the app and by other programs.
 ## Send again safely
 
 If no answer comes, send the same request with the same `commitId` (any text up to 64 characters).
-The edit is saved once, and both answers give the same revision.
+The edit is saved once. The second answer has empty `effects`, and its `revision` is the one the project
+has **now**, which can include edits by others. Before your next edit, read what changed with
+`GET /projects/:id/changes?after=<the revision you had before the edit>`.
+
+## Undo your own edit
+
+Send the `revision` from the answer to your edit to `POST /projects/:id/undo`: `{"revision":5}`.
+Edits that share a `groupId` are undone together. Without a revision, the last edit by any program or
+the chat is undone, never one that a person made by hand.
 
 ## Request limits
 

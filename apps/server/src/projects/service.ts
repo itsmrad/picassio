@@ -367,7 +367,8 @@ export class Projects {
 
   /**
    * Reverses the newest edit that is not undone, together with the rest of its group, or a chosen
-   * group such as one agent turn, or the change that a revision belongs to. Anything changed again
+   * group such as one agent turn, or the change that a revision belongs to. Without a choice, a
+   * program goes only through what programs did, never what a person did. Anything changed again
    * since then keeps its newer value. When later edits are in the way, it is refused with
    * `undo_blocked`, or with `skip` the edit before it is undone instead. `by` is the group that
    * asked for it.
@@ -395,7 +396,7 @@ export class Projects {
         options.groupId ? eq(revisions.groupId, options.groupId) : undefined,
         options.revision ? eq(revisions.revision, options.revision) : undefined,
       );
-      const wanted = [chosen];
+      const wanted = [chosen ?? own()];
       for (;;) {
         const [newest] = await tx
           .select()
@@ -503,13 +504,16 @@ export class Projects {
     });
   }
 
-  /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
+  /**
+   * Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. For a
+   * program, only what programs did counts, as for `undo`.
+   */
   async redo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
       const rows = await tx
         .select()
         .from(revisions)
-        .where(eq(revisions.projectId, projectId))
+        .where(and(eq(revisions.projectId, projectId), own()))
         .orderBy(desc(revisions.revision))
         .limit(1000);
       let skip = 0;
@@ -523,7 +527,18 @@ export class Projects {
           break;
         }
       }
-      if (!last?.targets) throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
+      const [target] = last?.targets
+        ? await tx
+            .select({ undone: revisions.undone })
+            .from(revisions)
+            .where(
+              and(eq(revisions.projectId, projectId), eq(revisions.revision, last.targets[0]!)),
+            )
+        : [];
+      // A person may have brought it back already, which a program does not see in its own rows.
+      if (!last?.targets || !target?.undone) {
+        throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
+      }
       const reversed = reverse(project.doc, [last.effects]);
       if (!reversed) {
         const text = `Later edits are in the way of "${last.label.replace("Undo", "Redo")}".`;
@@ -724,8 +739,14 @@ const unchanged = ({ revision, doc, updatedAt }: Project): Written => ({
   effects: [],
 });
 
-/** An API key acts for a program, not for a person at the keyboard. */
-const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+/** An API key acts for a program, not for a person at the keyboard. Jobs remember the key. */
+export const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
+/**
+ * What undo and redo go through when nothing is chosen.
+ * shortcut: all programs and the chat count as one, tell them apart when revisions keep the key.
+ */
+const own = () => (currentKeyId() ? eq(revisions.author, "agent") : undefined);
 
 /** The first picture or video that is seen: its thumbnail stands for the project in lists. */
 function coverOf(doc: ProjectDoc): string | null {
