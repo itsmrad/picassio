@@ -61,10 +61,12 @@ test("a webhook: add it, get a signed test, repeat a failed one, pause, delete",
 }) => {
   const got: { headers: Headers; body: string }[] = [];
   let answer = 200;
+  const listRead = Promise.withResolvers<void>();
   const receiver = createServer(async (request, response) => {
     let body = "";
     for await (const part of request) body += part;
     got.push({ headers: new Headers(request.headers as Record<string, string>), body });
+    await listRead.promise;
     response.writeHead(answer).end();
   }).listen(0);
   try {
@@ -85,6 +87,17 @@ test("a webhook: add it, get a signed test, repeat a failed one, pause, delete",
     const row = page.getByRole("list", { name: "Webhooks" });
     const messages = page.getByRole("list", { name: "Last messages" }).getByRole("listitem");
     await expect(row).toContainText("Nothing sent yet");
+    // The news that it was received overtakes the first list, which still says "Sending".
+    await page.route(
+      "**/deliveries",
+      async (route) => {
+        const response = await route.fetch();
+        listRead.resolve();
+        await page.waitForTimeout(700);
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
     await row.getByRole("button", { name: "Send a test" }).click();
     await expect(messages).toContainText("Received");
     await expect(row).toContainText("Received just now");

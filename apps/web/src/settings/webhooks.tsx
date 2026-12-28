@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { ago } from "../lib/format.ts";
+import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { cx } from "../ui/cx.ts";
@@ -29,7 +30,7 @@ export function Webhooks() {
   const webhooks = useQuery({ queryKey: ["webhooks"], queryFn: getWebhooks });
   const [adding, setAdding] = useState(false);
   useEffect(() => {
-    const refresh = () => void queries.invalidateQueries({ queryKey: ["webhooks"] });
+    const refresh = () => void readAgain(queries, ["webhooks"]);
     // Each message is a job of its own, so its events say when there is an answer.
     return listen(null, { job: (job) => job.type === "webhook.send" && refresh() }, refresh);
   }, [queries]);
@@ -75,7 +76,7 @@ export function Webhooks() {
 function WebhookRow({ webhook }: { webhook: Webhook }) {
   const { id, url, events, paused, lastSentAt, lastError } = webhook;
   const queries = useQueryClient();
-  const refresh = () => queries.invalidateQueries({ queryKey: ["webhooks"] });
+  const refresh = () => readAgain(queries, ["webhooks"]);
   const onError = (error: Error) => toast(error.message, { kind: "error" });
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -180,7 +181,7 @@ function Messages({ webhookId: id }: { webhookId: string }) {
       read(
         api.webhooks[":id"].deliveries[":deliveryId"].retry.$post({ param: { id, deliveryId } }),
       ),
-    onSuccess: () => queries.invalidateQueries({ queryKey: ["webhooks"] }),
+    onSuccess: () => readAgain(queries, ["webhooks"]),
     onError: (error) => toast(error.message, { kind: "error" }),
   });
   return (
@@ -231,7 +232,7 @@ function NewWebhookDialog({ open, onClose }: { open: boolean; onClose(): void })
     // The answer holds the secret, so forget it as soon as it is off the screen.
     gcTime: 0,
     mutationFn: (json: { url: string; events: Event[] }) => read(api.webhooks.$post({ json })),
-    onSuccess: () => queries.invalidateQueries({ queryKey: ["webhooks"] }),
+    onSuccess: () => readAgain(queries, ["webhooks"]),
   });
   const close = () => {
     onClose();

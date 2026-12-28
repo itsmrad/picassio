@@ -151,6 +151,9 @@ test("a failed video is tried again in its place, also when the style is full", 
   });
   const asked: string[] = [];
   await page.route(`**${url}/examples/**`, (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: { ...examples[5], analysis: null } });
+    }
     asked.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
     return route.fulfill({ status: 202, json: examples[3] });
   });

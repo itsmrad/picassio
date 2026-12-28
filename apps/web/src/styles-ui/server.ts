@@ -3,6 +3,7 @@ import type { InferResponseType } from "hono/client";
 import { useEffect } from "react";
 import { ApiError, api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { readAgain } from "../lib/queries.ts";
 import type { FieldInfo, Values } from "./fields.ts";
 
 const one = api.styles[":id"];
@@ -27,7 +28,7 @@ export const useFieldList = () =>
 export function useStyle(id: string) {
   const queries = useQueryClient();
   useEffect(() => {
-    const refresh = () => void queries.invalidateQueries({ queryKey: ["style", id] });
+    const refresh = () => void readAgain(queries, ["style", id]);
     return listen(
       null,
       {
