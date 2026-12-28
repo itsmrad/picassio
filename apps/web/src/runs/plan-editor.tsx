@@ -38,23 +38,29 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
   const [limit, setLimit] = useState(run.budgetUsd);
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  /** Set when the button goes down, so that a script that comes before it is up is not approved. */
+  const seen = useRef<number>(undefined);
+  const press = () => {
+    seen.current = draft.replaced();
+  };
   const guesses = plan.bible.facts.filter((f) => !f.given);
 
   const approve = async () => {
     setStarting(true);
     setRefused(null);
+    const changed =
+      "The script was changed in another window. This is the newest one: read it, then make the video.";
     try {
-      if (await save()) {
+      if (await save(seen.current)) {
         await resume(run.id, { version: version(), budgetUsd: limit });
         await readAgain(queries, runKey(run.id));
-      }
+      } else if (!draft.store.getState().unsaved) setRefused(changed);
     } catch (error) {
       const { message, code } = error as ApiError;
-      const changed =
-        "The script was changed in another window. This is the newest one: read it, then make the video.";
       setRefused(code === "changed_meanwhile" ? changed : message);
       if (isOutdated(error)) await takeNewest().catch(() => {});
     }
+    seen.current = undefined;
     setStarting(false);
   };
   const remove = (scene: Scene, index: number) => {
@@ -71,7 +77,7 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
     // The scroll padding keeps a field reached by keyboard above that step.
     <section
       aria-label="Script"
-      className="flex min-h-0 flex-1 flex-col max-md:block max-md:scroll-pb-40 max-md:overflow-y-auto"
+      className="flex min-h-0 flex-1 flex-col max-md:block max-md:scroll-pb-60 max-md:overflow-y-auto"
     >
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-1 pb-4">
         <Text
@@ -141,7 +147,13 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
             <KeyMessage>{refused}</KeyMessage>
           </p>
         )}
-        <Button look="primary" busy={starting} onClick={() => void approve()}>
+        <Button
+          look="primary"
+          busy={starting}
+          onPointerDown={press}
+          onKeyDown={press}
+          onClick={() => void approve()}
+        >
           Make the video
         </Button>
       </footer>
