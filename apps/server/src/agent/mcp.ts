@@ -168,6 +168,7 @@ function serverFor(services: Services, limits: Limits, grant: Grant, actor: stri
     .min(0)
     .describe("The revision your last read_project or edit of this project answered with");
   for (const tool of agentTools(services)) {
+    if (tool.makesProjects && (grant.projectId || !grant.scopes.has("edit"))) continue;
     const more = tool.does === "edit" ? { project, revision } : { project };
     add(
       {

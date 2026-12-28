@@ -133,12 +133,17 @@ export class Access {
   }
 
   /** For work that a key started, and that goes on without it. */
-  async allows(keyId: string, scope: Scope): Promise<boolean> {
+  async allows(keyId: string, scope: Scope, inAllProjects = false): Promise<boolean> {
     const [key] = await this.db
-      .select({ scopes: apiKeys.scopes, expiresAt: apiKeys.expiresAt })
+      .select({
+        scopes: apiKeys.scopes,
+        expiresAt: apiKeys.expiresAt,
+        projectId: apiKeys.projectId,
+      })
       .from(apiKeys)
       .where(and(eq(apiKeys.id, keyId), isNull(apiKeys.revokedAt)));
     if (!key || (key.expiresAt && key.expiresAt <= new Date())) return false;
+    if (inAllProjects && key.projectId) return false;
     return key.scopes.includes(scope);
   }
 

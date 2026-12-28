@@ -10,14 +10,17 @@ import { ExportSettings, FORMATS } from "../../media/export-settings.ts";
 import { type EditSession, mediaRun } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
+import { clipsFrom, clipsState } from "./many-clips.ts";
 import { defineTool } from "./tool.ts";
+import {
+  ASK_EVERY_MS,
+  dollars,
+  isUnfinished,
+  MEDIA_LIMIT_USD,
+  patienceMs,
+  waitFor,
+} from "./waiting.ts";
 
-/** Most that media may cost for one message, besides the answer itself. */
-const MEDIA_LIMIT_USD = 1;
-
-/** Programs give up on a tool after a minute. The chat waits longer, which saves steps. */
-const PATIENCE_MS = { program: 45_000, chat: 100_000 };
-const ASK_EVERY_MS = 1000;
 /** How many exports `progress` tells about. */
 const MAX_EXPORTS = 5;
 /** So that words in a video cannot fill the queue. */
@@ -73,8 +76,8 @@ export const transcribe = defineTool({
   }),
   does: "generate",
   async run(session, { file, language }, signal) {
-    const { jobs, speech } = session.services;
-    const { ownerId, groupId, isProgram } = session.options;
+    const { speech } = session.services;
+    const { ownerId, groupId } = session.options;
     const id = session.assets.find(file);
     const asset = session.library.find((a) => a.id === id)!;
     const name = quoted(asset.name);
@@ -86,19 +89,14 @@ export const transcribe = defineTool({
     }
     const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
     const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...run });
-    const until = Date.now() + (isProgram ? PATIENCE_MS.program : PATIENCE_MS.chat);
-    let job = await jobs.get(jobId, ownerId);
-    while (Date.now() < until && ["queued", "running"].includes(job.status)) {
-      await sleep(ASK_EVERY_MS, undefined, { signal });
-      job = await jobs.get(jobId, ownerId);
-    }
+    const job = await waitFor(session, jobId, signal);
     await session.reloadFiles();
     const price = usd ? `It costs about ${dollars(usd)}.` : "It is free.";
     if (job.status === "succeeded") {
       const text = `Wrote down ${job.result?.words} words of ${name}. ${price} Read them with read_transcript once the file is on the timeline.`;
       return { text, said: `Wrote down what is said in ${name}` };
     }
-    if (["queued", "running"].includes(job.status)) {
+    if (isUnfinished(job)) {
       const text = `Still writing down what is said in ${name}, which usually takes ${seconds}s. ${price} Call progress with the file to wait.`;
       return { text, said: `Writing down what is said in ${name}` };
     }
@@ -174,8 +172,6 @@ export const generateMedia = defineTool({
     };
   },
 });
-
-const dollars = (usd: number) => (usd < 0.01 ? "less than $0.01" : `$${usd.toFixed(2)}`);
 
 /** A voice by its name or id, with the model that has it. Or the list, to choose from. */
 async function findVoice(
@@ -261,15 +257,14 @@ export const progress = defineTool({
   name: "progress",
   title: "Checking what is being made",
   description:
-    "How files being made and exports stand. Give files to wait until they and their transcripts are ready, for about a minute at most. If they need longer, call it again.",
+    "How files being made, clips from a long video, and exports stand. Give files to wait until they, their transcripts, and clips from them are ready, for about a minute at most. If they need longer, call it again.",
   input: z.object({ files: z.array(z.string()).max(20).default([]) }),
   does: "read",
   async run(session, input, signal) {
     const { services, options } = session;
     const { ownerId, projectId, actor } = options;
     const ids = input.files.map((file) => session.assets.find(file));
-    const patience = options.isProgram ? PATIENCE_MS.program : PATIENCE_MS.chat;
-    const until = Date.now() + patience;
+    const until = Date.now() + patienceMs(options);
     const isBusy = (a: Asset) => a.status === "processing" || a.status === "uploading";
     const beingWritten = async () => {
       const type = "asset.transcribe";
@@ -278,9 +273,12 @@ export const progress = defineTool({
       );
       return ids.filter((_, i) => work[i]);
     };
+    const clips = () => clipsFrom(session, ids);
     while (
       Date.now() < until &&
-      ((await services.assets.getMany(ids, ownerId)).some(isBusy) || (await beingWritten()).length)
+      ((await services.assets.getMany(ids, ownerId)).some(isBusy) ||
+        (await beingWritten()).length ||
+        (await clips()).some(isUnfinished))
     ) {
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
@@ -297,6 +295,7 @@ export const progress = defineTool({
         (a) =>
           `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a, writing.includes(a.id))}`,
       ),
+      ...(await clips()).map((job) => clipsState(session, job)),
       ...exports.map((job) => `Export ${exportState(job, link)}`),
     ];
     return { text: lines.join("\n") || "Nothing is being made, and nothing was exported yet." };
