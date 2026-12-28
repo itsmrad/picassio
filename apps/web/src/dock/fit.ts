@@ -46,7 +46,12 @@ export function fitIn(
     : takeShape(doc, asset, ops);
 }
 
-function takeShape(doc: ProjectDoc, { kind, width, height }: AssetRef, ops: OpInput[]) {
+/** The shape a project without clips takes from a picture, for as long as nobody has chosen one. */
+export function takeShape(
+  doc: ProjectDoc,
+  { kind, width, height }: Pick<AssetRef, "kind" | "width" | "height">,
+  ops: OpInput[] = [],
+) {
   const { canvas, tracks } = doc;
   if (!canvas.auto || !width || !height || tracks.some((t) => t.clips.length))
     return { ops, notice: null };

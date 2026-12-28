@@ -93,7 +93,44 @@ run changes: it locks the run's row, makes the edit, starts what is ready, and p
 - `resume` continues after a review, a pause, a failure, or a cancellation. `redo` repeats chosen
   tasks and what used their results, and keeps everything else.
 - A handler can run twice if its worker dies, so it must not change a project or pay twice for the
-  same media without checking first.
+  same media without checking first. `ctx.keep` saves what it is about to order before it does so.
+- `extend` adds steps to a run that has done its work. When they fail or are stopped they are dropped,
+  and the run stays as finished as it was.
+- One person can have three runs going, and eight steps at a time.
+
+## Studio: from a brief to a video
+
+`services.studio` turns a brief into a finished, editable project. Models write the script and choose
+what each scene shows. Code sets the timing, checks everything, and puts it on the timeline.
+
+    plan -> (the person reads it) -> cast -> voice for each scene -> draw a few scenes at a time
+         -> assemble -> review -> draw what the reviewer named -> update
+
+Each step is a task of a run (`studio/runs.ts`), so its result is kept: a run can stop, continue, or do
+one scene again without paying for the rest. `mode.ts` decides between one model and a team. Both
+take the same steps, only with other models.
+
+Scripts longer than about five minutes are written in chapters, each by someone who has read the ones
+before. Everything a model answers is checked by code (`ask.ts`, `facts.ts`, `artist.ts`): the shape, the
+length, names and figures that the script does not have, text that is too small or too fast to read. The
+model gets the exact problems back. A scene that stays wrong goes to the strong model once, and then
+becomes a plain title, which the run says.
+
+A person approves a script by its version, so a change made in another tab is never approved unread,
+and a run that was stopped before anyone read its script goes back to that script.
+When a limit stops a run, `pausedBy` says whose limit it was.
+
+Voices and generated pictures are paid for by the piece. The step saves the id of the asset before it
+orders one, and `Generate.pickUp` finds what became of it, so nothing is ordered twice. One that failed
+after it may have been charged is ordered again only when the person continues the run.
+
+Only `assemble` and `update` change the project, each in one commit made from the newest revision. What
+the reviewer changes has the same `groupId` as the video, so one undo takes back both; scenes that a
+person has made again are an undo of their own. Once the video is on the timeline, a step can be done
+again only if its result can still be put in. A scene keeps the place that its person gave it, and
+their own clips stay where they are. Clip ids are `<run>_<scene>_picture`, `_voice`, and `_caption1`,
+which is how a scene is found again after a person has moved it. `docs/benchmarks` has the measurements
+behind these choices.
 
 ## Media files
 
