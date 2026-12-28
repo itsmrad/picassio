@@ -370,6 +370,19 @@ test("transitions, colour, fades, and markers", async () => {
   expect(projectView(session)).toContain('Markers: 8 "Wash"');
 });
 
+test("a green screen is removed from pictures only, changed in parts, and put back", async () => {
+  const { session, use, track } = await talkingProject();
+  const removed = () => track("main").map((c) => "removeColor" in c && c.removeColor);
+  await use("change_clips", { clips: ["track:main"], remove_color: { color: "#12a53d" } });
+  const usual = { color: "#12a53d", amount: 0.4, softness: 0.5, spill: 1 };
+  expect(removed()).toEqual([usual, usual]);
+  await use("change_clips", { clips: ["track:main"], remove_color: { amount: 0.6 } });
+  expect(removed()[0]).toEqual({ ...usual, amount: 0.6 });
+  expect(projectView(session)).toContain("#12a53d is see-through (amount 0.6");
+  await use("change_clips", { clips: ["track:main"], remove_color: null });
+  expect(removed()).toEqual([null, null]);
+});
+
 test("a fade out darkens the picture and its sound, and only at the very end", async () => {
   const { use, track } = await talkingProject();
   await use("change_clips", { clips: ["track:main"], slow_zoom: "in", fade_out: 2 });
