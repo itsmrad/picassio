@@ -533,23 +533,31 @@ export class Projects {
   /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
   async redo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
+      const inProject = eq(revisions.projectId, projectId);
+      // Without what they changed, which can be large and is needed of one only.
       const rows = await tx
-        .select()
+        .select({ revision: revisions.revision, kind: revisions.kind })
         .from(revisions)
-        .where(eq(revisions.projectId, projectId))
+        .where(inProject)
         .orderBy(desc(revisions.revision))
         .limit(1000);
       let skip = 0;
-      let last: (typeof rows)[number] | undefined;
+      let undo: number | undefined;
       for (const row of rows) {
         if (row.kind === "edit") break;
         if (row.kind === "redo") skip++;
         else if (skip > 0) skip--;
         else {
-          last = row;
+          undo = row.revision;
           break;
         }
       }
+      const [last] = undo
+        ? await tx
+            .select()
+            .from(revisions)
+            .where(and(inProject, eq(revisions.revision, undo)))
+        : [];
       if (!last?.targets) throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
       const reversed = reverse(project.doc, [last.effects]);
       if (!reversed) {
