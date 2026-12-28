@@ -1,0 +1,156 @@
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { registerMediaJobs } from "../src/media/index.ts";
+import type { ListenOptions } from "../src/speech/types.ts";
+import { localWhisper } from "../src/speech/whisper.ts";
+import { testServer, until } from "./helpers.ts";
+
+let server: Awaited<ReturnType<typeof testServer>>;
+let ana: Awaited<ReturnType<typeof server.signUp>>;
+beforeAll(async () => {
+  server = await testServer({ ELEVENLABS_API_KEY: "", SARVAM_API_KEY: "" });
+  ana = await server.signUp("ana");
+  const { jobs } = server.services;
+  registerMediaJobs(server.services);
+  jobs.handle("broken-database", async () => {
+    await server.services.database.db.execute(sql`select secret from nowhere`);
+    return {};
+  });
+  await jobs.start(2);
+});
+afterAll(() => server.close());
+
+const job = async (id: string) => (await ana("GET", `/api/jobs/${id}`)).body;
+const make = async (name: string, ...args: string[]) => {
+  const path = join(server.services.config.DATA_DIR, name);
+  await server.services.ffmpeg.run([...args, path]);
+  return path;
+};
+
+test("a free transcript shows how far it is, and can be stopped", async () => {
+  const { assets, speech, storage } = server.services;
+  const { local } = speech;
+  let options: ListenOptions | undefined;
+  speech.local = {
+    model: "stand-in",
+    usdPerMinute: 0,
+    listen: (_key, _sound, given) =>
+      new Promise((_, reject) => {
+        options = given;
+        given.signal!.addEventListener("abort", () => reject(new Error("stopped")));
+      }),
+  };
+  try {
+    const sound = await make("talk.wav", "-f", "lavfi", "-i", "sine=duration=1");
+    await storage.putFile("test/talk", sound, "audio/wav");
+    const { id } = await assets.create({
+      ownerId: ana.userId,
+      kind: "audio",
+      name: "Talk",
+      status: "ready",
+      source: "upload",
+      mime: "audio/wav",
+      durationMs: 1000,
+      files: { original: "test/talk" },
+    });
+    const { body } = await ana("POST", `/api/generate/${id}/transcript`, { language: "en" });
+    await until(async () => options);
+    for (const done of [0.25, 0.75]) {
+      options!.say!("Listening in English", done);
+      await until(async () => (await job(body.id)).progress === done);
+    }
+    expect((await job(body.id)).message).toBe("Listening in English");
+    expect((await ana("POST", `/api/jobs/${body.id}/cancel`)).status).toBe(200);
+    await until(async () => (await job(body.id)).status === "cancelled");
+    expect(options!.signal!.aborted).toBe(true);
+  } finally {
+    speech.local = local;
+  }
+});
+
+test("the download of the speech model tells how much is there", async () => {
+  const told: number[] = [];
+  const answer = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => new Response("x".repeat(2000)));
+  try {
+    const listening = localWhisper(join(server.services.config.DATA_DIR, "models")).listen(
+      "",
+      { path: "", samples: 16_000, rate: 16_000 },
+      { say: (_, done) => told.push(done!) },
+    );
+    await expect(listening).rejects.toThrow("Something else arrived");
+  } finally {
+    answer.mockRestore();
+  }
+  expect(told[0]).toBe(0);
+  expect(told.at(-1)).toBeGreaterThan(0);
+  expect(told.at(-1)).toBeLessThan(0.001);
+});
+
+test("a preview copy takes no more room than a strongly compressed original", async () => {
+  const { assets, config } = server.services;
+  // Noise needs far more than the 1.5 Mbit/s that this file has.
+  const path = await make(
+    "noisy.mp4",
+    ...["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=10,noise=alls=30:allf=t"],
+    ...["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"],
+    ...["-b:v", "1500k", "-maxrate", "1500k", "-bufsize", "1500k"],
+  );
+  const { size } = statSync(path);
+  const made = await assets.create({
+    ownerId: ana.userId,
+    kind: "video",
+    name: "Noisy",
+    status: "uploading",
+    source: "upload",
+    mime: "video/mp4",
+    sizeBytes: size,
+  });
+  await assets.ingest(made, path);
+  const { files } = await until(async () => {
+    const now = await assets.get(made.id, ana.userId);
+    return now.files.strip && now;
+  }, 50_000);
+  expect(await server.services.storage.size(files.proxy!)).toBeLessThanOrEqual(size);
+}, 60_000);
+
+test("a job that the database refused does not show the query", async () => {
+  const { id } = await server.services.jobs.enqueue({
+    type: "broken-database",
+    ownerId: ana.userId,
+    payload: {},
+    maxAttempts: 1,
+  });
+  await until(async () => (await job(id)).status === "failed");
+  expect((await job(id)).error).toBe("The database could not be reached. Try again.");
+});
+
+test("many cuts at once are saved with a version from before them", async () => {
+  const { id } = (await ana("POST", "/api/projects", { name: "Talk" })).body;
+  const commit = (label: string, ops: unknown[], commitId?: string) =>
+    ana("POST", `/api/projects/${id}/commits`, { label, ops, commitId });
+  const title = { id: "clp_end", type: "text", startMs: 100_000, durationMs: 1000, text: "End" };
+  await commit("Add", [{ type: "clip.add", trackId: "trk_overlay", clip: title }]);
+  const cuts = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      type: "range.delete",
+      startMs: (count - i) * 1000,
+      endMs: (count - i) * 1000 + 100,
+    }));
+  const versions = async () => (await ana("GET", `/api/projects/${id}/versions`)).body;
+  await commit("Cut 3 parts", cuts(3));
+  expect(await versions()).toEqual([]);
+  // Sent twice, because the first answer got lost.
+  for (let i = 0; i < 2; i++) await commit("Cut 60 parts", cuts(60), "once");
+  expect(await versions()).toMatchObject([
+    { name: 'Before "Cut 60 parts"', auto: true, revision: 2 },
+  ]);
+  const [{ id: versionId }] = await versions();
+  await ana("POST", `/api/projects/${id}/versions/${versionId}/restore`, {});
+  const { doc } = (await ana("GET", `/api/projects/${id}`)).body;
+  const clips = doc.tracks.flatMap((t: { clips: { startMs: number }[] }) => t.clips);
+  expect(clips).toMatchObject([{ startMs: 100_000 - 300 }]);
+});

@@ -1,3 +1,5 @@
+import { DrizzleQueryError } from "drizzle-orm";
+
 /** An error whose message is safe and useful to show to the person who made the request. */
 export class AppError extends Error {
   readonly status: 400 | 401 | 402 | 403 | 404 | 405 | 409 | 413 | 422 | 429 | 502 | 503;
@@ -19,3 +21,9 @@ export class AppError extends Error {
 }
 
 export const notFound = (what: string) => new AppError(404, "not_found", `${what} was not found.`);
+
+/** Errors from the database quote the query, which tells a person nothing. */
+export const withoutSql = (error: unknown) =>
+  error instanceof DrizzleQueryError
+    ? new Error("The database could not be reached. Try again.", { cause: error })
+    : error;

@@ -7,7 +7,7 @@ import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, withoutSql } from "../errors.ts";
 import type { Events } from "../events.ts";
 
 export type Job = typeof jobs.$inferSelect;
@@ -505,7 +505,8 @@ export class Jobs {
       if (reason === "lost") return;
       if (reason === "cancelled") return await this.finish(job, { status: "cancelled" });
       if (reason === "shutdown") return await this.handBack(job);
-      const message = error instanceof Error ? error.message : String(error);
+      const shown = withoutSql(error);
+      const message = shown instanceof Error ? shown.message : String(shown);
       const again = !(error instanceof PermanentError) && job.attempts < job.maxAttempts;
       log.warn({ err: error, again }, "job failed");
       if (again) {
