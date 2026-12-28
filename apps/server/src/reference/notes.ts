@@ -601,7 +601,12 @@ export const NOTES: Record<string, Note> = {
   "GET /projects/:id/series": {
     title: "List a project's series",
     about: "Each with its episodes. Keys for one project cannot use series.",
-    answer: z.strictObject({ project: SeriesParent, series: z.array(Series) }),
+    answer: z.strictObject({
+      project: SeriesParent.extend({
+        rootId: z.string().describe("Its own id. For an episode, the project that has the series."),
+      }),
+      series: z.array(Series),
+    }),
   },
   "POST /projects/:id/series": { title: "Create a series", answer: Series },
   "GET /series/:id": { title: "Read a series", answer: Series.extend({ project: SeriesParent }) },

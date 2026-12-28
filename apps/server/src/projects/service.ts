@@ -225,13 +225,13 @@ export class Projects {
   async uses(ownerId: string, file: AssetRef): Promise<boolean> {
     const described = sql`${projects.doc}->'assets'->${file.id}::text = ${JSON.stringify(file)}::jsonb`;
     // The file first: asking for the rights in every project there is takes long.
-    const having = sql`(with having as materialized (
-      select ${projects.id} from ${projects} where ${described}) select id from having)`;
+    const users = sql`(with users as materialized (
+      select ${projects.id} from ${projects} where ${described}) select id from users)`;
     const [found] = await this.db
       .select({ id: projects.id })
       .from(projects)
       .where(
-        and(inArray(projects.id, having), may(ownerId, "read", projects.id), isThere(projects.id)),
+        and(inArray(projects.id, users), may(ownerId, "read", projects.id), isThere(projects.id)),
       )
       .limit(1);
     return !!found;

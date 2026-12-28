@@ -76,6 +76,7 @@ test("a series: three episodes, another order, one opened and edited, and back",
   await expect(rows).toHaveCount(4);
   expect(new URL(page.url()).hash).toBe(`#${episode.split("/").at(-1)}`);
   await series.getByRole("link", { name: "High" }).click();
+  await expect(page.getByLabel("Episode name")).toHaveValue("High");
   expect(await titles(page)).toEqual(["Spring tide"]);
   await page.getByRole("button", { name: "Back to the series" }).click();
   await expect(page.getByRole("heading", { name: "Series" })).toBeVisible();

@@ -334,7 +334,8 @@ own.
 - **Locks** are taken in one order: the project with the series, its episodes, the member. Adding,
   moving, and accepting an invitation lock the project first.
 - `Projects.purge` deletes episodes first, then projects without any, then series without any. A
-  project waits while one of its episodes has work that runs.
+  project waits while one of its episodes has work that runs. Projects take turns, so that one with
+  many episodes holds up no other.
 - An API key for one project opens exactly that project: not its series, and not its episodes.
 - `Projects.list` leaves episodes out. The page of a series lists them.
 

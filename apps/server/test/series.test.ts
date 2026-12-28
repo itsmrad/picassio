@@ -536,6 +536,16 @@ test("a file in two episodes stays readable when the one it was added in goes to
   }
 });
 
+test("a clip is copied from an episode also after the length of its file was corrected", async () => {
+  const { episodes } = await shared();
+  const file = await makeAsset(ed, episodes[0]);
+  await ok(place(ed, episodes[0], file));
+  await db().update(assetTable).set({ durationMs: 9_900 }).where(eq(assetTable.id, file.id));
+  await ok(place(ed, episodes[1], file));
+  const wrong = await place(ed, episodes[2], { ...file, durationMs: 9_000 });
+  expect(wrong.status).toBe(422);
+});
+
 test("a person who joins while episodes are added misses none of the files", async () => {
   for (let round = 0; round < 8; round++) {
     const projectId = await newProject();
