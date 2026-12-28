@@ -8,6 +8,7 @@ import { helpAction } from "../help/help-dialog.tsx";
 import { api, read } from "../lib/api.ts";
 import { themeActions, useTheme } from "../lib/theme.ts";
 import { People } from "../people/people.tsx";
+import { placeOf, seriesPath, useOneSeries } from "../series/server.ts";
 import { settingsActions } from "../settings/names.ts";
 import { findAction } from "../ui/command-menu.tsx";
 import { cx } from "../ui/cx.ts";
@@ -27,7 +28,18 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
   const isViewer = useEditor((s) => s.role === "viewer");
   // The menu shows which theme is on.
   useTheme((s) => s.theme);
+  const projectId = useEditor((s) => s.projectId);
+  const seriesId = useEditor((s) => s.seriesId);
+  const series = useOneSeries(seriesId).data;
+  const episode = series?.episodes.find((one) => one.id === projectId);
   const projects = { label: "All projects", group: "Editor", run: () => leave() };
+  const toSeries = {
+    label: seriesId ? "Back to the series" : "Series",
+    group: "Editor",
+    // Until its series is known, the project list is the way out.
+    run: () =>
+      leave(seriesId ? series && seriesPath(series.project.id, projectId) : seriesPath(projectId)),
+  };
   const found = usePossibleSteps();
   const possible = isViewer ? { undo: false, redo: false } : found;
   const back = {
@@ -45,10 +57,11 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
     blocked: () => !possible.redo && "Nothing to redo",
   };
   const settings = { label: "Settings", group: "Editor", run: () => leave("/settings") };
-  const projectId = useEditor((s) => s.projectId);
   const [showsPeople, setShowsPeople] = useState(false);
+  // The people of an episode are those of the project that its series is in.
+  const peopleOf = series?.project ?? { id: projectId, name };
   const people = { label: "People", group: "Editor", run: () => setShowsPeople(true) };
-  useActions([back, again, projects, people, settings, ...settingsActions(leave)]);
+  useActions([back, again, projects, toSeries, people, settings, ...settingsActions(leave)]);
   useProjectFinder(leave, projectId);
 
   return (
@@ -56,14 +69,21 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
       <h1 tabIndex={-1} className="sr-only">
         {name}
       </h1>
-      <IconButton {...asButton(projects)}>
+      <IconButton {...asButton(seriesId ? toSeries : projects)}>
         <ChevronLeft />
       </IconButton>
       <ProjectName />
+      {series && episode && (
+        <span className="max-w-60 truncate text-sm text-text-2 max-lg:hidden">
+          {series.name}, {placeOf(episode, series.episodes)}
+        </span>
+      )}
       <Menu
         items={[
           menuItem(findAction),
           menuItem(people),
+          menuItem(toSeries),
+          !!seriesId && menuItem(projects),
           menuItem(helpAction),
           ...view.map(menuItem),
           "separator",
@@ -100,11 +120,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
         <Users />
       </IconButton>
       {showsPeople && (
-        <People
-          project={{ id: projectId, name }}
-          onClose={() => setShowsPeople(false)}
-          onLeft={() => leave()}
-        />
+        <People project={peopleOf} onClose={() => setShowsPeople(false)} onLeft={() => leave()} />
       )}
       {!isViewer && <ExportButton />}
     </header>
@@ -173,7 +189,7 @@ function ProjectName() {
   return (
     <input
       ref={field}
-      aria-label="Project name"
+      aria-label={useEditor((s) => s.seriesId) ? "Episode name" : "Project name"}
       maxLength={200}
       readOnly={isViewer}
       value={typed ?? name}

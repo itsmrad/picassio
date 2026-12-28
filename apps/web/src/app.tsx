@@ -37,6 +37,9 @@ function framed<P extends object>(load: () => Promise<{ default: ComponentType<P
   );
 }
 const BinPage = framed(async () => ({ default: (await import("./pages/bin.tsx")).BinPage }));
+const SeriesPage = framed(async () => ({
+  default: (await import("./series/series-page.tsx")).SeriesPage,
+}));
 const SettingsPage = framed(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
 }));
@@ -182,6 +185,9 @@ function SignedIn() {
           {({ section }) => <SettingsPage section={section} />}
         </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
+        <Route path="/project/:id/series">
+          {({ id }) => <SeriesPage key={id} projectId={id} />}
+        </Route>
         <Route path="/recreate" component={RecreateStartPage} />
         <Route path="/recreate/:id/:step?">
           {({ id, step }) => <RecreatePage key={id} id={id} step={step} />}

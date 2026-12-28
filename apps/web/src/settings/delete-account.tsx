@@ -15,6 +15,7 @@ const count = (n: number, one: string, many = `${one}s`) => n > 0 && `${n} ${n =
 const whatGoes = (account: Account) =>
   [
     count(account.projects, "project"),
+    count(account.episodes, "episode"),
     count(account.files, "file"),
     count(account.exports, "exported video or file", "exported videos and files"),
     count(account.styles, "style"),

@@ -299,6 +299,21 @@ test("real answers match what the reference says", async () => {
   await matches("DELETE /projects/:id", `/projects/${copy.id}`);
   await matches("GET /projects/removed", "/projects/removed");
   await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
+  const series = await matches("POST /projects/:id/series", `/projects/${id}/series`, {
+    name: "Tides",
+  });
+  const its = `/series/${series.id}`;
+  const episode = await matches("POST /series/:id/episodes", `${its}/episodes`, { name: "Low" });
+  await matches("POST /series/:id/episodes/:episodeId/move", `${its}/episodes/${episode.id}/move`, {
+    season: 2,
+    before: null,
+  });
+  await matches("PATCH /series/:id", its, { name: "High tides" });
+  await matches("GET /projects/:id/series", `/projects/${id}/series`);
+  await matches("GET /series/:id", its);
+  await matches("DELETE /series/:id", its);
+  await matches("GET /series/removed", "/series/removed");
+  await matches("POST /series/:id/restore", `${its}/restore`);
   const context = { ownerId: ana.userId, projectId: id, purpose: "chat", runId: run.id };
   await server.services.spending.reserve(context, {
     ...{ provider: "anthropic", model: "m", paidBy: "platform", maxUsd: 0.1 },

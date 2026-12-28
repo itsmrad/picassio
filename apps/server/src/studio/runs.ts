@@ -9,7 +9,6 @@ import {
   exists,
   getTableColumns,
   inArray,
-  isNull,
   like,
   ne,
   notInArray,
@@ -17,7 +16,7 @@ import {
 } from "drizzle-orm";
 import type { Logger } from "pino";
 import { currentKeyId } from "../access/current.ts";
-import { may, type Right, requireRight } from "../access/project.ts";
+import { inFamily, isThere, may, type Right, requireRight } from "../access/project.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import { type Database, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
@@ -192,11 +191,11 @@ export class Runs {
     // All or nothing: a run without started tasks would wait forever.
     const [run] = await this.db.transaction(async (tx) => {
       await requireRight(tx, row.ownerId, row.projectId, "edit");
-      const { id, deletedAt } = projects;
+      const { id } = projects;
       const [project] = await tx
         .select({ id })
         .from(projects)
-        .where(and(eq(id, row.projectId), isNull(deletedAt)));
+        .where(and(eq(id, row.projectId), isThere(id)));
       if (!project) throw notFound("Project");
       const made = await tx
         .insert(runs)
@@ -349,7 +348,7 @@ export class Runs {
     await Promise.allSettled(stopped.map((id) => this.deps.jobs.cancelById(id)));
   }
 
-  /** Stops every run that has steps in progress, in one project or in all of them. */
+  /** Stops every run that has steps in progress, in one project with its episodes or in all of them. */
   async cancelAll(ownerId: string, projectId?: string) {
     const rows = await this.db
       .selectDistinct({ id: runs.id })
@@ -358,7 +357,7 @@ export class Runs {
       .where(
         and(
           eq(runs.ownerId, ownerId),
-          projectId ? eq(runs.projectId, projectId) : undefined,
+          projectId ? inFamily(runs.projectId, projectId) : undefined,
           eq(runTasks.status, "started"),
         ),
       );
