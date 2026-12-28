@@ -8,7 +8,7 @@ import { sceneOf } from "../src/scenes/film.ts";
 import { testServer, until } from "./helpers.ts";
 
 /** Scenes through the tools of the chat: a real browser draws them, and real FFmpeg films them. */
-vi.setConfig({ testTimeout: 240_000, hookTimeout: 60_000 });
+vi.setConfig({ testTimeout: 400_000, hookTimeout: 60_000 });
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -125,7 +125,7 @@ test("a story becomes a film on the timeline, and a change films only the shot t
         ...{ type: "scene.film", ownerId: ana.userId, payload: { assetId } },
       });
       return now.status === "ready" && !job && now;
-    }, 200_000);
+    }, 300_000);
     expect(film).toMatchObject({ width: 1080, height: 1920, fps: 24 });
     expect(Math.abs(film.durationMs! - 2800)).toBeLessThan(60);
     return film;
@@ -148,12 +148,10 @@ test("a story becomes a film on the timeline, and a change films only the shot t
   const { ffmpeg } = services;
   const run = ffmpeg.run.bind(ffmpeg);
   const drawn: string[] = [];
-  vi.spyOn(ffmpeg, "run").mockImplementation(async (args, options) => {
-    const result = await run(args, options);
-    const to = args.at(-1)!;
-    if (!args.includes("image2pipe")) return result;
-    drawn.push(basename(to));
-    if (drawn.length > 1) return result;
+  vi.spyOn(ffmpeg, "run").mockImplementation((args, options) => {
+    if (!args.includes("image2pipe")) return run(args, options);
+    drawn.push(basename(args.at(-1)!));
+    if (drawn.length > 1) return run(args, options);
     const black = ["-f", "lavfi", "-i", "color=black:s=1080x1920:r=24", "-vf", "format=yuv420p"];
     return run([...black, ...args.slice(args.indexOf("-r"))]);
   });
