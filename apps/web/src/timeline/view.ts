@@ -144,7 +144,7 @@ export function zoomToFit(doc: ProjectDoc) {
 
 // Time as text ------------------------------------------------------------------------------------
 
-/** 14 s 6 frames at 30 fps is 0:14:06. */
+/** 14 s 6 frames at 30 fps is 0:14.06. */
 export function timecode(ms: number, fps: number): string {
   const frames = Math.round((Math.abs(ms) * fps) / 1000);
   const seconds = Math.floor(frames / fps);
@@ -152,7 +152,7 @@ export function timecode(ms: number, fps: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;
   const start = hours ? `${hours}:${two(minutes)}` : `${minutes}`;
-  return `${start}:${two(seconds % 60)}:${two(frames % fps)}`;
+  return `${start}:${two(seconds % 60)}.${two(frames % fps)}`;
 }
 
 export function spoken(ms: number, fps: number): string {
