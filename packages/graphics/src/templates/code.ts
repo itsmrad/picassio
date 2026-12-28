@@ -124,7 +124,7 @@ function draw(s: Stage, c: Content) {
   // Measured, because an emoji or a Chinese character is wider than a letter.
   const widest = Math.max(
     ...["0".repeat(24), ...lines].map((line) => {
-      ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, 100);
+      ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, 100, s.region);
       ctx.textRendering = "geometricPrecision";
       return apart(line).reduce((sum, part) => sum + ctx.measureText(part).width, 0) / 100;
     }),
@@ -244,7 +244,7 @@ function draw(s: Stage, c: Content) {
     const [from, to] = note ? range(note) : [0, rows];
     const dim = note && (i < from || i > to) ? 1 - 0.5 * spotlight : 1;
     ctx.save();
-    ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, size);
+    ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, size, s.region);
     ctx.textRendering = "geometricPrecision";
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
