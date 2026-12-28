@@ -1,5 +1,5 @@
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
@@ -110,6 +110,7 @@ test("a story becomes a film on the timeline, and a change films only the shot t
     saw: [saw("end", "yes", "a scared boy pulls at a door that stays shut")],
   });
   expect(filming.text).toContain("show theirs only in part: claim. Say so.");
+  expect(filming.text).toContain("there is sound from start to end");
   expect(filming.text).toContain("Filming 3 shots");
   const main = () => session.doc.tracks.find((t) => t.role === "main")!.clips;
   const [clip] = main();
@@ -130,6 +131,10 @@ test("a story becomes a film on the timeline, and a change films only the shot t
     return film;
   };
   const film = await done(id);
+  // Every frame was looked at, and the model is told.
+  expect(sceneOf(film)!.broken).toEqual([]);
+  const [, file] = /as file (\w+)/.exec(filming.text)!;
+  expect((await use("progress", { files: [file] })).text).toContain("nothing is black, frozen");
   expect(session.doc.canvas).toMatchObject({ width: 1080, height: 1920, fps: 24 });
   const roles = session.doc.tracks.filter((t) => t.clips.length).map((t) => t.role);
   expect(new Set(roles)).toEqual(new Set(["main", "captions", "music", "sfx", "overlay"]));
@@ -139,6 +144,20 @@ test("a story becomes a film on the timeline, and a change films only the shot t
     copyFileSync(path, join(SCENE_OUT, "film.mp4"));
   }
 
+  // The first time that a part is drawn it turns out black. It is drawn again, once.
+  const { ffmpeg } = services;
+  const run = ffmpeg.run.bind(ffmpeg);
+  const drawn: string[] = [];
+  vi.spyOn(ffmpeg, "run").mockImplementation(async (args, options) => {
+    const result = await run(args, options);
+    const to = args.at(-1)!;
+    if (!args.includes("image2pipe")) return result;
+    drawn.push(basename(to));
+    if (drawn.length > 1) return result;
+    const black = ["-f", "lavfi", "-i", "color=black:s=1080x1920:r=24", "-vf", "format=yuv420p"];
+    return run([...black, ...args.slice(args.indexOf("-r"))]);
+  });
+
   // One shot changes. Its cast is not sent again, and the other shots are taken from the first film.
   await use("scene", { shots: [{ id: "end", camera: { angle: -20 } }] });
   await use("scene_look", { shots: ["end"] });
@@ -147,6 +166,8 @@ test("a story becomes a film on the timeline, and a change films only the shot t
   const again = (main()[0] as { assetId: string }).assetId;
   expect(again).not.toBe(id);
   const second = await done(again);
+  expect(drawn).toEqual(["full-2.mp4", "again-2.mp4"]);
+  expect(sceneOf(second)!.broken).toEqual([]);
   const hashes = (a: typeof film) => sceneOf(a)!.shots.map((s) => s.hash);
   expect(hashes(second).slice(0, 2)).toEqual(hashes(film).slice(0, 2));
   expect(hashes(second)[2]).not.toBe(hashes(film)[2]);
