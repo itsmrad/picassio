@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Link } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
@@ -22,6 +22,17 @@ const attempt = async (task: () => Promise<unknown>) => {
 
 export function ExportList({ projectId }: { projectId: string }) {
   const { data: exports, error, refetch } = useExports(projectId);
+  const list = useRef<HTMLUListElement>(null);
+  const newest = exports && (exports[0]?.id ?? null);
+  const before = useRef(newest);
+  // On a phone the list is below what fits, so one that was just started would not be seen.
+  useEffect(() => {
+    const started = before.current !== undefined && newest !== before.current;
+    before.current = newest;
+    if (started && matchMedia("(width < 40rem)").matches) {
+      list.current?.firstElementChild?.scrollIntoView({ block: "nearest" });
+    }
+  }, [newest]);
   if (error)
     return (
       <p className="mt-4 text-sm text-text-2">
@@ -35,7 +46,7 @@ export function ExportList({ projectId }: { projectId: string }) {
   return (
     <section aria-label="Exports" className="mt-4 border-line border-t pt-3">
       <h3 className="mb-2 font-semibold text-sm">Exports</h3>
-      <ul className="flex flex-col gap-3">
+      <ul ref={list} className="flex flex-col gap-3">
         {exports.map((item) => (
           <Item key={item.id} item={item} />
         ))}

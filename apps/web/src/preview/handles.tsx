@@ -207,6 +207,8 @@ const CORNERS = [
 const CORNER_PX = 12;
 /** On anything smaller, corners go around it, so that there is something left to hold. */
 const SMALL_PX = 36;
+/** A fingertip takes this much around a corner or the knob. */
+const FINGER_PX = 44;
 
 function Frame(props: {
   id: string;
@@ -219,6 +221,10 @@ function Frame(props: {
   const { box, scale, handles } = props;
   const small = Math.min(box.width, box.height) * scale < SMALL_PX;
   const out = small ? 2 - CORNER_PX : -CORNER_PX / 2;
+  // Room for a finger on two corners and between them. Without it, corners take presses outside only.
+  const roomy = Math.min(box.width, box.height) * scale >= 3 * FINGER_PX;
+  const BORDER_PX = 1;
+  const reach = (CORNER_PX - FINGER_PX) / (roomy ? 2 : 1) - BORDER_PX;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a button cannot hold the handles
     <div
@@ -246,12 +252,23 @@ function Frame(props: {
               data-part="scale"
               className={`absolute rounded-full border border-[#0006] bg-[#fff] ${cursor}`}
               style={{ width: CORNER_PX, height: CORNER_PX, [x]: out, [y]: out }}
-            />
+            >
+              <i
+                data-part="scale"
+                className="absolute hidden size-11 touch:block"
+                style={{ [x]: reach, [y]: reach }}
+              />
+            </i>
           ))}
           <i
             data-part="rotate"
             className="-translate-x-1/2 absolute -bottom-7 left-1/2 size-3.5 cursor-grab rounded-full border border-[#0006] bg-[#fff]"
-          />
+          >
+            <i
+              data-part="rotate"
+              className="-translate-1/2 absolute top-1/2 left-1/2 hidden size-11 touch:block"
+            />
+          </i>
         </>
       )}
     </div>
