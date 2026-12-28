@@ -304,6 +304,14 @@ function drawBackdrop(
   ctx.restore();
 }
 
+/** Graphics this version cannot read, such as those of a newer one. They are not drawn, so tell people. */
+export const lostGraphics = (doc: ProjectDoc): ClipOf<"graphic">[] =>
+  doc.tracks.flatMap((track) =>
+    track.hidden
+      ? []
+      : track.clips.filter((clip) => clip.type === "graphic" && !readGraphic(clip.graphic)),
+  ) as ClipOf<"graphic">[];
+
 /** The graphic itself. It is drawn from its top left corner, at the size of the canvas. */
 function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, frame: Frame) {
   const spec = readGraphic(clip.graphic);
