@@ -41,15 +41,16 @@ function bodice({ top, trim, skin, eyes }: Dressed): Draw {
         path(pen, [mid - 0.08, y, mid + 0.08, y + 0.08], trim, 0.014);
       return;
     }
-    for (const y of [0.46, 0.64, 0.82]) diamond(pen, mid, y, 0.036, trim);
-    // A stone on a thin chain, in the colour of the eyes.
-    pen.strokeStyle = light(trim, 0.2);
-    pen.lineWidth = 0.011;
-    pen.beginPath();
-    pen.moveTo(mid - 0.24, 0);
-    pen.quadraticCurveTo(mid, 0.27, mid + 0.24, 0);
-    pen.stroke();
-    diamond(pen, mid, 0.165, 0.036, light(eyes, 0.25));
+    for (const y of [0.44, 0.57, 0.7, 0.83]) button(pen, mid, y, light(trim, 0.4), 0.034);
+    // A string of pearls, and the middle one in the colour of the eyes.
+    for (let i = -4; i <= 4; i++)
+      button(
+        pen,
+        mid + i * 0.052,
+        0.15 - i * i * 0.0085,
+        i ? light(trim, 0.6) : light(eyes, 0.25),
+        i ? 0.022 : 0.034,
+      );
   };
 }
 
