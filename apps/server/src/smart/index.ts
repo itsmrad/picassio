@@ -42,6 +42,10 @@ const reframe = edit({
   }),
   async plan(services, { ownerId, project, signal, progress }, input) {
     const { doc } = project;
+    const main = doc.tracks.find((track) => track.role === "main");
+    if (main?.locked && main.clips.length) {
+      throw new AppError(409, "locked", `${main.name} is locked. Unlock it, then reframe.`);
+    }
     const ranges = new Map<string, { startMs: number; endMs: number }[]>();
     for (const { clip } of clipsToReframe(doc)) {
       ranges.set(clip.assetId, [...(ranges.get(clip.assetId) ?? []), sourceRange(clip)]);
@@ -159,7 +163,12 @@ async function runSmartEdit(
   for (let i = 0; i < TRIES; i++) {
     const project = await projects.get(projectId, ownerId);
     const context = { ownerId, project, signal, progress };
-    const { ops, summary } = await plan(services, context, input.parse(job.payload));
+    const { ops, summary } = await plan(services, context, input.parse(job.payload)).catch(
+      (error: unknown) => {
+        const locked = error instanceof AppError && error.code === "locked";
+        throw locked ? new PermanentError(error.message) : error;
+      },
+    );
     signal.throwIfAborted();
     first ??= { doc: project.doc, ops };
     const { some, all } = removedSince(first, project.doc);

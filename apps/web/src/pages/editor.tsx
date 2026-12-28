@@ -190,11 +190,12 @@ function WideLayout() {
   useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
   useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
   useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
-  const typing = useDock((s) => s.typing);
+  // Asked for from the timeline, so it has to be seen.
+  const asked = useDock((s) => s.typing ?? s.wanted);
   useEffect(() => {
     const panel = dock.current;
-    if (typing && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
-  }, [typing, dock]);
+    if (asked && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
+  }, [asked, dock]);
   const reset = () => {
     const now = sizes();
     chat.current?.resize(now.chat);

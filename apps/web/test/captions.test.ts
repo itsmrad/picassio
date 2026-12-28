@@ -17,12 +17,15 @@ import { expect, test } from "vitest";
 import { readSubtitles, writeSrt } from "../src/dock/subtitles.ts";
 import {
   captionTrack,
+  cutName,
   cutOps,
+  cutsIn,
   follow,
   joinOps,
   rewordOps,
   shownWords,
   splitOps,
+  staysBehind,
   talkingAssets,
   wordNames,
 } from "../src/dock/transcript.ts";
@@ -91,6 +94,43 @@ test("cleaning up leaves nothing of a filler word, also right before the next wo
   expect(cut.startMs).toBeLessThanOrEqual(um.startMs);
   expect(cut.endMs).toBeGreaterThanOrEqual(um.endMs);
   expect(cut.endMs).toBeLessThanOrEqual(words[2]!.startMs);
+});
+
+test("only what lies in the chosen clips is cut", () => {
+  const [clip] = talk().doc.tracks.flatMap((track) => track.clips);
+  const chosen = { ...clip!, startMs: 1000, durationMs: 2000 };
+  const cut = (startMs: number, endMs: number) => ({
+    reason: "pause" as const,
+    text: "",
+    startMs,
+    endMs,
+  });
+  const found = [cut(0, 900), cut(800, 1500), cut(2000, 2400), cut(2980, 3500)];
+  const parts = cutsIn([chosen], found).map((part) => [part.startMs, part.endMs]);
+  expect(parts).toEqual([
+    [1000, 1500],
+    [2000, 2400],
+  ]);
+  // Two chosen clips that play at the same time have each part once.
+  const both = [chosen, { ...chosen, startMs: 1200 }];
+  expect(cutsIn(both, [cut(1300, 1500), cut(2900, 3100)])).toHaveLength(2);
+});
+
+test("a part keeps its name when its clip moves, and a locked clip stops the cut", () => {
+  const { doc } = talk();
+  const parts = (now: ProjectDoc) =>
+    findCleanUp(now, spokenWords(now, transcripts), { fillers: true, pausesOverMs: 600 });
+  const names = (now: ProjectDoc) => parts(now).map((cut) => cutName(now, cut));
+  const found = doc.tracks.flatMap((track) => track.clips.map((clip) => ({ track, clip })));
+  const { track, clip } = found.find((f) => f.clip.type !== "caption")!;
+  const moves = [{ clipId: clip.id, trackId: track.id, startMs: clip.startMs + 1000 }];
+  const moved = run(doc, [{ type: "clip.move", moves }]);
+  expect(parts(moved)[0]!.startMs).not.toBe(parts(doc)[0]!.startMs);
+  expect(names(moved)).toEqual(names(doc));
+
+  expect(staysBehind(doc)).toBeUndefined();
+  const locked = run(doc, [{ type: "track.update", trackId: track.id, patch: { locked: true } }]);
+  expect(staysBehind(locked)?.id).toBe(track.id);
 });
 
 test("a shortened pause knows how long it was", () => {

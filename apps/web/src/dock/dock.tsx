@@ -4,6 +4,7 @@ import { Tabs } from "../ui/tabs.tsx";
 import { Library, useLibrary } from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
 import { usePlacing } from "./use-generated.ts";
+import { useSmartNews } from "./use-smart-jobs.ts";
 
 // These bring the graphic templates, their maps, and their icons: more than the rest of the editor.
 const load = {
@@ -22,6 +23,7 @@ export function Dock() {
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);
   usePlacing(projectId);
+  useSmartNews(projectId);
   const tab = useDock((s) => s.tab);
   // Once the project is open, so that every tab also works when the connection drops later.
   useEffect(() => {
