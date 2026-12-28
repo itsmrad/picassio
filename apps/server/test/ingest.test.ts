@@ -602,12 +602,16 @@ test("stopped or deleted while its previews are made: the place is free, and a f
     await assets.remove((await deleted.asset()).id, userId);
     for (const { job } of [stopped, deleted])
       await until(async () => (await job()).status === "cancelled");
-    expect(await stopped.asset()).toMatchObject({ status: "ready", error: null });
+    const error = "Making it was cancelled.";
+    expect(await stopped.asset()).toMatchObject({ status: "ready", error });
     await until(async () => !existsSync(stopped.upload) && !existsSync(deleted.upload));
     goOn();
     // Both places of this person were taken.
     const next = await add(path, userId);
     await until(async () => (await next.job()).status === "succeeded", 40_000);
+    await jobs.retry((await stopped.job()).id, userId);
+    await until(async () => (await stopped.job()).status === "succeeded", 40_000);
+    expect(await stopped.asset()).toMatchObject({ status: "ready", error: null });
   } finally {
     goOn();
   }
