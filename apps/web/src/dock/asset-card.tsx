@@ -235,7 +235,9 @@ export function Picture({ asset }: { asset: Asset }) {
   const tile = strip && at !== null ? Math.min(strip.tiles - 1, Math.floor(at * strip.tiles)) : 0;
   return (
     <div
-      className="grid h-full place-items-center"
+      // What is drawn changes under the pointer. In Safari's engine a double click whose first
+      // click hit something that is gone by the second one is lost.
+      className="grid h-full place-items-center *:pointer-events-none"
       onPointerMove={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         setAt(Math.min(0.999, Math.max(0, (event.clientX - box.left) / box.width)));

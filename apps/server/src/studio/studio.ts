@@ -83,6 +83,8 @@ export const SceneChange = z.strictObject({
   show: SceneDraft.shape.show.optional(),
   /** What to change about the picture. */
   note: z.string().trim().min(1).max(600).optional(),
+  /** Makes the shot move, or stay a picture, in a video made like a reference. A clip costs money. */
+  picture: z.enum(["image", "video"]).optional(),
   /** Who says what, in a video made like a reference. Use it when several people speak. */
   says: Shot.shape.says.optional(),
 });
@@ -179,7 +181,7 @@ export class Studio {
     const { language } = recipe.narrator;
     return {
       brief: about.length < 3 ? `The same story again. ${about}` : about,
-      ...{ media: "video", justMakeIt: true, budgetUsd: asked.budgetUsd },
+      ...{ media: asked.clips ? "video" : "images", justMakeIt: true, budgetUsd: asked.budgetUsd },
       ...(language.length > 1 && { language }),
       recreate: { recipe, sameStory, cast, first: asked.first, styleId },
     };
@@ -208,7 +210,7 @@ export class Studio {
     return {
       ...{ pictures: price.picturesUsd, shot: price.firstShotUsd },
       all: [price.lowUsd, price.highUsd] as const,
-      ...{ minutes: price.minutes, leastUsd: least },
+      ...{ minutes: price.minutes, parts: price.parts, leastUsd: least },
     };
   }
 
@@ -265,7 +267,8 @@ export class Studio {
   async savePlan(runId: string, ownerId: string, plan: Plan) {
     const run = await this.deps.runs.get(runId, ownerId);
     const { request } = inputOf(run);
-    checkEdited(plan, request, MENU);
+    // Whoever makes one shot of such a video move has chosen to pay for it.
+    checkEdited(plan, isRecreate(request) ? { media: "video" } : request, MENU);
     const edited = isRecreate(request) ? this.filming.edited(plan, run) : plan;
     return this.deps.runs.savePlan(runId, ownerId, (now) => {
       if (plan.version !== Plan.parse(now).version)
@@ -305,16 +308,17 @@ export class Studio {
     const round = Math.max(0, ...rounds) + 1;
     const tasks: NewTask[] = [];
     const spoken: string[] = [];
-    for (const { id, narration, show, note, says } of options.scenes) {
+    for (const { id, narration, show, note, says, picture: moves } of options.scenes) {
       const scene = sceneOf(plan, id);
       const before = structuredClone(scene);
       if (narration) scene.narration = narration;
       if (show) scene.show = show;
       if (scene.shot) {
         if (says) scene.shot.says = says;
+        if (moves) scene.picture = moves;
         Object.assign(scene, withEditedWords(before, scene));
-      } else if (says)
-        throw new AppError(422, "invalid", 'One narrator speaks here. Change "narration".');
+      } else if (says || moves)
+        throw new AppError(422, "invalid", "This is only for videos made like a reference.");
       const { said, placed } = await this.lastVoice(run, id);
       const voice = said !== scene.narration || otherVoice.includes(id);
       if (voice || !placed) spoken.push(id);
@@ -325,7 +329,10 @@ export class Studio {
       }
       if (plan.film) {
         const picture = !!show || !!note || !voice;
-        const how = { round, voice, picture, onlyClip: onlyClip.includes(id) && !show, note };
+        // The picture that is there starts the clip, or takes its place again.
+        const switched = !!moves && moves !== before.picture && !show && !note;
+        const keep = switched || (onlyClip.includes(id) && !show);
+        const how = { round, voice, picture: picture || switched, onlyClip: keep, note };
         tasks.push(...this.filming.again(plan, scene, how));
         continue;
       }
@@ -341,7 +348,10 @@ export class Studio {
       if (scene.picture !== "graphic" && (show || note || !voice))
         add("picture", [drawing], { scene: id });
     }
-    if (plan.film) checkShots(plan);
+    if (plan.film) {
+      checkShots(plan);
+      this.filming.checkClips(plan, run.input as never);
+    }
     const ids = options.scenes.map((s) => s.id);
     return runs.extend(runId, ownerId, {
       tasks: [...tasks, updateTask(String(round), ids, tasks, spoken)],

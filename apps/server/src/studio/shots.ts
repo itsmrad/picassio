@@ -44,6 +44,8 @@ export const MakeLike = z.strictObject({
     })
     .prefault({}),
   first: z.enum(["pictures", "shot", "all"]).default("pictures"),
+  /** Makes the shots that move in the reference with a service for clips, which costs money. */
+  clips: z.boolean().default(false),
   budgetUsd: z.number().min(0.01).max(1000).optional(),
 });
 export type MakeLike = z.infer<typeof MakeLike>;
@@ -264,7 +266,14 @@ export function checkDraft(
 /** Writes the whole list of shots in one go. */
 export async function writeShots(
   question: Pick<Question<unknown>, "ai" | "spend" | "model" | "signal">,
-  about: { request: RecreateRequest; voices: Voice[]; maxOutputTokens: number; theme: string },
+  about: {
+    request: RecreateRequest;
+    voices: Voice[];
+    /** False: only the sounds of the app can be used. */
+    makesSounds: boolean;
+    maxOutputTokens: number;
+    theme: string;
+  },
 ): Promise<Script & { tries: string[][] }> {
   const { request, voices } = about;
   const { recipe, cast, sameStory } = request.recreate;
@@ -283,6 +292,8 @@ export async function writeShots(
         `# Voices\nGive everyone who speaks another one, by its id, that suits how they sound. "narratorVoice" is for the narrator.\n${voices.map((v) => `- ${v.id}: ${v.description}`).join("\n")}`,
       `<topic>\n${plain(request.brief)}\n</topic>`,
       wishes && `<wishes>\n${plain(wishes)}\n</wishes>`,
+      !about.makesSounds &&
+        'For "sound", only ids from the list can be used. Leave it empty when none fits.',
       sameStory &&
         "The person wants the same story: in every shot the same thing happens, and only who does it, where, and what the topic asks for is different. Every sentence is still said in new words.",
     ]

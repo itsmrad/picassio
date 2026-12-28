@@ -102,6 +102,42 @@ test("words to sing are read too", async () => {
   expect(asked[0]!.messages[0]!.content.at(-1)!.text).toContain(lyrics);
 });
 
+test("what a request starts from is read too: roles, names, files, and what they were made from", async () => {
+  const add = async (kind: "image" | "audio", name: string, request?: object) => {
+    const { id } = await server.services.assets.create({
+      ...{ ownerId: ana.userId, kind, name, mime: `${kind}/x`, status: "ready", durationMs: 3000 },
+      ...{ source: request ? "generated" : "upload", generation: request && { request } },
+    });
+    return id;
+  };
+  const upload = await add("image", "file-name.jpg");
+  const made = await add("image", "Sheet", { kind: "image", prompt: "words of the sheet" });
+  const voice = await add("audio", "Line", { kind: "voice", prompt: "words of the voice" });
+  const read = () => JSON.parse(asked.at(-1)!.messages[0]!.content.at(-1)!.text);
+  judge = () => says({ realPerson: true, who: "Someone" });
+
+  const request = {
+    ...{ kind: "video", prompt: "She waves", params: { soundAssetId: voice } },
+    references: [
+      { assetId: upload, role: "character", name: "a name in a role" },
+      { assetId: made, role: "place" },
+    ],
+  };
+  expect((await generate(request)).body.error.code).toBe("real_person");
+  expect(read()).toEqual({
+    ...{ kind: "video", words: "She waves", sound: "words of the voice" },
+    pictures: [
+      { role: "character", name: "a name in a role", file: "file-name.jpg" },
+      { role: "place", file: "Sheet", madeFrom: "words of the sheet" },
+    ],
+  });
+  // Also without roles, as programs have always asked.
+  const plain = { referenceAssetIds: [upload], params: { endFrameAssetId: made } };
+  await generate({ kind: "video", prompt: "She waves", ...plain });
+  expect(read().pictures.map((p: { file: string }) => p.file)).toEqual(["file-name.jpg", "Sheet"]);
+  expect((await booked()).every((row) => row.purpose === "check")).toBe(true);
+});
+
 test("trying again and making another version are checked as well", async () => {
   const { body } = await generate({ kind: "image", prompt: "a red bicycle" });
   const { db } = server.services.database;

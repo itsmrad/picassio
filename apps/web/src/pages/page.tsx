@@ -19,8 +19,15 @@ export async function signOut() {
   }
 }
 
+interface PageProps {
+  children: ReactNode;
+  wide?: boolean;
+  /** Nobody is signed in, so there is no account to show. */
+  visitor?: boolean;
+}
+
 /** The frame of every page except the editor. */
-export function Page({ children, wide }: { children: ReactNode; wide?: boolean }) {
+export function Page({ children, wide, visitor }: PageProps) {
   useEffect(focusHeading, []);
   return (
     <div className="flex h-full flex-col bg-bg-1">
@@ -32,13 +39,17 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
           Picassio
         </Link>
         <span className="flex-1" />
-        <Link
-          href="/styles"
-          className="inline-flex h-7 items-center touch:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
-        >
-          Styles
-        </Link>
-        <AccountMenu />
+        {!visitor && (
+          <>
+            <Link
+              href="/styles"
+              className="inline-flex h-7 items-center touch:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+            >
+              Styles
+            </Link>
+            <AccountMenu />
+          </>
+        )}
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">
         {/* The same left edge on every page, so that the title stays put from one to the next. */}

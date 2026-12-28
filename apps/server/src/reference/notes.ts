@@ -155,6 +155,7 @@ const Model = z.looseObject({
   price: z.string(),
   seconds: z.number().describe("How long it usually takes."),
   available: z.boolean().describe("False until a key for its provider is added."),
+  old: z.boolean().optional().describe("Replaced by a newer one. It still works."),
 });
 const usd = z.number();
 const calls = z.int();
@@ -315,6 +316,12 @@ const Run = RunSummary.extend({
     }),
   ),
 });
+const PartPrices = z
+  .strictObject({
+    ...{ script: z.number(), pictures: z.number(), clips: z.number() },
+    ...{ voices: z.number(), sounds: z.number(), checks: z.number() },
+  })
+  .describe("The most that each part costs. Pictures made on this server cost nothing.");
 const VideoEstimate = z.strictObject({
   mode: z.enum(["single", "team"]),
   reason: z.string().describe("Why one model or a team makes it."),
@@ -327,13 +334,21 @@ const VideoEstimate = z.strictObject({
     .boolean()
     .describe("One of the models is your own and has no price, so its cost is not counted here."),
   shots: z.number().optional().describe("Only for a video made like a reference."),
-  picturesUsd: z.number().optional().describe("The most that only the pictures would cost."),
-  firstShotUsd: z.number().optional().describe("The most that one finished shot would cost."),
+  picturesUsd: z
+    .number()
+    .optional()
+    .describe("The most it costs to see all pictures first, with the script."),
+  parts: PartPrices.optional(),
+  firstShotUsd: z
+    .number()
+    .optional()
+    .describe("The most it costs to see one finished shot first, with the script."),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({
   id: z.string(),
-  assetId: z.string(),
+  assetId: nullableText.describe("The video it opens."),
+  styleId: nullableText.describe("The style it opens."),
   title: z.string(),
   comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
@@ -890,12 +905,22 @@ export const NOTES: Record<string, Note> = {
     about: "Server-sent events for one project, or for the account without projectId.",
     answers: "events",
   },
-  "GET /shares": { title: "Read a video's public link", answer: Share.nullable() },
+  "GET /shares": {
+    title: "Read the public link of a video or a style",
+    about: "Name one of the two.",
+    answer: Share.nullable(),
+  },
   "POST /shares": {
-    title: "Make a public link to a video",
+    title: "Make a public link to a video or a style",
     about:
-      "Anyone with the link can watch. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change either; without comments, that stays as it is.",
+      "Anyone with the link can watch the video, or see the style and take a copy. A style's link shows its name and values, never its videos. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change the title or comments; without comments, that stays as it is.",
     answer: Share,
+  },
+  "POST /shares/:id/copy": {
+    title: "Copy a shared style",
+    about:
+      "id is the last part of the link. The copy is yours, and stays when the link ends. Its values count as chosen, so new videos do not change them.",
+    answer: Style,
   },
   "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },
   "GET /styles": {
@@ -990,12 +1015,17 @@ export const NOTES: Record<string, Note> = {
     title: "See what a video like this one costs",
     about: "With the same body. This is free.",
     answer: z.strictObject({
-      pictures: z.number().describe("The most that only the pictures cost."),
-      shot: z.number().describe("The most that one finished shot costs."),
+      pictures: z
+        .number()
+        .describe("The most it costs to see all pictures first, with the script."),
+      shot: z
+        .number()
+        .describe("The most it costs to see one finished shot first, with the script."),
       all: z
         .tuple([z.number(), z.number()])
         .describe("What everything usually costs, and the most."),
       minutes: z.number(),
+      parts: PartPrices,
       leastUsd: z.number().describe("A lower budgetUsd is refused."),
     }),
   },

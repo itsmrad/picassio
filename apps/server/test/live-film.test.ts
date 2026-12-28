@@ -30,10 +30,12 @@ beforeAll(async () => {
   if (!ready) return;
   mkdirSync(OUT, { recursive: true });
   PER_MINUTE.generate = 1000;
-  server = await testServer();
   // Money is set aside before each call, so no call can start that would go past this.
-  const keys = { ANTHROPIC_API_KEY, FAL_KEY, ELEVENLABS_API_KEY };
-  Object.assign(server.services.config, { ...keys, PLATFORM_LIMIT_USD: LIMIT_USD });
+  server = await testServer({
+    ...{ PLATFORM_LIMIT_USD: String(LIMIT_USD) },
+    ...{ ANTHROPIC_API_KEY: ANTHROPIC_API_KEY!, ELEVENLABS_API_KEY: ELEVENLABS_API_KEY! },
+    ...(FAL_KEY && { FAL_KEY }),
+  });
   registerMediaJobs(server.services);
   ana = await server.signUp("ana");
   server.services.runs.start();

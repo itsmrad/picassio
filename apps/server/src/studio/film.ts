@@ -10,12 +10,11 @@ import {
 import type { SpokenWord } from "@picassio/graphics";
 import type { Ai } from "../ai/ai.ts";
 import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
-import type { ProviderId } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { MediaModel } from "../generate/catalog.ts";
 import { priceOfCheck } from "../generate/people.ts";
-import type { MediaKind } from "../generate/request.ts";
+import type { GivenPicture, MediaKind } from "../generate/request.ts";
 import { type Generate, nearestAspect } from "../generate/service.ts";
 import type { Projects } from "../projects/service.ts";
 import type { Speech } from "../speech/service.ts";
@@ -35,8 +34,6 @@ import {
   clipPrompt,
   framePrompt,
   nameOf,
-  numbered,
-  OLD_PICTURE,
   PLACE_NAME,
   placePrompt,
   seenIn,
@@ -77,11 +74,9 @@ import {
  * part, the assembly, and changes to a finished video are shared with `Studio`.
  */
 
-/** Good enough to start with and cheap. Nobody has compared them for each kind of video yet. */
+/** Used when no free one is there. Nobody has compared them for each kind of video yet. */
 const PICTURES = "fal/muse-image-2";
 const CLIPS = "fal/h3-max";
-/** An older picture, everyone in the shot, and the place. */
-const MOST_GIVEN = MOST_SEEN + 2;
 
 /** shortcut: see `VOICES_AT_ONCE` in `studio.ts`, which this must match. */
 const LINES_AT_ONCE = 2;
@@ -103,7 +98,7 @@ interface Input {
   request: RecreateRequest;
   setup: { makers: Makers };
 }
-const inputOf = (run: Run) => run.input as unknown as Input;
+const inputOf = (run: Pick<Run, "input">) => run.input as unknown as Input;
 
 /** What needs to be known about a step that is there. */
 type Made = Pick<RunTask, "key" | "kind"> & { scenes: string[] };
@@ -122,6 +117,9 @@ interface Spoken {
   starts: boolean;
   ends: boolean;
 }
+
+/** The script, and putting it all together. */
+const SCRIPT_SECONDS = 60;
 
 /** Low when all goes as usual, high when every check thinks as long as it may. */
 interface Price {
@@ -169,46 +167,66 @@ export class Filming {
     if (found.filter((a) => a.kind === "image" && a.status === "ready").length < own.length)
       refuse("One of your pictures is missing, not ready, or not a picture.");
 
-    const voices = request.voice === "none" ? null : await this.voiceModel(request, ownerId);
+    const picture = await this.maker("image", pictureModel, PICTURES, ownerId);
+    if (!picture)
+      throw new AppError(422, "no_key", "Add a key for a service that makes pictures in Settings.");
+    const clip = await this.maker("video", clipModel, CLIPS, ownerId);
+    if (!clip && request.media === "video")
+      throw new AppError(
+        422,
+        "no_key",
+        "Moving clips need a key for a service that makes them. Add it in Settings, or use pictures only.",
+      );
     return {
-      picture: await this.maker("image", pictureModel ?? PICTURES, !!pictureModel, ownerId),
-      clip:
-        request.media === "video"
-          ? await this.maker("video", clipModel ?? CLIPS, !!clipModel, ownerId)
-          : null,
-      voice: voices?.id ?? null,
+      ...{ picture, clip },
+      voice: request.voice === "none" ? null : await this.voiceModel(request, ownerId),
+      sound: await this.withKey(this.deps.generate.models("sfx"), ownerId),
     };
   }
 
   private model = (id: string) => this.deps.generate.models().find((m) => m.id === id)!;
 
-  /** The wished one, or for pictures another that this person has a key for. */
-  private async maker(kind: MediaKind, wish: string, chosen: boolean, ownerId: string) {
-    const least = kind === "image" ? MOST_GIVEN : 1;
+  /** The chosen one. Otherwise a free one, the usual one, or any other that this person can use. */
+  private async maker(
+    kind: "image" | "video",
+    chosen: string | undefined,
+    usual: string,
+    ownerId: string,
+  ) {
+    const { generate } = this.deps;
     const fits = ({ references }: MediaModel) =>
-      (references?.image?.max ?? 0) >= least && !references!.video && !references!.image!.min;
-    const models = this.deps.generate.models(kind).filter(fits);
-    const wished = models.find((m) => m.id === wish);
+      kind === "image"
+        ? !references?.image?.min
+        : !references?.video && !references?.image?.min && !!references?.image?.max;
+    const models = generate.models(kind).filter((m) => fits(m) && (!m.old || m.id === chosen));
     if (chosen) {
-      if (wished) return wish;
-      throw new AppError(422, "not_possible", `${wish} cannot make shots from pictures.`);
+      if (models.some((m) => m.id === chosen)) return chosen;
+      throw new AppError(422, "not_possible", `${chosen} cannot make the shots of a video.`);
     }
-    return (await this.withKey([wished!, ...models], ownerId)).id;
+    const prices = await Promise.all(
+      models.map(async ({ id }) => (await generate.price({ kind, model: id, prompt: "a" })).usd),
+    );
+    const free = models.filter((_, i) => prices[i] === 0);
+    return this.withKey([...free, ...models.filter((m) => m.id === usual), ...models], ownerId);
   }
 
-  private async withKey<T extends { provider: ProviderId }>(models: T[], ownerId: string) {
-    for (const model of models)
-      if (await this.deps.ai.hasKey(ownerId, model.provider)) return model;
-    return models[0]!;
+  private async withKey(models: MediaModel[], ownerId: string): Promise<string | null> {
+    for (const { id, provider } of models)
+      if (await this.deps.ai.hasKey(ownerId, provider)) return id;
+    return null;
   }
 
-  private async voiceModel({ voice }: StudioRequest, ownerId: string): Promise<MediaModel> {
+  /** Without a key for one, the captions carry the words. A person who chose one hears of it. */
+  private async voiceModel({ voice }: StudioRequest, ownerId: string): Promise<string | null> {
     const models = this.deps.generate.models("voice");
     const id = voice !== "none" && voice?.model;
     if (!id) return this.withKey(models, ownerId);
-    const found = models.find((m) => m.id === id);
-    if (found) return found;
-    throw new AppError(422, "unknown_model", `There is no voice model called ${id}.`);
+    const found = models.filter((m) => m.id === id);
+    if (!found.length)
+      throw new AppError(422, "unknown_model", `There is no voice model called ${id}.`);
+    const usable = await this.withKey(found, ownerId);
+    if (usable) return usable;
+    throw new AppError(422, "no_key", "This voice needs a key. Add it in Settings.");
   }
 
   private voices({ setup, request }: Input): Voice[] {
@@ -227,7 +245,10 @@ export class Filming {
   ): Promise<Script & { tries: string[][]; review: string }> {
     const input = inputOf(run);
     const { request } = input;
-    const script = await writeShots(question, { ...about, request, voices: this.voices(input) });
+    const script = await writeShots(question, {
+      ...about,
+      ...{ request, voices: this.voices(input), makesSounds: !!input.setup.makers.sound },
+    });
     const { all, pictures, shot } = await this.price(this.planned(script.plan), input, run.ownerId);
     const { first } = request.recreate;
     const start =
@@ -241,10 +262,11 @@ export class Filming {
   }
 
   /** Puts together what a person changed in the shots, and refuses what cannot be made from them. */
-  edited(plan: Plan, run: Pick<Run, "plan"> & { tasks: Made[] }): Plan {
+  edited(plan: Plan, run: Pick<Run, "plan" | "input"> & { tasks: Made[] }): Plan {
     const before = new Map(Plan.parse(run.plan).scenes.map((s) => [s.id, s]));
     if (!plan.film) throw new AppError(422, "invalid", "The characters and places are missing.");
     checkShots(plan);
+    this.checkClips(plan, inputOf(run));
     const scenes = plan.scenes.map((s) => withEditedWords(before.get(s.id), s));
     const voiced = new Set(run.tasks.filter((t) => t.kind === "line").flatMap((t) => t.scenes));
     for (const [i, { id, narration }] of scenes.entries())
@@ -255,6 +277,17 @@ export class Filming {
           `The voice of shot ${i + 1} is made. Continue, and change its words when the video is finished.`,
         );
     return { ...plan, scenes };
+  }
+
+  /** Refuses a moving shot when nobody can make one. */
+  checkClips(plan: Plan, { setup }: Input) {
+    const { clip } = setup.makers;
+    if (clip || !plan.scenes.some((s) => s.picture === "video")) return;
+    throw new AppError(
+      422,
+      "no_key",
+      "A moving shot needs a key for a service that makes clips. Add it in Settings, then start a new video.",
+    );
   }
 
   // What it costs -----------------------------------------------------------------------------------
@@ -303,52 +336,84 @@ export class Filming {
     };
   }
 
-  private async price(work: Work, { setup, request }: Input, ownerId: string) {
+  private async price(work: Work, { setup }: Input, ownerId: string) {
     const { ai, generate } = this.deps;
-    const { picture, clip, voice } = setup.makers;
-    const known = new Map<string, Promise<Price>>();
+    const { picture, clip, voice, sound } = setup.makers;
+    const known = new Map<string, Promise<{ price: Price; check: Price }>>();
     /** One order, with its check for real people. Without the owner, no file is looked for. */
-    const one = (kind: MediaKind, model: string, given: number, more: object, prompt = 1500) => {
+    const one = async (
+      kind: MediaKind,
+      model: string | null,
+      roles: GivenPicture["role"][] = [],
+      more: object = {},
+      prompt = 1500,
+    ) => {
+      if (!model) return FREE;
       const input = {
         ...{ kind, model, prompt: "a".repeat(prompt), ...more },
-        referenceAssetIds: Array.from({ length: given }, () => "a"),
+        references: roles.map((role) => ({ assetId: "a", role })),
       };
-      const key = JSON.stringify([model, given, more, prompt]);
       const priced = async () => {
         const { usd } = await generate.price(input);
-        const check = await priceOfCheck(ai, { params: {}, ...input }, ownerId);
-        return { low: usd + check.usualUsd, high: usd + check.mostUsd };
+        const checks = { params: {}, referenceAssetIds: [], ...input };
+        const { usualUsd, mostUsd } = await priceOfCheck(ai, checks, ownerId);
+        return { price: { low: usd, high: usd }, check: { low: usualUsd, high: mostUsd } };
       };
-      const price = known.get(key) ?? priced();
-      known.set(key, price);
-      return price;
+      const key = JSON.stringify([model, roles, more, prompt]);
+      const found = known.get(key) ?? priced();
+      known.set(key, found);
+      return found;
     };
-    const sheets = await Promise.all(work.cast.map((own) => one("image", picture, own, {})));
-    const place = await one("image", picture, 0, {});
-    const references = sum(...sheets, times(place, work.places));
+    const roles = this.roles(picture);
+    const characters = (count: number) => Array.from({ length: count }, () => "character" as const);
+    const sheets = roles
+      ? await Promise.all(
+          work.cast.map((own) => one("image", picture, characters(Math.min(own, roles)))),
+        )
+      : [];
+    const place = roles ? await one("image", picture) : FREE;
     const shots = await Promise.all(
-      work.shots.map(async ({ given, seen, ms, moves, letters, sound }) => ({
-        frame: await one("image", picture, given, {}),
+      work.shots.map(async ({ given, seen, ms, moves, letters, sound: heard }) => ({
+        frame: await one("image", picture, characters(Math.min(given, roles))),
         clip:
           clip && moves
-            ? await one("video", clip, this.given(clip, seen), this.length(clip, ms))
-            : NONE,
-        voice: voice && letters ? await one("voice", voice, 0, {}, letters) : NONE,
-        sound: sound ? await one("sfx", await this.soundModel(ownerId), 0, soundLength(ms)) : NONE,
+            ? await one(
+                "video",
+                clip,
+                ["firstFrame", ...characters(this.withFrame(clip) >= seen ? seen : 0)],
+                this.length(clip, ms),
+              )
+            : FREE,
+        voice: letters ? await one("voice", voice, [], {}, letters) : FREE,
+        sound: heard ? await one("sfx", sound, [], soundLength(ms)) : FREE,
       })),
     );
-    const pictures = sum(references, ...shots.map((s) => s.frame));
-    const rest = sum(...shots.flatMap((s) => [s.clip, s.voice, s.sound]));
-    const dearest = shots.toSorted((a, b) => b.clip.high - a.clip.high)[0]!;
+    const total = (orders: { price: Price; check: Price }[]) =>
+      sum(...orders.flatMap((o) => [o.price, o.check]));
+    const places = Array.from({ length: work.places }, () => place);
+    const pictures = [...sheets, ...places, ...shots.map((s) => s.frame)];
+    const [clips, voices, sounds] = [
+      shots.map((s) => s.clip),
+      shots.map((s) => s.voice),
+      shots.map((s) => s.sound),
+    ];
+    const rest = [...clips, ...voices, ...sounds];
+    const dearest = shots.toSorted((a, b) => b.clip.price.high - a.clip.price.high)[0]!;
     // The shot that is shown first has at most this many people in it, and one place.
-    const seen = Math.max(...work.shots.map((s) => s.seen));
-    const first = sheets.toSorted((a, b) => b.high - a.high).slice(0, seen);
+    const people = Math.max(...work.shots.map((s) => s.seen));
+    const first = sheets.toSorted((a, b) => b.price.high - a.price.high).slice(0, people);
+    const priceOf = (orders: typeof pictures) => cents(sum(...orders.map((o) => o.price)).high);
     return {
-      pictures,
-      rest,
-      all: sum(pictures, rest),
-      shot: sum(...first, place, ...[dearest.frame, dearest.clip, dearest.voice, dearest.sound]),
-      request,
+      pictures: total(pictures),
+      rest: total(rest),
+      all: total([...pictures, ...rest]),
+      shot: total([...first, place, dearest.frame, dearest.clip, dearest.voice, dearest.sound]),
+      parts: {
+        ...{ pictures: priceOf(pictures), clips: priceOf(clips) },
+        ...{ voices: priceOf(voices), sounds: priceOf(sounds) },
+        checks: cents(sum(...[...pictures, ...rest].map((o) => o.check)).high),
+      },
+      made: { pictures: pictures.length, sheets: sheets.length + places.length },
     };
   }
 
@@ -361,28 +426,40 @@ export class Filming {
     ownerId: string,
   ) {
     const work = this.expected(request);
-    const { all, pictures, shot } = await this.price(work, { request, setup: { makers } }, ownerId);
+    const { all, pictures, shot, parts, made } = await this.price(
+      ...([work, { request, setup: { makers } }, ownerId] as const),
+    );
     const tokens = { input: 0, cacheRead: 0, cacheWrite: 3000 + work.shots.length * 120 };
     // A guess: no real list of shots has been written yet.
     const script = tokenCost(lead, { ...tokens, output: 2000 + work.shots.length * 250 });
-    const clips = work.shots.filter((s) => s.moves).length;
-    // Eight at once, and the slowest part of each.
-    const turns = (count: number, model: string | null) =>
-      model ? Math.ceil(count / request.maxParallel) * this.model(model).seconds : 0;
-    const wait =
-      40 +
-      turns(1, makers.picture) +
-      turns(work.shots.length, makers.picture) +
-      turns(clips, makers.clip);
+    /** Minutes for so many of them, when as many run side by side as the model and the run allow. */
+    const wait = (count: number, model: string | null) => {
+      if (!model || !count) return 0;
+      const { atOnce = request.maxParallel, seconds } = this.model(model);
+      return Math.ceil(count / Math.min(atOnce, request.maxParallel)) * seconds;
+    };
+    const clips = wait(work.shots.filter((s) => s.moves).length, makers.clip);
+    const looks =
+      wait(made.sheets, makers.picture) + wait(made.pictures - made.sheets, makers.picture);
     return {
       lowUsd: cents(script * 0.6 + all.low),
       // A clip follows its words, which can take longer than the shot in the reference.
       highUsd: Math.max(leastUsd, cents(script * 2 + all.high * 1.15)),
-      minutes: Math.ceil(wait / 60),
+      minutes: Math.ceil((SCRIPT_SECONDS + looks + clips) / 60),
       shots: work.shots.length,
-      picturesUsd: cents(pictures.high),
-      firstShotUsd: cents(shot.high),
+      // Whoever stops there has paid for the script as well.
+      picturesUsd: Math.max(leastUsd, cents(script * 2 + pictures.high)),
+      firstShotUsd: Math.max(leastUsd, cents(script * 2 + shot.high)),
+      parts: { script: cents(script * 2), ...parts },
     };
+  }
+
+  /** How many pictures a model keeps to. With none, words alone say what everybody looks like. */
+  private roles = (model: string) => this.model(model).references?.roles ?? 0;
+  /** The same for a clip that also has a picture to start on. */
+  private withFrame(model: string) {
+    const { roles = 0, rolesWithoutFrames } = this.model(model).references ?? {};
+    return rolesWithoutFrames ? 0 : roles;
   }
 
   /** The shape of the reference, unless the person has chosen one or has clips already. */
@@ -402,7 +479,7 @@ export class Filming {
   }
 
   /** Everything that some shots need, except what the run already has. */
-  private tasksFor(plan: Plan, scenes: Scene[], have: Made[]) {
+  private tasksFor(plan: Plan, scenes: Scene[], have: Made[], makers: Makers) {
     const film = plan.film!;
     const there = new Set(have.map((t) => t.key));
     const title = (what: string, id: string) =>
@@ -419,7 +496,10 @@ export class Filming {
         title: `Place: ${nameOf(p.id)}`,
         input: { place: p.id },
       })),
-    ].map((task) => ({ ...task, kind: "reference" }));
+    ]
+      // A model that keeps to no pictures would never see them.
+      .filter(() => this.roles(makers.picture) > 0)
+      .map((task) => ({ ...task, kind: "reference" }));
     const made = new Set(references.map((t) => t.key));
     const needsOf = ({ shot }: Scene) =>
       [...shot!.cast.map((id) => `person:${id}`), `place:${shot!.place}`].filter((k) =>
@@ -446,7 +526,9 @@ export class Filming {
         ...(picture === "video"
           ? [task("clip", "Clip", [`frame:${id}`, ...needsOf(scene), ...linesFor(id)])]
           : []),
-        ...(shot!.sound && !findSound(shot!.sound) ? [task("sound", "Sound", [])] : []),
+        ...(makers.sound && shot!.sound && !findSound(shot!.sound)
+          ? [task("sound", "Sound", [])]
+          : []),
       ];
     });
     const needed = [...shots.map((t) => t.key), ...scenes.flatMap((s) => linesFor(s.id))];
@@ -456,8 +538,10 @@ export class Filming {
 
   /** After the script: what the person wants to see first, or everything. */
   first(plan: Plan, run: Run): NewTask[] {
-    const { first } = inputOf(run).request.recreate;
-    if (first === "all") return this.everything(plan, []);
+    const { request, setup } = inputOf(run);
+    const { makers } = setup;
+    const { first } = request.recreate;
+    if (first === "all") return this.everything(plan, [], makers);
     const { scenes } = plan;
     const stop = (parts: NewTask[], needs: string[]): NewTask[] => [
       ...parts,
@@ -466,12 +550,13 @@ export class Filming {
     ];
     if (first === "shot") {
       const moving = scenes.filter((s) => s.picture === "video");
-      const best = moving.find((s) => s.shot!.cast.length) ?? moving[0] ?? scenes[0]!;
-      const { spawn, needed } = this.tasksFor(plan, [best], []);
+      const withCast = (some: Scene[]) => some.find((s) => s.shot!.cast.length);
+      const best = withCast(moving) ?? moving[0] ?? withCast(scenes) ?? scenes[0]!;
+      const { spawn, needed } = this.tasksFor(plan, [best], [], makers);
       return stop(spawn, needed);
     }
     const still = scenes.map((s) => ({ ...s, picture: "image" as const }));
-    const parts = this.tasksFor(plan, still, []).spawn.filter((t) =>
+    const parts = this.tasksFor(plan, still, [], makers).spawn.filter((t) =>
       ["reference", "frame"].includes(t.kind),
     );
     return stop(
@@ -480,8 +565,8 @@ export class Filming {
     );
   }
 
-  private everything(plan: Plan, have: Made[]): NewTask[] {
-    const { spawn, needed } = this.tasksFor(plan, plan.scenes, have);
+  private everything(plan: Plan, have: Made[], makers: Makers): NewTask[] {
+    const { spawn, needed } = this.tasksFor(plan, plan.scenes, have, makers);
     return [
       ...spawn,
       { key: "assemble", kind: "assemble", title: "Put it together", needs: needed },
@@ -502,7 +587,7 @@ export class Filming {
 
   private async rest({ run }: TaskContext): Promise<TaskResult> {
     const { tasks } = await this.deps.runs.get(run.id, run.ownerId);
-    return { spawn: this.everything(Plan.parse(run.plan), tasks) };
+    return { spawn: this.everything(Plan.parse(run.plan), tasks, inputOf(run).setup.makers) };
   }
 
   /** What somebody, or a place, looks like in every shot. */
@@ -515,7 +600,10 @@ export class Filming {
     if (!member && !where) return { output: { failed: LEFT_OUT } };
     const prompt = member ? castPrompt(film, member) : placePrompt(film, where!);
     const name = nameOf((member ?? where!).id);
-    const given = (member?.pictures ?? []).map((id) => ({ id, name }));
+    const own = (member?.pictures ?? []).map((assetId) => ({
+      ...{ assetId, name, role: "character" as const },
+    }));
+    const given = own.slice(0, this.roles(inputOf(ctx.run).setup.makers.picture));
     // Square, because several views of a character stand side by side in it.
     const aspect = member ? "1:1" : await this.aspect(ctx);
     try {
@@ -541,17 +629,14 @@ export class Filming {
       name,
       aspect,
       given,
-    }: { prompt: string; name: string; aspect: string; given: Given[] },
+    }: { prompt: string; name: string; aspect: string; given: GivenPicture[] },
     id: string,
   ) {
     const { picture } = inputOf(ctx.run).setup.makers;
     const input = {
       ...{ kind: "image" as const, model: picture, name: name.slice(0, 300), aspect },
-      prompt: numbered(
-        given.map((g) => g.name),
-        prompt,
-      ),
-      referenceAssetIds: given.map((g) => g.id),
+      prompt,
+      ...(given.length && { references: given }),
     };
     return this.deps.generate.makeNow(ctx.spend("image"), input, id);
   }
@@ -583,17 +668,19 @@ export class Filming {
     if (!scene) return { output: { failed: LEFT_OUT } };
     const { person, place } = await this.references(ctx);
     const seen = seenIn(film, scene.shot!);
-    const given = [
-      ...seen.cast.map((c) => ({ id: person(c.id), name: nameOf(c.id) })),
-      ...(seen.place ? [{ id: place(seen.place.id), name: PLACE_NAME }] : []),
-    ];
-    const old = note && (await this.newest(ctx, "frame")).get(id)?.asset?.id;
+    const roles = this.roles(inputOf(ctx.run).setup.makers.picture);
+    const old = note && roles > 0 && (await this.newest(ctx, "frame")).get(id)?.asset?.id;
     const prompt = old ? changePrompt(film, scene, note) : framePrompt(film, noted(scene, note));
     const name = `${id} ${scene.headline}`;
     const aspect = await this.aspect(ctx);
-    const files = [...(old ? [{ id: old, name: OLD_PICTURE }] : []), ...given].filter(isThere);
+    const given = [
+      ...(old ? [{ assetId: old, role: "base" as const }] : []),
+      ...charactersOf(seen.cast, person),
+      ...pictureOf(seen.place && place(seen.place.id), "place", PLACE_NAME),
+      // Faces come before the place when a model takes only a few.
+    ].slice(0, roles);
     return this.deps.orders.optional(ctx, (assetId) =>
-      this.make(ctx, { prompt, name, aspect, given: files }, assetId),
+      this.make(ctx, { prompt, name, aspect, given }, assetId),
     );
   }
 
@@ -615,7 +702,8 @@ export class Filming {
     const plan = Plan.parse(ctx.run.plan);
     const film = plan.film!;
     const text = parts.map((p) => p.words).join(" ");
-    if (request.voice === "none") {
+    const { voice } = input.setup.makers;
+    if (!voice) {
       const count = text.split(/\s+/).length;
       const durationMs = Math.round((count / film.wordsPerMinute) * 60_000);
       return { output: { parts: cutLine(parts, spreadWords(text, durationMs), durationMs, null) } };
@@ -627,7 +715,7 @@ export class Filming {
     const asset = await this.deps.orders.order(ctx, async (id) => {
       const spoken = {
         ...{ text, language: request.language, speed: Math.round(speed * 100) / 100 },
-        model: input.setup.makers.voice!,
+        model: voice,
         voice: this.voiceOf(film, who, input),
         name: `${parts[0]!.scene} ${text}`.slice(0, 300),
       };
@@ -674,11 +762,6 @@ export class Filming {
     );
   }
 
-  /** How many pictures a clip starts from. Some models take only the one to start on. */
-  private given(model: string, seen: number) {
-    return Math.min(1 + seen, this.model(model).references!.image!.max);
-  }
-
   /** As long as the shot. What is over is cut off, and a clip that is too short plays slower. */
   private length(model: string, ms: number) {
     const { min, max } = this.model(model).durationMs!;
@@ -695,19 +778,16 @@ export class Filming {
     if (!scene || !frame) return { output: { failed: scene ? "it has no picture" : LEFT_OUT } };
     const model = inputOf(ctx.run).setup.makers.clip!;
     const { person } = await this.references(ctx);
-    const cast = seenIn(film, scene.shot!)
-      .cast.map((c) => ({ id: person(c.id), name: nameOf(c.id) }))
-      .filter(isThere);
-    // The frame to start on is not counted among the numbered ones.
-    const known = cast.length > 0 && this.given(model, cast.length) > cast.length ? cast : [];
+    const cast = charactersOf(seenIn(film, scene.shot!).cast, person);
+    const known = this.withFrame(model) >= cast.length ? cast : [];
     const { durationMs } = timingOf((await this.heard(ctx, [scene])).get(id)!);
     const input = {
       ...{ kind: "video" as const, model, name: `${id} ${scene.headline}`.slice(0, 300) },
-      prompt: numbered(
-        known.map((c) => c.name),
-        clipPrompt(film, noted(scene, ctx.task.input.note as string | undefined), known.length > 0),
+      prompt: clipPrompt(
+        ...([film, noted(scene, ctx.task.input.note as string | undefined)] as const),
+        known.length > 0,
       ),
-      referenceAssetIds: [frame.id, ...known.map((c) => c.id)],
+      references: [{ assetId: frame.id, role: "firstFrame" as const }, ...known],
       ...this.length(model, durationMs),
     };
     return this.deps.orders.optional(ctx, (assetId) =>
@@ -715,15 +795,11 @@ export class Filming {
     );
   }
 
-  private async soundModel(ownerId: string) {
-    return (await this.withKey(this.deps.generate.models("sfx"), ownerId)).id;
-  }
-
   private async sound(ctx: TaskContext): Promise<TaskResult> {
     const id = ctx.task.input.scene as string;
     const shot = Plan.parse(ctx.run.plan).scenes.find((s) => s.id === id)?.shot;
-    if (!shot?.sound) return { output: { failed: LEFT_OUT } };
-    const model = await this.soundModel(ctx.run.ownerId);
+    const model = inputOf(ctx.run).setup.makers.sound;
+    if (!shot?.sound || !model) return { output: { failed: LEFT_OUT } };
     const input = { kind: "sfx" as const, model, prompt: shot.sound, name: shot.sound };
     return this.deps.orders.optional(ctx, (assetId) =>
       this.deps.generate.makeNow(
@@ -848,12 +924,11 @@ export class Filming {
   }
 }
 
-/** A picture that is handed over, and how the prompt calls what it shows. */
-interface Given {
-  id: string;
-  name: string;
-}
-const isThere = (given: { id?: string; name: string }): given is Given => !!given.id;
+/** A picture to hand over, and how the prompt calls what it shows. Nothing when it was not made. */
+const pictureOf = (assetId: string | undefined, role: GivenPicture["role"], name: string) =>
+  assetId ? [{ assetId, role, name }] : [];
+const charactersOf = (cast: { id: string }[], file: (id: string) => string | undefined) =>
+  cast.flatMap(({ id }) => pictureOf(file(id), "character", nameOf(id)));
 
 /** What has to be ordered, before or after the shots are written. */
 interface Work {
@@ -883,12 +958,9 @@ const SIZES: Record<Recipe["aspect"], [number, number] | null> = {
 const LEFT_OUT = "it is no longer in the script";
 
 const NONE: Price = { low: 0, high: 0 };
+const FREE = { price: NONE, check: NONE };
 const sum = (...prices: Price[]): Price =>
   prices.reduce((all, p) => ({ low: all.low + p.low, high: all.high + p.high }), NONE);
-const times = ({ low, high }: Price, count: number): Price => ({
-  low: low * count,
-  high: high * count,
-});
 const cents = (usd: number) => Math.ceil(usd * 100) / 100;
 const dollars = ({ low, high }: Price) => {
   const [from, to] = [cents(Math.max(0, low)).toFixed(2), cents(Math.max(0, high)).toFixed(2)];

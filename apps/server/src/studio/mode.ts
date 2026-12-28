@@ -24,10 +24,12 @@ export interface Setup {
 }
 export interface Makers {
   picture: string;
-  /** Null when all pictures stay still. */
+  /** Null without a key for one. Then all pictures stay still. */
   clip: string | null;
-  /** Null when nobody is heard. */
+  /** Null when the captions carry the words. */
   voice: string | null;
+  /** Null without a key for one. Then only the sounds that come with the app are used. */
+  sound: string | null;
 }
 
 const byTier = (tier: "strong" | "balanced" | "fast") =>

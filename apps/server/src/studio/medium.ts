@@ -169,32 +169,13 @@ export function seenIn(film: Film, { cast, place }: Shot): Seen {
 export const nameOf = (id: string) => id.replaceAll("-", " ");
 export const PLACE_NAME = "The place";
 
-/** Says who is who. */
+/** Says who is who. When their pictures are given too, the server says which one is whom. */
 const introduce = ({ cast, place }: Seen) => [
-  ...cast.map((member) =>
-    sentences(
-      `${nameOf(member.id)}: ${member.look}`,
-      "Keep the shape, face, colours, clothes, and proportions exactly as in the picture given, but not its background or its pose",
-    ),
-  ),
-  ...(place
-    ? [
-        sentences(
-          `${PLACE_NAME}: ${place.look}`,
-          "It is the same place as in the picture given, seen from where this shot needs it",
-        ),
-      ]
-    : []),
+  ...cast.map(({ id, look }) => sentences(`${nameOf(id)}: ${look}`)),
+  ...(place ? [sentences(`${PLACE_NAME}: ${place.look}`)] : []),
 ];
-
-/**
- * Tells a model which picture is whom.
- * shortcut: every model gets the same words, use the roles of a request once it has them.
- */
-export const numbered = (names: string[], prompt: string) =>
-  names.length
-    ? `${names.map((n, i) => `Image ${i + 1} shows ${n}.`).join(" ")}\n${prompt}`
-    : prompt;
+const ONLY_THE_LOOK =
+  "Pictures of a character show only what they look like: leave out their plain background, their pose, and the other views";
 
 /** The first picture of a shot. It is made from the pictures of who and what is in it. */
 export function framePrompt(film: Film, scene: Scene): string {
@@ -217,19 +198,18 @@ export function framePrompt(film: Film, scene: Scene): string {
     sentences(
       without,
       all ? `Exactly ${all === 1 ? "one character" : `${all} characters`}, each shown once` : "",
+      all > 0 && ONLY_THE_LOOK,
       "One single picture that fills the frame, without borders or panels",
       NO_TEXT,
     ),
   ].join("\n");
 }
 
-export const OLD_PICTURE = "the picture to change";
-
-/** Changes a picture that is nearly right. The old one comes first, then who and what is in it. */
+/** Changes a picture that is nearly right. The old one is given too. */
 export function changePrompt(film: Film, scene: Scene, note: string): string {
   const { picture, without } = wordsFor(film.medium);
   return [
-    sentences(`Change ${OLD_PICTURE}: ${note}`, "Keep everything else in it as it is"),
+    sentences(`Change this: ${note}`, "Keep everything else in it as it is"),
     ...introduce(seenIn(film, scene.shot!)),
     sentences(`It stays ${picture[0]!.toLowerCase()}${picture.slice(1)}`, without, NO_TEXT),
   ].join("\n");

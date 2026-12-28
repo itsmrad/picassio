@@ -11,6 +11,9 @@ import * as schema from "./db/schema.ts";
 import type { Config } from "./env.ts";
 import { createMail } from "./mail.ts";
 
+/** In `account.scope`, which only accounts of other services use otherwise: no sign-in before confirming. */
+const CONFIRM_FIRST = "confirm-first";
+
 /** `endAccess` ends what else can act for a person, after they reset their password. */
 export function createAuth(
   db: Db,
@@ -21,6 +24,8 @@ export function createAuth(
   const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = config;
   const guessing = slowGuessing();
   const mail = createMail(config, log);
+  /** With a mail server, an answer never tells that an address has an account. Its owner gets an email. */
+  const confirmFirst = !!config.SMTP_URL;
   const link = (path: string) => new URL(path, config.APP_URL).href;
   /** Sessions first, because `lockAsker` lets nobody in without one. */
   const signOutEverywhere = async (userId: string) => {
@@ -48,6 +53,10 @@ export function createAuth(
       enabled: true,
       minPasswordLength: 10,
       revokeSessionsOnPasswordReset: true,
+      // Without signing in, a new address and a known one get the same answer.
+      autoSignIn: !confirmFirst,
+      onExistingUserSignUp:
+        mail && (async ({ user }) => mail(user.email, "exists", link("/forgot-password"))),
       sendResetPassword:
         mail &&
         // Better Auth checks the link, then goes on to our page, with `error` when it is no longer good.
@@ -62,6 +71,11 @@ export function createAuth(
         await db.delete(schema.verification).where(eq(schema.verification.value, user.id));
         // Again, because the old password still worked until the new one was saved.
         await signOutEverywhere(user.id);
+        // The link came by email, so the address is theirs.
+        await db
+          .update(schema.user)
+          .set({ emailVerified: true })
+          .where(eq(schema.user.id, user.id));
         guessing.passwordReset(user.email, request);
       },
     },
@@ -77,6 +91,13 @@ export function createAuth(
         },
       },
       account: {
+        create: {
+          // Accounts made while no email was sent lack this mark, and need not confirm.
+          before: async (account) => {
+            if (!confirmFirst || account.providerId !== "credential") return;
+            return { data: { ...account, scope: CONFIRM_FIRST } };
+          },
+        },
         update: {
           // A reset may have saved a new password since the current one was checked.
           // shortcut: a reset between this look and the save still loses, when the library can save
@@ -91,6 +112,26 @@ export function createAuth(
       },
       session: {
         create: {
+          // The same answer as for a wrong password. Another one would tell whoever just signed up
+          // with the address that it had no account before.
+          before: async ({ userId }) => {
+            if (!confirmFirst) return;
+            const [waiting] = await db
+              .select({ id: schema.user.id })
+              .from(schema.user)
+              .innerJoin(schema.account, eq(schema.account.userId, schema.user.id))
+              .where(
+                and(
+                  eq(schema.user.id, userId),
+                  eq(schema.user.emailVerified, false),
+                  eq(schema.account.scope, CONFIRM_FIRST),
+                ),
+              )
+              .limit(1);
+            if (waiting) {
+              throw APIError.from("UNAUTHORIZED", BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD);
+            }
+          },
           // The password may have been changed after it was checked. A reset that saves it only
           // after this look ends the session itself, in `onPasswordReset`.
           after: async (session, c) => {
@@ -105,7 +146,6 @@ export function createAuth(
         },
       },
     },
-    // Signing in does not wait for this, so that older accounts keep working.
     emailVerification: {
       sendOnSignUp: !!mail,
       sendVerificationEmail:
@@ -126,7 +166,10 @@ export function createAuth(
       window: 60,
       max: 100,
       // As for signing in. Asking for an email is limited to 3 a minute without being told.
-      customRules: { "/reset-password": { window: 10, max: 3 } },
+      customRules: {
+        "/reset-password": { window: 10, max: 3 },
+        ...(confirmFirst && { "/sign-up/email": { window: 60, max: 3 } }),
+      },
     },
     plugins: [
       guessing.plugin,

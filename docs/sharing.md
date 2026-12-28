@@ -1,5 +1,7 @@
 # Sharing a video
 
+This page is about videos. You can also [share a style](styles.md#share-a-style).
+
 A share link is a public page with one video. **Anyone who has the link can watch.** No account is
 needed to watch.
 
@@ -16,7 +18,7 @@ curl -s $PICASSIO/api/v1/shares -H "Authorization: Bearer $PICASSIO_KEY" \
 ```
 
 ```json
-{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","comments":false,"url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
+{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","styleId":null,"title":"Our holiday","comments":false,"url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
 ```
 
 Open `url` in a browser. Asking again for the same video keeps the link and changes the title.
@@ -29,7 +31,7 @@ curl -s -X DELETE $PICASSIO/api/v1/shares/SHARE_ID -H "Authorization: Bearer $PI
 ```
 
 ```
-{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","comments":false,"url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
+{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","styleId":null,"title":"Our holiday","comments":false,"url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
 {"ok":true}
 ```
 
@@ -56,3 +58,18 @@ Good to know:
 - The link starts with your server's `APP_URL`. A `localhost` link works on your computer only. To
   share with others, [run a server](self-hosting.md) they can reach.
 - The page shows one file. Edit the video again, and you must export it and share the new file.
+
+## A style, from a program
+
+Send `styleId` instead of `assetId` and `title`:
+
+```sh
+curl -s $PICASSIO/api/v1/shares -H "Authorization: Bearer $PICASSIO_KEY" \
+  -H 'Content-Type: application/json' -d "{\"styleId\":\"$STYLE\"}"
+```
+
+To copy a style that somebody shared, take the last part of its link. This needs the `edit` scope:
+
+```sh
+curl -s -X POST $PICASSIO/api/v1/shares/SHARE_ID/copy -H "Authorization: Bearer $PICASSIO_KEY"
+```

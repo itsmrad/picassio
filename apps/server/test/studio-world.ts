@@ -153,7 +153,8 @@ export function studioWorld() {
   beforeAll(async () => {
     // More than a person does in a minute.
     PER_MINUTE.generate = 1000;
-    server = await testServer();
+    // Tests share it, and together they order more than a new server allows.
+    server = await testServer({ PLATFORM_LIMIT_USD: "1000" });
     const { config, jobs, runs } = server.services;
     config.ANTHROPIC_API_KEY = "test-key";
     config.FAL_KEY = "test-key";

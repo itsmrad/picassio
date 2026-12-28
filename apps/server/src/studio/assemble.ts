@@ -24,7 +24,8 @@ import {
   type ThemeRef,
 } from "@picassio/graphics";
 import { shortestMs, type Timing } from "./artist.ts";
-import { HEAD_MS, type Scene, TAIL_MS } from "./plan.ts";
+import { cameraMove } from "./camera.ts";
+import { HEAD_MS, type Scene, type Shot, TAIL_MS } from "./plan.ts";
 
 /** The narration of a scene. Without a file, the captions carry the words. */
 export interface Voiced {
@@ -359,22 +360,15 @@ function opened(graphic: GraphicSpec): GraphicSpec {
   return { ...graphic, ...(beats && { beats }) };
 }
 
+const ZOOM_IN = { shot: { camera: "Slow zoom in" } as Shot };
 function pictureClip({ picture, graphic, scene }: Piece, durationMs: number) {
   if (!picture) return { type: "graphic", graphic: { ...graphic } };
   const transform = { fit: "cover" as const };
   if (picture.kind === "image") {
-    // A slow zoom keeps a still picture alive.
-    const out = /\b(out|back|away)\b/i.test(scene.shot?.camera ?? "");
-    const [from, to] = out ? [1.08, 1] : [1, 1.08];
-    const scale = [
-      { atMs: 0, value: from!, ease: "linear" as const },
-      { atMs: durationMs, value: to!, ease: "linear" as const },
-    ];
-    return {
-      type: "image",
-      assetId: picture.id,
-      transform: { ...transform, keyframes: { scale } },
-    };
+    // Without words about a camera, a slow zoom keeps a still picture alive.
+    const about = scene.shot ? scene : ZOOM_IN;
+    const keyframes = cameraMove(about, durationMs);
+    return { type: "image", assetId: picture.id, transform: { ...transform, keyframes } };
   }
   // A clip that is too short plays slower.
   const speed = Math.min(1, Math.max(0.1, (picture.durationMs ?? durationMs) / durationMs));

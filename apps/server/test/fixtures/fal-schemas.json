@@ -1,6 +1,6 @@
 {
   "from": "https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=",
-  "checked": "2026-12-27",
+  "checked": "2026-12-28",
   "endpoints": {
     "bytedance/seedance-2.5/us/image-to-video": {
       "input": {
@@ -1472,6 +1472,1208 @@
         "type": "object"
       }
     },
+    "google/nano-banana-3": {
+      "input": {
+        "required": ["prompt"],
+        "properties": {
+          "num_images": {
+            "type": "integer",
+            "maximum": 4,
+            "minimum": 1
+          },
+          "enable_image_search": {
+            "type": "boolean"
+          },
+          "system_prompt": {
+            "type": "string",
+            "maxLength": 50000
+          },
+          "safety_tolerance": {
+            "type": "string",
+            "enum": ["1", "2", "3", "4", "5", "6"]
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sync_mode": {
+            "type": "boolean"
+          },
+          "enable_web_search": {
+            "type": "boolean"
+          },
+          "background": {
+            "type": "string",
+            "enum": ["auto", "transparent", "opaque"]
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "21:9",
+                  "16:9",
+                  "3:2",
+                  "4:3",
+                  "5:4",
+                  "1:1",
+                  "4:5",
+                  "3:4",
+                  "2:3",
+                  "9:16",
+                  "4:1",
+                  "1:4",
+                  "8:1",
+                  "1:8"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thinking_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["minimal", "medium", "high"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution": {
+            "type": "string",
+            "enum": ["1K", "2K", "4K", "8K"]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 50000
+          },
+          "output_format": {
+            "type": "string",
+            "enum": ["jpeg", "png", "webp"]
+          },
+          "limit_generations": {
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["images", "description", "usage"],
+        "properties": {
+          "images": {
+            "items": {
+              "required": ["url"],
+              "properties": {
+                "width": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "content_type": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "file_name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "height": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "url": {
+                  "type": "string"
+                },
+                "file_size": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "google/nano-banana-3/edit": {
+      "input": {
+        "required": ["prompt"],
+        "properties": {
+          "num_images": {
+            "type": "integer",
+            "maximum": 4,
+            "minimum": 1
+          },
+          "system_prompt": {
+            "type": "string",
+            "maxLength": 50000
+          },
+          "safety_tolerance": {
+            "type": "string",
+            "enum": ["1", "2", "3", "4", "5", "6"]
+          },
+          "sync_mode": {
+            "type": "boolean"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 50000
+          },
+          "resolution": {
+            "type": "string",
+            "enum": ["1K", "2K", "4K", "8K"]
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "21:9",
+                  "16:9",
+                  "3:2",
+                  "4:3",
+                  "5:4",
+                  "1:1",
+                  "4:5",
+                  "3:4",
+                  "2:3",
+                  "9:16",
+                  "4:1",
+                  "1:4",
+                  "8:1",
+                  "1:8"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thinking_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["minimal", "medium", "high"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "video_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_image_search": {
+            "type": "boolean"
+          },
+          "image_size": {
+            "anyOf": [
+              {
+                "properties": {
+                  "width": {
+                    "type": "integer",
+                    "maximum": 14142,
+                    "exclusiveMinimum": 0
+                  },
+                  "height": {
+                    "type": "integer",
+                    "maximum": 14142,
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "square_hd",
+                  "square",
+                  "portrait_4_3",
+                  "portrait_16_9",
+                  "landscape_4_3",
+                  "landscape_16_9"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_web_search": {
+            "type": "boolean"
+          },
+          "background": {
+            "type": "string",
+            "enum": ["auto", "transparent", "opaque"]
+          },
+          "mask_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output_format": {
+            "type": "string",
+            "enum": ["jpeg", "png", "webp"]
+          },
+          "image_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit_generations": {
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["images", "description", "usage"],
+        "properties": {
+          "images": {
+            "items": {
+              "required": ["url"],
+              "properties": {
+                "width": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "content_type": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "file_name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "height": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "url": {
+                  "type": "string"
+                },
+                "file_size": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "kling/v4.5-preview/image-to-video": {
+      "input": {
+        "properties": {
+          "resolution": {
+            "type": "string",
+            "enum": ["480p", "1080p"]
+          },
+          "start_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 45,
+                "minimum": 3
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 52000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_safety_checker": {
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["video"],
+        "properties": {
+          "video": {
+            "required": ["url"],
+            "properties": {
+              "file_name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "content_type": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "file_size": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "kling/v4.5-preview/reference-to-video": {
+      "input": {
+        "required": ["prompt", "image_urls"],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": ["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+          },
+          "resolution": {
+            "type": "string",
+            "enum": ["480p", "1080p"]
+          },
+          "image_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 9
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 52000
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 45,
+                "minimum": 3
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_safety_checker": {
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["video"],
+        "properties": {
+          "video": {
+            "required": ["url"],
+            "properties": {
+              "file_name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "content_type": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "file_size": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "kling/v4.5-preview/text-to-video": {
+      "input": {
+        "required": ["prompt"],
+        "properties": {
+          "aspect_ratio": {
+            "type": "string",
+            "enum": ["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+          },
+          "resolution": {
+            "type": "string",
+            "enum": ["480p", "1080p"]
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 52000
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 45,
+                "minimum": 3
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_safety_checker": {
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["video"],
+        "properties": {
+          "video": {
+            "required": ["url"],
+            "properties": {
+              "file_name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "content_type": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "file_size": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "meta/muse-image-2": {
+      "input": {
+        "required": ["prompt"],
+        "properties": {
+          "output_format": {
+            "type": "string",
+            "enum": ["jpeg", "png", "webp"]
+          },
+          "num_images": {
+            "type": "integer",
+            "maximum": 10,
+            "minimum": 1
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "image_size": {
+            "anyOf": [
+              {
+                "properties": {
+                  "height": {
+                    "type": "integer",
+                    "maximum": 14142,
+                    "exclusiveMinimum": 0
+                  },
+                  "width": {
+                    "type": "integer",
+                    "maximum": 14142,
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "square_hd",
+                  "square",
+                  "portrait_4_3",
+                  "portrait_16_9",
+                  "landscape_4_3",
+                  "landscape_16_9"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sync_mode": {
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["images"],
+        "properties": {
+          "images": {
+            "items": {
+              "required": ["url"],
+              "properties": {
+                "file_size": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "file_name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "height": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "url": {
+                  "type": "string"
+                },
+                "content_type": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "width": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "meta/muse-image-2/edit": {
+      "input": {
+        "required": ["prompt", "image_urls"],
+        "properties": {
+          "output_format": {
+            "type": "string",
+            "enum": ["jpeg", "png", "webp"]
+          },
+          "image_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "num_images": {
+            "type": "integer",
+            "maximum": 10,
+            "minimum": 1
+          },
+          "image_size": {
+            "anyOf": [
+              {
+                "properties": {
+                  "height": {
+                    "type": "integer",
+                    "maximum": 14142,
+                    "exclusiveMinimum": 0
+                  },
+                  "width": {
+                    "type": "integer",
+                    "maximum": 14142,
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "square_hd",
+                  "square",
+                  "portrait_4_3",
+                  "portrait_16_9",
+                  "landscape_4_3",
+                  "landscape_16_9"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sync_mode": {
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["images"],
+        "properties": {
+          "images": {
+            "items": {
+              "required": ["url"],
+              "properties": {
+                "file_size": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "file_name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "height": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "url": {
+                  "type": "string"
+                },
+                "content_type": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "width": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "meta/muse-video-2/image-to-video": {
+      "input": {
+        "required": ["prompt", "image_url"],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 31964
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration": {
+            "type": "integer",
+            "maximum": 30,
+            "minimum": 4
+          },
+          "resolution": {
+            "type": "string",
+            "const": "720p",
+            "enum": ["720p"]
+          },
+          "image_url": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["video"],
+        "properties": {
+          "video": {
+            "required": ["url"],
+            "properties": {
+              "file_name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "content_type": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "file_size": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "meta/muse-video-2/reference-to-video": {
+      "input": {
+        "required": ["prompt"],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000
+          },
+          "reference_audio_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+          },
+          "duration": {
+            "type": "integer",
+            "maximum": 30,
+            "minimum": 4
+          },
+          "resolution": {
+            "type": "string",
+            "const": "720p",
+            "enum": ["720p"]
+          },
+          "reference_image_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["video"],
+        "properties": {
+          "video": {
+            "required": ["url"],
+            "properties": {
+              "file_name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "content_type": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "file_size": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "meta/muse-video-2/text-to-video": {
+      "input": {
+        "required": ["prompt"],
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+          },
+          "duration": {
+            "type": "integer",
+            "maximum": 30,
+            "minimum": 4
+          },
+          "resolution": {
+            "type": "string",
+            "const": "720p",
+            "enum": ["720p"]
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["video"],
+        "properties": {
+          "video": {
+            "required": ["url"],
+            "properties": {
+              "file_name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "content_type": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "file_size": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
     "minimax/h3-max/image-to-video": {
       "input": {
         "required": ["prompt"],
@@ -1522,6 +2724,17 @@
             "minimum": 0.92,
             "type": "number",
             "maximum": 15
+          },
+          "target_audio_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1529,6 +2742,197 @@
       },
       "output": {
         "required": ["video"],
+        "properties": {
+          "video": {
+            "required": ["url"],
+            "properties": {
+              "content_type": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "file_size": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "file_name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "minimax/h3-max/reference-to-video": {
+      "input": {
+        "required": ["prompt"],
+        "properties": {
+          "prompt_expansion_mode": {
+            "type": "string",
+            "enum": ["disabled", "balanced", "quality"]
+          },
+          "reference_video_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 3
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]
+          },
+          "reference_audio_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 3
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_image_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 9
+          },
+          "sync_mode": {
+            "type": "boolean"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50000
+          },
+          "middle_image_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration": {
+            "type": "number",
+            "maximum": 15,
+            "minimum": 0.92
+          },
+          "resolution": {
+            "type": "string",
+            "enum": ["480P", "768P", "1080P"]
+          },
+          "generate_audio": {
+            "type": "boolean"
+          },
+          "enable_safety_checker": {
+            "type": "boolean"
+          },
+          "target_audio_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "\\S",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_image_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "middle_frame_time": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 15,
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_conditions": {
+            "items": {
+              "required": ["type", "url"],
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["image", "video", "audio"]
+                }
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "maxItems": 12
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      },
+      "output": {
+        "required": ["video", "seed"],
         "properties": {
           "video": {
             "required": ["url"],
@@ -1607,313 +3011,12 @@
             "minimum": 0.92,
             "type": "number",
             "maximum": 15
-          }
-        },
-        "type": "object",
-        "additionalProperties": false
-      },
-      "output": {
-        "required": ["video"],
-        "properties": {
-          "video": {
-            "required": ["url"],
-            "properties": {
-              "content_type": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "url": {
-                "type": "string"
-              },
-              "file_size": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "file_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "type": "object"
-          }
-        },
-        "type": "object"
-      }
-    },
-    "meta/muse-image-2": {
-      "input": {
-        "properties": {
-          "output_format": {
-            "type": "string",
-            "enum": ["jpeg", "png", "webp"]
           },
-          "aspect_ratio": {
+          "target_audio_url": {
             "anyOf": [
               {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "prompt": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": ["prompt"],
-        "type": "object",
-        "additionalProperties": false
-      },
-      "output": {
-        "properties": {
-          "images": {
-            "type": "array",
-            "items": {
-              "properties": {
-                "file_size": {
-                  "anyOf": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "file_name": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "height": {
-                  "anyOf": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "url": {
-                  "type": "string"
-                },
-                "content_type": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "width": {
-                  "anyOf": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": ["url"],
-              "type": "object"
-            }
-          }
-        },
-        "required": ["images"],
-        "type": "object"
-      }
-    },
-    "meta/muse-image-2/edit": {
-      "input": {
-        "properties": {
-          "output_format": {
-            "type": "string",
-            "enum": ["jpeg", "png", "webp"]
-          },
-          "image_urls": {
-            "maxItems": 10,
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1
-          },
-          "aspect_ratio": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "prompt": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": ["prompt", "image_urls"],
-        "type": "object",
-        "additionalProperties": false
-      },
-      "output": {
-        "properties": {
-          "images": {
-            "type": "array",
-            "items": {
-              "properties": {
-                "file_size": {
-                  "anyOf": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "file_name": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "height": {
-                  "anyOf": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "url": {
-                  "type": "string"
-                },
-                "content_type": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "width": {
-                  "anyOf": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": ["url"],
-              "type": "object"
-            }
-          }
-        },
-        "required": ["images"],
-        "type": "object"
-      }
-    },
-    "minimax/h3-max/reference-to-video": {
-      "input": {
-        "required": ["prompt"],
-        "properties": {
-          "aspect_ratio": {
-            "type": "string",
-            "enum": ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]
-          },
-          "image_url": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reference_image_urls": {
-            "type": "array",
-            "maxItems": 9,
-            "items": {
-              "type": "string"
-            }
-          },
-          "prompt": {
-            "minLength": 1,
-            "maxLength": 50000,
-            "type": "string"
-          },
-          "duration": {
-            "minimum": 0.92,
-            "type": "number",
-            "maximum": 15
-          },
-          "resolution": {
-            "type": "string",
-            "enum": ["480P", "768P", "1080P"]
-          },
-          "generate_audio": {
-            "type": "boolean"
-          },
-          "end_image_url": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "seed": {
-            "anyOf": [
-              {
-                "type": "integer"
+                "type": "string",
+                "minLength": 1
               },
               {
                 "type": "null"

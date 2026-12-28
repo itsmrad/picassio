@@ -1,4 +1,5 @@
 import { type AssetRef, findClip, type ProjectDoc } from "@picassio/core";
+import { create } from "zustand";
 import type { Editor } from "../editor/store.ts";
 import { whyLocked } from "../timeline/commands.ts";
 import { type MenuEntry, menuItem } from "../ui/menu.tsx";
@@ -29,6 +30,11 @@ export const longTalk = (doc: ProjectDoc, found: Found[]) =>
  * what to select when it is not.
  */
 export const SMART = {
+  tidy: {
+    title: "Clean up and caption",
+    needs: "Select a clip where someone talks.",
+    fits: (doc: ProjectDoc, found: Found[]) => found.some((f) => speaks(doc, f)),
+  },
   reframe: {
     title: "Reframe",
     needs: "Select a video or picture on the main track.",
@@ -58,6 +64,15 @@ export const SMART = {
 };
 export type SmartName = keyof typeof SMART;
 const NAMES = Object.keys(SMART) as SmartName[];
+
+/**
+ * The clips to clean up and caption as soon as their words are written down.
+ * shortcut: a reload forgets this, and one more press finishes it for free. Make it a job on the
+ * server when people close the page while they wait.
+ */
+export const useTidy = create<{ asked: { projectId: string; clipIds: string[] } | null }>(() => ({
+  asked: null,
+}));
 
 /** An edit is not started from a menu, so that its options are seen first. */
 export const smartActions = (editor: Editor): Action[] =>

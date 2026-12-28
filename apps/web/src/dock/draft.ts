@@ -59,9 +59,13 @@ export const forgetDraft = () => useDraft.setState(EMPTY, true);
 /** Only pictures and clips can start from files of the library. */
 export const takesFiles = (kind: Kind) => kind === "image" || kind === "video";
 
+/** The models for this kind. One that was replaced is only there while it is chosen. */
+export const offered = (models: MediaModel[], { kind, models: chosen }: Draft) =>
+  models.filter((m) => m.kind === kind && (!m.old || m.id === chosen[kind]));
+
 /** The chosen model, or else the first that has a key and can start from the chosen files. */
 export function modelOf(models: MediaModel[], draft: Draft): MediaModel | undefined {
-  const ofKind = models.filter((m) => m.kind === draft.kind);
+  const ofKind = offered(models, draft);
   const chosen = ofKind.find((m) => m.id === draft.models[draft.kind]);
   if (chosen) return chosen;
   const files = takesFiles(draft.kind) ? draft.references : [];
@@ -77,7 +81,7 @@ export function modelOf(models: MediaModel[], draft: Draft): MediaModel | undefi
 /** The request for one version, with only the settings this model has. */
 export function requestOf(draft: Draft, model: MediaModel, projectId: string): GenerateRequest {
   const { durationMs, references, endFrame } = draft;
-  const offered = (list: string[] | undefined, value: string | undefined) =>
+  const has = (list: string[] | undefined, value: string | undefined) =>
     value !== undefined && list?.includes(value) ? value : undefined;
   const length = model.durationMs;
   return {
@@ -85,8 +89,8 @@ export function requestOf(draft: Draft, model: MediaModel, projectId: string): G
     model: model.id,
     prompt: draft.prompt.trim(),
     projectId,
-    aspect: offered(model.aspects, draft.aspect),
-    resolution: offered(model.resolutions, draft.resolution),
+    aspect: has(model.aspects, draft.aspect),
+    resolution: has(model.resolutions, draft.resolution),
     durationMs: length && durationMs && Math.min(length.max, Math.max(length.min, durationMs)),
     voice: model.voices?.find((v) => v.id === draft.voice)?.id,
     referenceAssetIds: takesFiles(draft.kind) ? references.map((r) => r.id) : [],
@@ -108,15 +112,18 @@ export const loops = (model: MediaModel) => model.kind === "sfx" && model.provid
 /** The form, filled in with the settings something was made with. */
 export function draftFrom(request: GenerateRequest, assets: Reference[]): Partial<Draft> {
   const { kind, prompt, model, aspect, resolution, durationMs, voice } = request;
-  const { params = {}, referenceAssetIds = [] } = request;
+  const { params = {}, referenceAssetIds = [], references = [] } = request;
+  const first = references.filter((r) => r.role !== "lastFrame").map((r) => r.assetId);
+  const last = params.endFrameAssetId ?? references.find((r) => r.role === "lastFrame")?.assetId;
   const find = (id: string): Reference =>
     assets.find((a) => a.id === id) ?? { id, kind: "image", name: "Removed file" };
   return {
     kind,
     prompt,
     models: { ...useDraft.getState().models, [kind]: model },
-    references: referenceAssetIds.map(find),
-    endFrame: params.endFrameAssetId ? find(params.endFrameAssetId) : null,
+    // shortcut: the form knows no roles, so they are lost here. Until it can show them.
+    references: [...referenceAssetIds, ...first].map(find),
+    endFrame: last ? find(last) : null,
     aspect,
     resolution,
     durationMs,

@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { styleExamples, styles } from "../src/db/schema.ts";
 import type { GenerateRequest } from "../src/generate/request.ts";
+import { cameraMove } from "../src/studio/camera.ts";
 import { cutLine, voicedOf } from "../src/studio/film.ts";
 import { canMake, castPrompt, clipPrompt, framePrompt } from "../src/studio/medium.ts";
 import type { Plan, Scene } from "../src/studio/plan.ts";
@@ -78,11 +79,10 @@ const story = (recipe: Recipe) => ({
 
 type Order = GenerateRequest & { made: string };
 const orders: Order[] = [];
+const given = (order: Order) => order.references?.map((r) => r.assetId);
 const ordered = (kind: string) => orders.filter((o) => o.kind === kind);
 
 beforeEach(() => {
-  // Together these tests order more than a new server allows.
-  world.services.config.PLATFORM_LIMIT_USD = 1000;
   const { generate } = world.services;
   const makeNow = generate.makeNow.bind(generate);
   vi.spyOn(generate, "makeNow").mockImplementation(async (context, input, id, checked) => {
@@ -123,10 +123,11 @@ test("every shot is made from the same pictures, which the person sees first", a
     ["person:boaster", "person:calm-friend", "place:toy-street"].map((key) => assetOf(runId, key)),
   );
   const frame = (id: string) => orders.find((o) => o.kind === "image" && o.name?.startsWith(id))!;
-  expect(frame("s01").referenceAssetIds).toEqual([boaster, friend, street]);
-  expect(frame("s02").referenceAssetIds).toEqual([boaster, street]);
-  expect(frame("s04").referenceAssetIds).toEqual([friend, street]);
-  expect(frame("s04").prompt).toMatch(/^Image 1 shows calm friend\. Image 2 shows The place\./);
+  expect(given(frame("s01"))).toEqual([boaster, friend, street]);
+  expect(given(frame("s02"))).toEqual([boaster, street]);
+  expect(given(frame("s04"))).toEqual([friend, street]);
+  expect(frame("s04").references!.map((r) => r.name)).toEqual(["calm friend", "The place"]);
+  expect(frame("s04").prompt).toContain("calm friend: Purple figure");
   expect(frame("s04").prompt).not.toContain("calm-friend");
   expect(frame("s01").aspect).toBe("9:16");
 
@@ -135,7 +136,7 @@ test("every shot is made from the same pictures, which the person sees first", a
   expect(ordered("image")).toHaveLength(7);
   expect(ordered("video")).toHaveLength(4);
   const first = ordered("video").find((o) => o.name?.startsWith("s01"))!;
-  expect(first.referenceAssetIds).toEqual([await assetOf(runId, "frame:s01"), boaster, friend]);
+  expect(given(first)).toEqual([await assetOf(runId, "frame:s01"), boaster, friend]);
 
   const made = await project(projectId);
   expect(made.doc.canvas).toMatchObject({ width: 1080, height: 1920 });
@@ -159,9 +160,7 @@ test("a narrator speaks in one go, and only the shots that move become clips", a
   expect(provider.voices).toHaveLength(1);
   expect(ordered("video")).toHaveLength(1);
   // Nobody is in the first shot, so it is made from the place alone.
-  expect(ordered("image").find((o) => o.name?.startsWith("s01"))!.referenceAssetIds).toHaveLength(
-    1,
-  );
+  expect(ordered("image").find((o) => o.name?.startsWith("s01"))!.references).toHaveLength(1);
   const made = await project(projectId);
   const shots = clipsOf(made, "main");
   expect(shots.map((c) => c.type)).toEqual(["image", "video", "image", "image"]);
@@ -188,8 +187,8 @@ test("one shot is made again, and the others stay", async () => {
   await reach(runId, "succeeded");
   expect(orders.map((o) => o.kind)).toEqual(["image", "video"]);
   // The picture that is nearly right is changed, not made anew.
-  expect(orders[0]!.referenceAssetIds![0]).toBe(old);
-  expect(orders[0]!.prompt).toContain("Change the picture to change: Give him a green hat");
+  expect(orders[0]!.references![0]).toEqual({ assetId: old, role: "base" });
+  expect(orders[0]!.prompt).toContain("Change this: Give him a green hat");
   expect(provider.voices).toHaveLength(0);
   const after = await files();
   expect(after.map((id, i) => id === before[i])).toEqual([true, false, true, true]);
@@ -214,6 +213,46 @@ test("one shot is made again, and the others stay", async () => {
   const spoken = clipsOf(await project(projectId), "voice").filter((c) => c.id.includes("s01"));
   expect(spoken).toHaveLength(2);
 }, 60_000);
+
+test("without clips the camera moves over the pictures, and one shot can be made to move", async () => {
+  const { runId, projectId } = await like(BLOCKY_JOKE, { first: "all" }, { media: "images" });
+  await reach(runId, "succeeded");
+  expect(ordered("video")).toHaveLength(0);
+  const pictures = clipsOf(await project(projectId), "main");
+  expect(pictures.map((c) => c.type)).toEqual(Array(4).fill("image"));
+  const zooms = pictures.map((c) => c.type === "image" && c.transform.keyframes.scale!.at(-1)!);
+  // "Quick push in" is over early and comes closer than a camera that rests.
+  expect(zooms[1]).toMatchObject({ value: 1.22 });
+  expect(zooms[0]).toMatchObject({ value: 1.04 });
+
+  orders.length = 0;
+  const frame = await assetOf(runId, "frame:s02");
+  await ana("POST", `/api/runs/${runId}/scenes`, { scenes: [{ id: "s02", picture: "video" }] });
+  await reach(runId, "succeeded");
+  expect(orders.map((o) => o.kind)).toEqual(["video"]);
+  expect(given(orders[0]!)![0]).toBe(frame);
+  const after = clipsOf(await project(projectId), "main");
+  expect(after.map((c) => c.type)).toEqual(["image", "video", "image", "image"]);
+  // Back to the picture, which is still there.
+  orders.length = 0;
+  await ana("POST", `/api/runs/${runId}/scenes`, { scenes: [{ id: "s02", picture: "image" }] });
+  await reach(runId, "succeeded");
+  expect(orders).toHaveLength(0);
+  expect(clipsOf(await project(projectId), "main")[1]!.type).toBe("image");
+}, 60_000);
+
+test("a camera moves as its words say", () => {
+  const move = (camera: string) => cameraMove({ shot: { camera } as never }, 3000);
+  const ends = (list?: { value: number }[]) => list?.map((k) => k.value);
+  const right = move("Slow move to the right");
+  expect(ends(right.x)![0]).toBeGreaterThan(ends(right.x)![1]!);
+  // Its edges are never seen.
+  expect(right.scale![0]!.value - 1).toBeGreaterThan(2 * (ends(right.x)![0]! - 0.5));
+  expect(ends(move("Very slow zoom out").scale)).toEqual([1.08, 1]);
+  expect(ends(move("Still").scale)).toEqual([1, 1.04]);
+  expect(move("Tilts up").y).toBeDefined();
+  expect(move("Handheld").x!.length).toBeGreaterThan(5);
+});
 
 test("one whole shot can be seen first, and is not made or paid for again", async () => {
   const { runId } = await like(BLOCKY_JOKE, { first: "shot" });
@@ -280,7 +319,8 @@ test("the price is known before, and holds", async () => {
   const { status, body } = await ana("POST", "/api/runs/estimate", asked);
   expect(status, JSON.stringify(body)).toBe(200);
   expect(body).toMatchObject({ shots: 4, mode: "single" });
-  expect(body.picturesUsd).toBeLessThan(body.firstShotUsd);
+  expect(body.parts.pictures).toBeCloseTo(0.07, 5);
+  expect(body.picturesUsd).toBeLessThan(body.highUsd);
   expect(body.firstShotUsd).toBeLessThan(body.highUsd);
   const still = await ana("POST", "/api/runs/estimate", { ...asked, media: "images" });
   expect(still.body.highUsd).toBeLessThan(body.highUsd);
@@ -320,8 +360,9 @@ test("a video that was read is made anew, once its first part was seen", async (
   const asked = { mine: { about: "Who cooks best", cast }, first: "shot", budgetUsd: 20 };
   const price = await ana("POST", `${at}/estimate`, asked);
   expect(price.status, JSON.stringify(price.body)).toBe(200);
-  expect(price.body.pictures).toBeLessThan(price.body.all[1]);
-  expect(price.body.shot).toBeLessThan(price.body.all[1]);
+  expect(price.body.pictures).toBeLessThanOrEqual(price.body.all[1]);
+  expect(price.body.shot).toBeLessThanOrEqual(price.body.all[1]);
+  expect(price.body.parts.clips).toBe(0);
   expect(orders).toHaveLength(0);
   const { status, body } = await ana("POST", at, asked);
   expect(status, JSON.stringify(body)).toBe(201);

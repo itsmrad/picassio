@@ -13,6 +13,7 @@ import type { Database, Tx } from "../db/client.ts";
 import {
   assets as assetTable,
   jobs as jobTable,
+  shares,
   styleExamples,
   styles,
   usage,
@@ -28,7 +29,16 @@ import { storable } from "../text.ts";
 import { newWork } from "../work.ts";
 import { ANALYSER_VERSION, type Analysis, analyse, describe, withRecipe } from "./analyse.ts";
 import { combine } from "./combine.ts";
-import { FIELD_KEYS, FIELDS, type FieldKey, type Measures, type StyleValues } from "./fields.ts";
+import {
+  FIELD_KEYS,
+  FIELDS,
+  type FieldKey,
+  isFreeText,
+  type Measure,
+  type Measures,
+  measure,
+  type StyleValues,
+} from "./fields.ts";
 import { assertMayLearnFrom } from "./gate.ts";
 import { importLink, readLink } from "./import-link.ts";
 import { readLook } from "./measure/look.ts";
@@ -108,6 +118,28 @@ export function usable(style: Pick<Style, "preset" | "measured" | "chosen">) {
   };
 }
 
+/**
+ * All that leaves an account with a shared style: no moments, notes, or free text, which could show
+ * or name what is in the videos. What is certain counts as chosen, because videos that are added to
+ * a copy replace everything measured.
+ */
+export function withoutSources({
+  preset,
+  measured,
+  chosen,
+}: Pick<Style, "preset" | "measured" | "chosen">) {
+  const kept: Record<string, unknown> = {};
+  const guesses: Record<string, Measure> = {};
+  for (const key of FIELD_KEYS) {
+    if (isFreeText(key)) continue;
+    const found = measured[key];
+    if (key in chosen) kept[key] = chosen[key];
+    else if (found && found.confidence >= SURE_ENOUGH) kept[key] = found.value;
+    else if (found) guesses[key] = measure(found.value, found.confidence);
+  }
+  return { preset, measured: guesses as Measures, chosen: kept as StyleValues };
+}
+
 /** Styles and the videos they were learned from. */
 export class Styles {
   private readonly needs: Needs;
@@ -161,6 +193,31 @@ export class Styles {
       .where(and(eq(styles.id, styleId), eq(styles.ownerId, ownerId)));
     if (!style) throw notFound("Style");
     return style;
+  }
+
+  /** The style behind a public link, for whoever has the link. */
+  async shared(linkId: string) {
+    const [style] = await this.db
+      .select({
+        name: styles.name,
+        preset: styles.preset,
+        measured: styles.measured,
+        chosen: styles.chosen,
+      })
+      .from(shares)
+      .innerJoin(styles, eq(styles.id, shares.styleId))
+      .where(eq(shares.id, linkId));
+    if (!style) throw notFound("Style");
+    return { name: style.name, ...withoutSources(style) };
+  }
+
+  /** Gives this person a style of their own that no longer depends on the link. */
+  async copyShared(linkId: string, ownerId: string): Promise<Style> {
+    const [style] = await this.db
+      .insert(styles)
+      .values({ id: newId("sty"), ownerId, ...(await this.shared(linkId)) })
+      .returning();
+    return style!;
   }
 
   async update(
