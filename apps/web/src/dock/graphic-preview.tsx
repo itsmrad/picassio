@@ -26,12 +26,26 @@ async function loadPicture(assetId: string) {
   return picture;
 }
 
-let last: Promise<unknown> = Promise.resolve();
-/** One drawing at a time, with room for a click or a key in between. A gallery has dozens. */
-const myTurn = () => {
-  last = last.then(() => new Promise((resolve) => setTimeout(resolve)));
-  return last;
-};
+const waiting = new Set<() => void>();
+
+function drawSome() {
+  const until = performance.now() + 5;
+  try {
+    for (const draw of waiting) {
+      waiting.delete(draw);
+      draw();
+      if (performance.now() > until) break;
+    }
+  } finally {
+    if (waiting.size) requestAnimationFrame(drawSome);
+  }
+}
+
+/** Many still pictures can appear at once, in the gallery. A few in each frame keep it smooth. */
+function drawSoon(draw: () => void) {
+  if (!waiting.size) requestAnimationFrame(drawSome);
+  waiting.add(draw);
+}
 
 interface Props {
   spec: GraphicSpec;
@@ -53,6 +67,7 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
     const target = ref.current!;
     let frame = 0;
     let gone = false;
+    let still = () => {};
     const start = async () => {
       const text = drawableText(JSON.stringify(spec.content));
       const needs = graphicFonts({ ...spec }).flatMap((name) => fontNeeds(text, name, 400));
@@ -62,13 +77,15 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
         // A missing font is drawn with another one.
         loadFonts(needs).catch(() => {}),
       ]);
-      await myTurn();
       if (gone) return;
-      const wide = Math.round(target.clientWidth * devicePixelRatio);
-      const scale = wide / width;
-      target.width = wide;
-      target.height = Math.round(height * scale);
       const ctx = target.getContext("2d")!;
+      let scale = 1;
+      const fit = () => {
+        const wide = Math.round(target.clientWidth * devicePixelRatio);
+        scale = wide / width;
+        target.width = wide;
+        target.height = Math.round(height * scale);
+      };
       const draw = (localMs: number) => {
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
         ctx.clearRect(0, 0, width, height);
@@ -80,8 +97,14 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
         };
         drawGraphic(ctx, spec, { localMs, durationMs, width, height, image });
       };
-      if (!playing || matchMedia("(prefers-reduced-motion: reduce)").matches)
-        return draw(settledMs(durationMs));
+      if (!playing || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        still = () => {
+          fit();
+          draw(settledMs(durationMs));
+        };
+        return drawSoon(still);
+      }
+      fit();
       const from = performance.now();
       const tick = (now: number) => {
         draw(Math.max(0, now - from) % durationMs);
@@ -92,6 +115,7 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
     start();
     return () => {
       gone = true;
+      waiting.delete(still);
       cancelAnimationFrame(frame);
     };
   }, [spec, durationMs, width, height, playing]);
