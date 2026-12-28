@@ -29,9 +29,11 @@ interface Opening<T> {
   file: PreviewFile;
   value: Promise<T>;
   failed: boolean;
+  /** Set when it is open, but the file it replaces is still being read. */
+  waiting?: T;
 }
 
-class Shelf<T> {
+export class Shelf<T> {
   private readonly kind: Kind<T>;
   private readonly onProblem: (assetId: string, error: unknown) => void;
   /** Longest unused first. */
@@ -57,6 +59,7 @@ class Shelf<T> {
   /** `null` while the server is still making the file. */
   ready(assetId: string): Promise<T> | null {
     const file = this.kind.made(assetId);
+    this.takeOver(assetId);
     const open = this.get(assetId);
     // Another file is better than the open one: it takes over once it is open too.
     const settled =
@@ -71,12 +74,9 @@ class Shelf<T> {
       this.opening.set(assetId, started);
       started.value.then(
         (value) => {
-          this.opening.delete(assetId);
-          const before = this.open.get(assetId)?.value;
-          if (this.closed || (before && this.kind.busy(before))) return this.kind.close(value);
-          if (before) this.kind.close(before);
-          this.open.set(assetId, { value, file, usedAt: performance.now() });
-          this.tidy();
+          if (this.closed) return this.kind.close(value);
+          started.waiting = value;
+          this.takeOver(assetId);
         },
         (error) => {
           started.failed = true;
@@ -89,6 +89,17 @@ class Shelf<T> {
       );
     }
     return open ? Promise.resolve(open) : opening.value;
+  }
+
+  /** Puts a file that has opened in place of the one before it, unless that is being read. */
+  private takeOver(assetId: string) {
+    const { waiting, file } = this.opening.get(assetId) ?? {};
+    const before = this.open.get(assetId)?.value;
+    if (!waiting || !file || (before && this.kind.busy(before))) return;
+    this.opening.delete(assetId);
+    if (before) this.kind.close(before);
+    this.open.set(assetId, { value: waiting, file, usedAt: performance.now() });
+    this.tidy();
   }
 
   private tidy() {
@@ -107,7 +118,9 @@ class Shelf<T> {
   close() {
     this.closed = true;
     for (const { value } of this.open.values()) this.kind.close(value);
+    for (const { waiting } of this.opening.values()) if (waiting) this.kind.close(waiting);
     this.open.clear();
+    this.opening.clear();
   }
 }
 

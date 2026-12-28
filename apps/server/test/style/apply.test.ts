@@ -169,6 +169,57 @@ describe("applying a style", () => {
     expect(main(same).length).toBe(main(once).length);
   });
 
+  describe("slow zooms of an earlier style", () => {
+    const parts = ["shots"] as const;
+    const zoomed = (doc: ProjectDoc) =>
+      main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length);
+    const firsts = PRESETS.map(({ id, values }) => ({
+      id,
+      first: planStyle(project(), values, { ...context, parts }),
+    })).filter(({ first }) => zoomed(first.doc).length);
+    const nexts: Array<[string, StyleValues]> = [
+      ...PRESETS.map(({ id, values }): [string, StyleValues] => {
+        const { "zoom.driftShare": _, ...silent } = values;
+        return [id, silent];
+      }),
+      ["only a shot length", { "pace.shotMs": 4000 }],
+    ];
+
+    test("go when the next style says nothing about them, or wants none", () => {
+      expect(firsts.length).toBeGreaterThan(3);
+      const stayed: string[] = [];
+      for (const { id, first } of firsts) {
+        for (const [name, silent] of nexts) {
+          for (const style of [silent, { ...silent, "zoom.driftShare": 0 }]) {
+            const next = planStyle(first.doc, style, { ...context, parts, made: first.made });
+            const { result } = next.parts[0]!;
+            if (zoomed(next.doc).length || result !== "changed")
+              stayed.push(`${id}, then ${name} (${style["zoom.driftShare"]}): ${result}`);
+          }
+        }
+      }
+      expect(stayed).toEqual([]);
+    });
+
+    test("go too when someone set a strong zoom by hand, and that one stays", () => {
+      for (const { id, first } of firsts) {
+        const mine = main(first.doc).at(-1)!;
+        const scale = [
+          { atMs: 0, value: 1, ease: "linear" as const },
+          { atMs: mine.durationMs, value: 3, ease: "linear" as const },
+        ];
+        const patch = { transform: { keyframes: { scale } } };
+        const doc = applyOps(first.doc, [{ type: "clip.update", clipId: mine.id, patch }]);
+        for (const [name, silent] of nexts) {
+          const style = { ...silent, "zoom.driftShare": 0 };
+          const next = planStyle(doc, style, { ...context, parts, made: first.made });
+          const left = zoomed(next.doc).map((c) => c.id);
+          expect(left, `${id}, then ${name}`).toEqual([mine.id]);
+        }
+      }
+    });
+  });
+
   test("a silent demonstration stays, and so does what someone placed in a pause", () => {
     const quiet = spoken.filter((w) => w.endMs < 10_000 || w.startMs > 25_000);
     const transcripts = new Map([["talk", quiet]]);
@@ -534,6 +585,22 @@ describe("applying a style", () => {
     const { made } = first;
     const [next] = planStyle(first.doc, calm, { ...context, parts: ["shots"], made }).parts;
     expect(next!.done).toBe(`${added} cuts removed, 3 slow zooms added`);
+  });
+
+  test("captions and music that a style turns off are named, with the way back", () => {
+    const { doc, made } = planStyle(project(), fast, context);
+    const silent = { "captions.on": false, "music.on": false };
+    const { doc: after, parts } = planStyle(doc, silent, { ...context, made });
+    expect([track(after, "trk_captions").hidden, track(after, "trk_music").muted]).toEqual([
+      true,
+      true,
+    ]);
+    const done = Object.fromEntries(parts.map((p) => [p.part, p.done]));
+    expect(done.captions).toMatch(/captions are hidden.*"Show Captions" in the timeline/);
+    expect(done.music).toMatch(/music is off.*"Unmute Music" in the timeline/);
+    // Without captions there is nothing to miss.
+    const [none] = planStyle(project(), silent, { ...context, parts: ["captions"] }).parts;
+    expect(none).toMatchObject({ result: "same", done: null });
   });
 
   test("the same style again changes nothing, and says so", () => {
