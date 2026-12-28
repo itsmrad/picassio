@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -339,7 +339,7 @@ export class Generate {
       claimed = await database.db.transaction(async (tx) => {
         const [mine] = await tx
           .update(assetTable)
-          .set({ status: "processing", generation: { ...generation } })
+          .set({ status: "processing", sizeBytes: 0, generation: { ...generation } })
           .where(and(eq(assetTable.id, asset.id), eq(assetTable.status, "failed")))
           .returning();
         if (!mine) return null;
@@ -506,7 +506,7 @@ export class Generate {
     // The person pressed retry on the job itself.
     if (asset.status === "failed") asset = await this.claim(asset, tryId, false);
     // Another try has taken over, or this one had already finished.
-    if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return { assetId };
+    if (!asset || !this.isMaking(asset, tryId)) return { assetId };
     try {
       await this.make(asset, signal, progress);
       return { assetId };
@@ -557,7 +557,8 @@ export class Generate {
     };
 
     const path = assets.uploadPath(asset.id);
-    const own = `${path}.${generation.tryId}`;
+    // A file of its own, because an earlier try may still be writing.
+    const own = `${path}.${randomUUID()}`;
     const folder = await mkdtemp(join(tmpdir(), "picassio-make-"));
     try {
       const sending = { ...request, prompt: fullPrompt(request) };
@@ -604,16 +605,16 @@ export class Generate {
       // From here on it is paid for, so no error may lose the request that leads to the file.
       progress(0.92, "Saving");
       await mkdir(dirname(path), { recursive: true });
-      // A file of its own, because an earlier try may still be writing.
       const mime = await this.saveFile(made.source, own, signal);
-      // Refuses when another try has taken over, or both would hand in the file.
-      await save(generation.sent);
-      await rename(own, path);
-      const { size: sizeBytes } = await stat(path);
+      const { size: sizeBytes } = await stat(own);
       const { transcript, requestId } = made;
-      const madeSha256 = await hashOf(createReadStream(path));
+      const madeSha256 = await hashOf(createReadStream(own));
       // Together, or a file could be there that nobody ever reads.
       return await database.db.transaction(async (tx) => {
+        // Nobody can take over from here on, or both would hand in a file.
+        if (!(await this.holdTry(tx, asset.id, generation.tryId)))
+          throw new Error("Another try has taken over.");
+        await rename(own, path);
         const file = { mime: mime ?? made.mime, sizeBytes, ...(transcript && { transcript }) };
         await assets.update(asset.id, file, tx);
         await recordResult(tx, usageId, { outcome: "made", reason: null, madeSha256, requestId });
@@ -675,12 +676,27 @@ export class Generate {
 
   /** Marks the asset as failed, and gives the money back unless the provider may have charged. */
   private async fail({ id }: Asset, tryId: string, error: string | null) {
-    const { assets, spending } = this.deps;
+    const { assets, database, spending } = this.deps;
     const asset = await assets.forCleanUp(id);
-    if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return false;
+    if (!asset || !this.isMaking(asset, tryId)) return false;
     await spending.resume(generationOf(asset).usageId).close();
-    await assets.update(id, { status: "failed", error });
-    return true;
+    return database.db.transaction(async (tx) => {
+      // Its file may have arrived in the meantime.
+      if (!(await this.holdTry(tx, id, tryId))) return false;
+      await assets.update(id, { status: "failed", error }, tx);
+      return true;
+    });
+  }
+
+  /** Whether this try still works on the asset, and has not handed in its file. */
+  private isMaking(asset: Asset, tryId: string) {
+    return asset.status === "processing" && !asset.sizeBytes && generationOf(asset).tryId === tryId;
+  }
+
+  /** The same, and it stays so until the transaction ends. */
+  private async holdTry(tx: Tx, id: string, tryId: string) {
+    const [asset] = await tx.select().from(assetTable).where(eq(assetTable.id, id)).for("update");
+    return !!asset && this.isMaking(asset, tryId);
   }
 
   // Checking a request -------------------------------------------------------------------------
