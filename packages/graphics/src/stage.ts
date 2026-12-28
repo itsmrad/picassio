@@ -1,5 +1,5 @@
 import type { Region } from "@picassio/render/east";
-import { contrast } from "./color.ts";
+import { contrast, mix } from "./color.ts";
 import { clamp01, EASE, hash, random } from "./ease.ts";
 import { type Enter, type Ground, type Palette, paletteFor, type Theme } from "./theme.ts";
 import type { Role } from "./type.ts";
@@ -199,6 +199,16 @@ export class Stage {
     const first = Math.min(this.after(firstMs), this.durationMs * 0.2);
     const last = Math.max(first, this.durationMs - Math.max(1300, this.durationMs * 0.28));
     return count < 2 ? first : first + ((last - first) * index) / (count - 1);
+  }
+
+  /** When the place of item `index` shows, pale and without its words, however late those come. */
+  place(index: number): number {
+    return this.after(150 + index * 90);
+  }
+
+  /** The colour of a place that still waits for its words. */
+  get pale(): string {
+    return mix(this.colors.bg, this.colors.muted, 0.25);
   }
 
   /** The item being talked about now, or -1 before the first. */
