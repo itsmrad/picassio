@@ -2,6 +2,8 @@ import type { ProjectDoc } from "@picassio/core";
 import { lostGraphics } from "@picassio/render";
 import { clock } from "./clock.ts";
 
+export { readGraphic } from "@picassio/graphics";
+
 /** Warns about graphics that stay empty. `clipIds` limits it to some clips. */
 export function LostGraphics({
   doc,

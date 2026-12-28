@@ -1,7 +1,7 @@
 import { type AssetRef, type Clip, isSourced, type Track } from "@picassio/core";
-import { readGraphic } from "@picassio/graphics";
+import type { readGraphic } from "@picassio/graphics";
 import { VolumeX } from "lucide-react";
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
 import { gainToY } from "./drag.ts";
 import { HEADER_PX, SOUND_PX, spoken, useView } from "./view.ts";
@@ -37,6 +37,20 @@ export function clipName(clip: Clip, assets: Record<string, AssetRef>): string {
   return assets[clip.assetId]?.name ?? "File missing";
 }
 
+/** Whether a graphic stays empty. What reads graphics is large, so it loads after the timeline. */
+function useIsLost(clip: Clip): boolean {
+  const [read, setRead] = useState<typeof readGraphic>();
+  const isGraphic = clip.type === "graphic";
+  useEffect(() => {
+    if (!isGraphic) return;
+    import("../dock/lost-graphics.tsx").then(
+      (loaded) => setRead(() => loaded.readGraphic),
+      () => {},
+    );
+  }, [isGraphic]);
+  return isGraphic && !!read && !read(clip.graphic);
+}
+
 export interface ClipViewProps {
   clip: Clip;
   track: Track;
@@ -64,7 +78,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   span.width = Math.min(width - 1, to - left) - span.left;
   const roomy = width >= COLORLESS_PX;
   const pictured = clip.type === "video" || clip.type === "image";
-  const lost = clip.type === "graphic" && !readGraphic(clip.graphic) ? "Can't be shown" : "";
+  const lost = useIsLost(clip) ? "Can't be shown" : "";
   const missing = lost || ("assetId" in clip && !asset);
   const sounds = isSourced(clip) && (clip.type === "audio" || !!asset?.hasAudio);
   const off = track.hidden || (sounds && (track.muted || clip.muted) && clip.type === "audio");
