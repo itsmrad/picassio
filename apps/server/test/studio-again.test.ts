@@ -193,7 +193,8 @@ test("a scene can be made again after its picture was moved", async () => {
   await reach(runId, "succeeded");
   const twice = await project(projectId);
   expect(titles(twice)).toEqual(swapped);
-  const voiceOf = (made: typeof once) => clipsOf(made, "voice").find((c) => c.id.includes("_s02_"))!;
+  const voiceOf = (made: typeof once) =>
+    clipsOf(made, "voice").find((c) => c.id.includes("_s02_"))!;
   expect(voiceOf(twice).startMs).toBe(voiceOf(once).startMs);
 });
 
