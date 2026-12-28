@@ -4,7 +4,7 @@ jobs:
   measure:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { what: [read] } }
+    strategy: { fail-fast: false, matrix: { what: [prof, pool, plain] } }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -22,8 +22,9 @@ jobs:
           $FFMPEG_PATH -v error -f lavfi -i "gradients=s=1920x1080:r=25:d=62:speed=0.02:n=6,noise=alls=5:allf=t" -f lavfi -i "sine=300:d=62" -c:v libx264 -preset veryfast -b:v 4M -g 125 -c:a aac /tmp/film.mp4
           ls -la /tmp/film.mp4
           cd apps/server
+          use() { cp zz-var/$1/*.ts src/media/; echo "frames == $1"; }
           case ${{ matrix.what }} in
-            read) for a in "20 plain" "20 plain nofonts" "20 captions"; do node zz-prof.ts /tmp/film.mp4 $a; done;;
-            pool-captions) for i in 1 2; do for t in "1 4" "2 4" "2 2" "3 2" "4 2"; do node zz-pool.ts /tmp/film.mp4 48 $t; done; done;;
-            pool-plain) for i in 1 2; do for t in "1 4" "2 4" "2 2" "3 2"; do PLAIN=1 node zz-pool.ts /tmp/film.mp4 48 $t; done; done;;
+            prof) for v in v0 v1 v2; do use $v; node zz-prof.ts /tmp/film.mp4 20 captions; done;;
+            pool) for i in 1 2 3; do for v in v0 v1 v2; do use $v; node zz-pool.ts /tmp/film.mp4 48 1 4; done; done;;
+            plain) for i in 1 2 3; do for v in v0 v1 v2; do use $v; PLAIN=1 node zz-pool.ts /tmp/film.mp4 48 1 4; done; done;;
           esac
