@@ -52,7 +52,7 @@ export class ProviderKeys {
     }
     const { envKey } = PROVIDERS[provider];
     const key = envKey && this.config[envKey];
-    return key ? { key, paidBy: "platform" } : null;
+    return key ? { key: String(key), paidBy: "platform" } : null;
   }
 
   /** Whether there is a key, without opening it: a broken one is reported when it is used. */

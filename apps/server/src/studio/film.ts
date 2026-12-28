@@ -224,8 +224,13 @@ export class Filming {
   }
 
   /** Without a key for one, the captions carry the words. A person who chose one hears of it. */
-  private async voiceModel({ voice }: StudioRequest, ownerId: string): Promise<string | null> {
-    const models = this.deps.generate.models("voice");
+  private async voiceModel(
+    { voice, language }: StudioRequest,
+    ownerId: string,
+  ): Promise<string | null> {
+    const models = this.deps.generate
+      .models("voice")
+      .filter((m) => !m.languages || m.languages.includes(language.split("-")[0]!));
     const id = voice !== "none" && voice?.model;
     if (!id) return this.withKey(models, ownerId);
     const found = models.filter((m) => m.id === id);

@@ -1,5 +1,5 @@
 import type { Ai } from "../ai/ai.ts";
-import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
+import { isMadeHere, PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import type { MediaModel } from "./catalog.ts";
 import { CHECKING_PROVIDERS, whyUnchecked } from "./people.ts";
 import { MediaKind } from "./request.ts";
@@ -31,7 +31,7 @@ const anyOf = new Intl.ListFormat("en", { type: "disjunction" });
 /** The services that make these, such as "fal, OpenAI, or Google Gemini", to add a key for. */
 export const makersOf = (models: MediaModel[]) =>
   named(
-    [...new Set(models.filter((m) => !m.old).map((m) => m.provider))].filter((p) => p !== "server"),
+    [...new Set(models.filter((m) => !m.old).map((m) => m.provider))].filter((p) => !isMadeHere(p)),
   );
 const named = (providers: ProviderId[]) => anyOf.format(providers.map((p) => PROVIDERS[p].label));
 
@@ -44,6 +44,7 @@ export async function whatIsReady(
   const connected = new Set<ProviderId>(keys.filter((k) => k.saved || k.shared).map((k) => k.id));
   // Its models are only offered when it can make them.
   connected.add("server");
+  connected.add("server-voice");
   const cannotSing = connected.has("elevenlabs") && !(await ai.keys.maySing(ownerId));
   const unchecked = await whyUnchecked(ai, ownerId);
   const isChecked = !unchecked;
@@ -59,7 +60,7 @@ export async function whatIsReady(
       .sort((a, b) => Number(b.ready) - Number(a.ready));
     const isMade = models.some((m) => m.ready);
     if (isMade && isChecked) return { models };
-    const makers = [...new Set(models.map((m) => m.provider))].filter((p) => p !== "server");
+    const makers = [...new Set(models.map((m) => m.provider))].filter((p) => !isMadeHere(p));
     const both = makers.filter((p) => CHECKING_PROVIDERS.includes(p));
     const checkers = named(CHECKING_PROVIDERS);
     const cannot = `Nothing here can make ${MADE[kind]} yet.`;
