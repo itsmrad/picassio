@@ -10,6 +10,7 @@ export const newId = (
     | "clip"
     | "ast"
     | "mrk"
+    | "cmt"
     | "op"
     | "run"
     | "tsk"
@@ -20,3 +21,6 @@ export const newId = (
     | "cht"
     | "msg",
 ) => `${prefix}_${make()}`;
+
+/** The name of a project until a person or a finished video gives it one. */
+export const UNTITLED = "Untitled project";

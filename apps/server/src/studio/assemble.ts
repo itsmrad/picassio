@@ -212,7 +212,10 @@ class Draft {
     const { scene, picture } = piece;
     if (picture) this.asset(picture);
     const base = { id: this.id(scene.id, "picture"), name: scene.headline };
-    const clip = { ...pictureClip(piece, at.durationMs), ...base, ...at } as Clip;
+    const opens = !picture && !at.startMs;
+    const shown = opens ? { ...piece, graphic: opened(piece.graphic) } : piece;
+    const offsetMs = opens ? OPENED_MS : 0;
+    const clip = { ...pictureClip(shown, at.durationMs), offsetMs, ...base, ...at } as Clip;
     this.add({ type: "clip.add", trackId, clip });
   }
 
@@ -291,6 +294,15 @@ class Draft {
     const free = [first, ...mine].find((id) => this.isFree(id, startMs, durationMs));
     return free ?? this.newTrack(role);
   }
+}
+
+/** By then the first item of a graphic is there. */
+const OPENED_MS = 800;
+
+/** The video starts on a picture, not on an empty frame. Items still come as they are said. */
+function opened(graphic: GraphicSpec): GraphicSpec {
+  const beats = graphic.beats?.map((ms) => ms + OPENED_MS);
+  return { ...graphic, ...(beats && { beats }) };
 }
 
 function pictureClip({ picture, graphic }: Piece, durationMs: number) {
