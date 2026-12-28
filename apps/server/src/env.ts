@@ -78,7 +78,7 @@ const Env = z.object({
   IMPORT_COOKIES_FILE: z.string().optional(),
   /** Models that run on this machine. Downloaded when first needed. */
   MODELS_DIR: z.string().default(join(homedir(), ".cache/picassio/models")),
-  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(3),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()
