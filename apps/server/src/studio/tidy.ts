@@ -49,6 +49,7 @@ export function tidy(content: Content, cast: string[], language: string): Conten
 }
 
 const SCALE = String.raw`(thousand|million|billion|trillion|lakh|crore)s?\b`;
+const WRITTEN = new RegExp(String.raw`\b${SCALE}`, "i");
 /** "Cost, in millions", "Cost (in millions)", and "Savings in thousands of dollars". */
 const NOTED = new RegExp(String.raw`\bin ${SCALE}`, "i");
 const NOTED_OF = new RegExp(String.raw`\b(in) ${SCALE} of\b`, "i");
@@ -75,6 +76,8 @@ export function inSaidSize(content: Content, said: string, language: string): Co
   const noted = Object.values(content)
     .map((text) => typeof text === "string" && text.match(NOTED)?.[1]?.toLowerCase())
     .find(Boolean);
+  // "Population (billions)" says its size, and a size beside the figure would say it twice.
+  if (!noted && WRITTEN.test(JSON.stringify(content))) return content;
   const word = noted || (!values.some(isSaid) && LARGE.find(saidWith));
   if (!word) return content;
 

@@ -324,6 +324,11 @@ test("a figure stands on screen in the size in which it is said", () => {
     ["It took 3 years and $3 million.", { value: 3, suffix: " years", label: "To build" }],
     ["It cost ₹50 crore.", { value: 50, prefix: "₹", suffix: " Cr", label: "Cost" }],
     ["It cost $50 million.", { value: 50, prefix: "$", suffix: " mn", label: "Cost, in millions" }],
+    [
+      "From 1.2 billion it grew to 8.2 billion people.",
+      { title: "Population (billions)", bars: [{ value: 1.2 }, { value: 8.2 }] },
+    ],
+    ["It cost $50 million.", { value: 50, prefix: "$", label: "Cost ($ millions)" }],
     ["24 lamps in millions of homes.", { value: 24, label: "Lamps in millions of homes" }],
   ];
   for (const [said, shown] of kept)
