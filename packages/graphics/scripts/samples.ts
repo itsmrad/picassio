@@ -5,6 +5,24 @@ type Sample = Partial<GraphicSpec> & Pick<GraphicSpec, "content">;
 
 /** Content that needs more than a template's own example, such as photos. */
 const MORE: Record<string, Sample[]> = {
+  sentence: [
+    {
+      variant: "centre",
+      content: {
+        lines: [
+          { text: "The city _ never sleeps", image: "street" },
+          { text: "It only *waits*" },
+          { text: "It waits for *rain*" },
+        ],
+      },
+    },
+    {
+      variant: "window",
+      content: {
+        lines: [{ text: "DESERT", image: "desert" }, { text: "It was a *lake* once" }],
+      },
+    },
+  ],
   quote: [
     {
       variant: "portrait",

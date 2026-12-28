@@ -4,6 +4,7 @@ import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resi
 import { useLocation } from "wouter";
 import { useAssetNews } from "../dock/assets.ts";
 import { Dock } from "../dock/dock.tsx";
+import { useWatchedFiles } from "../dock/import.ts";
 import { forgetDraft } from "../dock/kept-draft.ts";
 import { startDock, startsWithBrief, useDock } from "../dock/open.ts";
 import { useRecordings } from "../dock/recording.ts";
@@ -93,7 +94,9 @@ export default function EditorPage({ projectId }: { projectId: string }) {
       {
         "project.revision": (event) => void catchUp(event.revision as number),
         "project.renamed": (event) => setName(event.name as string),
-        "project.access": (event) => event.id === projectId && check(),
+        // The last word of a stream that ends names only the project of this page.
+        "project.access": ({ id, episodes = [] }) =>
+          [id, ...(episodes as string[])].includes(projectId) && check(),
       },
       () => void catchUp(),
       // The computer may have slept while the person was removed.
@@ -189,7 +192,9 @@ function Workspace() {
   useRecordings();
   const told = useEditor((s) => s.told);
   const isViewer = useEditor((s) => s.role === "viewer");
-  useAssetNews(useEditor((s) => s.projectId));
+  const projectId = useEditor((s) => s.projectId);
+  useAssetNews(projectId);
+  useWatchedFiles(projectId);
   return (
     <div className="flex h-full flex-col gap-px">
       <p aria-live="polite" data-told className="sr-only">

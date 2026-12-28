@@ -11,12 +11,13 @@ import {
 import { textCache } from "@picassio/render/text-cache";
 import { alpha, mix, textOn } from "./color.ts";
 import { clamp01, EASE } from "./ease.ts";
+import { exposed } from "./exposure.ts";
 import { line, roundRect } from "./shapes.ts";
 import type { Box, Stage } from "./stage.ts";
 import type { Enter } from "./theme.ts";
 import { type FontStyle, fontFor, isJoinedScript, ROLES, type Role } from "./type.ts";
 
-interface PlacedWord {
+export interface PlacedWord {
   text: string;
   width: number;
   /** One of the `*starred*` words. */
@@ -109,7 +110,8 @@ function readWords(text: string): (Word & { strong?: boolean })[] {
   });
 }
 
-const RTL = /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u;
+/** Whether a text starts at the right. */
+export const RTL = /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u;
 const layouts = textCache<TextLayout>(800);
 
 /** Whether this is the canvas of lint, which draws nothing. */
@@ -215,7 +217,7 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
 }
 
 /** Where line `index` sits. Capitals are centred in the line box. */
-const baseline = (l: TextLayout, index: number) =>
+export const baseline = (l: TextLayout, index: number) =>
   l.box.y + l.lineHeight * index + l.lineHeight / 2 + l.size * 0.35;
 
 /** Where the line under a figure may start. In some typefaces 3, 4, 5, 7, and 9 hang below their line. */
@@ -274,11 +276,12 @@ export function drawLayout(s: Stage, l: TextLayout, motion: Motion = {}): TextLa
   const enter = at === -Infinity ? "none" : (motion.enter ?? s.enterStyle());
   const emphasisAt = at === -Infinity ? -Infinity : at + landing(s, l, motion) + s.after(120);
   const stressed = l.words.some((w) => w.strong);
-  if (stressed) drawEmphasis(s, l, emphasisAt, opacity, "under");
+  const marked = s.grow(emphasisAt, 420);
+  if (stressed) drawEmphasis(s, l, marked, opacity, "under");
   if (enter === "type") typeWords(s, l, at, color, opacity, emphasisAt);
   else
     for (const word of l.words) drawWord(s, l, word, enter, at, motion, color, opacity, emphasisAt);
-  if (stressed) drawEmphasis(s, l, emphasisAt, opacity, "over");
+  if (stressed) drawEmphasis(s, l, marked, opacity, "over");
   ctx.restore();
   return l;
 }
@@ -294,9 +297,9 @@ export function text(
   return drawLayout(s, layout(s, value ?? "", room, options), motion);
 }
 
-function wordColor(s: Stage, word: PlacedWord, base: string, emphasisAt: number): string {
+/** The colour of a word whose stress has come in as far as `p`. */
+export function wordColor(s: Stage, word: PlacedWord, base: string, p: number): string {
   if (!word.strong) return base;
-  const p = s.grow(emphasisAt, 300);
   const { colors } = s;
   switch (s.theme.emphasis) {
     case "plate":
@@ -338,81 +341,107 @@ function drawWord(
   const by = motion.by ?? "line";
   const unit = by === "line" ? word.line : by === "word" ? word.index : 0;
   const start = at + s.after(unit * (motion.stagger ?? STAGGER[by]));
-  let color = wordColor(s, word, base, emphasisAt);
-  let shown = opacity;
+  let color = wordColor(s, word, base, s.grow(emphasisAt, 300));
+  const shown = opacity;
   if (motion.wordTimes) {
     const spoken = s.progress((motion.wordTimes[word.index] ?? 0) - 60, 160);
     color = mix(mix(s.colors.bg, s.colors.muted, 0.55), color, spoken);
   }
-  let x = word.x;
-  let dy = 0;
-  let scale = 1;
-  let clipTo: Box | null = null;
-  if (enter !== "none") {
-    const length = motion.length ?? LENGTH[enter as Enter];
-    const p = s.progress(start, length);
-    if (p <= 0) return;
-    if (p < 1) {
-      const settle = 1 - s.arrive(start, length);
-      const quick = clamp01(p * 2.5);
-      if (enter === "mask") {
-        dy = l.lineHeight * 1.05 * (1 - EASE.out(p));
-        clipTo = {
-          x: word.x - l.size,
-          y: y - l.size,
-          w: word.width + l.size * 2,
-          h: l.size * 1.34,
-        };
-      } else if (enter === "slide") {
-        x -= 90 * s.u * settle;
-        shown *= quick;
-      } else if (enter === "pop") {
-        scale = 1 - 0.35 * settle;
-        dy = l.size * 0.22 * settle;
-        shown *= quick;
-      } else if (enter === "stamp") scale = 1 + 0.22 * (1 - EASE.out(p));
-      else if (enter === "fade") {
-        shown *= EASE.soft(p);
-        dy = 10 * s.u * (1 - EASE.soft(p));
-      } else if (enter === "wipe") {
-        const line = l.lines[word.line]!;
-        const edge = line.width * 1.04 * EASE.inOut(p);
-        clipTo = {
-          x: line.x - l.size * 0.1,
-          y: y - l.size * 1.1,
-          w: edge + l.size * 0.1,
-          h: l.size * 1.6,
-        };
+  const paint = ({ x, dy, scale, shown: visible, clipTo }: Pose, share: number) => {
+    const seen = visible * shown * share;
+    ctx.save();
+    if (clipTo) {
+      ctx.beginPath();
+      ctx.rect(clipTo.x, clipTo.y, clipTo.w, clipTo.h);
+      ctx.clip();
+    }
+    if (scale !== 1) {
+      // The whole line grows from its own middle, so words keep their spacing.
+      const line = l.lines[word.line]!;
+      const cx = by === "word" ? word.x + word.width / 2 : line.x + line.width / 2;
+      const cy = y - l.size * 0.35;
+      ctx.translate(cx, cy);
+      ctx.scale(scale, scale);
+      ctx.translate(-cx, -cy);
+    }
+    if (word.strong && s.theme.emphasis === "offset") {
+      const p = s.grow(emphasisAt, 260);
+      if (p > 0) {
+        ctx.fillStyle = alpha(s.ground === "accent" ? s.colors.surface : s.colors.accent2, seen);
+        const shift = l.size * 0.055 * p;
+        ctx.fillText(word.text, x + shift, y + dy + shift);
+        color = mix(base, s.colors.accentText, p);
       }
     }
-  }
-  ctx.save();
-  if (clipTo) {
-    ctx.beginPath();
-    ctx.rect(clipTo.x, clipTo.y, clipTo.w, clipTo.h);
-    ctx.clip();
-  }
-  if (scale !== 1) {
-    // The whole line grows from its own middle, so words keep their spacing.
+    ctx.fillStyle = seen >= 1 ? color : alpha(color, seen);
+    ctx.fillText(word.text, x, y + dy);
+    ctx.restore();
+  };
+  exposed(
+    s,
+    (stage) => poseOf(stage, l, word, enter, start, motion.length),
+    (a, b) => Math.hypot(b.x - a.x, b.dy - a.dy) + Math.abs(b.scale - a.scale) * word.width,
+    paint,
+  );
+}
+
+interface Pose {
+  x: number;
+  dy: number;
+  scale: number;
+  shown: number;
+  clipTo: Box | null;
+}
+
+/** Where a word is on its way in. null before it starts. */
+function poseOf(
+  s: Stage,
+  l: TextLayout,
+  word: PlacedWord,
+  enter: Enter | "none",
+  start: number,
+  given?: number,
+): Pose | null {
+  const pose: Pose = { x: word.x, dy: 0, scale: 1, shown: 1, clipTo: null };
+  if (enter === "none") return pose;
+  const y = baseline(l, word.line);
+  const length = given ?? LENGTH[enter];
+  const p = s.progress(start, length);
+  if (p <= 0) return null;
+  if (s.arrive(start, length) === 1) return pose;
+  const settle = 1 - s.arrive(start, length);
+  const out = s.soft ? s.grow(start, length) : EASE.out(p);
+  const quick = clamp01(p * 2.5);
+  if (enter === "mask") {
+    pose.dy = l.lineHeight * 1.05 * (1 - out);
+    pose.clipTo = {
+      x: word.x - l.size,
+      y: y - l.size,
+      w: word.width + l.size * 2,
+      h: l.size * 1.34,
+    };
+  } else if (enter === "slide") {
+    pose.x -= 90 * s.u * settle;
+    pose.shown = quick;
+  } else if (enter === "pop") {
+    pose.scale = 1 - 0.35 * settle;
+    pose.dy = l.size * 0.22 * settle;
+    pose.shown = quick;
+  } else if (enter === "stamp") pose.scale = 1 + 0.22 * (1 - out);
+  else if (enter === "fade") {
+    pose.shown = EASE.soft(p);
+    pose.dy = 10 * s.u * (1 - EASE.soft(p));
+  } else if (enter === "wipe") {
     const line = l.lines[word.line]!;
-    const cx = by === "word" ? word.x + word.width / 2 : line.x + line.width / 2;
-    const cy = y - l.size * 0.35;
-    ctx.translate(cx, cy);
-    ctx.scale(scale, scale);
-    ctx.translate(-cx, -cy);
+    const edge = line.width * 1.04 * (s.soft ? out : EASE.inOut(p));
+    pose.clipTo = {
+      x: line.x - l.size * 0.1,
+      y: y - l.size * 1.1,
+      w: edge + l.size * 0.1,
+      h: l.size * 1.6,
+    };
   }
-  if (word.strong && s.theme.emphasis === "offset") {
-    const p = s.grow(emphasisAt, 260);
-    if (p > 0) {
-      ctx.fillStyle = alpha(s.ground === "accent" ? s.colors.surface : s.colors.accent2, shown);
-      const shift = l.size * 0.055 * p;
-      ctx.fillText(word.text, x + shift, y + dy + shift);
-      color = mix(base, s.colors.accentText, p);
-    }
-  }
-  ctx.fillStyle = shown >= 1 ? color : alpha(color, shown);
-  ctx.fillText(word.text, x, y + dy);
-  ctx.restore();
+  return pose;
 }
 
 /** Letters appear one by one behind a block cursor. */
@@ -432,7 +461,7 @@ function typeWords(
     if (left <= 0) break;
     const letters = characters(word.text);
     const part = left >= letters.length ? word.text : letters.slice(0, left).join("");
-    const color = wordColor(s, word, base, emphasisAt);
+    const color = wordColor(s, word, base, s.grow(emphasisAt, 300));
     ctx.fillStyle = opacity >= 1 ? color : alpha(color, opacity);
     ctx.fillText(part, word.x, baseline(l, word.line));
     const width = part === word.text ? word.width : ctx.measureText(part).width;
@@ -452,17 +481,16 @@ function typeWords(
 }
 
 /** Marks behind or around stressed words, one per run of words on a line. */
-function drawEmphasis(
+export function drawEmphasis(
   s: Stage,
   l: TextLayout,
-  at: number,
+  p: number,
   opacity: number,
   layer: "under" | "over",
 ) {
   const style = s.theme.emphasis;
   const isUnder = style === "marker" || style === "plate";
   if ((layer === "under") !== isUnder) return;
-  const p = s.grow(at, 420);
   if (p <= 0 || style === "color" || style === "offset") return;
   const { ctx, colors } = s;
   const runs: { x: number; right: number; line: number }[] = [];
@@ -533,7 +561,8 @@ function drawEmphasis(
   }
 }
 
-function record(s: Stage, l: TextLayout, color: string, motion: Motion, opacity: number) {
+/** Tells lint about a text, whether or not it is drawn by `drawLayout`. */
+export function record(s: Stage, l: TextLayout, color: string, motion: Motion, opacity: number) {
   s.records?.push({
     text: l.source.replaceAll("*", ""),
     role: l.options.role,

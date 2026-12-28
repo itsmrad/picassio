@@ -6,7 +6,7 @@ import { FIELDS } from "../fields.ts";
 
 /** What only eyes can tell, asked once per video about one sheet of pictures. */
 
-const MODEL = "anthropic/claude-sonnet-5-6";
+export const LOOK_MODEL = "anthropic/claude-sonnet-5-6";
 
 const pick = FIELDS;
 export const Look = z.object({
@@ -49,9 +49,10 @@ export async function readLook(
   sheet: Buffer,
   about: { times: number[]; durationMs: number; transcript: string | null },
   signal?: AbortSignal,
+  model = LOOK_MODEL,
 ): Promise<Look> {
   const { output } = await generateText({
-    model: await ai.model(context, MODEL),
+    model: await ai.model(context, model),
     maxOutputTokens: 1500,
     maxRetries: 1,
     abortSignal: signal,

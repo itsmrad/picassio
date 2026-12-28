@@ -11,6 +11,8 @@ export interface Option {
   note: string;
   /** Shown at the right, such as a price. */
   aside?: string;
+  /** Why it does not work now. Said in place of the note. */
+  problem?: string;
   disabled?: boolean;
 }
 
@@ -123,7 +125,9 @@ export function Picker({
                     <span className="min-w-0 break-words">{o.label}</span>
                     <span className="flex-none text-sm text-text-2">{o.aside}</span>
                   </span>
-                  <span className="block text-sm text-text-2">{o.note}</span>
+                  <span className={`block text-sm ${o.problem ? "text-warn" : "text-text-2"}`}>
+                    {o.problem ? `Not ready. ${o.problem}` : o.note}
+                  </span>
                 </span>
               </DropdownMenu.RadioItem>
             ))}

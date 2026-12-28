@@ -109,7 +109,8 @@ export const rude = tell(
         see("green", "baker mayor", "full", {
           angle: 0,
           on: "baker",
-          does: [act("baker", "point", { to: "mayor" })],
+          ...wet,
+          does: [act("mayor", "cover-face", { at: 0 }), act("baker", "point", { to: "mayor" })],
           people: { baker: { feeling: "angry" }, mayor: { at: [0.4, 1.2] } },
         }),
         see("green", "mayor", "medium", {

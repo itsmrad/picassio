@@ -27,6 +27,10 @@ export interface GraphicTemplate<C = unknown> {
   overlay?: boolean;
   /** Puts its own solid block behind its words over footage. Others get a veil over the frame. */
   ownPlate?: boolean;
+  /** Its words or its mouths follow the voice, so it needs to know when each word is said. */
+  voiced?: boolean;
+  /** The edition it came with. It never moved in an older way. */
+  since?: number;
   draw(s: Stage, content: C): void;
 }
 

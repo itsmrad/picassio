@@ -88,7 +88,7 @@ export function carryOn(
     if (!changes) return;
     problems.push(...missing(shot));
     const acting = new Acting(shot);
-    problems.push(...acting.rushed, ...goesToOwn(shot, acting));
+    problems.push(...acting.rushed);
     const end = shot.seconds;
     for (const prop of shot.place.props) {
       if (!prop.id || acting.things.has(prop.id)) continue;
@@ -135,22 +135,6 @@ function looksOn(shot: PlannedShot, who: string, id: string) {
   const [x, z] = rest.at ?? [0, 0];
   const turned = was && { facing: (Math.atan2(was[0] - x, was[2] - z) * 180) / Math.PI };
   shot.people = { ...shot.people, [who]: { ...rest, ...turned } };
-}
-
-/** Whoever turns or goes to what is in their own hand, which goes along with them. */
-function goesToOwn({ id, does, cast }: PlannedShot, acting: Acting): string[] {
-  return does
-    .filter(
-      (d) =>
-        ["turn", "walk", "run", "sneak"].includes(d.do) &&
-        !!cast[d.who] &&
-        typeof d.to === "string" &&
-        acting.things.held(d.who, d.at)?.id === d.to,
-    )
-    .map(
-      (d) =>
-        `shot ${id}: ${d.who} does ${d.do} to "${d.to}", which is in their own hand. Use somebody, another thing, or a point.`,
-    );
 }
 
 /** Deeds that speak of things that are nowhere. */

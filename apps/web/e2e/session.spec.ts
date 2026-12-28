@@ -80,16 +80,22 @@ test("a session that ends asks to sign in again, and keeps the edits", async ({ 
   expect(await savedTitles(page)).toEqual(["Kept"]);
 });
 
-test("another account in another tab does not take the edits away", async ({ page }) => {
+test("another account in another tab does not take the edits away", async ({
+  page,
+  browserName,
+}) => {
   // The server looks at who is signed in only every 15 seconds.
   test.slow();
   const email = await signUp(page);
   await newProject(page);
   // Ended on the server too, so that its live updates are refused under the other account.
   const headers = { origin: new URL(page.url()).origin };
-  const refused = page.waitForResponse(
-    (response) => response.url().includes("/api/events?project") && response.status() === 404,
-  );
+  const isLive = (request: { url(): string }) => request.url().includes("/api/events?project");
+  // WebKit tells the test of a refused live connection only that the request failed.
+  const refused =
+    browserName === "webkit"
+      ? page.waitForEvent("requestfailed", isLive)
+      : page.waitForResponse((response) => isLive(response) && response.status() === 404);
   await page.request.post("/api/auth/sign-out", { headers, data: {} });
   const other = `e2e-${crypto.randomUUID()}@example.com`;
   const joined = await page.request.post("/api/auth/sign-up/email", {
@@ -107,7 +113,8 @@ test("another account in another tab does not take the edits away", async ({ pag
   // Each try waits longer than the one before: after 0, 0.5, 1.5, and 3.5 seconds.
   await page.waitForTimeout(3000);
   expect(saves).toBeLessThanOrEqual(5);
-  await refused;
+  const askedAgain = await page.request.get((await refused).url());
+  expect(askedAgain.status(), "the server refuses the other account").toBe(404);
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Sign in" }).click();

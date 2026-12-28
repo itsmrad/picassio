@@ -8,6 +8,8 @@ import { PER_MINUTE } from "../src/access/limits.ts";
 import { harmless } from "../src/agent/programs.ts";
 import { Assets } from "../src/assets/service.ts";
 import { loadConfig } from "../src/env.ts";
+import { whatIsReady } from "../src/generate/ready.ts";
+import { GenerateRequest } from "../src/generate/request.ts";
 import { testServer, until } from "./helpers.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-program.mjs", import.meta.url));
@@ -113,6 +115,74 @@ test.each(PROGRAMS)("%s gets none of our secrets, and none of its own tools", as
   }
   // It remembers nothing itself, so what was said before comes with the request.
   expect(prompt).toMatch(/<conversation>\nUser: Do this[\s\S]*You: Hello\.\n<\/conversation>/);
+});
+
+test("a plan with nothing to pay says who does the work, and a long one is not cut short", async () => {
+  const { chat, ask, answered } = await newChat();
+  const lines = [{ label: "Story", text: "Drawn scenes about rice." }];
+  await ask(PROGRAMS[0]!, [{ tool: "show_plan", input: { lines, make: [] } }]);
+  const first = await answered();
+  const { offer, id: partId } = first.parts[0];
+  expect(offer).toMatchObject({ kind: "plan", items: [], usd: 0, upToUsd: 0 });
+  expect(offer.free).toBe("Script, scenes, captions, and library music: your Claude Code plan");
+  const yes = { accept: true, partId, upToUsd: 0 };
+  const url = `/api/chats/${chat.id}/messages/${first.id}/offer`;
+  expect((await ana("POST", url, yes)).status).toBe(200);
+  await answered();
+  const { messages } = (await ana("GET", `/api/chats/${chat.id}`)).body;
+  expect(messages.at(-2).parts[0].text).toBe("Yes, make it.");
+
+  const reads = ["read_project", "read_transcript"].map((tool) => ({ tool, input: {} }));
+  const sent = vi.spyOn(server.services.events, "publish");
+  await ask(PROGRAMS[0]!, [...Array(30).fill(reads).flat(), { say: "All of it is done." }]);
+  const long = await answered();
+  expect(long).toMatchObject({ status: "done", error: null });
+  expect(long.parts.filter((p: { status?: string }) => p.status === "done")).toHaveLength(60);
+  // Each step is sent by itself, not with all those before it.
+  const sizes = sent.mock.calls
+    .filter(([event]) => event.type === "chat.step")
+    .map(([{ data }]) => JSON.stringify(data).length);
+  expect(sizes).toHaveLength(120);
+  expect(Math.max(...sizes)).toBeLessThan(10_000);
+  sent.mockRestore();
+}, 60_000);
+
+test("without a key for it, the program checks requests for real people, apart from the chat", async () => {
+  const { generate, config, ai } = server.services;
+  const ownerId = ana.userId;
+  vi.stubGlobal("fetch", async () => Response.json({}, { status: 500 }));
+  const keys = { FAL_KEY: config.FAL_KEY, ANTHROPIC_API_KEY: config.ANTHROPIC_API_KEY };
+  Object.assign(config, { FAL_KEY: "test", ANTHROPIC_API_KEY: undefined });
+  const asks = vi.spyOn(ai, "model");
+  try {
+    const order = (prompt: string) =>
+      generate.start(
+        { ownerId, purpose: "image" },
+        GenerateRequest.parse({ kind: "image", prompt }),
+      );
+    expect((await whatIsReady(server.services, ownerId)).image.problem).toBeUndefined();
+    await expect(order("Asha Rao waves")).rejects.toThrow("a real person (Asha Rao)");
+    await expect(order("something unclear")).rejects.toThrow("could not check this");
+    expect((await order("a clay fox")).status).toBe("processing");
+    const input = GenerateRequest.parse({ kind: "image", prompt: "a fox" });
+    expect((await generate.price(input, ownerId)).check).toEqual({ usualUsd: 0, mostUsd: 0 });
+    expect(asks).not.toHaveBeenCalled();
+  } finally {
+    Object.assign(config, keys);
+    asks.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a program that asks the same again and again is told to end", async () => {
+  const { ask, answered } = await newChat();
+  await ask(PROGRAMS[0]!, [
+    ...Array(22).fill({ tool: "read_project", input: {} }),
+    { say: "Bye." },
+  ]);
+  const { status, parts } = await answered();
+  expect(status).toBe("done");
+  expect(parts.filter((p: { type: string }) => p.type === "tool")).toHaveLength(20);
 });
 
 test("stopping ends the program, even one that does not listen, and keeps its edits", async () => {
@@ -231,7 +301,19 @@ test("a program that brings tools of its own is stopped", async () => {
 });
 
 test("the list says whose money it is, and why a program cannot answer", async () => {
-  const list = async () => (await ana("GET", "/api/chats/models")).body.models.slice(-2);
+  const list = async () => {
+    const { models } = (await ana("GET", "/api/chats/models")).body;
+    return PROGRAMS.map((id) => models.find((m: { id: string }) => m.id === id));
+  };
+  // What the provider said last stays in the list until the program answers again.
+  for (const model of PROGRAMS) {
+    const { ask, answered } = await newChat();
+    await ask(model, [{ fails: "Your subscription has ended." }]);
+    await answered();
+    expect((await list())[PROGRAMS.indexOf(model)].unavailable).toContain("plan has ended");
+    await ask(model, []);
+    await answered();
+  }
   expect(await list()).toMatchObject([
     {
       id: PROGRAMS[0],
@@ -252,6 +334,68 @@ test("the list says whose money it is, and why a program cannot answer", async (
   } finally {
     Object.assign(config, { CLAUDE_PATH: FAKE, CODEX_PATH: FAKE });
   }
+});
+
+test("a model of Claude Code can be chosen, and one that the plan lacks does not stop the others", async () => {
+  const { models } = (await ana("GET", "/api/chats/models")).body;
+  const labels = models.filter((m: { paidBy: string }) => m.paidBy === "subscription");
+  expect(labels.map((m: { label: string }) => m.label)).toEqual([
+    ...["Claude Code", "Claude Code: Opus", "Claude Code: Sonnet", "Claude Code: Haiku", "Codex"],
+  ]);
+  const { ask, answered } = await newChat();
+  const argsWith = async (model: string) => {
+    await ask(model, [{ show: true }]);
+    return JSON.parse(textOf(await answered())).args as string[];
+  };
+  const args = await argsWith(`${PROGRAMS[0]}/opus`);
+  expect(args[args.indexOf("--model") + 1]).toBe("opus");
+  expect(await argsWith(PROGRAMS[0]!)).not.toContain("--model");
+  expect((await ask(`${PROGRAMS[0]}/--help`, [])).status).toBe(422);
+
+  await ask(`${PROGRAMS[0]}/opus`, [{ fails: "Upgrade to use this model." }]);
+  expect(await answered()).toMatchObject({ status: "failed", errorCode: "no_subscription" });
+  const after = (await ana("GET", "/api/chats/models")).body.models;
+  expect(after.filter((m: { unavailable: string }) => /plan has/.test(m.unavailable))).toEqual([]);
+});
+
+test("a limit of one model says so, and leaves the others alone", async () => {
+  const { ask, answered } = await newChat();
+  const fails = "You've hit your Opus limit · resets Dec 31, 10:19pm (UTC)";
+  await ask(`${PROGRAMS[0]}/opus`, [{ fails }]);
+  expect(await answered()).toMatchObject({
+    errorCode: "subscription_limit",
+    error:
+      "Your plan allows no more Opus for now. It resets Dec 31, 10:19pm (UTC). Or pick another model.",
+  });
+  const { models } = (await ana("GET", "/api/chats/models")).body;
+  const own = models.filter((m: { id: string }) => m.id.startsWith(PROGRAMS[0]!));
+  expect(own.map((m: { unavailable: string }) => m.unavailable)).toEqual([null, null, null, null]);
+});
+
+test("the list says how much of the subscription is left, until it begins again", async () => {
+  const limits = async () => {
+    const { models } = (await ana("GET", "/api/chats/models")).body;
+    return models.find((m: { id: string }) => m.id === `${PROGRAMS[0]}/sonnet`).limits;
+  };
+  const { ask, answered } = await newChat();
+  await ask(PROGRAMS[0]!, [{ used: 0.62 }]);
+  await answered();
+  expect((await limits()).windows).toMatchObject([
+    { id: "hours", used: 0.62 },
+    { id: "week", used: 0.4 },
+  ]);
+  const { key } = (await ana("POST", "/api/api-keys", { name: "k", scopes: ["read"] })).body;
+  const headers = { authorization: `Bearer ${key}` };
+  const here = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+  const seen = await (await server.app.request("/api/chats/models", { headers }, here)).json();
+  expect(seen.models).toContainEqual(
+    expect.objectContaining({ id: PROGRAMS[0], unavailable: null }),
+  );
+  expect(seen.models.filter((m: { limits: object }) => m.limits)).toEqual([]);
+
+  await ask(PROGRAMS[0]!, [{ used: 0.99, more: { resetsAt: 1 } }]);
+  await answered();
+  expect((await limits()).windows).toMatchObject([{ id: "week" }]);
 });
 
 test("nobody else on the network can use the subscription", async () => {

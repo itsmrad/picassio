@@ -45,7 +45,6 @@ export interface ClipsMade {
 
 export const makeClips = (json: ClipRequest) => read(api.smart.clips.$post({ json }));
 export const clipsPrice = (json: ClipRequest) => read(api.smart.clips.estimate.$post({ json }));
-export const fetchLink = (url: string) => read(api.assets["from-link"].$post({ json: { url } }));
 
 /** What was asked for lately, newest first. */
 export const useRuns = () =>

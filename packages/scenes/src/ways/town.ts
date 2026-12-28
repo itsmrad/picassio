@@ -51,7 +51,7 @@ Bad: "Would you break this rule?" (yes or no) "How many hats would you wear?" (n
 
 THEN THE PICTURES
 - Each phrase of 2 to 5 words has one shot, which begins on its first word. None is over 2 seconds, except the opening (up to 3) and the breath: half a second without words or music before the turn, on the face that sees it first.
-- Shot 1: the hero, medium, face to us, and the odd fact is happening to them.
+- Shot 1: medium, a face to us, and the odd fact is happening to them from the first frame, at 0: they shrink while they pay. No card, no greeting, no empty place, nobody who waits.
 - Two or three places, each with two or three people of its own who do what it is for. Stay for several shots, and come back. Every new shot has another size or an angle 30 degrees away.
 - Show what the phrase says, then more: larger, more of them, or somebody who does not care.
 - Faces are calm. Large feelings only for the turn and one other moment.

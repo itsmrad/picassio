@@ -46,4 +46,7 @@ USER node
 VOLUME /data
 EXPOSE 8787
 WORKDIR /app/apps/server
-CMD ["node", "--import", "tsx", "src/main.ts"]
+# Embedded Postgres is WebAssembly, and Node 24 can crash while it clears old code of that kind.
+# shortcut: nothing is cleared, remove the option here, in `npm start`, and in test/process.ts when a
+# Node 24 has the fix (nodejs/node#66366) or we use 26.
+CMD ["node", "--no-wasm-code-gc", "--import", "tsx", "src/main.ts"]

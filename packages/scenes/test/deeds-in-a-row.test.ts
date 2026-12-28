@@ -88,7 +88,7 @@ test("a thing without an id is one thing, and not one in the hand and one on the
   expect(up.acting[0]!.stand("tom", 3).up).toBeGreaterThan(0.5);
 });
 
-test("a way that hangs on itself ends, and the shot is named", () => {
+test("a way that hangs on itself ends", () => {
   const sneak = (who: string, to: string) => ({ who, do: "sneak", to, at: 0 }) as const;
   const both = garden([{ does: [sneak("tom", "ivy"), sneak("ivy", "tom")] }]);
   expect(both.problems).toEqual([]);
@@ -100,7 +100,6 @@ test("a way that hangs on itself ends, and the shot is named", () => {
     { does: [{ who: "tom", do: "turn", to: "apple", at: 1 }] },
   ];
   const { problems, acting } = garden(own as never, [apple(1)]);
-  expect(problems).toHaveLength(1);
-  expect(problems[0]).toContain('shot s2: tom does turn to "apple", which is in their own');
+  expect(problems).toEqual([]);
   for (const one of acting) expect(one.pose("tom", 2).yaw).toBeTypeOf("number");
 });

@@ -67,6 +67,7 @@ export const dialogue = template({
   minMs: 2600,
   idealMs: (c) => Math.max(1200 + 2200 * c.lines.length, readingMs(c)),
   items: (c) => c.lines,
+  voiced: true,
   suits: () => ["talk"],
   ground: "alt",
   draw,

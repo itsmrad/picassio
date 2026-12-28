@@ -51,7 +51,26 @@ const Project = ProjectSummary.omit({ canvas: true }).extend({
   ownerId: z.string().describe("The account it belongs to."),
   revision: z.int(),
   doc: ProjectDoc,
+  seriesId: nullableText.describe("The series that it is an episode of."),
 });
+const Episode = z.strictObject({
+  id: z.string().describe("An episode is a project. Read and edit it by this id."),
+  name: z.string(),
+  season: z.int().describe("With episodeNo, its place in the story, not when it comes out."),
+  episodeNo: z.int().describe("Numbers of removed episodes stay taken."),
+  durationMs: z.int(),
+  coverAssetId: nullableText,
+  canvas: Canvas,
+  updatedAt: date,
+});
+const Series = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  episodes: z.array(Episode).describe("In the order of the story."),
+  createdAt: date,
+  updatedAt: date,
+});
+const SeriesParent = ProjectSummary.pick({ id: true, name: true, role: true });
 const Revision = z.strictObject({
   revision: z.int(),
   kind: z.enum(["edit", "undo", "redo"]),
@@ -264,6 +283,7 @@ const Job = z.strictObject({
   message: nullableText,
   result: z.record(z.string(), z.unknown()).nullable(),
   error: nullableText,
+  canRetry: z.boolean().describe("It failed, and trying again may help."),
   createdAt: date,
   finishedAt: date.nullable(),
 });
@@ -447,6 +467,27 @@ const Chat = z.strictObject({
   createdAt: date,
   updatedAt: date,
 });
+const Offer = z
+  .strictObject({
+    kind: z.enum(["plan", "more"]).describe("A plan, or more money for one that stopped."),
+    lines: z.array(z.strictObject({ label: z.string(), text: z.string() })),
+    items: z.array(
+      z.strictObject({
+        kind: z.string(),
+        count: z.int(),
+        what: z.string(),
+        usd: z.number(),
+        model: z.string(),
+      }),
+    ),
+    free: z.string().optional().describe("The parts that cost nothing."),
+    notes: z.array(z.string()),
+    usd: z.number(),
+    upToUsd: z.number().describe("The most it will cost."),
+    status: z.enum(["open", "agreed", "declined"]),
+    budgetId: z.string().optional(),
+  })
+  .describe("A price that waits for a yes. Only a person can agree to it, in the chat.");
 const ChatMessage = z.strictObject({
   id: z.string(),
   chatId: z.string(),
@@ -463,6 +504,8 @@ const ChatMessage = z.strictObject({
         status: z.enum(["running", "done", "failed"]),
         summary: z.string().optional(),
         said: z.string().optional().describe("What it did, in one line."),
+        why: z.string().optional().describe("Why it failed, when you can do something about it."),
+        offer: Offer.optional(),
       }),
     ]),
   ),
@@ -484,12 +527,23 @@ const ChatMessage = z.strictObject({
     })
     .nullable()
     .describe("Edits that wait for a yes."),
+  waitsFor: z
+    .array(z.string())
+    .nullable()
+    .describe(
+      "Files that are being made for a plan. The chat goes on by itself when they are ready.",
+    ),
   costUsd: z.number().nullable(),
   durationMs: z.int().nullable(),
   createdAt: date,
 });
 const ChatModels = z.strictObject({
   default: z.string(),
+  defaultOutsideChat: z
+    .string()
+    .describe(
+      "The usual one for texts, translations, and scripts. Without a key, a linked program.",
+    ),
   models: z.array(
     z.strictObject({
       id: z.string(),
@@ -505,6 +559,21 @@ const ChatModels = z.strictObject({
         .enum(["key", "subscription"])
         .describe("subscription: a program on your own computer, with your own sign-in."),
       unavailable: nullableText.describe("Why it cannot answer now."),
+      note: nullableText.describe("What it is good for."),
+      limits: z
+        .strictObject({
+          at: z.number().describe("When it said so, in milliseconds since 1970."),
+          windows: z.array(
+            z.strictObject({
+              id: z.enum(["hours", "week"]),
+              used: z.number().describe("0 to 1."),
+              resetsAt: z.number(),
+            }),
+          ),
+        })
+        .nullable()
+        .describe("How much of a subscription was used at its last answer."),
+      alsoOutsideChat: z.boolean().describe("Also writes texts, translations, and scripts."),
     }),
   ),
 });
@@ -527,6 +596,8 @@ export const ANSWERS = {
   Problem,
   ProjectSummary,
   Project,
+  Series,
+  Episode,
   ProjectDoc,
   Commit,
   Revision,
@@ -559,10 +630,61 @@ export interface Note {
 
 /** Words for each route open to API keys. A route without an entry is still listed. */
 export const NOTES: Record<string, Note> = {
-  "GET /projects": { title: "List projects", answer: z.array(ProjectSummary) },
+  "GET /projects": {
+    title: "List projects",
+    about: "Without episodes. Those are listed in their series.",
+    answer: z.array(ProjectSummary),
+  },
   "GET /projects/removed": {
     title: "List removed projects",
-    answer: z.array(z.strictObject({ id: z.string(), name: z.string(), deletedAt: date })),
+    about:
+      "Also episodes, unless their series or its project is removed: restoring that brings them back.",
+    answer: z.array(
+      z.strictObject({
+        ...{ id: z.string(), name: z.string(), deletedAt: date },
+        seriesName: nullableText.describe("For an episode. Also the next two."),
+        season: z.int().nullable(),
+        episodeNo: z.int().nullable(),
+      }),
+    ),
+  },
+  "GET /projects/:id/series": {
+    title: "List a project's series",
+    about: "Each with its episodes. Keys for one project cannot use series.",
+    answer: z.strictObject({
+      project: SeriesParent.extend({
+        rootId: z.string().describe("Its own id. For an episode, the project that has the series."),
+      }),
+      series: z.array(Series),
+    }),
+  },
+  "POST /projects/:id/series": { title: "Create a series", answer: Series },
+  "GET /series/:id": { title: "Read a series", answer: Series.extend({ project: SeriesParent }) },
+  "GET /series/removed": {
+    title: "List removed series",
+    answer: z.array(
+      z.strictObject({
+        ...{ id: z.string(), name: z.string(), deletedAt: date },
+        projectName: z.string(),
+      }),
+    ),
+  },
+  "PATCH /series/:id": { title: "Rename a series", answer: Ok },
+  "DELETE /series/:id": {
+    title: "Remove a series",
+    about: "Its episodes go with it. Restore brings all of them back for 7 days.",
+    answer: Ok,
+  },
+  "POST /series/:id/restore": { title: "Restore a removed series", answer: Ok },
+  "POST /series/:id/episodes": {
+    title: "Add an episode",
+    about: "An empty project at the end of a season, in the shape of the newest episode.",
+    answer: Episode,
+  },
+  "POST /series/:id/episodes/:episodeId/move": {
+    title: "Move an episode",
+    about: "The other episodes of both seasons get new numbers.",
+    answer: Ok,
   },
   "POST /projects": {
     title: "Create a project",
@@ -979,6 +1101,7 @@ export const NOTES: Record<string, Note> = {
     answer: z.array(
       Style.pick({ id: true, name: true, preset: true, createdAt: true, updatedAt: true }).extend({
         examples: z.int().describe("How many videos it learned from."),
+        recreates: z.boolean().describe("Whether it has a video to make one like."),
       }),
     ),
   },
@@ -1077,8 +1200,9 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /styles/:id/examples/:exampleId/make": {
     title: "Make a video like this one",
+    once: true,
     about:
-      "The example needs a recipe. first says what is made before you look and continue the run: every picture, one whole shot, or everything. This costs money, never more than budgetUsd.",
+      "The example needs a recipe. It stops for you to read the script unless justMakeIt is true. first says what is made before you look and continue the run: every picture, one whole shot, or everything. This costs money, never more than budgetUsd.",
     answer: z.strictObject({ projectId: z.string(), runId: z.string() }),
   },
   "POST /styles/:id/examples/:exampleId/make/estimate": {

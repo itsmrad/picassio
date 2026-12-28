@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type AssetRef,
   applyOps,
@@ -10,10 +11,11 @@ import {
 import type { SpokenWord } from "@picassio/graphics";
 import type { Ai } from "../ai/ai.ts";
 import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
+import { PROVIDERS } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { MediaModel } from "../generate/catalog.ts";
-import { priceOfCheck } from "../generate/people.ts";
+import { makersOf } from "../generate/ready.ts";
 import type { GivenPicture, MediaKind } from "../generate/request.ts";
 import { type Generate, nearestAspect } from "../generate/service.ts";
 import type { Projects } from "../projects/service.ts";
@@ -39,7 +41,7 @@ import {
   seenIn,
 } from "./medium.ts";
 import type { Makers } from "./mode.ts";
-import type { Ordered, Orders } from "./orders.ts";
+import { again, type Ordered, type Orders } from "./orders.ts";
 import {
   type Film,
   MOST_SEEN,
@@ -169,13 +171,17 @@ export class Filming {
 
     const picture = await this.maker("image", pictureModel, PICTURES, ownerId);
     if (!picture)
-      throw new AppError(422, "no_key", "Add a key for a service that makes pictures in Settings.");
+      throw new AppError(
+        422,
+        "no_key",
+        `Add a key for ${this.whoMakes("image")} in Settings, to make the pictures.`,
+      );
     const clip = await this.maker("video", clipModel, CLIPS, ownerId);
     if (!clip && request.media === "video")
       throw new AppError(
         422,
         "no_key",
-        "Moving clips need a key for a service that makes them. Add it in Settings, or use pictures only.",
+        `Moving clips need a key for ${this.whoMakes("video")}. Add it in Settings, or use pictures only.`,
       );
     return {
       ...{ picture, clip },
@@ -184,6 +190,7 @@ export class Filming {
     };
   }
 
+  private whoMakes = (kind: "image" | "video") => makersOf(this.deps.generate.models(kind));
   private model = (id: string) => this.deps.generate.models().find((m) => m.id === id)!;
 
   /** The chosen one. Otherwise a free one, the usual one, or any other that this person can use. */
@@ -217,8 +224,13 @@ export class Filming {
   }
 
   /** Without a key for one, the captions carry the words. A person who chose one hears of it. */
-  private async voiceModel({ voice }: StudioRequest, ownerId: string): Promise<string | null> {
-    const models = this.deps.generate.models("voice");
+  private async voiceModel(
+    { voice, language }: StudioRequest,
+    ownerId: string,
+  ): Promise<string | null> {
+    const models = this.deps.generate
+      .models("voice")
+      .filter((m) => !m.languages || m.languages.includes(language.split("-")[0]!));
     const id = voice !== "none" && voice?.model;
     if (!id) return this.withKey(models, ownerId);
     const found = models.filter((m) => m.id === id);
@@ -226,7 +238,8 @@ export class Filming {
       throw new AppError(422, "unknown_model", `There is no voice model called ${id}.`);
     const usable = await this.withKey(found, ownerId);
     if (usable) return usable;
-    throw new AppError(422, "no_key", "This voice needs a key. Add it in Settings.");
+    const { label } = PROVIDERS[found[0]!.provider];
+    throw new AppError(422, "no_key", `This voice needs a key for ${label}. Add it in Settings.`);
   }
 
   private voices({ setup, request }: Input): Voice[] {
@@ -286,7 +299,7 @@ export class Filming {
     throw new AppError(
       422,
       "no_key",
-      "A moving shot needs a key for a service that makes clips. Add it in Settings, then start a new video.",
+      `A moving shot needs a key for ${this.whoMakes("video")}. Add it in Settings, then start a new video.`,
     );
   }
 
@@ -337,7 +350,7 @@ export class Filming {
   }
 
   private async price(work: Work, { setup }: Input, ownerId: string) {
-    const { ai, generate } = this.deps;
+    const { generate } = this.deps;
     const { picture, clip, voice, sound } = setup.makers;
     const known = new Map<string, Promise<{ price: Price; check: Price }>>();
     /** One order, with its check for real people. Without the owner, no file is looked for. */
@@ -356,7 +369,7 @@ export class Filming {
       const priced = async () => {
         const { usd } = await generate.price(input);
         const checks = { params: {}, referenceAssetIds: [], ...input };
-        const { usualUsd, mostUsd } = await priceOfCheck(ai, checks, ownerId);
+        const { usualUsd, mostUsd } = await generate.priceOfCheck(checks, ownerId);
         return { price: { low: usd, high: usd }, check: { low: usualUsd, high: mostUsd } };
       };
       const key = JSON.stringify([model, roles, more, prompt]);
@@ -573,15 +586,31 @@ export class Filming {
     ];
   }
 
-  private async look({ run }: TaskContext): Promise<TaskResult> {
+  private async look(ctx: TaskContext): Promise<TaskResult> {
+    const { run } = ctx;
     const input = inputOf(run);
-    const price = await this.price(this.planned(Plan.parse(run.plan)), input, run.ownerId);
-    const left =
-      input.request.recreate.first === "shot"
-        ? { low: price.all.low - price.shot.low, high: price.all.high - price.shot.low }
-        : price.rest;
+    const plan = Plan.parse(run.plan);
+    const [frames, clips] = [await this.newest(ctx, "frame"), await this.newest(ctx, "clip")];
+    const priceOf = (scenes: Scene[]) =>
+      this.price(this.planned({ ...plan, scenes }), input, run.ownerId);
+    const { all, rest } = await priceOf(plan.scenes);
+    let left = rest;
+    if (input.request.recreate.first === "shot") {
+      // The one that was made, which need not be the dearest.
+      const shown = plan.scenes.filter((s) => frames.has(s.id));
+      const paid = shown.length ? (await priceOf(shown)).all : { low: 0, high: 0 };
+      left = { low: all.low - paid.low, high: all.high - paid.high };
+    }
+    const made = [...frames].map(([id, frame]) => {
+      const clip = clips.get(id);
+      const shown = { asset: frame.asset, failed: frame.failed ?? clip?.failed };
+      return [id, shown] as const;
+    });
+    const notes = this.notes(plan, new Map(made)).map((note) => `${note} `);
     return {
-      pause: `Look at what is made so far. Make a picture again if it is not right. Then continue: the rest costs ${dollars(left)}.`,
+      // A clip follows its words, which can take longer than the shot.
+      output: { restUsd: cents(left.high * 1.15) },
+      pause: `${notes.join("")}Look at what is made so far. Make a picture again if it is not right. Then continue: the rest usually costs ${left.high < 0.01 ? "less than $0.01" : dollars(left)}.`,
     };
   }
 
@@ -669,7 +698,8 @@ export class Filming {
     const { person, place } = await this.references(ctx);
     const seen = seenIn(film, scene.shot!);
     const roles = this.roles(inputOf(ctx.run).setup.makers.picture);
-    const old = note && roles > 0 && (await this.newest(ctx, "frame")).get(id)?.asset?.id;
+    const last = again(ctx).before ?? (await this.newest(ctx, "frame")).get(id);
+    const old = note && roles > 0 && last?.asset?.id;
     const prompt = old ? changePrompt(film, scene, note) : framePrompt(film, noted(scene, note));
     const name = `${id} ${scene.headline}`;
     const aspect = await this.aspect(ctx);
@@ -781,18 +811,28 @@ export class Filming {
     const cast = charactersOf(seenIn(film, scene.shot!).cast, person);
     const known = this.withFrame(model) >= cast.length ? cast : [];
     const { durationMs } = timingOf((await this.heard(ctx, [scene])).get(id)!);
+    const prompt = (note?: string) => clipPrompt(film, noted(scene, note), known.length > 0);
     const input = {
       ...{ kind: "video" as const, model, name: `${id} ${scene.headline}`.slice(0, 300) },
-      prompt: clipPrompt(
-        ...([film, noted(scene, ctx.task.input.note as string | undefined)] as const),
-        known.length > 0,
-      ),
+      prompt: prompt(ctx.task.input.note as string | undefined),
       references: [{ assetId: frame.id, role: "firstFrame" as const }, ...known],
       ...this.length(model, durationMs),
     };
-    return this.deps.orders.optional(ctx, (assetId) =>
+    // Its picture was to be made again and could not be, so the clip from before is still right.
+    const from = createHash("sha256")
+      .update(JSON.stringify({ ...input, prompt: prompt() }))
+      .digest("hex");
+    const { before, follows } = again(ctx) as {
+      before?: Ordered & { from?: string };
+      follows?: boolean;
+    };
+    if (follows && before?.from === from) return { output: before };
+    const { output } = await this.deps.orders.optional(ctx, (assetId) =>
       this.deps.generate.makeNow(ctx.spend("video"), input, assetId),
     );
+    if (!output?.failed) return { output: { ...output, from } };
+    // A clip of another picture would bring back what the person did not like.
+    return { output: before?.from === from ? output : { failed: output.failed } };
   }
 
   private async sound(ctx: TaskContext): Promise<TaskResult> {
@@ -848,7 +888,9 @@ export class Filming {
 
   /** Which shots are not as planned, for the person. */
   notes(plan: Plan, pictures: Map<string, Ordered>): string[] {
-    const shots = plan.scenes.map(({ id }, i) => ({ number: i + 1, ...pictures.get(id) }));
+    const shots = plan.scenes.flatMap(({ id }, i) =>
+      pictures.has(id) ? { number: i + 1, ...pictures.get(id) } : [],
+    );
     const list = (some: typeof shots) => some.map((s) => s.number).join(", ");
     const empty = shots.filter((s) => !s.asset);
     const still = shots.filter((s) => s.asset && s.failed);

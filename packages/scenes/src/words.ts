@@ -20,9 +20,29 @@ export function wordsIn(text: string): Written[] {
     if (!bare) continue;
     // A dash that stands alone is not spoken.
     if (!plainWord(bare) && words.length) words.at(-1)!.text += ` ${bare}`;
-    else words.push({ text: bare, stress });
+    else
+      for (const text of UNSPACED.test(bare) ? partsOf(bare) : [bare]) words.push({ text, stress });
   }
   return words;
+}
+
+/** Scripts that write no spaces between words. */
+const UNSPACED =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const wordBreaks = new Intl.Segmenter("en", { granularity: "word" });
+/** The words of such a text, each with the signs around it. */
+function partsOf(text: string): string[] {
+  const parts: string[] = [];
+  let opens = "";
+  for (const { segment } of wordBreaks.segment(text)) {
+    if (plainWord(segment)) {
+      parts.push(opens + segment);
+      opens = "";
+    } else if (!parts.length || opens || /^[\p{Ps}\p{Pi}]/u.test(segment)) opens += segment;
+    else parts[parts.length - 1] += segment;
+  }
+  if (opens) parts.push((parts.pop() ?? "") + opens);
+  return parts;
 }
 
 /** What a voice service is given to say. */
@@ -47,8 +67,8 @@ export function findWords(said: { text: string }[], phrase: string, from = 0): n
 const PAUSE = 0.16;
 /** Up to this level nothing is said. */
 const QUIET = 1;
-const endsSentence = (word: string) => /[.!?…।]["'”’)]*$/.test(word);
-const endsPart = (word: string) => /[,;:–—-]["'”’)]*$/.test(word);
+const endsSentence = (word: string) => /[.!?…।。！？]["'”’)」』]*$/.test(word);
+const endsPart = (word: string) => /[,;:–—、，-]["'”’)」』]*$/.test(word);
 
 /**
  * About when each word is said, from how long the words are and where the voice is silent. Only for a

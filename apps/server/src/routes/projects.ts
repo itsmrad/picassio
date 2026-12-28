@@ -18,8 +18,7 @@ export const projectRoutes = ({ assets, projects, jobs }: Services) =>
   new Hono<AppEnv>()
     .get("/", requireScope("read", "filtered"), async (c) => {
       const only = c.get("grant")?.projectId;
-      const all = await projects.list(c.get("userId"));
-      return c.json(only ? all.filter((p) => p.id === only) : all);
+      return c.json(await projects.list(c.get("userId"), only ?? undefined));
     })
     .get("/removed", requireScope("read"), async (c) =>
       c.json(await projects.listRemoved(c.get("userId"))),

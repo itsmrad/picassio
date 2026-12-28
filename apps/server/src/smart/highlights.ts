@@ -20,6 +20,7 @@ import {
 import { z } from "zod";
 import { contained } from "../agent/view.ts";
 import { tokenCost } from "../ai/catalog.ts";
+import type { SpendLimit } from "../ai/spending.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, PermanentError } from "../jobs/queue.ts";
@@ -28,7 +29,7 @@ import type { Services } from "../services.ts";
 import { ask, type Effort } from "../studio/ask.ts";
 import { appErrorIn } from "../studio/runs.ts";
 
-const MODEL = "anthropic/claude-haiku-5-5";
+export const HIGHLIGHT_MODEL = "anthropic/claude-haiku-5-5";
 const MOST = 8;
 /** With fewer clips than this, weaker ones are shown too. */
 const FEW = 2;
@@ -190,7 +191,13 @@ function drafts(picks: Pick[], lines: Phrase[]): string {
 const CHARACTERS_PER_MINUTE = 1500;
 
 /** About what `findHighlights` costs and how long it takes. Without a transcript, from the length. */
-export function highlightsEstimate({ ai }: Services, asset: Asset, wishes: Wishes) {
+export async function highlightsEstimate(
+  { ai }: Services,
+  ownerId: string,
+  asset: Asset,
+  wishes: Wishes,
+) {
+  const model = await ai.describe(ownerId, await ai.standIn(ownerId, HIGHLIGHT_MODEL));
   const unheard = "x".repeat((asset.durationMs! / 60_000) * CHARACTERS_PER_MINUTE);
   const all = asset.transcript
     ? parts(sentences(asset.transcript.words))
@@ -200,11 +207,11 @@ export function highlightsEstimate({ ai }: Services, asset: Asset, wishes: Wishe
   const usd = all.reduce(
     (sum, part) => {
       const cacheWrite = Buffer.byteLength(rulesFor(wishes) + part) / 2.5;
-      return sum + tokenCost(ai.info(MODEL), { input: 0, cacheRead: 0, cacheWrite, output });
+      return sum + tokenCost(model, { input: 0, cacheRead: 0, cacheWrite, output });
     },
-    tokenCost(ai.info(MODEL), { input: 0, cacheRead: 0, cacheWrite: 8000, output }),
+    tokenCost(model, { input: 0, cacheRead: 0, cacheWrite: 8000, output }),
   );
-  return { model: MODEL, usd, seconds: 30 * all.length + 30 };
+  return { model: model.id, usd, seconds: 30 * all.length + 30 };
 }
 
 /**
@@ -224,7 +231,7 @@ export async function findHighlights(
     signal: AbortSignal;
     wishes: Wishes;
     /** Whose budget it counts towards. */
-    run?: { runId?: string; runLimitUsd?: number };
+    run?: SpendLimit;
   },
 ): Promise<Highlight[]> {
   const durationMs = asset.durationMs!;
@@ -235,9 +242,10 @@ export async function findHighlights(
   if (!lines.length) throw new PermanentError(NOTHING_FOUND);
   const { about } = wishes;
   const spend = { ownerId, projectId, purpose: "highlights", jobId, workerId, ...run };
+  const model = await services.ai.standIn(ownerId, HIGHLIGHT_MODEL);
   const pick = async (effort: Effort, rules: string, context: string, request: string) => {
     const { value } = await ask({
-      ...{ ai: services.ai, spend, model: MODEL, effort, signal },
+      ...{ ai: services.ai, spend, model, effort, signal },
       ...{ rules, context: `<transcript>\n${contained(context)}\n</transcript>`, request },
       schema: Picks,
       check: ({ clips }) => clips.flatMap((clip) => problemsWith(clip, lines, wishes)),
