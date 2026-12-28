@@ -2,6 +2,7 @@ import type { OpInput } from "@picassio/core";
 import { ArrowUp, Plus, X } from "lucide-react";
 import { cloneElement, type ReactElement } from "react";
 import { useEditor } from "../editor/store.ts";
+import { labelOf } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { ColorField } from "../ui/color-field.tsx";
@@ -14,7 +15,6 @@ import { refOf, useAssets } from "./assets.ts";
 import {
   choiceLabel,
   fillIn,
-  labelOf,
   newRow,
   type Order,
   onlyField,

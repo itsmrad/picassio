@@ -62,7 +62,7 @@ const textsOf = (value: unknown): string[] =>
   typeof value === "string"
     ? [plain(value)]
     : value && typeof value === "object"
-      ? Object.values(value).flatMap(textsOf)
+      ? Object.entries(value).flatMap(([name, part]) => (name === "cue" ? [] : textsOf(part)))
       : [];
 
 /**
