@@ -17,6 +17,7 @@ import {
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../../errors.ts";
+import { sceneOf } from "../../scenes/film.ts";
 import { Draft } from "../draft.ts";
 import { retime } from "../retime.ts";
 import type { EditSession } from "../session.ts";
@@ -253,6 +254,16 @@ export const setLength = defineTool({
     if (!now) throw new AppError(422, "empty", "The timeline is empty.");
     if (now === wanted) return { text: `It is already ${sec(now)}s long.` };
     if (how === "speed") {
+      const films = new Set(session.library.filter(sceneOf).map((asset) => asset.id));
+      if (
+        session.doc.tracks.some((t) => t.clips.some((c) => "assetId" in c && films.has(c.assetId)))
+      ) {
+        throw new AppError(
+          422,
+          "filmed_scene",
+          "This film is drawn from a scene, and another speed would spoil its voices. Its length may differ from the wish by a few seconds. For more, add or take out shots with scene, and call film_scene again.",
+        );
+      }
       const factor = now / wanted;
       const ops = retime(session.doc, [[0, now]], factor, isSourced);
       const change = await session.edit(`Fit to ${sec(wanted)}s by speed`, ops);

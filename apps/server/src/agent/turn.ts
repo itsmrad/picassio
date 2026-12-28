@@ -24,11 +24,12 @@ import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
 
 const MAX_STEPS = 16;
-/** For programs, whose steps we do not see. */
-const MAX_CALLS = 40;
+/** For programs, whose steps we do not see. A film of 13 shots takes about 35 with its repairs. */
+const MAX_CALLS = 80;
 /** Most one answer may cost, whatever it does. */
 const TURN_LIMIT_USD = 0.5;
-const MAX_OUTPUT_TOKENS = 8000;
+/** For one step: enough to write a whole story, but only as long as it cannot use up the answer's money. */
+const OUTPUT = { least: 8000, most: 16_000, usd: 0.1 };
 const HISTORY = 30;
 const TYPING_MS = 60;
 const SAVE_MS = 1000;
@@ -97,7 +98,10 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
         runLimitUsd: TURN_LIMIT_USD,
       };
       const model = await services.ai.model(context, message.model!);
-      const stopped = await converse(model, session, answer, messages, results, signal);
+      const { price } = await services.ai.describe(job.ownerId, message.model!);
+      const affordable = Math.floor((OUTPUT.usd / price.output) * 1_000_000);
+      const longest = Math.min(OUTPUT.most, Math.max(OUTPUT.least, affordable));
+      const stopped = await converse(model, longest, session, answer, messages, results, signal);
       if (stopped === "steps") {
         answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
       }
@@ -143,6 +147,7 @@ type Results = Map<string, { tool: AgentTool; result: ToolResult }>;
 /** Lets the model answer and use tools until it is finished. */
 async function converse(
   model: LanguageModel,
+  maxOutputTokens: number,
   session: EditSession,
   answer: Answer,
   messages: ModelMessage[],
@@ -157,7 +162,7 @@ async function converse(
     tools: Object.fromEntries(list.map((t) => [t.name, asSdkTool(t, session, results)])) as ToolSet,
     stopWhen: isStepCount(MAX_STEPS),
     reasoning: "medium",
-    maxOutputTokens: MAX_OUTPUT_TOKENS,
+    maxOutputTokens,
     abortSignal: signal,
     timeout: { chunkMs: 120_000 },
     // Reads everything up to the newest message from the cache in the next step.

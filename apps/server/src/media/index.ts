@@ -1,6 +1,7 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fetchLink, LINK_JOB, linkStopped } from "../assets/from-link.ts";
+import { FILM_JOB, filmScene, filmStopped } from "../scenes/film.ts";
 import type { Services } from "../services.ts";
 import { exportStopped, forgetSnapshots, forgetUnasked, runExport } from "./export.ts";
 import { findChip } from "./hardware.ts";
@@ -24,6 +25,11 @@ export function registerMediaJobs(services: Services) {
     // Each uses many cores, and imports wait in the same queue.
     ...{ perPerson: 1, long: true },
     stopped: (job) => exportStopped(services, job),
+  });
+  jobs.handle(FILM_JOB, (context) => filmScene(services, context), {
+    // Several browsers draw at once, so two of them would take the whole machine.
+    ...{ perPerson: 1, alone: true, long: true },
+    stopped: (job) => filmStopped(services, job),
   });
   const tidy = () => {
     const old = new Date(Date.now() - KEEP_SNAPSHOTS_MS);

@@ -243,6 +243,50 @@ A project can also leave as a zip (`projects/package.ts`): its document, timelin
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
 document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
 
+## Scenes with 3D toys
+
+The chat can film a story of its own. A scene is data, never code: cast, places, shots, and a score, in the
+schema of `packages/scenes`. The model sends parts of it, `scenes/change.ts` merges and checks them, and
+answers with everything that is wrong at once.
+
+- `planFilm` puts places, people, voices, and times together. A `PlannedShot` holds all that its pictures
+  show and nothing else, so its hash says whether it has to be filmed again.
+- The voice is the clock. A film has one `narration`, spoken in whole sentences, and a shot, a deed, or a
+  sound begins `on` a word of it. `clock.ts` puts every word on the time of the film. The times come from the
+  voice service. Without them `guessTimes` works them out from the pauses, and the line is marked `guessed`.
+  `pace` lets a slow voice play up to a quarter faster. A film without a narration is as long as its lines.
+  A way of telling (`ways/`) has a usual speed. `film_scene` refuses a film that is told more slowly than that
+  because of its words or shots, and lets a slow voice pass.
+- `scenes/captions.ts` shows one to three words while they are said, never over a cut, and for each shot at a
+  height where they hide no face (`y` of a caption). `scenes/finished.ts` lays captions, label, and title over a
+  drawn picture, so that `scene_look` shows what the viewer sees. `Acting.faceNow` knows where a face is, also
+  in a jump, and `effects/room.ts` keeps every written word off it. `scripts/film-told.ts` films a story file with them, free.
+- `Acting` works out where everybody is and what they do at a moment, and `viewAt` where the camera is: low and
+  near, turned until faces are free of bodies, things, and arms. A neighbour whom the edge would cut in half
+  leaves a close picture. Only near a face is the background soft. Both
+  are sums without chance: the same moment gives the same picture in every browser. `checkFilm` uses them to
+  find mistakes without drawing. A `fault`, such as a hidden face, stops `film_scene`; a `flaw` is only told.
+- `film_scene` also wants every shot seen with `scene_look` since it last changed, and none nearly black.
+  `light.ts` measures that on the drawn frames.
+- `scene_look` puts three frames of each shot (before, at, and after what happens) under the words that are
+  spoken in it. The model answers in `saw` what it sees and whether it tells the sentence. `scenes/seen.ts`
+  decides which answers count and what is still open; they are kept in `scenes.seen`. A shot that does not
+  tell its sentence goes back, twice at most. Then it is filmed, and the user is told.
+- The finished film is checked by code: `scenes/watch.ts` looks at every frame for black, frozen, and wrongly
+  cut shots, which the job draws once more, and `scenes/hear.ts` listens to the timeline for silence, voices
+  that are cut off, and captions that differ from what is spoken.
+- `stage.ts` draws a moment with three.js. It runs only in the browser that films, never in the web app.
+- `scenes/browser.ts` starts that Chromium: its own sandbox on, no network, no secrets, a limit for memory. It
+  is ended by its process group. Every file it asks for is answered from this repository.
+- `scenes/film.ts` is the job. A small draft comes first, then the full size, one film at a time per person.
+  Shots that did not change are cut out of the older film.
+- `score.ts` plays the music note by note, so it needs no service and is silent before a big moment.
+- `foley/contacts.ts` finds each moment at which something touches something, from the poses of `Acting`, so a
+  step is heard when the drawn foot lands. A new deed needs a line there, or a `contact` second of its own.
+  `foley/track.ts` lays them on one file for the film, and `foley/rooms.ts` makes the quiet sound of the places.
+  `apps/server/scripts/mix-scene.ts` mixes a film as the export does, without its pictures, and measures it.
+- The project keeps the cast and places in `scenes`, for the next scene.
+
 ## Styles
 
 `apps/server/src/style` learns how a video is edited. `fields.ts` is the one table of everything a

@@ -94,6 +94,29 @@ cores, and 13 GB of free memory. The next one waits. Each person can make 20 in 
 `LOCAL_PICTURES_A_DAY`. The check for real people still needs a key for Anthropic, OpenAI, or Google Gemini,
 and costs less than a cent. This does not work in the Docker image yet.
 
+## Films with 3D toys
+
+The chat can write a story and film it with blocky 3D toys. A Chromium on the worker draws the pictures, so it
+costs only processor time: a film of 30 seconds takes about 3 minutes on 6 free cores. The Docker image has
+Chromium already.
+
+That Chromium has no network and always runs in its own sandbox. Docker's usual rules do not allow this
+sandbox, so `docker-compose.yml` uses `deploy/seccomp.json`: the same rules with three system calls more,
+`clone`, `unshare`, and `chroot`. If you start the image another way, give it that file, for example with
+`docker run --security-opt seccomp=deploy/seccomp.json`. Where the machine does not accept it, the chat says
+that such films cannot be made, and everything else works.
+
+| Setting | Meaning |
+|---|---|
+| `SCENES_BROWSERS` | How many Chromiums film one scene at the same time, each with about two cores. Default: a quarter of the cores, at most 4 |
+| `SCENES_MEMORY_GB` | Memory for each. Default 1.5 |
+| `SCENES_MINUTES_A_DAY` | Minutes that the server films for one person in 24 hours. Default 120 |
+| `SCENES_CHROMIUM` | Another Chromium, by its full path |
+
+Without Docker, run `npx playwright-core install --with-deps --only-shell chromium` in `apps/server`. Some
+Linux systems let no program lock itself in. On your own computer you can then set `SCENES_SANDBOX=false`. A
+server with `NODE_ENV=production` refuses that.
+
 ## More workers
 
 When the machine has free processor cores:

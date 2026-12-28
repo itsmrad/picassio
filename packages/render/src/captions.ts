@@ -36,7 +36,7 @@ export function captionLayout(
     style.highlight === "box" || style.highlight === "pop" ? 0.18 : 0,
   );
   const margin = canvas.height * 0.03 + layout.height / 2;
-  const y = Math.min(canvas.height - margin, Math.max(margin, style.y * canvas.height));
+  const y = Math.min(canvas.height - margin, Math.max(margin, (clip.y ?? style.y) * canvas.height));
   return { words, layout, y };
 }
 
