@@ -8,6 +8,7 @@ import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { openKeys, saysSettings } from "../settings/key-link.tsx";
 import { useDroppedFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
 import { Boundary } from "../ui/boundary.tsx";
@@ -15,7 +16,7 @@ import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { focusHeading } from "../ui/focus-heading.ts";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { type Action, useActions } from "../ui/shortcuts.ts";
 import { Spinner } from "../ui/spinner.tsx";
 import { toast } from "../ui/toast.tsx";
 import { TopBar } from "./editor-top-bar.tsx";
@@ -192,11 +193,6 @@ function WideLayout() {
     if (panel?.isCollapsed()) panel.resize(savedLayout()[name] ?? sizes()[name]);
     else panel?.collapse();
   };
-  useShortcut("mod+j", "Show or hide chat", toggle("chat"), { group: "View" });
-  useShortcut("mod+i", "Show or hide the side panel", toggle("dock"), { group: "View" });
-  useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
-  useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
-  useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
   const typing = useDock((s) => s.typing);
   useEffect(() => {
     const panel = dock.current;
@@ -208,17 +204,26 @@ function WideLayout() {
     timeline.current?.resize(now.timeline);
     dock.current?.resize(now.dock);
   };
+  const group = "View";
+  const view: Action[] = [
+    { label: "Show or hide chat", group, keys: ["mod+j"], run: toggle("chat") },
+    { label: "Show or hide the side panel", group, keys: ["mod+i"], run: toggle("dock") },
+    { label: "Show or hide the timeline", group, keys: ["shift+t"], run: toggle("timeline") },
+    { label: "Reset layout", group, run: reset },
+  ];
+  useActions([
+    ...view,
+    { label: "Next panel", group, keys: ["f6"], run: () => focusRegion(1) },
+    { label: "Previous panel", group, keys: ["shift+f6"], run: () => focusRegion(-1) },
+  ]);
+  const showDock = () => {
+    if (dock.current?.isCollapsed()) toggle("dock")();
+    document.querySelector<HTMLElement>("[data-region][aria-label='Side panel']")?.focus();
+  };
 
   return (
     <>
-      <TopBar
-        view={[
-          { label: "Show or hide chat", shortcut: "mod+j", onSelect: toggle("chat") },
-          { label: "Show or hide the side panel", shortcut: "mod+i", onSelect: toggle("dock") },
-          { label: "Show or hide the timeline", shortcut: "shift+t", onSelect: toggle("timeline") },
-          { label: "Reset layout", onSelect: reset },
-        ]}
-      />
+      <TopBar view={view} />
       <Group className="min-h-0 flex-1">
         <Panel
           id="chat"
@@ -256,7 +261,7 @@ function WideLayout() {
                   groupResizeBehavior="preserve-pixel-size"
                 >
                   <Region name="Side panel">
-                    <Dock />
+                    <Dock onShow={showDock} />
                   </Region>
                 </Panel>
               </Group>
@@ -381,7 +386,12 @@ function useNotices() {
   const dismiss = useEditor((s) => s.dismiss);
   useEffect(() => {
     if (!notice) return;
-    toast(notice.text, { kind: notice.kind });
+    toast(notice.text, {
+      kind: notice.kind,
+      ...(saysSettings(notice.text) && {
+        action: { label: "Open Settings", run: () => openKeys(notice.text) },
+      }),
+    });
     dismiss();
   }, [notice, dismiss]);
 }

@@ -36,6 +36,13 @@ globalThis.fetch = async (input, init) => {
     const type = { png: "image/png", mp4: "video/mp4", wav: "audio/wav" }[ending];
     return new Response(madeFile(ending), { headers: { "content-type": type } });
   }
+  // Checking a key. One with "wrong" in it is refused.
+  if (url.pathname === "/v1/user/subscription") {
+    const key = new Headers(init?.headers).get("xi-api-key")!;
+    if (key.includes("wrong"))
+      return Response.json({ detail: { status: "invalid_api_key" } }, { status: 401 });
+    return Response.json({ tier: "creator", character_count: 1000, character_limit: 100_000 });
+  }
   if (url.origin !== QUEUE) throw new Error(`The test server may not call ${url.origin}.`);
 
   const [, place, id, what] = url.pathname.split("/");
