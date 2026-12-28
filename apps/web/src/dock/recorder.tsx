@@ -1,5 +1,8 @@
+import { projectDurationMs } from "@picassio/core";
 import { Mic, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { usePlayback } from "../editor/playback.ts";
+import { useEditor } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Spinner } from "../ui/spinner.tsx";
 import { clock } from "./clock.ts";
@@ -9,6 +12,7 @@ import {
   discard,
   type Kind,
   keep,
+  LEAST_VIDEO_MS,
   openRecorder,
   start,
   stop,
@@ -75,12 +79,12 @@ export function Recorder() {
           {state.input && <Quiet input={state.input} />}
           {step === "recording" ? (
             state.kind === "voice" && (
-              <p className="text-sm text-text-2">Pausing the video also stops the recording.</p>
+              <p className="text-sm text-text-2">Pausing the video, or jumping in it, also stops the recording.</p>
             )
           ) : step === "starting" ? (
             <Waiting>Starting the video</Waiting>
           ) : (
-            <p className="text-sm text-text-2">{HINTS[state.kind]}</p>
+            <Hint kind={state.kind} />
           )}
         </>
       )}
@@ -109,6 +113,18 @@ export function Recorder() {
         </div>
       )}
     </section>
+  );
+}
+
+function Hint({ kind }: { kind: Kind }) {
+  const endMs = useEditor((s) => projectDurationMs(s.doc));
+  const isAtEnd = usePlayback((s) => endMs - s.timeMs < LEAST_VIDEO_MS);
+  return (
+    <p className="text-sm text-text-2">
+      {kind === "voice" && isAtEnd
+        ? "There is no video after the playhead, so nothing plays while you speak. To speak to the video, move the playhead back first."
+        : HINTS[kind]}
+    </p>
   );
 }
 
