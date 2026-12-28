@@ -10,6 +10,7 @@ import { agentTools } from "../src/agent/tools/index.ts";
 import { projectView } from "../src/agent/view.ts";
 import { Assets } from "../src/assets/service.ts";
 import { apiKeys, usage } from "../src/db/schema.ts";
+import type { Job } from "../src/jobs/queue.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { stream } from "./fake-claude.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
@@ -476,10 +477,8 @@ test("one message starts two exports at most, and knows them after an interrupti
     await other.using("progress");
     asked = [];
     steps = [["I went on."]];
-    const { running } = server.services.jobs as unknown as {
-      running: Map<AbortController, string>;
-    };
-    [...running].find(([, id]) => id === jobId)![0].abort("shutdown");
+    const { running } = server.services.jobs as unknown as { running: Map<AbortController, Job> };
+    [...running].find(([, { id }]) => id === jobId)![0].abort("shutdown");
     expect((await other.ended()).status).toBe("done");
     const told = JSON.stringify(asked[0]!.messages);
     expect(told).toMatch(/<already_done>[^<]*Started the export: png, the picture at 1s/);
