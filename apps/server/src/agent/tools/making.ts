@@ -156,7 +156,7 @@ export const generateMedia = defineTool({
     const ready = (await whatIsReady(session.services, ownerId))[input.kind];
     if (input.model === "list") return { text: modelList(ready) };
     if (input.kind === "voice" && input.voice === "list") {
-      const { text } = voicesToChoose(ready, input.model);
+      const { text } = voicesOf(ready, input.model);
       return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
     refuseWhileClosed(session);
@@ -211,7 +211,7 @@ export function refuseWithoutKey(ready: Ready, id: string | undefined) {
 }
 
 /** The models that may speak, the one that would be used anyway first, and the voices of that one. */
-export function voicesToChoose({ models }: Ready, wanted: string | undefined) {
+export function voicesOf({ models }: Ready, wanted: string | undefined) {
   const able = models.filter((m) => m.voices && (!wanted || m.id === wanted));
   const voices = able[0]?.voices ?? [];
   const list = voices.map((v) => {
@@ -224,7 +224,7 @@ export function voicesToChoose({ models }: Ready, wanted: string | undefined) {
 
 /** A voice by its name or id, with the model that has it. */
 export function findVoice(ready: Ready, model: string | undefined, wanted: string) {
-  const { able, text } = voicesToChoose(ready, model);
+  const { able, text } = voicesOf(ready, model);
   for (const { id, voices } of able) {
     const voice = voices!.find(
       (v) => v.id === wanted || v.name.toLowerCase() === wanted.toLowerCase(),

@@ -549,6 +549,7 @@ const ChatModels = z.strictObject({
         .describe("subscription: a program on your own computer, with your own sign-in."),
       unavailable: nullableText.describe("Why it cannot answer now."),
       note: nullableText.describe("What it is good for."),
+      film: nullableText.describe("What a 3D film costs with it, or why it cannot make one."),
       limits: z
         .strictObject({
           at: z.number().describe("When it said so, in milliseconds since 1970."),

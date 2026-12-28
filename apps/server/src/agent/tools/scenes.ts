@@ -5,6 +5,7 @@ import { findSound } from "@picassio/core";
 import { type FilmInput, type FilmPlan, spokenText, WAY_NAMES } from "@picassio/scenes";
 import { MADE } from "@picassio/scenes/foley/sounds";
 import { kitText } from "@picassio/scenes/kit";
+import { mendCamera } from "@picassio/scenes/mend";
 import { toldIn, usualPace, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
@@ -28,6 +29,7 @@ import {
   type SeenShots,
   type ShotToSee,
   standing,
+  toLookAt,
 } from "../../scenes/seen.ts";
 import { storySheets } from "../../scenes/sheet.ts";
 import { contactsFor, musicFor, roomsFor } from "../../scenes/sounds.ts";
@@ -38,7 +40,7 @@ import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
-import { findVoice, refuseWithoutKey, voicesToChoose } from "./making.ts";
+import { findVoice, refuseWithoutKey, voicesOf as voicesToChoose } from "./making.ts";
 import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, patienceMs } from "./waiting.ts";
@@ -74,7 +76,9 @@ const SceneName = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,30}$/, "use small letters, digits, and -")
   .default("film")
-  .describe("Leave out unless the project has several");
+  .describe(
+    "Leave out for the first story and its changes. A new story gets a new name, such as film-2",
+  );
 const saw = z
   .array(Answer)
   .max(80)
@@ -139,7 +143,7 @@ export const scene = defineTool({
   name: "scene",
   title: "Writing the scene",
   description:
-    "Write a film with blocky 3D toy figures, or change it. Free, and no video service is needed. Read scene_kit first. Send only what is new or different: cast, places, and shots are kept by name, and a shot by its id. It answers with everything that is wrong. Send a new story in parts, or it gets too long: first cast, places, and score, then five or six shots in each call.",
+    "Write a film with blocky 3D toy figures, or change it. Free, and no video service is needed. Read scene_kit first. Send only what is new or different: cast, places, and shots are kept by name, and a shot by its id. It answers with everything that is wrong. Send a new story in parts, or it gets too long: first cast and places, then the whole narration with the first five or six shots, then the others, and the score last.",
   input: z.object({
     scene: SceneName,
     title: z.string().max(80).optional(),
@@ -178,20 +182,32 @@ export const scene = defineTool({
     ]);
     // They are about the shots as they were until now.
     const unheard = old && saw.length ? (await keepAnswers(session, old, saw)).problems : [];
-    if (!old) change.way ??= "town";
+    if (!old || change.start_over) change.way ??= "town";
     const made = changed(old?.film, change as Change, known);
+    const isOtherPace =
+      !!old && made.film.pace !== old.film.pace && linesOf(made.film).some((line) => line.voice);
     const problems = [...made.problems, ...nameFiles(session, made.film)];
     if (JSON.stringify(made.film).length > MAX_SCENE) {
       throw new AppError(422, "too_large", "This scene is too large. Use fewer parts and shots.");
     }
-    const saved = await scenes.save(ownerId, projectId, name, made.film, change.start_over);
+    let saved = await scenes.save(ownerId, projectId, name, made.film, change.start_over);
     const heard = await voicesOf(session, saved.film);
-    const checked = check(saved.film, heard.voices);
+    let checked = check(saved.film, heard.voices);
+    const mended = mend(saved, checked);
+    await scenes.keepSeen(ownerId, projectId, name, mended.seen);
+    if (mended.told.length) {
+      saved = await scenes.save(ownerId, projectId, name, mended.film);
+      checked = check(saved.film, heard.voices);
+    }
     return {
       text: [
         problems.length &&
           `These parts were NOT saved. Send them again, corrected:\n${lines(problems)}`,
         notCounted(unheard),
+        mended.told.length &&
+          `Two repairs did not help these shots, so the server chose another camera. Keep it:\n${lines(mended.told)}`,
+        isOtherPace &&
+          "The voices that are there keep their old pace. Call scene_voices with again: true for the new one, and tell the user the price.",
         report(checked),
         planText(checked),
         !problems.length &&
@@ -217,47 +233,62 @@ export const sceneVoices = defineTool({
       .record(z.string(), z.string().max(100))
       .describe('Who speaks with which voice, such as {"ivy":"Alice"}. {} lists the voices'),
     model: z.string().max(100).optional().describe("Only if the user names one"),
+    again: z
+      .boolean()
+      .default(false)
+      .describe("Speak lines anew that have a voice: for another voice, or after a change of pace"),
   }),
   does: "generate",
   async run(session, input) {
     const { generate, scenes } = session.services;
     const { ownerId, projectId } = session.options;
     const { film, name } = await sceneCalled(session, input.scene);
-    const ready = (await whatIsReady(session.services, ownerId)).voice;
-    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
     const ask = (prompt: string, title: string) =>
       GenerateRequest.parse({ kind: "voice", prompt, name: title, model: input.model, projectId });
+    const ready = (await whatIsReady(session.services, ownerId)).voice;
     if (!Object.keys(input.voices).length) {
-      return { text: voicesToChoose(ready, input.model).text };
+      const { text } = voicesToChoose(ready, input.model);
+      return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
     refuseWhileClosed(session);
+    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
     refuseWithoutKey(ready, input.model);
     const wanted = linesOf(film).filter(
-      (line) => !line.voice && Object.hasOwn(input.voices, speakerOf(line)),
+      (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
     );
-    if (!wanted.length) return { text: "Every line of these speakers has a voice already." };
-    const requests = [];
-    let [usd, mostUsd, model] = [0, 0, ""];
-    for (const line of wanted) {
+    if (!wanted.length)
+      return {
+        text: "Every line of these speakers has a voice already. To make them anew, send again: true.",
+      };
+    const priced = async (line: (typeof wanted)[number]) => {
       const text = spokenText(line.text);
       const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
       const pace = film.pace ?? (film.way && usualPace(film.way));
       if (pace) request.params = { speed: speedOf(pace) };
       Object.assign(request, findVoice(ready, input.model, input.voices[speakerOf(line)]!));
-      const price = await generate.estimateMost(request, ownerId);
-      refuseWithoutKey(ready, price.model);
-      usd += price.usd;
-      mostUsd += price.mostUsd;
-      model = price.model;
-      requests.push({ line, request });
-    }
-    const count = wanted.length;
-    const what = `${count} ${count === 1 ? "voice" : "voices"}`;
-    await checkLimit(session, { kind: "voice", count, what, usd, model }, mostUsd);
+      return { line, request, price: await generate.estimateMost(request, ownerId) };
+    };
+    const requests: Awaited<ReturnType<typeof priced>>[] = [];
+    for (const line of wanted) requests.push(await priced(line));
+    /** Refuses when these cost more than is left, with a button to go on. */
+    const limited = (some: typeof requests) => {
+      const sum = (of: "usd" | "mostUsd") => some.reduce((all, { price }) => all + price[of], 0);
+      const what = `${some.length === 1 ? "1 voice" : `${some.length} voices`} for ${quoted(film.title)}`;
+      const model = some[0]!.price.model;
+      const next = { kind: "voice" as const, count: some.length, what, usd: sum("usd"), model };
+      return checkLimit(session, next, sum("mostUsd"));
+    };
+    await limited(requests);
+    const usd = requests.reduce((all, { price }) => all + price.usd, 0);
     try {
-      for (const { line, request } of requests) {
-        const context = { ownerId, projectId, purpose: "voice" };
-        const asset = await generate.start({ ...context, ...session.mediaSpend }, request);
+      for (const [i, { line, request }] of requests.entries()) {
+        const spend = { ...{ ownerId, projectId, purpose: "voice" }, ...session.mediaSpend };
+        const asset = await generate.start(spend, request).catch(async (error) => {
+          // Another order at the same moment took what was left.
+          if (error instanceof AppError && error.code === "run_limit")
+            await limited(requests.slice(i));
+          throw error;
+        });
         session.library.unshift(asset);
         line.voice = asset.id;
       }
@@ -301,12 +332,8 @@ export const sceneLook = defineTool({
     if (!plan) throw new AppError(422, "bad_scene", report(checked));
     const kept = await keepAnswers(session, found, input.saw ?? [], plan);
     const toSee = shotsToSee(film, plan);
-    const { unseen, unanswered } = standing(kept.seen, toSee);
-    const open = [...unseen, ...unanswered];
-    const wanted = input.shots ?? (open.length ? open : toSee.map(({ id }) => id));
-    const all = plan.shots.flatMap(({ id }, i) => (wanted.includes(id) ? [i] : []));
-    const chosen = all.slice(0, MOST_SHOTS);
-    if (!chosen.length) {
+    const all = toLookAt(kept.seen, toSee, input.shots);
+    if (!all.length) {
       const ids = plan.shots.map((shot) => shot.id).join(", ");
       throw new AppError(422, "unknown_ref", `There is no such shot. There are: ${ids}.`);
     }
@@ -317,6 +344,8 @@ export const sceneLook = defineTool({
       throw new AppError(429, "busy", "The server is drawing for others. Try again in 20 seconds.");
     }
     looking.add(ownerId);
+    // A program that waits too long gets nothing at all.
+    const until = Date.now() + patienceMs(session.options) / 2;
     try {
       const camera = await openCamera(config, signal);
       const drawn = await storySheets(
@@ -324,19 +353,32 @@ export const sceneLook = defineTool({
         plan,
         film,
         toSee.map((shot) => shot.heard),
-        chosen,
+        all.slice(0, MOST_SHOTS),
+        until,
       ).finally(camera.close);
+      const chosen = all.slice(0, drawn.shown);
       const now = chosen.map((i) => toSee[i]!);
       const seen: SeenShots = Object.fromEntries(
         now.map(({ id, look }) => [id, looked(kept.seen[id], look, drawn.dark.get(id))]),
       );
       await scenes.keepSeen(ownerId, projectId, name, seen);
+      // Dark at the last look, changed since, and still dark.
+      const lit = brighter(
+        film,
+        now.flatMap(({ id }) => (found.seen[id]?.dark && drawn.dark.has(id) ? [id] : [])),
+      );
+      if (lit.ids.length) await scenes.save(ownerId, projectId, name, lit.film);
       return {
         text: [
           notCounted(kept.problems),
+          lit.ids.length &&
+            `These shots were still too dark, so the server gave them more light: ${lit.ids.join(", ")}. Look at them again.`,
           `Each shot stands under its words, with the frames before, at, and after what happens. In [ ] is what is said during this shot. Captions and sound words are as the viewer sees them: they must hide no face and nothing that the shot is about.\n${contained(now.map(({ id, heard }) => `${id}: ${heardText(heard)}`).join("\n"))}`,
           all.length > chosen.length &&
-            `${all.length - chosen.length} more are left. Call scene_look again for them.`,
+            `Not shown yet: ${all
+              .slice(chosen.length)
+              .map((i) => toSee[i]!.id)
+              .join(", ")}. Send saw for the shots above, then call scene_look again.`,
           'Judge each one as somebody without sound: {"shot","sees","tells","fix"} in saw. If tells is no, repair it with scene and look again.',
           drawn.notes.length && `The light:\n${lines(drawn.notes)}`,
           report(checked),
@@ -428,7 +470,11 @@ export const filmScene = defineTool({
     const change = await session.edit(`Film "${film.title}"`, draft.ops);
     await scenes.filmed(projectId, name, asset.id, placed);
     await session.reloadFiles();
-    const wrong = await heardWrong(session, plan, placed, signal);
+    const wrong = await heardWrong(session, plan, placed, signal).catch((error) => {
+      if (signal.aborted) throw error;
+      services.log.warn({ err: error }, "a film could not be listened to");
+      return undefined;
+    });
     await scenes.filmed(projectId, name, asset.id, placed);
     const file = session.assets.of(asset.id);
     const silent = mute ? " Some lines have no voice, only captions." : "";
@@ -439,9 +485,11 @@ export const filmScene = defineTool({
       ? ` Tell the user in one sentence what of this is still so:\n${lines(checked.pace)}\n`
       : "";
     const honest = weakText(seen, toSee, state);
-    const sound = wrong.length
-      ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
-      : " The server listened to it: there is sound from start to end, and each line is whole.";
+    const sound = !wrong
+      ? " It is on the timeline, but could not be listened to. Check it with look when it is ready."
+      : wrong.length
+        ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
+        : " The server listened to it: there is sound from start to end, and each line is whole.";
     return {
       text: `${text}${silent}${sound}${honest}${pace} ${change}`,
       said: `Filming ${quoted(film.title)}`,
@@ -606,7 +654,7 @@ function forget(film: FilmInput, ids: string[]) {
 const shotsToSee = (film: FilmInput, plan: FilmPlan): ShotToSee[] =>
   heardIn(plan).map((heard, i) => {
     const { id } = plan.shots[i]!;
-    return { id, heard, look: lookOf(film, id, heard) };
+    return { id, heard, look: lookOf(film, plan, i, heard) };
   });
 
 /** Keeps what was answered about the shots as they are now. */
@@ -624,6 +672,39 @@ async function keepAnswers(
   await session.services.scenes.keepSeen(ownerId, projectId, name, all.seen);
   return all;
 }
+/** After this many tries at the same shot the server repairs what numbers can: the distance and the angle. */
+const TRIES = 2;
+function mend({ film, seen }: Scene, { plan, faults }: Checked) {
+  const now: SeenShots = {};
+  const told: string[] = [];
+  if (!plan) return { film, seen: now, told };
+  const shots = film.shots.map((shot) => {
+    const old = seen[shot.id];
+    const isWrong = faults.some((one) => one.startsWith(`shot ${shot.id}:`));
+    const wrong = isWrong ? (old?.wrong ?? 0) + 1 : 0;
+    if (wrong !== (old?.wrong ?? 0)) now[shot.id] = { ...(old ?? { look: "" }), wrong };
+    const camera = wrong > TRIES ? mendCamera(plan, shot.id) : undefined;
+    if (!camera) return shot;
+    told.push(`${shot.id}: size ${camera.size}, angle ${Math.round(camera.angle)}`);
+    const { from, to, look, lookTo, over, glimpse, ...rest } = shot.camera ?? {};
+    return { ...shot, camera: { ...rest, ...camera } };
+  });
+  return { film: { ...film, shots }, seen: now, told };
+}
+
+/** As much as the schema lets a shot have. */
+const MOST_LIGHT = 2.5;
+function brighter(film: FilmInput, dark: string[]) {
+  const ids: string[] = [];
+  const shots = film.shots.map((shot) => {
+    const light = shot.brightness ?? 1;
+    if (!dark.includes(shot.id) || light >= MOST_LIGHT) return shot;
+    ids.push(shot.id);
+    return { ...shot, brightness: Math.min(MOST_LIGHT, light * 1.5) };
+  });
+  return { film: { ...film, shots }, ids };
+}
+
 const notCounted = (problems: string[]) =>
   problems.length && `These answers in saw do NOT count:\n${lines(problems)}`;
 
@@ -705,14 +786,10 @@ function planText({ plan }: Checked) {
 const silentLines = (film: FilmInput) => linesOf(film).filter((line) => !line.voice);
 
 async function canSpeak({ services, options }: EditSession) {
-  const providers = new Set(services.generate.models("voice").map((model) => model.provider));
-  const has = await Promise.all(
-    [...providers].map((p) => p !== "server" && services.ai.hasKey(options.ownerId, p)),
-  );
-  return has.includes(true);
+  return !(await whatIsReady(services, options.ownerId)).voice.problem;
 }
 
 const next = ({ film }: Scene, speaks: boolean) =>
   speaks && silentLines(film).length
-    ? "scene_voices with {} for the list of voices, because a voice service is connected. Then scene_look and film_scene."
+    ? "scene_look. Then scene_voices, because a voice service is connected: {} lists the voices. Then film_scene."
     : "scene_look, then film_scene.";
