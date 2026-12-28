@@ -33,7 +33,11 @@ const fetchLinks = join(dataDir, "fetch-links");
 const film = "-f lavfi -i testsrc2=s=320x180:r=10:d=62 -f lavfi -i sine=220:d=62 -pix_fmt yuv420p";
 writeFileSync(
   fetchLinks,
-  `#!/bin/sh\n"${FFMPEG}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
+  `#!/bin/sh
+case "$*" in *private*) echo "ERROR: Private video" >&2; exit 1;; esac
+echo picassio-progress:20; sleep 2
+"${FFMPEG}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"
+`,
   { mode: 0o755 },
 );
 const services = await createServices(

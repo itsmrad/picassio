@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import { Accounts } from "./access/accounts.ts";
 import { Access } from "./access/service.ts";
 import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { ProgramTokens } from "./agent/program-tokens.ts";
 import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
@@ -52,6 +53,7 @@ export interface Services {
   speech: Speech;
   stock: Stock;
   chats: Chats;
+  programTokens: ProgramTokens;
   runs: Runs;
   studio: Studio;
   styles: Styles;
@@ -154,6 +156,7 @@ export async function createServices(
     studio,
     styles,
     styleUse,
+    programTokens: new ProgramTokens(database, config),
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
   // Waits for a model and for files being made. `Chats` limits how many a person has.

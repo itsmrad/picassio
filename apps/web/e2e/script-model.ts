@@ -15,6 +15,21 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     pauseMs: 250,
     steps: [["One moment. ".repeat(40)]],
   },
+  {
+    when: /quieter/,
+    pauseMs: 5,
+    steps: [
+      [{ tool: "read_project", input: {} }],
+      [
+        { tool: "cut", input: { ranges: [{ from: 0, to: 0.5 }] } },
+        { tool: "markers", input: { markers: [{ at: 5.5, name: "The answer" }] } },
+        { tool: "change_clips", input: { clips: ["track:music"], volume_change_db: -6 } },
+      ],
+      [
+        "The video starts half a second sooner, and the music is 6 dB quieter.\n\n- **The answer** is marked at 0:05\n- Your captions moved along with the cut",
+      ],
+    ],
+  },
   { when: /briefly/, pauseMs: 100, steps: [["A short answer. ".repeat(15)]] },
   {
     when: /first two seconds/,
@@ -22,6 +37,21 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     steps: [
       ["I will trim the start.", { tool: "cut", input: { ranges: [{ from: 0, to: 2 }] } }],
       ["The video now starts at **the kitchen**, two seconds later than before."],
+    ],
+  },
+  {
+    when: /youtube\.com/,
+    steps: [
+      [
+        "Your video is on its way.",
+        {
+          tool: "video_from_link",
+          input: { link: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+        },
+      ],
+      [{ tool: "progress", input: { files: ["YouTube video"] } }],
+      [{ tool: "add_media", input: { file: "Talk from a link", how: "end" } }],
+      ["The video from your link now plays at the end, from 0:24."],
     ],
   },
   {
