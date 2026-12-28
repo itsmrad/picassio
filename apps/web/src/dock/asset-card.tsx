@@ -13,7 +13,7 @@ import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { type Asset, applyAsset, fileUrl } from "./assets.ts";
 import { clock } from "./clock.ts";
-import { FilePicker, useAddToTimeline } from "./library.tsx";
+import { FilePicker, useAddOnTop, useAddToTimeline } from "./library.tsx";
 import { Listen } from "./listen.tsx";
 import { useDock } from "./open.ts";
 import { isLongTalk, SMART } from "./smart.ts";
@@ -64,6 +64,7 @@ type Credit = NonNullable<Asset["attribution"]>;
 
 function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const add = useAddToTimeline();
+  const addOnTop = useAddOnTop();
   const { remove } = useAssetActions(asset);
   const editor = useEditorStore();
   const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
@@ -141,7 +142,10 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
                   { label: "Add as music", onSelect: () => add(asset, "music") },
                   { label: "Add as sound effect", onSelect: () => add(asset, "sfx") },
                 ]
-              : [{ label: "Add to timeline", onSelect: () => add(asset) }]),
+              : [
+                  { label: "Add to timeline", onSelect: () => add(asset) },
+                  { label: "Add on top", onSelect: () => void addOnTop(asset) },
+                ]),
             isLongTalk(asset) && {
               label: SMART.moments.title,
               onSelect: () => useDock.setState({ moments: { id: asset.id, name: asset.name } }),

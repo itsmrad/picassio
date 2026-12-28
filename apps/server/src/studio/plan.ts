@@ -1,4 +1,5 @@
 import { SOUNDS } from "@picassio/core";
+import { THING_NAMES } from "@picassio/graphics/things";
 import { z } from "zod";
 
 /** Moods of the music that comes with the app. */
@@ -187,6 +188,43 @@ export const mostOfOne = (scenes: number) => Math.max(2, Math.ceil(scenes / 5));
 
 /** Templates that draw a thing in a place. The others draw words, figures, and boxes. */
 export const DRAWN = ["travel", "fill", "crowd"];
+/** People in a place count as something to look at as well. */
+const SHOWS = [...DRAWN, "dialogue"];
+
+/** What a script calls each thing that "travel" draws. A coin may also stand for money. */
+const CALLED: Record<(typeof THING_NAMES)[number], RegExp> = {
+  snowball: /\bsnowballs?\b/i,
+  boulder: /\b(boulder|rock|stone)s?\b/i,
+  ball: /\bballs?\b/i,
+  coin: /\b(coin|cent|dollar|euro|pound|rupee)s?\b|\b(money|cash|savings)\b|\p{Sc}/iu,
+  car: /\bcars?\b/i,
+  train: /\b(train|railway|locomotive)s?\b/i,
+  ship: /\b(ship|boat|sailboat|yacht)s?\b|\bferr(y|ies)\b/i,
+  plane: /\b(plane|airplane|aeroplane|airliner)s?\b|\baircraft\b/i,
+  balloon: /\bballoons?\b/i,
+};
+
+type Shown = Pick<SceneDraft, "narration" | "headline" | "show" | "mustShow" | "templates">;
+
+/**
+ * The things of "travel" that a scene or the motif names, so that a ship never stands for a beach.
+ * shortcut: only English names are known, so other languages may use all of them. Add their names
+ * when films in them show wrong things.
+ */
+export function thingsNamed(scene: Shown, motif: string, language: string, note = ""): string[] {
+  if (!language.startsWith("en")) return THING_NAMES;
+  const { narration, headline, show, mustShow } = scene;
+  const text = [narration, headline, show, ...mustShow, motif, note].join("\n");
+  return THING_NAMES.filter((name) => CALLED[name].test(text));
+}
+
+/** The templates that can draw what a scene is about. */
+export function canDraw(scene: Shown, motif: string, language: string, note?: string): string[] {
+  if (thingsNamed(scene, motif, language, note).length) return scene.templates;
+  const others = scene.templates.filter((t) => t !== "travel");
+  return others.length ? others : ["title"];
+}
+
 /** From this many scenes on, a video needs something to look at besides words. */
 const DRAWN_FROM = 8;
 
@@ -237,18 +275,18 @@ export function checkScenes(
         `${used} scenes have the template "${template}" first. Give at most ${most} of them that one, and choose what suits the others best.`,
       );
   }
-  const drawn = scenes.filter((s) => s.picture !== "graphic" || DRAWN.includes(s.templates[0]!));
+  const drawn = scenes.filter((s) => s.picture !== "graphic" || SHOWS.includes(s.templates[0]!));
   const wanted = Math.floor(scenes.length / DRAWN_FROM);
-  const canDraw = DRAWN.filter((t) => options.templates.has(t));
-  if (canDraw.length && drawn.length < wanted)
+  const showing = SHOWS.filter((t) => options.templates.has(t));
+  if (showing.length && drawn.length < wanted)
     problems.push(
-      `Only ${drawn.length} scenes show a thing or a place. Give at least ${wanted} of them ${canDraw.map((t) => `"${t}"`).join(" or ")} first, where the motif or something else moves, grows, or falls.`,
+      `Only ${drawn.length} scenes show a thing or a place. Give at least ${wanted} of them ${showing.map((t) => `"${t}"`).join(" or ")} first, where it can draw what the scene names.`,
     );
-  const shows = (s: SceneDraft) => canDraw.includes(s.templates[0]!);
+  const shows = (s: SceneDraft) => showing.includes(s.templates[0]!);
   const long = options.whole && scenes.length >= DRAWN_FROM;
-  if (long && shows(scenes[0]!) && !scenes.slice(-2).some(shows))
+  if (long && DRAWN.includes(scenes[0]!.templates[0]!) && !scenes.slice(-2).some(shows))
     problems.push(
-      `The first scene shows a thing in a place, and the end does not come back to it. Give one of the last two scenes ${canDraw.map((t) => `"${t}"`).join(" or ")} first.`,
+      `The first scene shows a thing in a place, and the end does not come back to it. Give one of the last two scenes ${showing.map((t) => `"${t}"`).join(" or ")} first.`,
     );
   const seen = new Map<string, number>();
   for (const [index, scene] of scenes.entries()) {
