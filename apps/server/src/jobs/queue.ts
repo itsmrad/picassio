@@ -78,6 +78,10 @@ const FREE = [
 const fromNow = (ms: number) => sql`now() + ${ms} * interval '1 millisecond'`;
 const lease = fromNow(LEASE_MS);
 
+/** Also finds the kinds below it: "asset.transcribe" finds "asset.transcribe.local". */
+const ofKind = (type: string) =>
+  or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`);
+
 export class Jobs {
   private readonly database: Database;
   private readonly events: Events;
@@ -135,6 +139,25 @@ export class Jobs {
     return existing!;
   }
 
+  /** A job of this kind that has not ended, with at least this in its payload. */
+  async unfinished(
+    { type, ownerId, payload }: Pick<EnqueueInput, "type" | "ownerId" | "payload">,
+    tx: Db | Tx = this.db,
+  ): Promise<Job | undefined> {
+    const [job] = await tx
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          ...[eq(jobs.ownerId, ownerId), ofKind(type), eq(jobs.cancelRequested, false)],
+          inArray(jobs.status, ["queued", "running"]),
+          sql`${jobs.payload} @> ${JSON.stringify(payload)}::jsonb`,
+        ),
+      )
+      .limit(1);
+    return job;
+  }
+
   /** So that a request held open during a password reset cannot start to spend after it. */
   private async checkAsker(type: string, tx: Tx) {
     const asker = currentAsker();
@@ -150,7 +173,6 @@ export class Jobs {
     return job;
   }
 
-  /** `type` also finds the kinds below it: "asset.transcribe" finds "asset.transcribe.local". */
   async list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
@@ -159,7 +181,7 @@ export class Jobs {
         and(
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
-          type ? or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`) : undefined,
+          type ? ofKind(type) : undefined,
           await olderThan(this.db, jobs, ownerId, before),
         ),
       )
