@@ -46,7 +46,7 @@ PLACES, by a short name such as bakery
 {"from":"shop","mood":"day","people":{"ivy":{"at":[1.4,1.2],"facing":"robot","feeling":"happy"}}}
 from, a ready place:
 ${about(PLACES)}
-Without "from" you build it: inside, room [width,height,depth], wall (wood, plaster, brick, stone, tiles), wallColour, ground (${list(GROUNDS)}), groundColour, props, scatter [{"prop":"tree","count":30,"nearest":7,"farthest":24}]. Both ways you can add props, take ones out by id or name with "without", and set crowd: how many others are there (0 is nobody). words: {"sign":"SOUP"} writes on the signs of a ready place, by the names above.
+Without "from" you build it: inside, room [width,height,depth], wall (wood, plaster, brick, stone, tiles), wallColour, ground (${list(GROUNDS)}), groundColour, props, scatter [{"prop":"tree","count":30,"nearest":7,"farthest":24}]. Both ways you can add props, take ones out by id or name with "without", and set crowd: how many others are there (0 is nobody). ranks, in any place, are rows of people dressed alike, up to 40: [{"count":30,"at":[0,-4],"across":6,"facing":0,"doing":"march","like":{"outfit":"armour","hat":"helmet","look":"painted"}}]; doing: wait, march, watch, talk. words: {"sign":"SOUP"} writes on the signs of a ready place, by the names above.
 mood: ${Object.entries(MOOD)
     .map(([name, { about: is }]) => `${name} (${is})`)
     .join(", ")}. weather: ${list(WEATHER)}.

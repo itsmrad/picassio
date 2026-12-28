@@ -72,6 +72,7 @@ test("every hair, hat, and outfit can be built", () => {
     ...HATS.map((hat) => ({ hat, hair: "long" })),
     ...OUTFITS.map((outfit) => ({ outfit, sign: "K" })),
     ...OUTFITS.map((outfit) => ({ outfit, look: "big-head" })),
+    ...OUTFITS.map((outfit) => ({ outfit, look: "painted", hair: "side-braid", extras: ["fur"] })),
   ];
   for (const own of all) {
     const { root, show } = buildFigure(person(own));

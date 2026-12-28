@@ -292,6 +292,24 @@ export const Place = z.strictObject({
   people: z.record(Name, Standing).default({}),
   /** How many others are there and do what one does in this place. 0 is an empty place. */
   crowd: z.number().int().min(0).max(40).optional(),
+  /** Rows of people who are dressed alike, such as soldiers or a choir. */
+  ranks: z
+    .array(
+      z.strictObject({
+        count: z.number().int().min(1).max(40),
+        /** The middle of the first row. The others stand behind it. */
+        at: Spot,
+        /** How many stand next to each other, and how far from one to the next. */
+        across: z.number().int().min(1).max(12).default(6),
+        gap: z.number().min(1.4).max(4).default(1.8),
+        facing: degrees.default(0),
+        doing: z.enum(["wait", "march", "watch", "talk"]).default("wait"),
+        /** What they look like: some of what a person of the cast has. */
+        like: Person.omit({ kind: true, name: true }).partial().default({}),
+      }),
+    )
+    .max(3)
+    .default([]),
   /** What is written on the signs, boards, and screens of the ready place, by their names. */
   words: z.record(z.string().max(31), z.string().max(40)).optional(),
 });

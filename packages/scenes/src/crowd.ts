@@ -2,11 +2,13 @@ import * as THREE from "three";
 import { buildFigure } from "./figure.ts";
 import { group } from "./parts.ts";
 import type { Pose, Way } from "./pose.ts";
-import type { Person } from "./schema.ts";
+import type { Person, Place } from "./schema.ts";
 import { ease, mix, radians, seeded, towards, wander } from "./sums.ts";
 import { toy } from "./toy.ts";
 import type { Spot } from "./worlds/blocks.ts";
 import { paintedFar } from "./worlds/far.ts";
+
+type Ranks = Place["ranks"][number];
 
 /** The people who belong to a place. They do what one does there, and never get in the way of the story. */
 
@@ -60,6 +62,22 @@ export function dressed(spot: Spot, name: string): Person {
     extras: spot.child && random() > 0.4 ? ["backpack"] : [],
     ...spot.wears,
   };
+}
+
+/** Where each of a group in rows stands. The first row is the one in front. */
+export function inRanks({ count, at: [x, z], across, gap, facing, doing, like }: Ranks): Spot[] {
+  const [s, c] = [Math.sin(radians(facing)), Math.cos(radians(facing))];
+  return Array.from({ length: count }, (_, i) => {
+    const [row, k] = [Math.floor(i / across), i % across];
+    const inRow = Math.min(across, count - row * across);
+    // Every second row stands in the gaps of the one before it.
+    const side = (k - (inRow - 1) / 2 + (row % 2 ? 0.5 : 0)) * gap;
+    const back = row * gap * 1.1;
+    return {
+      ...{ at: [x + side * c - back * s, z - side * s - back * c], facing, doing },
+      wears: { ...like },
+    };
+  });
 }
 
 const SPEED = 1.35;
@@ -180,6 +198,14 @@ export function doingAt(spot: Spot, name: string, t: number): Pose {
       pose.at[1] += Math.abs(Math.sin(at * 4.4)) * 0.24 * now(4, 2.6);
       arms(now(4, 2.6), [-0.6, 0.4, 0.4], [0.6, 0.4, 0.4]);
       break;
+    case "march": {
+      // All in step, on the spot: the camera goes along with them.
+      const swing = Math.sin(t * 5.6) * 0.6;
+      [pose.legL, pose.legR, pose.pace] = [swing, -swing, 0.5];
+      arms(1, [-0.08, -1, -swing * 0.8], [0.08, -1, swing * 0.8]);
+      pose.at[1] += Math.abs(Math.cos(t * 5.6)) * 0.05;
+      break;
+    }
     default:
       pose.head[0] = slow * 0.6;
   }

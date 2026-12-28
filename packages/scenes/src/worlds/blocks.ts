@@ -54,7 +54,7 @@ export const moved = (pieces: Piece[], [x, y, z]: Way): Piece[] =>
 /** What an extra does all the time. Nobody dances, and nobody looks into the lens. */
 export const DOINGS = [
   ...(["wait", "queue", "talk", "listen", "watch", "sit", "read"] as const),
-  ...(["write", "type", "eat", "serve", "sweep", "carry", "walk", "play"] as const),
+  ...(["write", "type", "eat", "serve", "sweep", "carry", "walk", "play", "march"] as const),
 ] as const;
 export interface Spot {
   at: [number, number];

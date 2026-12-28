@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { PropNow } from "./act.ts";
-import { buildCrowd } from "./crowd.ts";
+import { buildCrowd, inRanks } from "./crowd.ts";
 import { MOOD } from "./moods.ts";
 import { group, mesh, paint } from "./parts.ts";
 import { PROPS } from "./ready.ts";
@@ -490,10 +490,16 @@ export function buildSet(place: Place, name: string): StageSet {
   }
   if (place.inside && place.mood && MOOD[place.mood].sun.power > 1)
     set.lamps.push(daylight(place, root));
+  const rows = place.ranks.map((of, i) => {
+    const spots = inRanks(of);
+    return buildCrowd(spots, spots.length, `${name}/rows${i}`, () => group(), set.loose);
+  });
+  root.add(...rows.map((it) => it.root));
   const order = nearestFirst(set);
   root.userData.live = ((t, eye, look, scene) => {
     order(eye);
     others?.live(t, eye, look, scene);
+    for (const it of rows) it.show(t, eye, look, scene);
   }) satisfies Live;
   return set;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { doingAt, dressed } from "../src/crowd.ts";
+import { doingAt, dressed, inRanks } from "../src/crowd.ts";
 import { Film, planFilm } from "../src/index.ts";
 import { PROPS } from "../src/ready.ts";
 import { Person } from "../src/schema.ts";
@@ -111,4 +111,21 @@ test("a long counter cut into parts is as long as before, and loses nothing on i
       ["sphere", 1, 0],
     ],
   ]);
+});
+
+test("rows of people stand behind each other, look one way, and each has room", () => {
+  const { problems, plan } = film("park", {
+    ranks: [{ count: 30, at: [0, -5], across: 7, like: { outfit: "armour", hat: "helmet" } }],
+  });
+  expect(problems).toEqual([]);
+  const spots = inRanks(plan.shots[0]!.place.ranks[0]!);
+  expect(spots).toHaveLength(30);
+  expect(new Set(spots.slice(0, 7).map(({ at }) => at[1]))).toEqual(new Set([-5]));
+  for (const [i, a] of spots.entries())
+    for (const b of spots.slice(i + 1))
+      expect(Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1])).toBeGreaterThan(1.5);
+  const turned = inRanks({ ...plan.shots[0]!.place.ranks[0]!, count: 8, facing: 90 });
+  // They look to the right, so the second row is to the left of the first.
+  expect(turned[7]!.at[0]).toBeLessThan(turned[0]!.at[0]);
+  expect(dressed(spots[0]!, "a/1")).toMatchObject({ outfit: "armour", hat: "helmet" });
 });
