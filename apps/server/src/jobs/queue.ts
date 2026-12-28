@@ -83,6 +83,9 @@ export class PermanentError extends PlainError {
 export const canRetry = ({ status, attempts, maxAttempts }: Job) =>
   status === "failed" && attempts >= maxAttempts;
 
+/** Which jobs a lane runs. */
+type Takes = (handler: HandlerOptions, type: string) => boolean;
+
 const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
@@ -410,8 +413,8 @@ export class Jobs {
       this.lane((handler) => !!handler.waitsForJobs, MAX_WAITING_JOBS),
       this.lane((handler) => !!handler.alone, 1),
       this.lane((handler) => !!handler.inLine, MAX_WAITING_JOBS),
-      ...[...this.handlers.values()].flatMap((own) =>
-        own.places ? this.lane((handler) => handler === own, own.places) : [],
+      ...[...this.handlers].flatMap(([own, { places }]) =>
+        places ? this.lane((_, type) => type === own, places) : [],
       ),
     ];
   }
@@ -441,7 +444,7 @@ export class Jobs {
   }
 
   /** Takes jobs of one sort and runs up to `limit` of them at a time. */
-  private async lane(takes: (handler: HandlerOptions) => boolean, limit: number) {
+  private async lane(takes: Takes, limit: number) {
     let active = 0;
     /** Whose jobs this lane took, the latest last. */
     let served: string[] = [];
@@ -503,12 +506,8 @@ export class Jobs {
    * take turns: whoever was served longest ago goes first, so that 500 files of one person hold up
    * nobody. shortcut: each worker keeps its own turns, share them if there are ever many workers.
    */
-  private async claim(
-    takes: (handler: HandlerOptions) => boolean,
-    served: string[],
-    skipped: string[] = [],
-  ): Promise<Job | null> {
-    const types = [...this.handlers].filter(([, h]) => takes(h)).map(([t]) => t);
+  private async claim(takes: Takes, served: string[], skipped: string[] = []): Promise<Job | null> {
+    const types = [...this.handlers].filter(([t, h]) => takes(h, t)).map(([t]) => t);
     if (!types.length) return null;
     const list = sql.join(
       types.map((t) => sql`${t}`),

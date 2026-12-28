@@ -122,6 +122,8 @@ test("jobs with places of their own start while all the others are taken", async
   const slow = await Promise.all([1, 2, 3].map(() => enqueue("slow")));
   for (const { id } of slow) await reach(id, "running");
   const waiting = await enqueue("ok");
+  // Also with a handler that came after the start.
+  server.services.jobs.handle("quick", async () => ({}), { places: 1 });
   await reach((await enqueue("quick")).id, "succeeded");
   expect((await status(waiting.id)).status).toBe("queued");
   for (const { id } of slow) await ana("POST", `/api/jobs/${id}/cancel`);
