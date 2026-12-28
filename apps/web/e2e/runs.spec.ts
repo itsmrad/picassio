@@ -98,7 +98,8 @@ test("a brief becomes a script, the script is changed, and its scenes land on th
   await button(page, "Back to chat").click();
   await page.getByRole("button", { name: /^Redo .* did not work/ }).click({ timeout: 20_000 });
   await expect(page.getByRole("alert").filter({ hasText: "did not work" })).toBeVisible();
-  await expect(page.getByText("Your video is ready")).toBeVisible();
+  const now = page.getByRole("region", { name: "Video in progress" });
+  await expect(now.getByRole("status")).toHaveText("Your video is ready");
 });
 
 test("an empty account at the model's company pauses the work, and asks for no higher limit", async ({

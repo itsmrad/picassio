@@ -22,6 +22,9 @@ const told = (page: Page) => page.locator("[data-told]");
 async function openBrief(page: Page) {
   const made = await page.request.post("/api/projects", { headers, data: { name: "Rivers" } });
   await page.goto(`/project/${(await made.json()).id}`);
+  await expect(button(page, "Make a whole video")).toBeVisible();
+  // Space plays the video until Tab shows that the person uses the keyboard.
+  await page.keyboard.press("Tab");
   await button(page, "Make a whole video").press("Enter");
   await expect(page.getByLabel("What is the video about?")).toBeVisible();
 }
@@ -59,6 +62,7 @@ test("a dialog says that the project was edited in a style", async ({ page }) =>
   await page.getByRole("button", { name: /Fast talking head/ }).press("Enter");
   await button(page, "Use on a project").press("Enter");
   const dialog = page.getByRole("dialog");
+  await expect(button(page, "Edit the project")).toBeEnabled();
   await button(page, "Edit the project").press("Enter");
   await expect(dialog.locator("[aria-live=polite]")).toHaveText("The project was edited", {
     timeout: 20_000,
@@ -130,6 +134,7 @@ for (const theme of ["dark", "light"]) {
       await check(page);
       await page.getByRole("button", { name: "Make scene 2 again" }).press("Enter");
       await expect(page.getByLabel("What should change?")).toBeFocused();
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
       await check(page);
     });
 
