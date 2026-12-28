@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { canDraw, canvasOf } from "./drawn.ts";
+import type { Dressed } from "./dress.ts";
 import { HEAD } from "./faces.ts";
-import type { Person } from "./schema.ts";
+import { sheet } from "./sculpt.ts";
 import { seeded } from "./sums.ts";
 import { toy } from "./toy.ts";
 
@@ -35,13 +36,20 @@ function locks(list: Lock[]): THREE.BufferGeometry {
       const up = dome && s < dome ? s / dome : 1;
       const down = s <= dome ? 0 : (s - dome) / (1 - dome);
       const phase = (0.1 + 0.9 * up) * (Math.PI / 2);
+      // Hair that begins at the side of the head grows out of the skin there, and does not float.
+      const root = from === undefined ? 1 : Math.min(1, s * 3.2);
       const r =
-        (HEAD.r + 0.035 + over) * (up < 1 ? Math.sin(phase) ** 0.75 : 1) + off * down ** 1.6;
+        (HEAD.r + 0.035 * root - 0.02 * (1 - root) + over * root) *
+          (up < 1 ? Math.sin(phase) ** 0.75 : 1) +
+        off * down ** 1.6;
       const y = (from ?? EDGE + (DOME + over) * (up < 1 ? Math.cos(phase) : 0)) - long * down;
       const w = half * (1 - down ** 2.4) * (from === undefined ? 1 : Math.min(1, 0.5 + down * 3));
       for (const u of ACROSS) {
         const turn = a + u * w + lean * s * s;
-        const out = r + 0.075 * (1 - u * u) * (1 - down ** 4) - (Math.abs(u) === 1 ? 0.02 : 0);
+        const out =
+          r +
+          (0.02 + 0.055 * root) * (1 - u * u) * (1 - down ** 4) -
+          (Math.abs(u) === 1 ? 0.02 * root : 0);
         at!.push(Math.sin(turn) * out, y, Math.cos(turn) * out);
         uv!.push(u * 0.5 + 0.5 + a, s);
       }
@@ -59,6 +67,14 @@ function locks(list: Lock[]): THREE.BufferGeometry {
   made.setIndex(index!);
   made.computeVertexNormals();
   return made;
+}
+
+/** How long a lock may be before the face. No feeling can be read in eyes that hair hides. */
+export function clearOfEyes(a: number, lean: number) {
+  const round = Math.atan2(Math.sin(a), Math.cos(a));
+  const end = round + lean;
+  const near = round * end < 0 ? 0 : Math.min(Math.abs(round), Math.abs(end));
+  return 0.095 + Math.max(0, near - 0.45) * 1.1;
 }
 
 let streaks: THREE.Texture | null = null;
@@ -101,7 +117,21 @@ const hood = (m: THREE.Material) => {
   return it;
 };
 
-export function sculptedHair(p: Person): THREE.Object3D[] {
+/** Hair that lies close round the sides and the back, from one ear to the other. */
+const band = (m: THREE.Material, from: number, low: number, high: number) =>
+  solid(
+    sheet(
+      (u, v) => {
+        const a = from + u * (Math.PI * 2 - 2 * from);
+        const r = HEAD.r + 0.045 * Math.sin(v * Math.PI) ** 0.5 * Math.min(1, u * 12, (1 - u) * 12);
+        return [Math.sin(a) * r, low + (high - low) * v, Math.cos(a) * r];
+      },
+      [28, 8],
+    ),
+    m,
+  );
+
+export function sculptedHair(p: Dressed): THREE.Object3D[] {
   if (p.hair === "none") return [];
   const m = hairPaint(p.hairColour);
   const random = seeded(`${p.hair}${p.hairColour}`);
@@ -130,18 +160,24 @@ export function sculptedHair(p: Person): THREE.Object3D[] {
       const a = ((i + layer * 0.5) / many) * Math.PI * 2 + some(-0.05, 0.05);
       const far = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
       if (p.hair === "sides" && far < 1.25) continue;
+      const half = (Math.PI / many) * some(0.95, 1.45);
+      const lean = some(-0.3, 0.3) + (far < 0.95 ? 0.2 : 0);
+      const long = lengthAt(a) * some(0.6, 1.25) * (layer ? 0.8 : 1);
       list.push({
-        a,
-        half: (Math.PI / many) * some(0.95, 1.45),
-        long: lengthAt(a) * some(0.6, 1.25) * (layer ? 0.8 : 1),
-        off: spiky ? some(0.1, 0.22) : some(0.01, 0.07) + layer * 0.03,
-        lean: some(-0.3, 0.3) + (far < 0.95 ? 0.2 : 0),
+        ...{ a, half, lean },
+        long: Math.min(long, clearOfEyes(a, lean)),
+        off:
+          p.hair === "sides"
+            ? some(0, 0.03)
+            : spiky
+              ? some(0.1, 0.22)
+              : some(0.01, 0.07) + layer * 0.03,
         over: covered ? -0.02 : layer * 0.02 + some(0, 0.045),
-        ...(p.hair === "sides" && { from: 0.62 }),
+        ...(p.hair === "sides" && { from: some(0.55, 0.65) }),
       });
     }
   const made: THREE.Object3D[] = [solid(locks(list), m)];
-  if (p.hair !== "sides") made.push(hood(m));
+  made.push(p.hair === "sides" ? band(m, 1.2, 0.3, 0.62) : hood(m));
   if (covered) return made;
   const tuft = (x: number, z: number, high: number, wide: number, lean: number) => {
     const it = solid(new THREE.ConeGeometry(wide, high, 7), m);
@@ -185,23 +221,24 @@ export function sculptedHair(p: Person): THREE.Object3D[] {
 }
 
 /** A beard is the same locks, hanging from the cheeks. The moustache is drawn on the face. */
-export function sculptedBeard(p: Person): THREE.Object3D[] {
+export function sculptedBeard(p: Dressed): THREE.Object3D[] {
   if (p.beard === "none" || p.beard === "moustache") return [];
   const random = seeded(`beard${p.hairColour}`);
-  const wide = p.beard === "goatee" ? 0.35 : 1.45;
+  const wide = p.beard === "goatee" ? 0.35 : 1.5;
   const many = p.beard === "goatee" ? 5 : 15;
   const long = { full: 0.32, long: 0.75, goatee: 0.24 }[p.beard];
-  const list = [0, 1].flatMap((layer) =>
+  const layers = p.beard === "goatee" ? [0, 1] : [0, 1, 2];
+  const list = layers.flatMap((layer) =>
     Array.from({ length: many }, (_, i): Lock => {
       const a = ((i + 0.5) / many) * 2 * wide - wide;
       const near = 1 - Math.abs(a) / 1.6;
       return {
         a,
         half: (wide / many) * 1.7,
-        long: long * (0.5 + 0.6 * near) * (0.85 + random() * 0.3) * (layer ? 0.7 : 1),
+        long: long * (0.5 + 0.6 * near) * (0.85 + random() * 0.3) * (1 - layer * 0.24),
         ...{ off: 0.03 + layer * 0.03, lean: random() * 0.2 - 0.1, over: layer * 0.02 },
         // Under the mouth in the middle, and up to the ears.
-        from: 0.16 + 0.32 * Math.min(1, Math.abs(a) / 1.25) ** 1.6,
+        from: 0.16 - 0.03 * layer + 0.32 * Math.min(1, Math.abs(a) / 1.25) ** 1.6,
       };
     }),
   );
