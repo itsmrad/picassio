@@ -22,6 +22,8 @@ const PROXY_SIZE = 720;
 const SOUND_KBITS = 160;
 /** What a preview copy needs to be readable, even when its original has less. */
 const LEAST_KBITS = 1000;
+/** More would mark the copy as a kind of video that not every browser can play. */
+const MOST_KBITS = 10_000;
 
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
@@ -312,7 +314,8 @@ async function makeProxy(
   const video = info.kind === "video" ? info.video : null;
   // The copy takes less room than the original, also when that is long and strongly compressed.
   const original = ((await stat(path)).size * 8) / info.durationMs;
-  const most = Math.max(LEAST_KBITS, Math.floor(original * 0.9) - (info.audio ? SOUND_KBITS : 0));
+  const room = Math.floor(original * 0.9) - (info.audio ? SOUND_KBITS : 0);
+  const most = Math.min(MOST_KBITS, Math.max(LEAST_KBITS, room));
   const picture = video ? pictureOutput(video, most) : [];
   const codec = video?.transparent ? "libopus" : "aac";
   const audio = info.audio

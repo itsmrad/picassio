@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -90,15 +90,9 @@ test("the download of the speech model tells how much is there", async () => {
   expect(told.at(-1)).toBeLessThan(0.001);
 });
 
-test("a preview copy takes no more room than a strongly compressed original", async () => {
-  const { assets, config } = server.services;
-  // Noise needs far more than the 1.5 Mbit/s that this file has.
-  const path = await make(
-    "noisy.mp4",
-    ...["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=10,noise=alls=30:allf=t"],
-    ...["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"],
-    ...["-b:v", "1500k", "-maxrate", "1500k", "-bufsize", "1500k"],
-  );
+/** Imports a video, and gives its size and where its preview copy is. */
+async function imported(path: string) {
+  const { assets } = server.services;
   const { size } = statSync(path);
   const made = await assets.create({
     ownerId: ana.userId,
@@ -114,7 +108,30 @@ test("a preview copy takes no more room than a strongly compressed original", as
     const now = await assets.get(made.id, ana.userId);
     return now.files.strip && now;
   }, 50_000);
-  expect(await server.services.storage.size(files.proxy!)).toBeLessThanOrEqual(size);
+  return { size, proxy: files.proxy! };
+}
+const noise = (seconds: number, strength: number) => [
+  ...["-f", "lavfi", "-i"],
+  `testsrc2=s=1280x720:r=25:d=${seconds},noise=alls=${strength}:allf=t`,
+  ...["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"],
+];
+
+test("a preview copy takes no more room than a strongly compressed original", async () => {
+  // Noise needs far more than the 1.5 Mbit/s that this file has.
+  const rate = ["-b:v", "1500k", "-maxrate", "1500k", "-bufsize", "1500k"];
+  const { size, proxy } = await imported(await make("noisy.mp4", ...noise(10, 30), ...rate));
+  expect(await server.services.storage.size(proxy)).toBeLessThanOrEqual(size);
+}, 60_000);
+
+test("the preview copy of a very large original stays easy to play", async () => {
+  const { size, proxy } = await imported(await make("huge.mp4", ...noise(1, 100), "-qp", "0"));
+  // Over 100 Mbit/s, for which x264 would choose a level above 5.
+  expect(size).toBeGreaterThan(100_000_000 / 8);
+  const copy = join(server.services.config.DATA_DIR, "copy.mp4");
+  await server.services.storage.getFile(proxy, copy);
+  const file = readFileSync(copy);
+  // The level is the fourth byte of the decoder settings: 42 means 4.2.
+  expect(file[file.indexOf("avcC") + 7]).toBeLessThanOrEqual(42);
 }, 60_000);
 
 test("a job that the database refused does not show the query", async () => {

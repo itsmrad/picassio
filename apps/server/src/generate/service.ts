@@ -435,6 +435,8 @@ export class Generate {
       // From here on it is paid for, so no error may lose the request that leads to the file.
       progress(0.92, "Saving");
       await mkdir(dirname(path), { recursive: true });
+      // An earlier try may have stored this very file, and writing would change the stored one too.
+      await rm(path, { force: true });
       const mime = await this.saveFile(made.source, path, signal);
       // Refuses when another try has taken over, or both would hand in the file.
       await save(generation.sent);
