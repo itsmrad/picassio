@@ -286,6 +286,12 @@ test("a cleaned copy is not written down apart from its original", async () => {
     expect(await use(session, "transcribe", input)).toContain("already");
     expect((await assets.get(copy.id, ownerId)).transcript).toEqual(HELLO);
     expect(listen).toHaveBeenCalledTimes(1);
+    // Nobody can write down a deleted original, so the copy is.
+    await assets.update(original.id, { transcript: null, deletedAt: new Date() });
+    await assets.update(copy.id, { transcript: null });
+    await session.reloadFiles();
+    expect(await use(session, "transcribe", input)).toContain('Wrote down 1 words of "copy.wav"');
+    expect((await assets.get(copy.id, ownerId)).transcript).toEqual(HELLO);
   } finally {
     speech.local = real;
   }

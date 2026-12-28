@@ -81,7 +81,10 @@ export const transcribe = defineTool({
     const original =
       chosen.source === "edited" &&
       !chosen.transcript &&
-      session.library.find((a) => a.id === chosen.generation?.from);
+      session.library.find(
+        // A deleted one can still give its words, but nobody can write them down any more.
+        (a) => a.id === chosen.generation?.from && (a.transcript || !a.deletedAt),
+      );
     const asset = original || chosen;
     const { id } = asset;
     const name = quoted(asset.name);
@@ -110,7 +113,7 @@ export const transcribe = defineTool({
       return { text, said: `Wrote down what is said in ${name}` };
     }
     if (["queued", "running"].includes(job.status)) {
-      const text = `Still writing down what is said in ${name}, which usually takes ${seconds}s. ${price} Call progress with the file to wait.`;
+      const text = `Still writing down what is said in ${name}, which usually takes ${seconds}s. ${price} Call progress with file ${session.assets.of(id)} to wait.`;
       return { text, said: `Writing down what is said in ${name}` };
     }
     throw new AppError(502, "no_transcript", job.error ?? "The transcript was stopped.");
