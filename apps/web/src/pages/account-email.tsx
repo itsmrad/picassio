@@ -23,7 +23,9 @@ export function NewPasswordPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [state, setState] = useState<"choose" | "expired" | "done">(token ? "choose" : "expired");
+  const [state, setState] = useState<"choose" | "expired" | "unsure" | "done">(
+    token ? "choose" : "expired",
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -35,6 +37,7 @@ export function NewPasswordPage() {
     setBusy(false);
     if (!refused) setState("done");
     else if (refused.code === "INVALID_TOKEN") setState("expired");
+    else if (refused.status >= 500) setState("unsure");
     else setError(explain(refused).text);
   };
 
@@ -69,6 +72,20 @@ export function NewPasswordPage() {
           ask={(email) => auth.requestPasswordReset({ email })}
         />
         <ToApp>Back to sign in</ToApp>
+      </Page>
+    );
+  }
+  if (state === "unsure") {
+    return (
+      <Page title="Something went wrong">
+        <p role="alert" className="text-text-2">
+          Your password may already have changed. Try signing in, or get a new link.
+        </p>
+        <ToApp>Sign in</ToApp>
+        <AskForLink
+          hint="We send you a link to choose a new one."
+          ask={(email) => auth.requestPasswordReset({ email })}
+        />
       </Page>
     );
   }

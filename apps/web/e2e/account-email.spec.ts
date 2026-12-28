@@ -65,6 +65,16 @@ test("a forgotten password is replaced, and other devices are signed out", async
   await elsewhere.close();
 });
 
+test("a reset that fails says that the password may have changed", async ({ page }) => {
+  await page.route("**/api/auth/reset-password", (route) => route.fulfill({ status: 500 }));
+  await page.goto("/new-password?token=any");
+  await page.getByLabel("New password").fill(NEXT);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByText("Your password may already have changed.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send link" })).toBeVisible();
+});
+
 test("an address without an account gets the same answer and no email", async ({ page }) => {
   await askForReset(page, "nobody@example.com");
   await expect(page.getByText("If nobody@example.com has an account")).toBeVisible();

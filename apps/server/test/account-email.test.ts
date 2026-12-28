@@ -320,6 +320,95 @@ test("signing in with the old password during a reset does not outlive it", asyn
   for (const { email } of [amy, abe]) expect(await signIn(email, NEXT)).toBe(200);
 });
 
+test("changing the old password during a reset does not undo it", async () => {
+  const { password, internalAdapter } = await server.services.auth.$context;
+  const thief = "the one of a thief";
+  const start = async (name: string) => {
+    const person = await server.signUp(name);
+    const { email } = await emailOf(person.userId);
+    await linkFor(email, 1);
+    await ask(email);
+    const token = await tokenIn(await linkFor(email, 2));
+    const change = { currentPassword: PASSWORD, newPassword: thief, revokeOtherSessions: true };
+    return {
+      email,
+      change: () => person("POST", "/api/auth/change-password", change),
+      reset: async () =>
+        expect((await post("reset-password", { token, newPassword: NEXT })).status).toBe(200),
+    };
+  };
+
+  // The whole reset fits after the first check of the old password, and then after the second.
+  const check = password.verify;
+  for (const checks of [1, 2]) {
+    const joe = await start(`joe${checks}`);
+    let count = 0;
+    const slow = vi.spyOn(password, "verify").mockImplementation(async (input) => {
+      const good = await check(input);
+      count += 1;
+      if (count === checks) await joe.reset();
+      return good;
+    });
+    const late = await joe.change();
+    slow.mockRestore();
+    expect([late.status, late.body.code]).toEqual([400, "INVALID_PASSWORD"]);
+    expect([await signIn(joe.email, thief), await signIn(joe.email, NEXT)]).toEqual([401, 200]);
+  }
+
+  // The reset comes after the thief's password was saved, and before their new session.
+  const uma = await start("uma");
+  const save = internalAdapter.updateAccount;
+  const after = vi
+    .spyOn(internalAdapter, "updateAccount")
+    .mockImplementationOnce(async (...args) => {
+      const saved = await save(...args);
+      await uma.reset();
+      return saved;
+    });
+  const late = await uma.change();
+  after.mockRestore();
+  expect([late.status, late.headers.getSetCookie()]).toEqual([401, []]);
+  expect([await signIn(uma.email, thief), await signIn(uma.email, NEXT)]).toEqual([401, 200]);
+});
+
+test("clearing expired links signs nobody out", async () => {
+  const [ann, bob] = [await server.signUp("ann"), await server.signUp("bob")];
+  const emails = [(await emailOf(ann.userId)).email, (await emailOf(bob.userId)).email] as const;
+  for (const email of emails) {
+    await linkFor(email, 1);
+    await ask(email);
+    await linkFor(email, 2);
+  }
+  await bob("POST", "/api/api-keys", { name: "k", scopes: ["read"] });
+  const { db } = server.services.database;
+  const his = eq(verification.value, bob.userId);
+  await db
+    .update(verification)
+    .set({ expiresAt: new Date(Date.now() - 1000) })
+    .where(his);
+  // Any wrong link clears them, at most once a minute.
+  vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] });
+  try {
+    const wrong = await post("reset-password", { token: "wrong", newPassword: NEXT });
+    expect(wrong.body.code).toBe("INVALID_TOKEN");
+    expect(await db.select().from(verification).where(his)).toEqual([]);
+    // The same when the link is a good one of somebody else.
+    const old = { id: crypto.randomUUID(), identifier: "old", value: bob.userId };
+    await db.insert(verification).values({ ...old, expiresAt: new Date(Date.now() - 1000) });
+    vi.setSystemTime(Date.now() + 61_000);
+    const token = await tokenIn(mailbox.links(emails[0])[1]!);
+    await db.insert(verification).values({ ...old, id: "again", expiresAt: new Date(0) });
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await post("reset-password", { token, newPassword: NEXT })).status).toBe(200);
+    expect(await db.select().from(verification).where(his)).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect((await bob("GET", "/api/projects")).status).toBe(200);
+  expect(await server.services.access.list(bob.userId)).toHaveLength(1);
+  expect((await ann("GET", "/api/projects")).status).toBe(401);
+});
+
 test("a reset that cannot end everything leaves the password and the link as they were", async () => {
   const pia = await server.signUp("pia");
   const { email } = await emailOf(pia.userId);

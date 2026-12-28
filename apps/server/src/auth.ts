@@ -1,4 +1,4 @@
-import { BASE_ERROR_CODES, betterAuth } from "better-auth";
+import { BASE_ERROR_CODES, betterAuth, type GenericEndpointContext } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthEndpoint, verifyEmail } from "better-auth/api";
 import { and, eq } from "drizzle-orm";
@@ -26,6 +26,17 @@ export function createAuth(
   const signOutEverywhere = async (userId: string) => {
     await db.delete(schema.session).where(eq(schema.session.userId, userId));
     await endAccess(userId);
+  };
+  const passwordOf = async (userId: string) => {
+    const { userId: owner, providerId, password } = schema.account;
+    const mine = and(eq(owner, userId), eq(providerId, "credential"));
+    return (await db.select({ hash: password }).from(schema.account).where(mine))[0]?.hash;
+  };
+  /** Whether this is the password now. Checking takes a while, so it looks again afterwards. */
+  const isPassword = async (userId: string, password: string, c: GenericEndpointContext) => {
+    const hash = await passwordOf(userId);
+    if (!hash || !(await c.context.password.verify({ hash, password }))) return false;
+    return hash === (await passwordOf(userId));
   };
   return betterAuth({
     appName: "Picassio",
@@ -58,9 +69,23 @@ export function createAuth(
       verification: {
         delete: {
           // Before the link is used up and the password saved. If this fails, neither happens, and
-          // the person can press the button again.
-          before: async ({ value: userId }, c) => {
-            if (c?.path === "/reset-password") await signOutEverywhere(userId);
+          // the link still works. Expired links are not used: any reset clears those of everyone.
+          before: async ({ value: userId, expiresAt }, c) => {
+            if (c?.path === "/reset-password" && expiresAt > new Date())
+              await signOutEverywhere(userId);
+          },
+        },
+      },
+      account: {
+        update: {
+          // A reset may have saved a new password since the current one was checked.
+          // shortcut: a reset between this look and the save still loses, when the library can save
+          // only over the password it checked.
+          before: async (_, c) => {
+            if (c?.path !== "/change-password") return;
+            const { user } = c.context.session!;
+            if (!(await isPassword(user.id, c.body.currentPassword, c)))
+              throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_PASSWORD);
           },
         },
       },
@@ -69,19 +94,11 @@ export function createAuth(
           // The password may have been changed after it was checked. A reset that saves it only
           // after this look ends the session itself, in `onPasswordReset`.
           after: async (session, c) => {
-            if (c?.path !== "/sign-in/email") return;
-            const [now] = await db
-              .select({ hash: schema.account.password })
-              .from(schema.account)
-              .where(
-                and(
-                  eq(schema.account.userId, session.userId),
-                  eq(schema.account.providerId, "credential"),
-                ),
-              );
-            const { password } = c.body as { password: string };
-            if (now?.hash && (await c.context.password.verify({ hash: now.hash, password })))
-              return;
+            const typed =
+              c?.path === "/sign-in/email"
+                ? c.body.password
+                : c?.path === "/change-password" && c.body.newPassword;
+            if (!c || !typed || (await isPassword(session.userId, typed, c))) return;
             await db.delete(schema.session).where(eq(schema.session.id, session.id));
             throw APIError.from("UNAUTHORIZED", BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD);
           },
