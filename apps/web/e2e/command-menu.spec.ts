@@ -10,7 +10,8 @@ const picked = (page: Page) => page.getByRole("option", { selected: true });
 async function find(page: Page, typed: string) {
   await page.keyboard.press("ControlOrMeta+k");
   await expect(field(page)).toBeFocused();
-  await page.keyboard.insertText(typed);
+  // Firefox cannot be sent an empty text.
+  if (typed) await page.keyboard.insertText(typed);
 }
 const ready = (page: Page) => page.getByRole("grid", { name: "Tracks" }).waitFor();
 
@@ -189,8 +190,10 @@ test("uploads media whichever panel shows", async ({ page, project }) => {
   await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute("aria-selected", "true");
 });
 
-test("finds the preview, the sounds, the export, and the panels", async ({ page, project }) => {
-  await commit(page, project.id, [title("a", 0)]);
+test("finds the preview, the sounds, the export, and the panels", async ({ context, project }) => {
+  await project.edit(title("a", 0));
+  // WebKit takes a file that a page had before from memory, past any route. A new page has none.
+  const page = await context.newPage();
   // The preview loads late, and what it adds appears in the open menu.
   let answer = () => {};
   const held = new Promise<void>((go) => {
@@ -200,7 +203,7 @@ test("finds the preview, the sounds, the export, and the panels", async ({ page,
     await held;
     await route.continue();
   });
-  await page.reload();
+  await page.goto(`/project/${project.id}`);
   await ready(page);
   await find(page, "loop on");
   await expect(picked(page)).toBeHidden();
