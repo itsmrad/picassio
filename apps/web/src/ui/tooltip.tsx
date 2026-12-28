@@ -20,7 +20,8 @@ export function Tooltip({ label, shortcut, side = "bottom", children }: Props) {
           side={side}
           sideOffset={6}
           collisionPadding={8}
-          className="z-60 flex max-w-64 animate-appear gap-2 rounded-control bg-text-1 px-2 py-1 text-bg-1 text-sm shadow-float"
+          // It only fades in. Closed while it did, it would wait for an end that never comes, and stay.
+          className="z-60 flex max-w-64 animate-appear data-[state=closed]:animate-none gap-2 rounded-control bg-text-1 px-2 py-1 text-bg-1 text-sm shadow-float"
         >
           {label}
           {shortcut && <kbd className="font-sans opacity-65">{showShortcut(shortcut)}</kbd>}

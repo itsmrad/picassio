@@ -1,10 +1,15 @@
 import {
   type Clip,
   type Cut,
+  clipEnd,
+  cutThrough,
   findCleanUp,
   findWords,
   isSourced,
+  leftBehind,
   mergeRanges,
+  overlaps,
+  type ProjectDoc,
   phrases,
   type Range,
   rangeOfWords,
@@ -16,9 +21,39 @@ import { Draft } from "../draft.ts";
 import { retime } from "../retime.ts";
 import type { EditSession } from "../session.ts";
 import { clock, sec, span, Time } from "../time.ts";
+import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
 const TimeRange = z.object({ from: Time, to: Time });
+
+const nameOf = (doc: ProjectDoc, clip: Clip) =>
+  clip.name || ("assetId" in clip && doc.assets[clip.assetId]?.name) || "a clip";
+
+/** What else happens when this time goes, for the model to pass on. Ask before the edit. */
+export function sideEffects({ doc }: EditSession, ranges: Range[], chosen: Clip[] = []): string {
+  const spans = mergeRanges(ranges).map(([startMs, endMs]) => ({ startMs, endMs }));
+  const behind = new Set(spans.flatMap((s) => leftBehind(doc, s)));
+  const main = doc.tracks.find((t) => t.role === "main")?.clips ?? [];
+  // Where the main track shows something, what lies over it was meant to go.
+  const gaps = spans.filter(
+    ({ startMs, endMs }) =>
+      main.some((c) => c.startMs >= endMs) &&
+      !main.some((c) => overlaps(startMs, endMs, c.startMs, clipEnd(c))),
+  );
+  const gone = doc.tracks
+    .filter((t) => !t.locked && t.role !== "music")
+    .flatMap((t) => t.clips)
+    .filter((c) => !chosen.includes(c))
+    .filter((c) => gaps.some((g) => c.startMs >= g.startMs && clipEnd(c) <= g.endMs)).length;
+  const cut = new Set(gaps.flatMap((g) => cutThrough(doc, g)).map((c) => quoted(nameOf(doc, c))));
+  const facts = [
+    gone && `${gone} clip${gone > 1 ? "s" : ""} over the gap went too.`,
+    cut.size && `The middle of ${[...cut].join(" and ")} was over the gap and is cut out.`,
+    behind.size &&
+      `${[...behind].map((t) => quoted(t.name)).join(" and ")} stayed behind, because locked tracks do not move, and may no longer fit the picture.`,
+  ].filter(Boolean);
+  return facts.length ? ` Tell the user: ${facts.join(" ")}` : "";
+}
 
 /** Removes the ranges in one edit and says so. */
 async function removeRanges(session: EditSession, ranges: Range[], label: string) {
@@ -29,8 +64,9 @@ async function removeRanges(session: EditSession, ranges: Range[], label: string
   }
   const draft = new Draft(session.doc);
   draft.removeTime(merged);
+  const also = sideEffects(session, merged);
   const change = await session.edit(label, draft.ops);
-  return `Removed ${sec(totalMs(merged))}s. ${change}`;
+  return `Removed ${sec(totalMs(merged))}s. ${change}${also}`;
 }
 
 const readRange = (session: EditSession, { from, to }: z.output<typeof TimeRange>): Range => {
