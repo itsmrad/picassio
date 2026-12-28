@@ -35,7 +35,8 @@ export async function whatIsReady(
   const connected = new Set<ProviderId>(keys.filter((k) => k.saved || k.shared).map((k) => k.id));
   // Its models are only offered when it can make them.
   connected.add("server");
-  const isChecked = CHECKING_PROVIDERS.some((p) => connected.has(p));
+  const isChecked =
+    CHECKING_PROVIDERS.some((p) => connected.has(p)) || (await generate.checksForFree(ownerId));
   const of = (kind: MediaKind): Ready => {
     const models = generate
       .models(kind)

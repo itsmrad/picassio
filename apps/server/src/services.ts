@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import { Accounts } from "./access/accounts.ts";
 import { Access } from "./access/service.ts";
 import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { programCheck } from "./agent/program-check.ts";
 import { ProgramTokens } from "./agent/program-tokens.ts";
 import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
@@ -96,12 +97,14 @@ export async function createServices(
     // Its address may be a thief's, who would go on reading prompts.
     await ai.keys.remove(userId, "custom");
   });
+  const programTokens = new ProgramTokens(database, config);
   const generate = new Generate({
     ai,
     assets,
     config,
     database,
     ffmpeg,
+    freeCheck: programCheck(config, programTokens),
     jobs,
     projects,
     spending,
@@ -158,7 +161,7 @@ export async function createServices(
     studio,
     styles,
     styleUse,
-    programTokens: new ProgramTokens(database, config),
+    programTokens,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
   jobs.handle(STUDY, (context) => studyJob(services, context), { perPerson: 1, long: true });

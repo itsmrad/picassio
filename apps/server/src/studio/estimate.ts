@@ -1,6 +1,6 @@
 import type { Ai } from "../ai/ai.ts";
 import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
-import { priceOfCheck } from "../generate/people.ts";
+import type { priceOfCheck } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { needsOutline, SCRIPT_MAX_TOKENS } from "./director.ts";
 import type { Setup } from "./mode.ts";
@@ -73,7 +73,7 @@ export async function estimateRun(
     media += scenes * (await generate.price(input, ownerId)).usd;
     // The whole script is read once.
     const script = { kind: "voice" as const, prompt: prompt.repeat(scenes), params: {} };
-    addChecks(await priceOfCheck(ai, script, ownerId));
+    addChecks(await generate.priceOfCheck(script, ownerId));
   }
   if (request.media !== "none") {
     const input =

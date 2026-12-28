@@ -34,7 +34,7 @@ import type { Made, Maker, Making, Reference } from "./maker.ts";
 import { modalMaker } from "./modal.ts";
 import { serverMaker } from "./on-server.ts";
 import { tryFor } from "./once.ts";
-import { priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
+import { type FreeChecker, priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
 import { recordRefusal, recordResult, recordSending } from "./records.ts";
 import {
@@ -94,6 +94,8 @@ export class Generate {
     config: Config;
     database: Database;
     ffmpeg: Ffmpeg;
+    /** Checks for people without a key for it. */
+    freeCheck?: FreeChecker;
     jobs: Jobs;
     projects: Projects;
     spending: Spending;
@@ -139,9 +141,19 @@ export class Generate {
     const { model, request } = await this.check(input, ownerId);
     await this.checkVoice(model, request, ownerId);
     const from = ownerId ? await this.startsFrom(request, ownerId) : undefined;
-    const check = await priceOfCheck(this.deps.ai, { ...request, from }, ownerId);
+    const check = await this.priceOfCheck({ ...request, from }, ownerId);
     const { usd } = await this.costs(model, request, ownerId);
     return { model: model.id, usd, seconds: model.seconds, check };
+  }
+
+  /** What reading a request for real people costs. */
+  priceOfCheck(request: Parameters<typeof priceOfCheck>[1], ownerId?: string) {
+    return priceOfCheck(this.deps.ai, request, ownerId, this.deps.freeCheck);
+  }
+
+  /** Whether requests can be read for real people without any key. */
+  async checksForFree(ownerId: string): Promise<boolean> {
+    return !!(await this.deps.freeCheck?.isReady(ownerId));
   }
 
   /** What a request costs, and the most it can cost, with the shapes of the pictures that are there. */
@@ -165,12 +177,13 @@ export class Generate {
     voice: Pick<GenerateRequest, "model" | "voice">,
     prompt: string,
   ) {
-    const { ai, database } = this.deps;
+    const { ai, database, freeCheck } = this.deps;
     const { ownerId } = context;
     // A whole script may be longer than one voice call, so only the choice of the voice is checked.
     const { request } = await this.check({ ...voice, kind: "voice", prompt: "a" }, ownerId);
     const script = { ...request, prompt };
-    await recordRefusal(database.db, ownerId, script, refuseRealPeople(ai, context, script));
+    const check = refuseRealPeople(ai, context, script, freeCheck);
+    await recordRefusal(database.db, ownerId, script, check);
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
@@ -406,7 +419,7 @@ export class Generate {
     tryId: string,
     checked = false,
   ): Promise<Generation> {
-    const { ai, assets, config, database, spending } = this.deps;
+    const { ai, assets, config, database, freeCheck, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
     // The size is not known yet. Refused only when nothing fits, because a paid file is always kept.
     await assets.checkRoom(ownerId, 1);
@@ -419,7 +432,7 @@ export class Generate {
       await this.checkVoice(model, request, ownerId);
       if (checked) return;
       const from = await this.startsFrom(request, ownerId);
-      await refuseRealPeople(ai, context, { ...request, from });
+      await refuseRealPeople(ai, context, { ...request, from }, freeCheck);
     };
     await recordRefusal(database.db, ownerId, request, check());
     const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
