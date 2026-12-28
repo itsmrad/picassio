@@ -38,10 +38,11 @@ export function possibleSteps(newest: Pick<Revision, "kind" | "undone">[]) {
 export function usePossibleSteps() {
   const { data, isPlaceholderData } = useHistory();
   const revision = useEditor((s) => s.revision);
+  const justUndone = useEditor((s) => s.undoneAt === s.revision);
   const saved = useEditor((s) => s.status === "saved");
   if (!data) return { undo: true, redo: true };
   const { undo, redo } = possibleSteps(data);
   // An edit that is not in the history yet can be undone too.
   const behind = !saved || (isPlaceholderData && revision > 0);
-  return { undo: undo || behind, redo };
+  return { undo: undo || behind, redo: redo || (isPlaceholderData && saved && justUndone) };
 }

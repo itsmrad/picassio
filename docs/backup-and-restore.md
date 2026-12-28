@@ -14,7 +14,7 @@ docker compose exec -T worker tar --create --directory /data files > picassio-me
 cp .env picassio-settings.env
 ```
 
-Keep all three somewhere else, and keep the settings private.
+Move all three somewhere else, and keep them private: they hold your secrets and people's accounts.
 
 Restore, on a machine with the same `.env` and **no data yet**:
 
@@ -25,8 +25,10 @@ docker compose run --rm --no-deps -T worker tar --extract --directory /data < pi
 docker compose up --detach --wait
 ```
 
-To try a restore on the same machine, first remove everything. **This deletes all your data**, so
-check your backup files first: `docker compose down --volumes`.
+To try a restore without touching your data, copy `.env` and the backup files to a second copy of the
+code, in a folder with another name. Set another `WEB_PORT` there, such as `WEB_PORT=8790`, and
+`APP_URL=http://localhost:8790`. Afterwards, `docker compose down --volumes` **in that folder**
+deletes the trial.
 
 ## `npm run dev` or `npm start`
 
