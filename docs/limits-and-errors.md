@@ -16,7 +16,7 @@ Every error has the same shape. Use `code` in programs; `message` is for people 
 | 403 | `missing_scope`, `one_project`, `not_for_keys` | This key may not do that |
 | 404 | `not_found` | No such thing, or it is not yours |
 | 409 | `changed_meanwhile`, `undo_blocked` | Read again, then decide |
-| 422 | `no_key` | The server has no [key](keys-and-limits.md#keys-for-ai-providers) for that provider |
+| 422 | `no_key` | Neither you nor the server has a [key](keys-and-limits.md#keys-for-ai-providers) for that provider |
 | 422 | `overlap`, `locked`, and others | The edit cannot be done |
 | 429 | `too_many` | Slow down |
 | 500 | `internal` | Our fault. Try again |
