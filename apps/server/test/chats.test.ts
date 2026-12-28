@@ -224,6 +224,17 @@ test("a large selection is told by name, and only its first clips in full", asyn
   expect(full!.split("\n")).toHaveLength(20);
 });
 
+test("a time from the preview reaches the model as parts of a second", async () => {
+  const { ask, answered, project } = await newChat();
+  claude.will(["Yes."]);
+  await ask('Cut at 0:02.12 and write "0:02.12" on it');
+  await answered();
+  const { doc } = await server.services.projects.get(project.id, ana.userId);
+  const decimals = Math.round((12 * 1000) / doc.canvas.fps);
+  expect(claude.lastRequest()).toContain(`Cut at 0:02.${decimals} and write`);
+  expect(claude.lastRequest()).toMatch(/write \\*"0:02\.12/);
+});
+
 test("a tool that fails tells the model why, and the answer goes on", async () => {
   const { ask, answered, seconds } = await newChat();
   claude.will(

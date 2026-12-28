@@ -15,7 +15,7 @@ import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
-import { AppError, inQuotes } from "../errors.ts";
+import { AppError, inQuotes, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
@@ -256,15 +256,15 @@ export async function runExport(
     if (/No space left/i.test(String(error))) {
       // Its finished parts would leave no room for anyone, not even for the next try.
       await rm(work, { recursive: true, force: true });
-      throw new Error("The server has run out of disk space. Try again later.");
+      throw new PlainError("The server has run out of disk space. Try again later.");
     }
     if (error instanceof FfmpegError) {
       services.log.warn({ err: error, job: job.id }, "export failed in FFmpeg");
-      throw new Error("The video could not be made. Try again, or export a shorter part.");
+      throw new PlainError("The video could not be made. Try again, or export a shorter part.");
     }
     // The message is shown to people, and this one may hold a path or a storage key.
     services.log.error({ err: error, job: job.id }, "export failed");
-    throw new Error("Something went wrong on our side. Please try again.");
+    throw new PlainError("Something went wrong on our side. Please try again.");
   }
 }
 

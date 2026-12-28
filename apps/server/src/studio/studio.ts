@@ -14,11 +14,12 @@ import {
 import { TEMPLATES, THEMES } from "@picassio/graphics";
 import { PLACES } from "@picassio/graphics/scenery";
 import { THING_NAMES } from "@picassio/graphics/things";
+import type { Logger } from "pino";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { type Asset, Assets } from "../assets/service.ts";
-import { AppError } from "../errors.ts";
+import { AppError, reasonFor } from "../errors.ts";
 import { findCheckers } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
@@ -103,6 +104,7 @@ export class Studio {
     ai: Ai;
     assets: Assets;
     generate: Generate;
+    log: Logger;
     projects: Projects;
     runs: Runs;
     speech: Speech;
@@ -590,7 +592,8 @@ export class Studio {
       // Money is for the person to decide about, and a step that was stopped has no result.
       if (error instanceof AppError && (error.status === 402 || error.code === "stopped"))
         throw error;
-      return { output: { failed: (error as Error).message } };
+      this.deps.log.warn({ err: error, run: ctx.run.id }, "a picture or sound was left out");
+      return { output: { failed: reasonFor(error) } };
     }
   }
 
