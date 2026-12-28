@@ -614,9 +614,27 @@ export const NOTES: Record<string, Note> = {
     about: "A key limited to one project has to name it as projectId.",
     answer: z.array(SmartEdit),
   },
+  "POST /smart/highlights": {
+    title: "Find the best short clips in a long video",
+    about:
+      "The video needs a transcript. This can cost money. When the job is done, its result has highlights: startMs, endMs, title, opening, reason, and score, best first.",
+    answer: Job,
+  },
+  "POST /smart/highlights/estimate": {
+    title: "Ask what finding clips would cost",
+    about: "About what it costs in dollars, and how many seconds it takes. Nothing is charged.",
+    answer: Estimate,
+  },
+  "POST /smart/highlights/projects": {
+    title: "Make projects from short clips",
+    about:
+      "One job for each clip. Each makes a project in the new shape, with captions, and has its projectId in the result, and a note when nobody was found to keep in view.",
+    answer: z.array(Job),
+  },
   "POST /smart/:name": {
     title: "Run a one-click edit",
-    about: "Changes the project when the job succeeds. Undo takes it back in one step.",
+    about:
+      "Changes the project when the job succeeds. Undo takes it back in one step. The job's result has a summary, and a note if something needs a look, such as a clip in which nobody was found.",
     answer: Job,
   },
   "GET /generate/models": { title: "List models", answer: z.array(Model) },

@@ -55,7 +55,7 @@ const reframe = (
   look: Look,
   options: Partial<Parameters<typeof reframeOps>[2]> = {},
 ) => {
-  const ops = reframeOps(doc, new Map([["a", look]]), {
+  const { ops } = reframeOps(doc, new Map([["a", look]]), {
     aspect: "9:16",
     people: "speaker",
     ...options,
@@ -296,6 +296,22 @@ describe("reframe", () => {
     const again = reframe(split, look, { people: "split" });
     expect(again.tracks.filter((t) => t.name === "Second person")).toHaveLength(1);
     expect(again.tracks[0]!.clips).toEqual(split.tracks[0]!.clips);
+  });
+
+  it("says in how many clips it found nobody to follow", () => {
+    const nobody = (look: Look, aspect: "9:16" | "16:9" = "9:16") =>
+      reframeOps(project(3000), new Map([["a", look]]), { aspect, people: "speaker" }).nobody;
+    const empty = lookOf(3000, () => []);
+    expect(nobody(empty)).toBe(1);
+    // The whole picture fits, so there was nothing to choose.
+    expect(nobody(empty, "16:9")).toBe(0);
+    expect(nobody(lookOf(3000, () => [{ x: 0.5 }]))).toBe(0);
+    const dog = { x: 0.7, y: 0.5, w: 0.2, h: 0.3, score: 0.9, person: false, animal: true };
+    const walk = lookOf(3000, () => []);
+    for (const sight of walk.sights) sight.things = [dog];
+    expect(nobody(walk)).toBe(0);
+    for (const sight of empty.sights) sight.plain = true;
+    expect(nobody(empty)).toBe(0);
   });
 
   it("keeps a title card whole", () => {

@@ -155,6 +155,10 @@ one is announced with an `asset` event. Their layout is in `packages/core/src/pr
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
 
+Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
+its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
+`apps/web/src/preview/original.ts`. For other files it says how far the copy is.
+
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
@@ -183,8 +187,8 @@ and a style into `Op`s for the parts asked for: pauses, shots, transitions, colo
 and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
 measures. `parts.ts` reads each part back from the project: a part that did not come closer to the
 style is undone, and a part the videos do not show clearly is left alone, each with the reason.
-`use.ts` does this in a job and commits one edit, so one undo takes it back. `styleForRun`
-gives the same style to a run that makes a video from nothing.
+`use.ts` does this in a job and commits one edit, so one undo takes it back.
+`made.ts` remembers what styles have set, so that everything else counts as set by hand, and stays.
 
 After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
 could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
