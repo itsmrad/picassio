@@ -31,8 +31,10 @@
     "@picassio/render": "workspace:*",
     "ai": "^7.1.21",
     "better-auth": "^1.7.32",
+    "client-zip": "2.6.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.6",
+    "nodemailer": "10.6.7",
     "ipaddr.js": "^2.5.0",
     "onnxruntime-node": "^1.31.1",
     "pg": "^8.23.1",
@@ -44,6 +46,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.6.0",
+    "@types/nodemailer": "8.0.2",
     "@types/pg": "^8.15.0",
     "drizzle-kit": "^0.31.11"
   }

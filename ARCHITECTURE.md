@@ -103,6 +103,10 @@ up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. Exports of one person run one after the other. The result is an asset with the source `export`.
 
+A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
+editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
+document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
+
 ## Styles
 
 `apps/server/src/style` learns how a video is edited. `fields.ts` is the one table of everything a
@@ -243,6 +247,13 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
+- Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
+  session and API key, pauses webhooks, and removes an AI service at an address of their own. Public links
+  to videos stay. Whatever outlives a request, such as a new key, is saved under `lockAsker`, because a
+  request can be held open until after the reset. Opening a confirm link changes nothing until its button is
+  pressed, because programs that check email open links. Google never joins an account that has a password,
+  because whoever made it may not own the address. Asking for a link gets the same answer with and without
+  an account.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

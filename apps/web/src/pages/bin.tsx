@@ -10,7 +10,7 @@ export function BinPage() {
   const bin = useBin();
   const { restore } = useProjectActions();
   return (
-    <Page>
+    <Page wide>
       <div className="mb-4 flex items-center gap-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Bin
