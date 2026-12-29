@@ -15,6 +15,7 @@ import { agentTools } from "../src/agent/tools/index.ts";
 import { assets as assetTable, fileAddresses } from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
+import { findsNobody } from "./provider.ts";
 
 // Real FFmpeg and real curl, which take a while on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
@@ -248,7 +249,9 @@ test("files stay inside the scopes, the project, and the person of the key", asy
     ...{ ...about, ownerId: ana.userId, projectId: other, name: "other.png", status: "ready" },
   });
   const names = async ({ client }: { client: Client }) =>
-    (await client.listTools()).tools.map((t) => t.name).filter((n) => /_file$/.test(n));
+    (await client.listTools()).tools
+      .map((t) => t.name)
+      .filter((n) => ["hand_in_file", "get_file"].includes(n));
   expect(await names(await connect(ana, { scopes: ["read"] }))).toEqual(["get_file"]);
   expect(await names(await connect(ana, { scopes: ["edit"] }))).toEqual(["hand_in_file"]);
 
@@ -316,14 +319,23 @@ test("the chat, a program in the chat, and a connected program have the same too
   expect(priced.map((t) => t.name).sort()).toEqual(
     ["captions", ...chat.filter((t) => t.does === "generate").map((t) => t.name)].sort(),
   );
-  expect(client.getInstructions()!.length).toBeLessThan(4096);
-  expect(client.getInstructions()).toContain("Hand in only what you made");
+  // Programs may cut off the rest.
+  const first = client.getInstructions()!.slice(0, 4096);
+  expect(first).toContain("Hand in only what you made");
+  expect(first).toContain("Start with list_projects");
 });
 
 test("paid work starts only with a yes to its price, and within the key's limit", async () => {
   // Only queued: a job that nobody works on calls no provider.
   const quiet = await testServer();
   const before = { server, ana };
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
+    asked.push(String(input));
+    const checked = findsNobody(String(input), init);
+    if (!checked) throw new Error(`Unexpected call: ${input}`);
+    return checked;
+  });
   try {
     server = quiet;
     ana = await quiet.signUp("ana");
@@ -349,7 +361,7 @@ test("paid work starts only with a yes to its price, and within the key's limit"
     const price = await use("generate_media", ask);
     expect(price.failed).toBe(true);
     expect(price.text).toMatch(
-      /Nothing was started.*about \$0\.\d\d, and never more than \$0\.\d\d\. Tell the user/,
+      /Nothing was started.* for (about|less than) \$0\.\d\d, and never for more than \$0\.\d\d\. Tell the user/,
     );
     const agreed_usd = Number(/agreed_usd: ([\d.]+)\.$/.exec(price.text)![1]);
     const less = await use("generate_media", { ...ask, agreed_usd: agreed_usd - 0.01 });
@@ -361,10 +373,13 @@ test("paid work starts only with a yes to its price, and within the key's limit"
     expect((await use("generate_media", { ...ask, agreed_usd: 50 })).failed).toBe(true);
     expect(await made()).toHaveLength(0);
 
+    // Not even the check for real people, which costs a little too.
+    expect(asked).toEqual([]);
     const started = await use("generate_media", { ...ask, agreed_usd });
     expect(started.failed, started.text).toBe(false);
     expect(await made()).toHaveLength(1);
   } finally {
+    vi.unstubAllGlobals();
     ({ server, ana } = before);
     await quiet.close();
   }

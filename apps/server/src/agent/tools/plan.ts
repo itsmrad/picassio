@@ -7,7 +7,7 @@ import { MADE, type Ready, usualFor, whatIsReady } from "../../generate/ready.ts
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import { type EditSession, MEDIA_LIMIT_USD } from "../session.ts";
 import { defineTool } from "./tool.ts";
-import { dollars } from "./waiting.ts";
+import { dollars, forPrice } from "./waiting.ts";
 
 /** For a picture or a voice that is made again. */
 const ROOM = 1.25;
@@ -258,7 +258,7 @@ async function askForYes({ options, services }: EditSession, usd: number, mostUs
   if (most <= (options.agreedUsd ?? 0)) return;
   const keyId = currentKeyId();
   if (keyId) await services.spending.checkKey(keyId, most);
-  const text = `Nothing was started, because this costs money: about ${dollars(usd)}, and never more than ${dollars(most)}. Tell the user the price and wait for their answer. Only if they say yes, call this again with agreed_usd: ${most}.`;
+  const text = `Nothing was started, because this costs money. It can be done ${forPrice(usd)}, and never for more than ${dollars(most)}. Tell the user the price and wait for their answer. Only if they say yes, call this again with agreed_usd: ${most}.`;
   throw new AppError(402, "ask_first", text);
 }
 
