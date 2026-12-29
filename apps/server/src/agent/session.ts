@@ -12,6 +12,8 @@ import {
   type Transcripts,
   wordsOf,
 } from "@picassio/core";
+import type { Answering } from "../ai/ai.ts";
+import { filmStep } from "../ai/catalog.ts";
 import type { Asset } from "../assets/service.ts";
 import type { OfferItem } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
@@ -47,13 +49,17 @@ export interface SessionOptions {
   /** The groups of earlier tries at the same message. */
   earlierTries?: string[];
   /** What the user agreed to pay for this work. */
-  budget?: { id: string; limitUsd: number; items: OfferItem[] };
+  budget?: { id: string; limitUsd: number; items: OfferItem[]; createdAt: Date };
+  /** The model that answers with a key, and whose key it is. */
+  thinker?: Answering;
   /** A plan is on the screen that they have not agreed to yet. */
   waitsForYes?: boolean;
 }
 
 /** Most that the tools may cost for one message without an agreed plan, besides the answer itself. */
 export const MEDIA_LIMIT_USD = 1;
+/** Most that one answer may cost by itself. This server's own key never pays more for one. */
+export const TURN_LIMIT_USD = 0.5;
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
 export const mediaRun = (groupId: string) => `${groupId}-media`;
 
@@ -179,8 +185,29 @@ export class EditSession {
   }
   get mediaSpend() {
     const { budget, groupId } = this.options;
-    const limit = budget ? { budgetId: budget.id } : { runLimitUsd: MEDIA_LIMIT_USD };
+    const limit = budget
+      ? { budgetId: budget.id, ...(this.isFor("words") && { sharedLimitUsd: TURN_LIMIT_USD }) }
+      : { runLimitUsd: MEDIA_LIMIT_USD };
     return { runId: mediaRun(groupId), ...limit };
+  }
+
+  /** A yes to the price of a film, all in. It holds only for the model that the price was for. */
+  get filmBudget() {
+    const { budget, thinker } = this.options;
+    const isSameModel = thinker && this.isFor("words")?.model === thinker.info.id;
+    return isSameModel && thinker.paidBy === "user" ? budget : undefined;
+  }
+
+  private isFor(kind: OfferItem["kind"]) {
+    return this.options.budget?.items.find((item) => item.kind === kind);
+  }
+
+  /** What is left of it, when that is enough to go on with. */
+  async leftForFilm() {
+    const { filmBudget } = this;
+    if (!filmBudget) return 0;
+    const left = filmBudget.limitUsd - (await this.services.spending.budgetTotal(filmBudget.id));
+    return left >= filmStep(this.options.thinker!.info) ? left : 0;
   }
 
   mediaSpent() {

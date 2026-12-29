@@ -31,6 +31,8 @@ export interface SpendContext {
   runLimitUsd?: number;
   /** What a person agreed to in a chat. It counts instead of `runLimitUsd`. */
   budgetId?: string;
+  /** The most of `budgetId` that this server's own key pays. Its owner agreed to nothing. */
+  sharedLimitUsd?: number;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
   /** Which run of the job this is. A run that lost the job to a later one is refused. */
@@ -38,7 +40,10 @@ export interface SpendContext {
 }
 
 /** Who sets the limit: a run, a message, or what a person agreed to. Jobs carry it along. */
-export type SpendLimit = Pick<SpendContext, "runId" | "runLimitUsd" | "budgetId">;
+export type SpendLimit = Pick<
+  SpendContext,
+  "runId" | "runLimitUsd" | "budgetId" | "sharedLimitUsd"
+>;
 
 export interface Reservation {
   /** Keeps the reservation reachable from another process: see `Spending.resume`. */
@@ -127,7 +132,15 @@ export class Spending {
           .from(budgets)
           .where(and(eq(budgets.id, budgetId), eq(budgets.ownerId, ownerId)))
           .for("share");
-        await checkLimit(tx, eq(usage.budgetId, budgetId), call.maxUsd, agreed?.limitUsd ?? 0);
+        const ofBudget = eq(usage.budgetId, budgetId);
+        await checkLimit(tx, ofBudget, call.maxUsd, agreed?.limitUsd ?? 0);
+        if (call.paidBy === "platform" && context.sharedLimitUsd !== undefined) {
+          const ours = and(ofBudget, eq(usage.paidBy, "platform"))!;
+          if (!fits(await total(tx, ours), call.maxUsd, context.sharedLimitUsd)) {
+            const text = `This server pays at most $${context.sharedLimitUsd.toFixed(2)} for this. Add your own key in Settings.`;
+            throw new AppError(402, "platform_limit", text);
+          }
+        }
       } else if (context.runId && limit !== undefined) {
         const ofRun = and(eq(usage.runId, context.runId), isNull(usage.budgetId))!;
         await checkLimit(tx, ofRun, call.maxUsd, limit);

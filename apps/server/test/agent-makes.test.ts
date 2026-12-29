@@ -777,7 +777,12 @@ test("every tool that costs something waits for the yes, and counts towards the 
   await expect(waiting.use("captions", inHindi)).rejects.toThrow("waits for a yes");
 
   const { id: chatId } = await server.services.chats.create(ownerId, waiting.project.id);
-  const budget = { id: `bdg_${crypto.randomUUID()}`, limitUsd: 0, items: [] };
+  const budget = {
+    id: `bdg_${crypto.randomUUID()}`,
+    limitUsd: 0,
+    items: [],
+    createdAt: new Date(),
+  };
   await server.services.database.db.insert(budgets).values({ ...budget, ownerId, chatId });
   const free = await create({ budget });
   await expect(free.use("captions", inHindi)).rejects.toThrow(

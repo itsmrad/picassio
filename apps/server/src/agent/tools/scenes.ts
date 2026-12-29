@@ -45,6 +45,21 @@ import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, patienceMs } from "./waiting.ts";
 
+/** The tools that make a film, for what only a model that can do it may begin. */
+export const FILM_TOOLS = ["scene_kit", "scene", "scene_voices", "scene_look", "film_scene"];
+
+/** Whether this call begins a film that the project does not have. */
+export async function beginsFilm(
+  { services, options }: EditSession,
+  tool: string,
+  input: Record<string, unknown>,
+) {
+  if (tool !== "scene_kit" && tool !== "scene") return false;
+  const all = await services.scenes.list(options.ownerId, options.projectId);
+  if (tool === "scene_kit") return !all.length;
+  return !!input.start_over || !all.some(({ name }) => name === input.scene);
+}
+
 const NEVER = new AbortController().signal;
 /** In characters. */
 const MAX_SCENE = 200_000;

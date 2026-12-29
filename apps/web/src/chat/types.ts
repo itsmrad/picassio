@@ -25,7 +25,7 @@ export interface Step {
 export interface Offer {
   kind: "plan" | "more";
   lines: { label: string; text: string }[];
-  items: { what: string; usd: number }[];
+  items: { kind: string; what: string; usd: number }[];
   /** The parts that cost nothing. */
   free?: string;
   notes: string[];

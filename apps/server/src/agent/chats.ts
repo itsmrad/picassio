@@ -281,6 +281,8 @@ export class Chats {
     const part = message.parts.find((p) => p.type === "tool" && p.id === partId);
     // They agree to the number that they saw.
     if (part?.type !== "tool" || part.offer?.upToUsd !== upToUsd) throw offerGone();
+    // The price of a film is that of one model, so a yes to it asks that one.
+    const words = part.offer.items.find((item) => item.kind === "words");
     const price = upToUsd ? `, up to $${upToUsd.toFixed(2)}` : "";
     const text = part.offer.kind === "plan" ? `Yes, make it${price}.` : `Continue${price} more.`;
     return this.send(
@@ -288,7 +290,7 @@ export class Chats {
       ownerId,
       {
         text,
-        model: model ?? message.model!,
+        model: words?.model ?? model ?? message.model!,
         mode: "apply",
         id: yesTo(messageId, partId),
       },

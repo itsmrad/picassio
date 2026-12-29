@@ -38,6 +38,8 @@ export function OfferCard({ offer, open, outdated, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
   const { lines, items, free, notes, status } = offer;
   const words = wordsFor(offer);
+  /** Then the sum holds everything, my answers too. */
+  const hasWords = items.some((item) => item.kind === "words");
   const answer = async (accept: boolean) => {
     setSending(true);
     await onAnswer(accept);
@@ -83,7 +85,7 @@ export function OfferCard({ offer, open, outdated, onAnswer }: Props) {
         {items.length > 0 && (
           <p className="text-sm text-text-2">
             What is left of it can be used in this chat for a day.
-            {offer.kind === "plan" && !free && " My answers cost a little extra."}
+            {offer.kind === "plan" && !free && !hasWords && " My answers cost a little extra."}
           </p>
         )}
       </div>

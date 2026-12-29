@@ -642,13 +642,18 @@ export type ChatPart =
       said?: string;
       /** Why it failed, for people. */
       why?: string;
+      /** The film it worked on. */
+      scene?: string;
       offer?: ChatOffer;
     };
 
 /** One line of what has to be made, and its usual price. */
 export interface OfferItem {
-  /** `other`: work on a file that is there, such as writing down what is said. */
-  kind: "image" | "video" | "voice" | "music" | "sfx" | "other";
+  /**
+   * `other`: work on a file that is there, such as writing down what is said. `words`: what the model
+   * itself writes for a film, with a key of the person. The sum then holds its answers too.
+   */
+  kind: "image" | "video" | "voice" | "music" | "sfx" | "other" | "words";
   count: number;
   what: string;
   usd: number;

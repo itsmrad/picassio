@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { filmCost, filmLimit, filmRest, type LanguageModelInfo } from "../../ai/catalog.ts";
 import type { ChatOffer, OfferItem } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
 import { MADE, type Ready, whatIsReady } from "../../generate/ready.ts";
@@ -15,6 +16,8 @@ const AT_ONCE = 3;
 const MOST_USD = 50;
 /** A voice reads about this many letters in a second. */
 const LETTERS_A_SECOND = 15;
+/** Films are 30 to 45 seconds long, unless somebody asks for more. */
+const FILM_SECONDS = 40;
 
 /** Up to the next ten cents, so that the number on the button is easy to read. */
 export const roundUp = (usd: number) => Math.ceil(Math.round(usd * 1000) / 100) / 10;
@@ -45,35 +48,15 @@ export const showPlan = defineTool({
       .describe(
         "Everything that a service has to make. Empty when drawn or 3D scenes and library sounds are enough",
       ),
+    film: z
+      .boolean()
+      .default(false)
+      .describe("True when it is told in 3D scenes. Its voices are then counted for you"),
   }),
   does: "read",
-  async run(session, { lines, make }) {
-    const ready = await whatIsReady(session.services, session.options.ownerId);
-    const possible = make.filter(({ kind }) => !ready[kind].problem);
-    const missing = [...new Set(make.map(({ kind }) => ready[kind].problem))].filter(
-      (problem) => problem !== undefined,
-    );
-    if (!possible.length && missing.length) throw new AppError(422, "no_key", missing[0]!);
-    const prices = await Promise.all(possible.map((item) => priced(session, item, ready)));
-    const items = prices.map(({ item }) => item);
-    const usd = items.reduce((sum, item) => sum + item.usd, 0);
-    // Without this, an order that sets aside more than it usually costs could never start.
-    const upToUsd = roundUp(Math.max(usd * ROOM, usd + Math.max(0, ...prices.map((p) => p.more))));
-    if (upToUsd > MOST_USD) {
-      const text = `This would cost about ${dollars(usd)}, and one plan can cost ${dollars(MOST_USD)}. Make it shorter, or plan the first part only.`;
-      throw new AppError(402, "too_expensive", text);
-    }
-    const { subscription, propose } = session.options;
-    const notes = [
-      ...missing.map((problem) => `Not possible now. ${problem}`),
-      ...risks(items),
-      ...(propose ? ["After your yes I edit the video directly. You can undo it."] : []),
-    ];
-    const free = subscription
-      ? `Script, scenes, captions, and library music: your ${subscription} plan`
-      : undefined;
-    const about = { lines, items, free, notes };
-    const offer: ChatOffer = { kind: "plan", ...about, usd, upToUsd, status: "open" };
+  async run(session, plan) {
+    const offer = await offerFor(session, plan);
+    const { items, notes, usd, upToUsd } = offer;
     const price = items.length
       ? `about ${dollars(usd)}, never more than ${dollars(upToUsd)}`
       : "nothing to pay";
@@ -88,6 +71,70 @@ export const showPlan = defineTool({
       offer,
     };
   },
+});
+
+interface Plan {
+  lines: ChatOffer["lines"];
+  make: z.output<typeof Item>[];
+  film: boolean;
+}
+
+/** One price for all of it, worked out from what can be made now. */
+export async function offerFor(
+  session: EditSession,
+  { lines, make, film }: Plan,
+): Promise<ChatOffer> {
+  const ready = await whatIsReady(session.services, session.options.ownerId);
+  const possible = make.filter(({ kind }) => !ready[kind].problem);
+  const missing = [...new Set(make.map(({ kind }) => ready[kind].problem))].filter(
+    (problem) => problem !== undefined,
+  );
+  if (!possible.length && missing.length && !film) throw new AppError(422, "no_key", missing[0]!);
+  // The voices of a film are part of it, whether or not the plan names them.
+  if (film && !ready.voice.problem && !make.some(({ kind }) => kind === "voice")) {
+    possible.push({ kind: "voice", count: 1, seconds: FILM_SECONDS });
+  }
+  const prices = await Promise.all(possible.map((item) => priced(session, item, ready)));
+  const media = prices.reduce((sum, { item }) => sum + item.usd, 0);
+  const words = film ? priceOfWords(session) : undefined;
+  const items = [...(words?.item ? [words.item] : []), ...prices.map(({ item }) => item)];
+  const usd = media + (words?.item?.usd ?? 0);
+  // Without this, an order that sets aside more than it usually costs could never start.
+  const mostMedia = Math.max(media * ROOM, media + Math.max(0, ...prices.map((p) => p.more)));
+  const upToUsd = roundUp(mostMedia + (words?.mostUsd ?? 0));
+  if (upToUsd > MOST_USD) {
+    const text = `This would cost about ${dollars(usd)}, and one plan can cost ${dollars(MOST_USD)}. Make it shorter, or plan the first part only.`;
+    throw new AppError(402, "too_expensive", text);
+  }
+  const { subscription, propose } = session.options;
+  const notes = [
+    ...missing.map((problem) => `Not possible now. ${problem}`),
+    ...(words?.note ? [words.note] : []),
+    ...risks(items),
+    ...(propose ? ["After your yes I edit the video directly. You can undo it."] : []),
+  ];
+  const free = subscription
+    ? `Script, scenes, captions, and library music: your ${subscription} plan`
+    : undefined;
+  return { kind: "plan", lines, items, free, notes, usd, upToUsd, status: "open" };
+}
+
+/** What the model writes for a film, when the person pays for its words. */
+function priceOfWords({ options: { thinker } }: EditSession) {
+  if (thinker?.paidBy !== "user") return;
+  const { info } = thinker;
+  if (info.priceUnknown) {
+    return {
+      note: `What ${info.label} charges for its answers is not known here, so it is not counted.`,
+    };
+  }
+  const what = `Writing and checking a 3D film of about ${FILM_SECONDS} s`;
+  return { item: wordsOfFilm(info, filmCost(info), what), mostUsd: filmLimit(info) };
+}
+
+export const wordsOfFilm = (info: LanguageModelInfo, usd: number, what: string): OfferItem => ({
+  ...{ kind: "words", count: 1, usd, model: info.id },
+  what: `${what}, with ${info.label}`,
 });
 
 async function priced(
@@ -140,15 +187,22 @@ export const planLines = ({ lines, items, free, notes }: ChatOffer) => [
   ...notes,
 ];
 
-/** Work stopped at its limit. Holds what the person can press to go on. */
-export class LimitReached extends AppError {
+/** Only the person can answer this one. Holds what they can press to go on. */
+export class NeedsYes extends AppError {
   readonly offer: ChatOffer;
+  constructor(code: string, message: string, offer: ChatOffer) {
+    super(402, code, message);
+    this.offer = offer;
+  }
+}
+
+/** Work stopped at its limit. */
+export class LimitReached extends NeedsYes {
   constructor(limitUsd: number, offer: ChatOffer) {
     const why = limitUsd
       ? `Stopped at the limit of ${dollars(limitUsd)}.`
       : "This costs money, and the plan did not.";
-    super(402, "run_limit", `${why} What is made so far is kept.\n${AFTER_LIMIT}`);
-    this.offer = offer;
+    super("run_limit", `${why} What is made so far is kept.\n${AFTER_LIMIT}`, offer);
   }
 }
 const AFTER_LIMIT =
@@ -195,16 +249,21 @@ async function limitReached(session: EditSession, next: OfferItem, mostUsd: numb
     const done = Math.min(item.count, made[item.kind] ?? 0);
     made[item.kind] = (made[item.kind] ?? 0) - done;
     const count = item.count - done;
-    if (!count || item.kind === "other") return [];
+    if (!count || item.kind === "other" || item.kind === "words") return [];
     const what = `${howMany(item.kind, count)}${item.what.slice(howMany(item.kind, item.count).length)}`;
     return [{ ...item, count, what, usd: (item.usd / item.count) * count }];
   });
   const left = rest.reduce((sum, item) => sum + item.usd, 0);
   const usd = Math.max(left, next.usd);
-  const more = roundUp(Math.max(usd * ROOM, usd + mostUsd - next.usd));
+  const { filmBudget } = session;
+  const info = filmBudget && session.options.thinker!.info;
+  const words = info && filmRest(info);
+  const most = Math.max(usd * ROOM, usd + mostUsd - next.usd);
+  const more = roundUp(most + (words?.mostUsd ?? 0));
+  const items = rest.length ? rest : [next];
   return new LimitReached(session.limitUsd, {
-    ...{ kind: "more", lines: [], notes: [], status: "open", usd },
-    items: rest.length ? rest : [next],
+    ...{ kind: "more", lines: [], notes: [], status: "open", usd: usd + (words?.usd ?? 0) },
+    items: words ? [...items, wordsOfFilm(info, words.usd, "The rest of the 3D film")] : items,
     upToUsd: budget ? more : Math.max(more, MEDIA_LIMIT_USD),
     budgetId: budget?.id,
   });

@@ -65,6 +65,15 @@ const UNREADABLE = [
   TypeValidationError,
 ];
 const OPENROUTER = "https://openrouter.ai/api/v1";
+/** Claude under the names of OpenRouter, such as "anthropic/claude-opus-5.6". */
+const ROUTED_CLAUDE = /^anthropic\/(claude-[\w.-]+)$/;
+/** Claude from 4.6 on decides by itself how much to think, inside the length of its answer. */
+const THINKS_FREELY = /claude-[a-z]+-(4[.-][6-9]|[5-9])(?!\d)/;
+
+export interface Answering {
+  info: LanguageModelInfo;
+  paidBy: "user" | "platform";
+}
 
 /** Language models for the rest of the app. Every call is priced, limited, and recorded. */
 export class Ai {
@@ -90,7 +99,12 @@ export class Ai {
     const { provider } = split(modelId);
     const more = provider === "openrouter" ? await this.openrouterModels() : [];
     const own = provider === "custom" ? customModels(await this.keys.find(ownerId, "custom")) : [];
-    return [...more, ...own].find((m) => m.id === modelId) ?? unknownModel(modelId);
+    const found = [...more, ...own].find((m) => m.id === modelId) ?? unknownModel(modelId);
+    if (found.usesTools === false) {
+      const message = `${found.label} cannot use tools, so it cannot edit videos. Pick another model.`;
+      throw new AppError(422, "no_tools", message);
+    }
+    return found;
   }
 
   /** Every language model, and whether this person can use it now. */
@@ -100,7 +114,8 @@ export class Ai {
       providers.filter((p) => p.saved || p.shared).map((p) => p.id),
     );
     // Their list is long and theirs to change, so it is only fetched for people who use it.
-    const more = available.has("openrouter") ? await this.openrouterModels().catch(() => []) : [];
+    const all = available.has("openrouter") ? await this.openrouterModels().catch(() => []) : [];
+    const more = all.filter((m) => m.usesTools !== false);
     // A key that cannot be read any more is reported when it is used, and must not hide the rest.
     const own = await this.keys.find(ownerId, "custom").then(customModels, () => []);
     return [...LANGUAGE_MODELS, ...own, ...more].map((model) => ({
@@ -119,6 +134,21 @@ export class Ai {
     }
     const { label } = PROVIDERS[provider];
     throw new AppError(422, "no_key", `Add a key for ${label} in Settings to use this model.`);
+  }
+
+  /** The model that `model` would ask first, and whose key pays: a fallback when the chosen one has none. */
+  async answering(ownerId: string, modelId: string): Promise<Answering> {
+    let problem: unknown;
+    for (const id of new Set([modelId, ...(await this.fallbacks(ownerId))])) {
+      try {
+        const info = await this.describe(ownerId, id);
+        return { info, paidBy: (await this.keyFor(ownerId, split(id).provider)).paidBy };
+      } catch (error) {
+        problem ??= error;
+        if (!canFallBack(error)) break;
+      }
+    }
+    throw problem;
   }
 
   async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
@@ -233,13 +263,13 @@ export class Ai {
           cacheRead: 0,
           // The dearest way the prompt can be charged.
           cacheWrite: estimateTokens(params),
-          output: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
+          output: longestAnswer(params),
         }),
       });
     };
     const model = wrapLanguageModel({
       model: this.connect(provider, name, found),
-      middleware: metered(info, provider, found.key, reserve),
+      middleware: metered(info, provider, found.key, reserve, fitted(info, provider, name)),
     });
     return { model, paidBy: found.paidBy };
   }
@@ -254,7 +284,16 @@ export class Ai {
       case "google":
         return createGoogleGenerativeAI({ apiKey: key })(name);
       case "openrouter":
-        return openAiLike({ name: provider, baseURL: OPENROUTER, apiKey: key })(name);
+        return ROUTED_CLAUDE.test(name)
+          ? routedClaude(name, key)
+          : openAiLike({
+              ...{ name: provider, baseURL: OPENROUTER, apiKey: key },
+              // Other makers keep what repeats by themselves. Claude does so only when it is asked.
+              transformRequestBody: (body) =>
+                name.includes("anthropic/")
+                  ? { ...body, cache_control: { type: "ephemeral" } }
+                  : body,
+            })(name);
       case "custom":
         return openAiLike({
           name: provider,
@@ -289,20 +328,20 @@ export class Ai {
     });
     // Already 1 MB in December 2026.
     const { data } = (await cutShort(response, 10e6).json()) as { data: OpenRouterModel[] };
-    return (
-      data
-        // The app works through tools, so a model without them is no use here.
-        .filter((m) => m.supported_parameters?.includes("tools") && Number(m.pricing.prompt) >= 0)
-        .map((m): LanguageModelInfo => {
-          return {
-            id: `openrouter/${m.id}`,
-            label: m.name,
-            tier: "balanced",
-            contextTokens: m.context_length,
-            ...openrouterPrice(m.pricing),
-          };
-        })
-    );
+    return data
+      .filter((m) => Number(m.pricing.prompt) >= 0)
+      .map((m): LanguageModelInfo => {
+        return {
+          id: `openrouter/${m.id}`,
+          label: m.name,
+          tier: "balanced",
+          contextTokens: m.context_length,
+          usesTools: !!m.supported_parameters?.includes("tools"),
+          sees: m.architecture?.input_modalities?.includes("image"),
+          maxOutput: m.top_provider?.max_completion_tokens ?? undefined,
+          ...openrouterPrice(m.pricing),
+        };
+      });
   }
 }
 
@@ -311,6 +350,8 @@ interface OpenRouterModel {
   name: string;
   context_length: number;
   supported_parameters?: string[];
+  architecture?: { input_modalities?: string[] };
+  top_provider?: { max_completion_tokens?: number | null };
   pricing: OpenRouterPrice & { overrides?: OpenRouterPrice[] };
 }
 /** Dollars for one token, as text. */
@@ -350,6 +391,88 @@ export function openrouterPrice({ overrides = [], ...usual }: OpenRouterModel["p
 
 const openAiLike = (settings: Parameters<typeof createOpenAICompatible>[0]) =>
   createOpenAICompatible({ includeUsage: true, supportsStructuredOutputs: true, ...settings });
+
+/**
+ * OpenRouter takes requests for Claude as Anthropic does. So the model gets its pictures, its cache
+ * marks, and its own thinking back, all as with a key of Anthropic.
+ */
+function routedClaude(name: string, key: string) {
+  const ask: typeof fetch = (url, init) => {
+    // The SDK knows what a model can do by the name that Anthropic gives it.
+    const body = { ...JSON.parse(String(init?.body)), model: name };
+    return fetch(url, { ...init, body: JSON.stringify(body) });
+  };
+  const known = ROUTED_CLAUDE.exec(name)![1]!.replaceAll(".", "-");
+  return createAnthropic({ authToken: key, baseURL: OPENROUTER, fetch: ask })(known);
+}
+
+/** With its thinking, which the SDK adds to the length that was asked for. */
+function longestAnswer({ maxOutputTokens = DEFAULT_MAX_OUTPUT, providerOptions }: CallOptions) {
+  const thinking = providerOptions?.anthropic?.thinking as { budgetTokens?: number } | undefined;
+  return maxOutputTokens + (thinking?.budgetTokens ?? 0);
+}
+
+/** The least that a provider takes. */
+const LEAST_THINKING = 1024;
+/** For older Claude models: thinks in half of the answer, so that all of it is in what is set aside. */
+function thinkingInside(params: CallOptions, most: number) {
+  const { reasoning = "provider-default" } = params;
+  if (["none", "provider-default"].includes(reasoning)) return { maxOutputTokens: most };
+  const budgetTokens = Math.floor(most / 2);
+  return budgetTokens < LEAST_THINKING
+    ? { maxOutputTokens: most, thinking: { type: "disabled" } }
+    : { maxOutputTokens: most - budgetTokens, thinking: { type: "enabled", budgetTokens } };
+}
+
+/** Changes a call into what this model can take. */
+function fitted({ sees, maxOutput }: LanguageModelInfo, provider: ProviderId, name: string) {
+  const isRouted = provider === "openrouter" && ROUTED_CLAUDE.test(name);
+  const isLikeOpenAi = !isRouted && (provider === "openrouter" || provider === "custom");
+  return (params: CallOptions): CallOptions => {
+    const most = Math.min(
+      params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
+      maxOutput ?? Number.POSITIVE_INFINITY,
+    );
+    const { maxOutputTokens, ...thinking } =
+      isRouted && !THINKS_FREELY.test(name)
+        ? thinkingInside(params, most)
+        : { maxOutputTokens: most };
+    return {
+      ...params,
+      maxOutputTokens,
+      ...(isLikeOpenAi && { prompt: picturesAfterTools(params.prompt, sees) }),
+      // OpenRouter does not list this setting of tools.
+      ...(isRouted && {
+        providerOptions: {
+          ...params.providerOptions,
+          anthropic: { ...params.providerOptions?.anthropic, ...thinking, toolStreaming: false },
+        },
+      }),
+    };
+  };
+}
+
+/**
+ * In the common chat format the answer of a tool is text only, and a picture in it would be sent as
+ * hundreds of thousands of letters. So its pictures follow in a message of their own.
+ */
+export function picturesAfterTools(prompt: CallOptions["prompt"], sees = true) {
+  return prompt.flatMap((message): CallOptions["prompt"] => {
+    if (message.role !== "tool") return [message];
+    const pictures: Extract<CallOptions["prompt"][number], { role: "user" }>["content"] = [];
+    const content = message.content.map((part) => {
+      if (part.type !== "tool-result" || part.output.type !== "content") return part;
+      const [first, ...rest] = part.output.value;
+      const text = first?.type === "text" ? first.text : "";
+      const shown = rest.filter((one) => one.type === "text" || one.type === "file");
+      if (sees) pictures.push({ type: "text", text: `Pictures of ${part.toolName}` }, ...shown);
+      const where = sees ? "The pictures are in the next message." : "You cannot see its pictures.";
+      return { ...part, output: { type: "text" as const, value: `${text}\n${where}` } };
+    });
+    const answer = { ...message, content };
+    return pictures.length ? [answer, { role: "user", content: pictures }] : [answer];
+  });
+}
 
 const customPrice = (input = 0, output = 0): TokenPrice => ({
   input,
@@ -448,6 +571,7 @@ function metered(
   provider: ProviderId,
   key: string,
   reserve: (params: CallOptions) => Promise<Reservation>,
+  fit: (params: CallOptions) => CallOptions,
 ): LanguageModelMiddleware {
   /** Makes the call with money set aside. If it fails, that is given back or counted in full. */
   const send = async <T>(params: CallOptions, call: () => PromiseLike<T>) => {
@@ -472,10 +596,7 @@ function metered(
       .catch(() => {});
   return {
     specificationVersion: "v4",
-    transformParams: async ({ params }) => ({
-      ...params,
-      maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
-    }),
+    transformParams: async ({ params }) => fit(params),
     wrapGenerate: async ({ doGenerate, params }) => {
       const call = () => patiently(provider, key, params, doGenerate);
       const { reservation, result } = await send(params, call);
@@ -493,7 +614,7 @@ function metered(
       const finish = async () => {
         if (usage?.outputTokens.total !== undefined) return settle(reservation, readUsage(usage));
         // Cut off or stopped. What it wrote is not known, because thinking can be hidden.
-        const output = params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT;
+        const output = longestAnswer(params);
         await reservation.writeOff(input && tokenCost(info, { ...input, output })).catch(() => {});
       };
       const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {
@@ -523,11 +644,13 @@ function readFirstUsage(part: StreamPart): Omit<Tokens, "output"> | undefined {
   if (part.type !== "custom" || part.kind !== "anthropic.message_start") return;
   const usage = part.providerMetadata?.anthropic?.usage as Record<string, number> | undefined;
   if (typeof usage?.input_tokens !== "number") return;
-  return {
+  const prompt = {
     input: usage.input_tokens,
     cacheRead: usage.cache_read_input_tokens ?? 0,
     cacheWrite: usage.cache_creation_input_tokens ?? 0,
   };
+  // Somebody in between may begin with zeros, and tell the truth only at the end.
+  return prompt.input + prompt.cacheRead + prompt.cacheWrite ? prompt : undefined;
 }
 
 const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({

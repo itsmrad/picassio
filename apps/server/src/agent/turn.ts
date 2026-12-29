@@ -8,7 +8,7 @@ import {
   tool,
 } from "ai";
 import { actAs, currentKeyId } from "../access/current.ts";
-import type { ChatPart } from "../db/schema.ts";
+import type { ChatOffer, ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { whatIsReady } from "../generate/ready.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -16,16 +16,21 @@ import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
 import { causeOf, forLog } from "./errors.ts";
+import { CUT_OFF, learnedBefore } from "./learned.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
-import { EditSession, mediaRun } from "./session.ts";
+import { EditSession, mediaRun, TURN_LIMIT_USD } from "./session.ts";
 import { type Call, serveTools } from "./tool-server.ts";
+import { filmGate, restOfFilm } from "./tools/film-price.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
-import { LimitReached } from "./tools/plan.ts";
+import { NeedsYes } from "./tools/plan.ts";
+import { FILM_TOOLS } from "./tools/scenes.ts";
+import { dollars } from "./tools/waiting.ts";
 
-const MAX_STEPS = 16;
+/** Steps of a model. A film of 13 shots takes about 35 with its repairs. */
+const MAX_STEPS = 80;
 /**
  * For programs. Their steps cost nothing, so this only ends one that goes round in circles: a whole
  * video of drawn scenes takes a hundred or more.
@@ -33,10 +38,10 @@ const MAX_STEPS = 16;
 const MAX_CALLS = 1000;
 /** The same call this often in a row leads nowhere. */
 const MOST_ALIKE = 20;
-/** Most one answer may cost, whatever it does. */
-const TURN_LIMIT_USD = 0.5;
-/** For one step: enough to write a whole story, but only as long as it cannot use up the answer's money. */
-const OUTPUT = { least: 8000, most: 16_000, usd: 0.1 };
+/** For one step: enough to write a whole story, but only a part of the answer's money. */
+const OUTPUT = { least: 8000, most: 32_000, share: 0.2 };
+/** Longest silence of a model. Some think for minutes and say nothing, as programs do. */
+const SILENCE_MS = 5 * 60_000;
 const HISTORY = 30;
 const TYPING_MS = 60;
 const SAVE_MS = 1000;
@@ -63,12 +68,14 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
   };
 
   let session: EditSession | undefined;
+  let stopped: Stopped | undefined;
   const results: Results = new Map();
   try {
     const { plan, budget } = await chats.work(chatId!, job.ownerId);
     const [request, ...older] = (await chats.before(message, HISTORY)).reverse();
     // A worker that died left this answer half done. What it did is in the project's history.
     const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
+    const thinker = program ? undefined : await services.ai.answering(job.ownerId, message.model!);
     session = await EditSession.open(services, {
       ownerId: job.ownerId,
       projectId: chat.projectId,
@@ -82,6 +89,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       hasUndone: done.some((r) => r.kind === "undo"),
       earlierTries: job.payload.earlierTries as string[] | undefined,
       budget,
+      thinker,
       waitsForYes: plan?.status === "open",
     });
     await answer.start();
@@ -96,8 +104,12 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       ],
       clipsMade: await clipsPaidIn(session, session.options.earlierTries ?? []),
       exportedBefore: exportsOf(await session.exportsOfEarlierTries()),
+      learned: await learnedBefore(session, older),
       ready: await whatIsReady(services, job.ownerId),
-      work: { plan, limitUsd: budget?.limitUsd, spentUsd: await session.mediaSpent() },
+      work: {
+        ...{ plan, limitUsd: budget?.limitUsd, spentUsd: await session.mediaSpent() },
+        isForFilm: !!session.filmBudget,
+      },
     });
     if (program) {
       await converseWithProgram(program, session, answer, messages, results, signal);
@@ -108,15 +120,32 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
         jobId: job.id,
         purpose: "chat",
         runId: message.groupId!,
-        runLimitUsd: TURN_LIMIT_USD,
       };
-      const model = await services.ai.model(context, message.model!);
-      const { price } = await services.ai.describe(job.ownerId, message.model!);
-      const affordable = Math.floor((OUTPUT.usd / price.output) * 1_000_000);
-      const longest = Math.min(OUTPUT.most, Math.max(OUTPUT.least, affordable));
-      const stopped = await converse(model, longest, session, answer, messages, results, signal);
-      if (stopped === "steps") {
-        answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
+      const { info, paidBy } = thinker!;
+      const left = await session.leftForFilm();
+      const limits = left
+        ? { budgetId: budget!.id, sharedLimitUsd: TURN_LIMIT_USD }
+        : { runLimitUsd: TURN_LIMIT_USD };
+      const model = await services.ai.model({ ...context, ...limits }, message.model!);
+      const share = (left || TURN_LIMIT_USD) * OUTPUT.share;
+      // A small window has to hold the question too.
+      const most = Math.min(OUTPUT.most, info.contextTokens / 4);
+      const affordable = Math.min(most, (share / info.price.output) * 1_000_000);
+      const maxOutputTokens = Math.floor(Math.max(OUTPUT.least, affordable));
+      const refuse = filmGate(session, thinker!, left);
+      const chosen = { model, maxOutputTokens, refuse, isPaid: left > 0 };
+      stopped = await converse(chosen, session, answer, messages, results, signal);
+      if (stopped) {
+        const text = `${stopped.why} What is done is kept.`;
+        const canAgree = stopped.atLimit && paidBy === "user" && (left || answer.hasFilm());
+        if (canAgree)
+          await answer.offer(`${text} Press the button to go on.`, restOfFilm(session, info));
+        else {
+          const most = left
+            ? "within what you agreed to"
+            : `for at most ${dollars(TURN_LIMIT_USD)} more`;
+          answer.say(`${text} Say "go on" and I will continue, ${most}.`);
+        }
       }
     }
     const proposal = session.proposed.length
@@ -127,7 +156,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
           status: "open" as const,
         }
       : null;
-    await answer.finish({ status: "done", proposal, ...(await cost()) });
+    const errorCode = stopped ? CUT_OFF : null;
+    await answer.finish({ status: "done", errorCode, proposal, ...(await cost()) });
     return {};
   } catch (error) {
     await session?.settled();
@@ -157,27 +187,49 @@ const textOf = (message: ChatMessage) =>
 /** What tools did, by call. A stopped stream no longer tells. */
 type Results = Map<string, { tool: AgentTool; result: ToolResult }>;
 
-/** Lets the model answer and use tools until it is finished. */
+/** Why an answer ended before the model was finished. */
+interface Stopped {
+  why: string;
+  /** At the limit of the money, which the person can raise. */
+  atLimit?: boolean;
+}
+/** Not a failure once something is done, because trying again would take that back. */
+const GOES_ON = ["run_limit", "platform_limit", "rate_limit", "unavailable", "too_slow"];
+
+/** Lets the model answer and use tools until it is finished, or something stops it. */
 async function converse(
-  model: LanguageModel,
-  maxOutputTokens: number,
+  {
+    model,
+    maxOutputTokens,
+    refuse,
+    isPaid,
+  }: {
+    model: LanguageModel;
+    maxOutputTokens: number;
+    /** Throws when this model may not use a tool now. */
+    refuse: ReturnType<typeof filmGate>;
+    /** It spends what the person agreed to. */
+    isPaid: boolean;
+  },
   session: EditSession,
   answer: Answer,
   messages: ModelMessage[],
   results: Results,
   signal: AbortSignal,
-): Promise<"steps" | undefined> {
+): Promise<Stopped | undefined> {
   const list = agentTools(session.services);
   const result = streamText({
     model,
     instructions: { role: "system", content: INSTRUCTIONS, providerOptions: CACHED },
     messages,
-    tools: Object.fromEntries(list.map((t) => [t.name, asSdkTool(t, session, results)])) as ToolSet,
+    tools: Object.fromEntries(
+      list.map((t) => [t.name, asSdkTool(t, session, results, refuse)]),
+    ) as ToolSet,
     stopWhen: isStepCount(MAX_STEPS),
     reasoning: "medium",
     maxOutputTokens,
     abortSignal: signal,
-    timeout: { chunkMs: 120_000 },
+    timeout: { chunkMs: SILENCE_MS },
     // Reads everything up to the newest message from the cache in the next step.
     prepareStep: ({ messages: current }) => {
       session.nextStep();
@@ -188,6 +240,13 @@ async function converse(
   const titles = new Map(list.map((t) => [t.name, t.title]));
   let steps = 0;
   let finish = "";
+  const endWith = (error: unknown): Stopped => {
+    const cause = causeOf(error);
+    const isOurs = cause instanceof AppError && GOES_ON.includes(cause.code);
+    const atLimit = isOurs && cause.code === "run_limit";
+    if (isOurs && (steps || (isPaid && atLimit))) return { why: cause.message, atLimit };
+    throw error;
+  };
   for await (const part of result.stream) {
     switch (part.type) {
       case "text-start":
@@ -198,6 +257,7 @@ async function converse(
         break;
       case "tool-call":
         await answer.toolStarted(part.toolCallId, part.toolName, titles.get(part.toolName));
+        answer.about(part.toolCallId, part.input);
         break;
       case "tool-result":
         await answer.toolEnded(part.toolCallId, "done", part.output as ToolResult);
@@ -211,9 +271,11 @@ async function converse(
         break;
       case "abort":
         signal.throwIfAborted();
-        throw new AppError(503, "too_slow", "The model took too long to answer. Try again.");
+        return endWith(
+          new AppError(503, "too_slow", "The model took too long to answer. Try again."),
+        );
       case "error":
-        throw part.error;
+        return endWith(part.error);
     }
   }
   signal.throwIfAborted();
@@ -221,7 +283,9 @@ async function converse(
     throw new AppError(422, "refused", "The model declined to answer this. Try other words.");
   }
   if (finish === "length") answer.say("My answer was cut off because it became too long.");
-  return finish === "tool-calls" && steps >= MAX_STEPS ? "steps" : undefined;
+  return finish === "tool-calls" && steps >= MAX_STEPS
+    ? { why: `I stopped after ${MAX_STEPS} steps.` }
+    : undefined;
 }
 
 /** The program does the thinking. It reaches the project only through the same tools. */
@@ -342,13 +406,21 @@ function act(
   return tool.waits ? session.settled().then(turn) : session.inTurn(turn);
 }
 
-function asSdkTool(agentTool: AgentTool, session: EditSession, results: Results) {
+function asSdkTool(
+  agentTool: AgentTool,
+  session: EditSession,
+  results: Results,
+  refuse: ReturnType<typeof filmGate>,
+) {
   const { description, input } = agentTool;
   return tool({
     description,
     inputSchema: input,
-    execute: (args, { abortSignal, toolCallId }) =>
-      act(session, agentTool, args as Record<string, unknown>, results, toolCallId, abortSignal),
+    execute: async (args, { abortSignal, toolCallId }) => {
+      const input = args as Record<string, unknown>;
+      await refuse(agentTool, input);
+      return act(session, agentTool, input, results, toolCallId, abortSignal);
+    },
     toModelOutput: ({ output }) => {
       const { text, images = [] } = output as ToolResult;
       if (!images.length) return { type: "text", value: text };
@@ -487,15 +559,38 @@ class Answer {
     await this.saveStep(at);
   }
 
+  /** Remembers which film a step is about, so that the next answer can go on with that one. */
+  about(id: string, input: unknown) {
+    const part = this.parts.find((p) => p.type === "tool" && p.id === id);
+    if (part?.type !== "tool" || !FILM_TOOLS.includes(part.name)) return;
+    const { scene } = (input ?? {}) as { scene?: unknown };
+    part.scene = typeof scene === "string" ? scene.slice(0, 31) : undefined;
+  }
+
+  hasFilm() {
+    return this.parts.some(
+      (p) => p.type === "tool" && p.status === "done" && FILM_TOOLS.includes(p.name),
+    );
+  }
+
+  /** A price below what is said, when it was no tool that stopped at the limit. */
+  async offer(text: string, offer: ChatOffer) {
+    this.say(text);
+    const id = randomUUID();
+    await this.toolStarted(id, "show_plan", "Stopped at the limit");
+    await this.toolEnded(id, "done", { text: "", offer });
+  }
+
   async toolFailed(id: string, error: unknown) {
     const { code, message } = explain(error);
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
     // Making something fails for reasons that only the person can put right.
-    if (part?.type === "tool" && part.name === "generate_media" && code !== "review_first") {
+    const cause = causeOf(error);
+    const offer = cause instanceof NeedsYes ? cause.offer : undefined;
+    const isOrder = part?.type === "tool" && ["generate_media", "scene_voices"].includes(part.name);
+    if (part?.type === "tool" && (offer || (isOrder && code !== "review_first"))) {
       part.why = message.split("\n")[0]!;
     }
-    const cause = causeOf(error);
-    const offer = cause instanceof LimitReached ? cause.offer : undefined;
     await this.toolEnded(id, "failed", { text: message, offer });
   }
 

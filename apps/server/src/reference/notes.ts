@@ -504,6 +504,7 @@ const ChatMessage = z.strictObject({
         status: z.enum(["running", "done", "failed"]),
         summary: z.string().optional(),
         said: z.string().optional().describe("What it did, in one line."),
+        scene: z.string().optional().describe("The 3D film it worked on."),
         why: z.string().optional().describe("Why it failed, when you can do something about it."),
         offer: Offer.optional(),
       }),
@@ -549,6 +550,7 @@ const ChatModels = z.strictObject({
         .describe("subscription: a program on your own computer, with your own sign-in."),
       unavailable: nullableText.describe("Why it cannot answer now."),
       note: nullableText.describe("What it is good for."),
+      film: nullableText.describe("What a 3D film costs with it, or why it cannot make one."),
       limits: z
         .strictObject({
           at: z.number().describe("When it said so, in milliseconds since 1970."),

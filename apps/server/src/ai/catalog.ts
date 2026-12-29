@@ -18,9 +18,49 @@ export interface LanguageModelInfo {
   priceUnknown?: boolean;
   /** The whole call costs this once the prompt has `from` tokens. Shortest first. */
   longPrice?: { from: number; price: TokenPrice }[];
+  /** False when it takes no pictures. Not given: it does, or nobody knows. */
+  sees?: boolean;
+  /** False when it cannot use tools, so it is no use here. */
+  usesTools?: boolean;
+  /** The longest answer it can give, where that is known. */
+  maxOutput?: number;
 }
 
-// Prices checked 2026-12-27.
+/** What a film leaves in the conversation at its end, with room for the next answer. */
+const FILM_NEEDS = 120_000;
+/** One of its steps, on average. Counted in docs/benchmarks/film-on-a-key.md. */
+const FILM_STEP = { input: 0, cacheRead: 58_000, cacheWrite: 3100, output: 950 };
+const FILM_STEPS = 30;
+
+/** Why it cannot make a 3D film, in one sentence for people. Null when it can. */
+export function whyNoFilm({ label, sees, contextTokens }: LanguageModelInfo): string | null {
+  if (sees === false) return `${label} cannot see pictures, so it cannot make 3D films.`;
+  if (contextTokens < FILM_NEEDS)
+    return `${label} cannot keep a whole 3D film in mind, so it cannot make one.`;
+  return null;
+}
+
+/** What a 3D film of 40 seconds usually costs in words. */
+export const filmCost = (model: LanguageModelInfo) => FILM_STEPS * tokenCost(model, FILM_STEP);
+/** Set aside for the last step of a film, as if nothing of it came from the cache. */
+const LAST_STEP = { input: 0, cacheRead: 0, cacheWrite: 95_000, output: 12_500 };
+
+/** The limit that a film needs, with a tenth to spare, in steps of half a dollar. */
+export const filmLimit = (model: LanguageModelInfo) => limitFor(model, filmCost(model));
+const limitFor = (model: LanguageModelInfo, usd: number) =>
+  Math.ceil((usd + tokenCost(model, LAST_STEP)) * 1.1 * 2) / 2;
+
+/** To finish one that stopped at its limit. Nobody knows how much is left, so half of it. */
+export function filmRest(model: LanguageModelInfo) {
+  const usd = filmCost(model) / 2;
+  return { usd, mostUsd: limitFor(model, usd) };
+}
+
+/** Set aside for the first step of an answer that goes on with a film. */
+export const filmStep = (model: LanguageModelInfo) =>
+  tokenCost(model, { input: 0, cacheRead: 0, cacheWrite: 40_000, output: 8000 });
+
+// Prices checked 2026-12-27, those of Anthropic 2026-12-28.
 export const LANGUAGE_MODELS: LanguageModelInfo[] = [
   {
     id: "anthropic/claude-opus-5-6",
@@ -40,10 +80,9 @@ export const LANGUAGE_MODELS: LanguageModelInfo[] = [
     id: "anthropic/claude-haiku-5-5",
     label: "Claude Haiku 5.5",
     tier: "fast",
-    // Longer prompts cost more, so we stay below that point.
-    contextTokens: 100_000,
+    // Prompts from 100,000 tokens cost five times as much. The last steps of a film can need that.
+    contextTokens: 200_000,
     price: { input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5 },
-    // Our count of tokens is a guess, so a prompt can still turn out to be longer.
     longPrice: [
       { from: 100_000, price: { input: 0.5, cacheRead: 0.05, cacheWrite: 0.625, output: 2.5 } },
     ],
