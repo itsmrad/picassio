@@ -245,6 +245,24 @@ export const apiKeys = pgTable(
   (t) => [index("api_keys_owner").on(t.ownerId, t.createdAt)],
 );
 
+/** An address that takes in one file, or gives one out, once. See agent/file-addresses.ts. */
+export const fileAddresses = pgTable("file_addresses", {
+  /** SHA-256 of the secret in the address. */
+  hash: text("hash").primaryKey(),
+  /** The key that asked for it. The address works only as long as the key does. */
+  keyId: text("key_id")
+    .notNull()
+    .references(() => apiKeys.id, { onDelete: "cascade" }),
+  projectId: text("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  /** What it takes in. */
+  takes: jsonb("takes").$type<{ name: string; mime: string; mostBytes: number }>(),
+  /** What it gives out. */
+  gives: text("gives").references(() => assets.id, { onDelete: "cascade" }),
+  expiresAt: time("expires_at").notNull(),
+});
+
 /** A person's own server that wants to hear when slow work has finished. */
 export const webhooks = pgTable(
   "webhooks",

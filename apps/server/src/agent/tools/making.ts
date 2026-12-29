@@ -428,10 +428,7 @@ export const progress = defineTool({
     const isOpen = (a: Asset) => isBeingMade(a) || writing.includes(a.id);
     for (const file of files) session.follow(file.id, isOpen(file));
     const exports = (await services.jobs.list(ownerId, projectId, "export")).slice(0, MAX_EXPORTS);
-    const link = (id: string) =>
-      actor
-        ? `, download from ${services.config.APP_URL}/api/assets/${id}/download with your key`
-        : "";
+    const link = (id: string) => (actor ? `, get it with get_file and file ${id}` : "");
     const filming = new Map(
       await Promise.all(files.map(async (a) => [a.id, await filmingState(session, a)] as const)),
     );

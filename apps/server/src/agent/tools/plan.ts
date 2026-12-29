@@ -1,12 +1,13 @@
 import { UNTITLED } from "@picassio/core";
 import { z } from "zod";
+import { currentKeyId } from "../../access/current.ts";
 import { type ChatOffer, type OfferItem, PLAN_PARTS } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
 import { MADE, type Ready, usualFor, whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import { type EditSession, MEDIA_LIMIT_USD } from "../session.ts";
 import { defineTool } from "./tool.ts";
-import { dollars } from "./waiting.ts";
+import { dollars, forPrice } from "./waiting.ts";
 
 /** For a picture or a voice that is made again. */
 const ROOM = 1.25;
@@ -234,7 +235,7 @@ export async function checkLimit(session: EditSession, next: OfferItem, mostUsd 
   const { actor, budget } = session.options;
   // A program outside has no chat to show a button in. Its limit is for each call.
   if (actor) {
-    if (next.usd <= MEDIA_LIMIT_USD) return;
+    if (next.usd <= MEDIA_LIMIT_USD) return askForYes(session, next.usd, mostUsd);
     const text = `This would cost about ${dollars(next.usd)}. One call may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or do it in the editor.`;
     throw new AppError(402, "too_expensive", text);
   }
@@ -245,6 +246,20 @@ export async function checkLimit(session: EditSession, next: OfferItem, mostUsd 
   }
   session.isOverLimit = true;
   throw await limitReached(session, next, mostUsd);
+}
+
+/**
+ * A program outside shows no price by itself. So it first gets only the price, and has to come back
+ * with it. It can claim a yes that it never got: the monthly limit of its key is the real bound.
+ */
+async function askForYes({ options, services }: EditSession, usd: number, mostUsd: number) {
+  // In whole cents and rounded up, so that the price they agree to is enough. No call can spend more.
+  const most = Math.min(Math.ceil(mostUsd * 100 - 1e-6) / 100, MEDIA_LIMIT_USD);
+  if (most <= (options.agreedUsd ?? 0)) return;
+  const keyId = currentKeyId();
+  if (keyId) await services.spending.checkKey(keyId, most);
+  const text = `Nothing was started, because this costs money. It can be done ${forPrice(usd)}, and never for more than ${dollars(most)}. Tell the user the price and wait for their answer. Only if they say yes, call this again with agreed_usd: ${most}.`;
+  throw new AppError(402, "ask_first", text);
 }
 
 /** Enough for the rest of the plan, or without one for a few more like this. */

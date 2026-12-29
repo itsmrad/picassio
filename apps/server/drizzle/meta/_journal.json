@@ -183,6 +183,13 @@
       "when": 1798470311356,
       "tag": "0025_chat_goes_on",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798472026920,
+      "tag": "0026_file_addresses",
+      "breakpoints": true
     }
   ]
 }
