@@ -65,7 +65,8 @@ export const filmGuide = defineTool({
   does: "read",
   async run({ services }, { page }) {
     await needFilms(services);
-    return { text: await guidePage(services, page) };
+    const text = await guidePage(services, page);
+    return { text, said: page ? `Read the guide: ${page}` : "Read how films are made" };
   },
 });
 
@@ -162,7 +163,7 @@ export const filmWrite = defineTool({
 export const filmLook = defineTool({
   name: "film_look",
   title: "Looking at the shots",
-  description: `See ${PICTURES} pictures of each shot, and what is wrong with its page. Always look after writing or changing a shot, and be hard: would a stranger know the sentence from the pictures? With pages, also get the page of each shot as it is now, which you need before you change a shot of an earlier message.`,
+  description: `See ${PICTURES} pictures of each shot, and what is wrong with its page. One call sees all new shots, or as many as fit in the time, so never send two at once. Always look after writing or changing a shot, and be hard: would a stranger know the sentence from the pictures? With pages, also get the page of each shot as it is now, which you need before you change a shot of an earlier message.`,
   input: z.object({
     film: FilmName,
     shots: z.array(ShotId).max(MOST_SHOTS).optional().describe("Leave out for all not seen yet"),

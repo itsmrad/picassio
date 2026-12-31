@@ -116,6 +116,8 @@ between 780 and 950. Nothing to read under 45 pixels.
 - An empty half, or a subject that looks out of the picture. A thing cut off by accident at an edge.
 - Things that hang in the air: draw where a stalk, a stream, or an arm begins and ends.
 - A picture that says it wrong: a heart that stops must be the one that feeds the body. Ask what is true.
+- Coloured bars, rays, or a glow in the place of a thing. "Its blood is blue" is a vessel with cells that
+  tumble through it, inside the animal that was just seen, never a blue column.
 - The second picture too early. Keep the first until its word is over.
 - An animal that turns around is mirrored, not turned by 180 degrees.
 

@@ -13,8 +13,9 @@ window.THREE = THREE;
 /**
  * `start` builds the scene once, and gives back what moves it: a function of the second. One last pass
  * adds glow, softens edges, and grades. With `sea`, there is deep water around, with light from above.
+ * Drawn at 0.7 of the size, which nobody sees in the film, a shot is ready in little more than half the time.
  */
-film.space = (place, start, { sea = false, glow = 1, sharp = 1 } = {}) => {
+film.space = (place, start, { sea = false, glow = 1, sharp = 0.7 } = {}) => {
   const canvas = film.canvasIn(place, sharp);
   const { width, height } = canvas;
   const renderer = new THREE.WebGLRenderer({ canvas, preserveDrawingBuffer: true });
