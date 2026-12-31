@@ -35,14 +35,14 @@ export function serverMaker(limits: Limits, limitMs = LIMIT_MS): Maker {
   const inTurn = line();
   return {
     async make(making) {
-      const { key, references, request, signal, progress } = making;
+      const { ownerId, key, references, request, signal, progress } = making;
       const given = await references();
       const say = (before: number) =>
         progress(
           0,
           before === 1 ? "1 picture is before yours" : `${before} pictures are before yours`,
         );
-      return inTurn(signal, say, async () => {
+      return inTurn(ownerId, signal, say, async () => {
         const work = await mkdtemp(join(tmpdir(), "picassio-picture-"));
         try {
           const words = join(work, "prompt.txt");
@@ -156,32 +156,72 @@ async function draw(command: string[], { signal, limitMs, memoryGb, onStep }: Dr
 const FAILED = "This server could not make the picture. Try again, or choose another model.";
 
 /**
- * One at a time, first come, first served. Each one that waits hears how many are before it.
+ * One at a time. People take turns, and the work of one person goes first come, first served. Each one
+ * that waits hears how many are before it.
  * shortcut: one line for each process, so several workers on one machine make several pictures at
  * once. Lock a row in the database if anyone runs them so.
  */
 export function line() {
-  const waiting: (() => void)[] = [];
-  return async <T>(signal: AbortSignal, say: (before: number) => void, work: () => Promise<T>) => {
+  interface Place {
+    who: string;
+    say(before: number): void;
+    start(): void;
+    told?: number;
+  }
+  let waiting: Place[] = [];
+  let isWorking = false;
+  /** Whose work was begun, the latest last. */
+  let served: string[] = [];
+  const nextOf = (places: Place[], before: string[]) =>
+    places.reduce((a, b) => (before.indexOf(b.who) < before.indexOf(a.who) ? b : a));
+  const after = (who: string, before: string[]) => [...before.filter((w) => w !== who), who];
+  const move = () => {
+    if (!isWorking && waiting.length) {
+      const next = nextOf(waiting, served);
+      waiting = waiting.filter((place) => place !== next);
+      served = after(next.who, served).slice(-MOST_REMEMBERED);
+      isWorking = true;
+      next.start();
+    }
+    let [left, before] = [waiting, served];
+    for (let count = 1; left.length; count++) {
+      const next = nextOf(left, before);
+      left = left.filter((place) => place !== next);
+      before = after(next.who, before);
+      if (next.told !== count) next.say(count);
+      next.told = count;
+    }
+  };
+  return async <T>(
+    who: string,
+    signal: AbortSignal,
+    say: (before: number) => void,
+    work: () => Promise<T>,
+  ) => {
     signal.throwIfAborted();
     const turn = Promise.withResolvers<void>();
-    const moved = () => {
-      const before = waiting.indexOf(moved);
-      if (before) say(before);
-      else turn.resolve();
+    const place: Place = { who, say, start: turn.resolve };
+    const leave = () => {
+      waiting = waiting.filter((other) => other !== place);
+      turn.reject(signal.reason);
+      move();
     };
-    const leave = () => turn.reject(signal.reason);
     signal.addEventListener("abort", leave, { once: true });
-    waiting.push(moved);
-    moved();
+    waiting.push(place);
+    move();
     try {
       await turn.promise;
-      return await work();
     } finally {
       signal.removeEventListener("abort", leave);
-      const [place, wasFirst] = [waiting.indexOf(moved), waiting[0] === moved];
-      waiting.splice(place, 1);
-      for (const behind of wasFirst ? waiting : waiting.slice(place)) behind();
+    }
+    try {
+      signal.throwIfAborted();
+      return await work();
+    } finally {
+      isWorking = false;
+      move();
     }
   };
 }
+/** How many people a line knows the last turn of. */
+const MOST_REMEMBERED = 1000;

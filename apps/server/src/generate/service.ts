@@ -25,6 +25,7 @@ import { convert, isSeeThrough } from "../media/convert.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
+import { isNotEnglish } from "../speech/english.ts";
 import { voiceMaker } from "../speech/free-voice.ts";
 import { sarvamVoice } from "../speech/sarvam.ts";
 import type { Voicer } from "../speech/types.ts";
@@ -581,6 +582,7 @@ export class Generate {
     try {
       const sending = { ...request, prompt: fullPrompt(request) };
       const making = {
+        ownerId: asset.ownerId,
         key,
         request: sending,
         seconds: model.seconds,
@@ -739,7 +741,9 @@ export class Generate {
     const problem = problemWithRoles(model, input);
     if (problem) refuse(problem);
     if (!speaks(model, input)) {
-      refuse(`${label} speak English only. Choose another voice service for this language.`);
+      refuse(
+        `${label} speak English only. Choose another voice service for this language. If it is English, choose English as its language.`,
+      );
     }
     const roles = input.references ?? [];
     const cast = ownerId
@@ -1003,12 +1007,14 @@ function problemWithRoles(
   return undefined;
 }
 
-/** Whether a voice model can read the language of a text. Only its letters and `language` tell. */
+/** Whether a voice model can read the language of a text. Without `language`, that is a guess. */
 const speaks = ({ languages }: MediaModel, { prompt, params = {} }: GenerateRequest) => {
   if (!languages) return true;
   const asked = params.language?.split("-")[0];
-  const otherLetters = /[^\P{L}\p{Script=Latin}]/u.test(prompt);
-  return (!asked || languages.includes(asked)) && !(otherLetters && `${languages}` === "en");
+  if (asked && !languages.includes(asked)) return false;
+  // One such letter is a sign, as in "5 μm".
+  const otherLetters = /[^\P{L}\p{Script=Latin}]{2}/u.test(prompt);
+  return `${languages}` !== "en" || !(otherLetters || (!asked && isNotEnglish(prompt)));
 };
 
 async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promise<Made> {

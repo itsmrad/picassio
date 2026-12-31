@@ -35,6 +35,33 @@ test("words that were joined, split, or missed still get a place in order", () =
   }
 });
 
+test("a number does not take the time of the words beside it", () => {
+  // Between two numbers there is a longer gap than inside one.
+  const said = "I PAID ONE THOUSAND FOUR HUNDRED FOR TEN | NINE OF THEM WERE SOLD";
+  let at = 0;
+  const words = said.split(" ").flatMap((text) => {
+    at += text === "|" ? 300 : 100;
+    return text === "|" ? [] : [{ text, startMs: at, endMs: at + 80 }];
+  });
+  const start = (text: string) => words.find((word) => word.text === text)!.startMs;
+  const end = (text: string) => start(text) + 80;
+  const script = "I paid $1,400 for 10. 9 of them were sold";
+  expect(alignScript(words, script)).toEqual([
+    { text: "I", startMs: start("I"), endMs: end("I") },
+    { text: "paid", startMs: start("PAID"), endMs: end("PAID") },
+    { text: "$1,400", startMs: start("ONE"), endMs: end("HUNDRED") },
+    { text: "for", startMs: start("FOR"), endMs: end("FOR") },
+    { text: "10.", startMs: start("TEN"), endMs: end("TEN") },
+    { text: "9", startMs: start("NINE"), endMs: end("NINE") },
+    { text: "of", startMs: start("OF"), endMs: end("OF") },
+    { text: "them", startMs: start("THEM"), endMs: end("THEM") },
+    { text: "were", startMs: start("WERE"), endMs: end("WERE") },
+    { text: "sold", startMs: start("SOLD"), endMs: end("SOLD") },
+  ]);
+  const [salt, and, pepper] = alignScript(heard("bread and butter"), "bread & butter");
+  expect([salt!.endMs, and!.startMs, pepper!.startMs]).toEqual([90, 100, 200]);
+});
+
 test("Hindi keeps its vowel signs", () => {
   const words = alignScript(heard("नमस्ते आप कैसे हैं"), "नमस्ते, आप कैसे हैं?");
   expect(words.map((w) => w.text)).toEqual(["नमस्ते,", "आप", "कैसे", "हैं?"]);
