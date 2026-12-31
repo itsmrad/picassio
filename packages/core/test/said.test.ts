@@ -106,11 +106,20 @@ describe("in English", () => {
     save 20% - 50% = save twenty percent to fifty percent
     Open 7-9 pm = Open seven to nine P M
     7:30-9:30 pm = seven thirty to nine thirty P M
+    We are open 7 - 9 pm = We are open seven to nine P M
+    We are open 7- 9 pm = We are open seven to nine P M
+    We are open 7:30 – 9:30 pm for you = We are open seven thirty to nine thirty P M for you
+    The shop is open 11 - 1 pm = The shop is open eleven to one P M
     Open 9am-5pm = Open nine A M to five P M
     5 Jan-7 Jan = fifth January to seventh January
     5 Jan - 7 Jan = fifth January to seventh January
     Dec 31 - Jan 2 = December thirty-first to January second
+    Sale Dec 28-Jan 2 = Sale December twenty-eighth to January second
+    Jan 5-Jan 7 = January fifth to January seventh
     24K gold = twenty-four karat gold
+    24k gold = twenty-four karat gold
+    an 18k rose gold ring = an eighteen karat rose gold ring
+    We saved 18k on gold = We saved eighteen thousand on gold
     22K gold ring for ₹50,000 = twenty-two karat gold ring for fifty thousand rupees
     Run a 5K with us = Run a five K with us
     10K followers = ten thousand followers
@@ -283,6 +292,8 @@ it("never joins a word to a letter, a digit, or another word", () => {
     "a%",
     "%a",
     "%-%",
+    "% - %",
+    "% – %",
     "%/%",
     "%%",
     "(%)",
@@ -304,9 +315,20 @@ it("never joins a word to a letter, a digit, or another word", () => {
       expect(`${text} = ${said}`).not.toMatch(/= .*[\d₹$€%^=+/]/);
       const known =
         /^(?:the|now|x|s|a|A|M|P|K|L|and|to|by|of|per|minus|plus|about|the|point|power|half|time|times|o'clock|oh|percent|lakh|hundred|thousand|million|out|rupees?|paise|dollars?|euros?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|fifth|litres?|feet|foot)$/;
-      const strange = said.split(/[\s\-(),.:'"]+/).filter((word) => word && !known.test(word));
+      const strange = said.split(/[\s\-–(),.:'"]+/).filter((word) => word && !known.test(word));
       expect(strange, `${text} = ${said}`).toEqual([]);
     }
+  }
+});
+
+it("never joins the words of a range of times", () => {
+  for (const dash of ["-", "–", " - ", " – ", "- ", " -"]) {
+    for (const [from, until, said] of [
+      ["7", "9", "seven to nine"],
+      ["7:30", "9:30", "seven thirty to nine thirty"],
+      ["11", "1:15", "eleven to one fifteen"],
+    ])
+      expect(asSaid(`Open ${from}${dash}${until} pm.`, "en").text).toBe(`Open ${said} P M.`);
   }
 });
 

@@ -378,10 +378,17 @@ function changesIn(written: string, language: SaidIn): Change[] {
   const notMoney = "(?<![\\d.,₹$€£]|[₹$€£]\\s|Rs\\.?\\s)";
   const notCounted = `(?![\\p{L}\\d+]|\\s(?:${w.COUNTED}))`;
   // "24K gold". Without gold it may be anything.
+  // A small k is a thousand, unless gold follows at once: "saved 18k on gold".
+  const thenGold = new RegExp(
+    `^[\\s-]?(?:(?:solid|pure|yellow|white|rose)\\s)?(?:${w.GOLD.source})`,
+    "iu",
+  );
   each(
-    new RegExp(`${notMoney}(9|10|14|18|22|24)\\s?K${notCounted}`, "gu"),
-    ([all, n]) => {
-      if (w.GOLD.test(text)) return `${whole(n!)} ${join("karat")}`;
+    new RegExp(`${notMoney}(9|10|14|18|22|24)\\s?([Kk])${notCounted}`, "gu"),
+    ({ 0: all, 1: n, 2: k, index }) => {
+      const isGold = k === "K" ? w.GOLD.test(text) : thenGold.test(text.slice(index + all.length));
+      if (k === "k" && !isGold) return undefined;
+      if (isGold) return `${whole(n!)} ${join("karat")}`;
       return Number(n) > 10 ? all : undefined;
     },
     "karat",
@@ -728,7 +735,7 @@ function dates(each: Each, language: SaidIn, text: string) {
   };
   each(
     new RegExp(
-      `(?:(?<![\\d\\p{L}/.,-]|[₹$€£]\\s?)|(?<=(?:${w.MONTH})\\.?-))(?:(\\d{1,2})(?:st|nd|rd|th)?\\s?[-–]\\s?)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s|-|\\sof\\s)?(${w.MONTH})(?![\\p{L}\\p{M}])\\.?(?:,?[\\s-]((?:1[5-9]|20)\\d\\d)(?![\\d%]|,\\d))?`,
+      `(?:(?<![\\d\\p{L}/.,-]|[₹$€£]\\s?)|(?<=(?:${w.MONTH})\\.?-))(?:(\\d{1,2})(?:st|nd|rd|th)?\\s?[-–]\\s?)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s|(?<!(?:${w.MONTH})\\.?\\s\\d{1,2}(?:st|nd|rd|th)?)-|\\sof\\s)?(${w.MONTH})(?![\\p{L}\\p{M}])\\.?(?:,?[\\s-]((?:1[5-9]|20)\\d\\d)(?![\\d%]|,\\d))?`,
       "gu",
     ),
     (match) => {
@@ -864,7 +871,7 @@ function times(each: Each, language: SaidIn) {
   };
   // "7-9 pm", "7:30-9:30 pm": the first gets its half of the day from the second.
   each(
-    /(?<![\d:.,\p{L}/-]|[₹$€£]\s?)(\d{1,2})(?::([0-5]\d))?\s?[-–]\s?(?=\d{1,2}(?::[0-5]\d)?\s?[AaPp](?:\.[Mm]\.|[Mm](?![\p{L}\d])))/gu,
+    /(?<![\d:.,\p{L}/-]|[₹$€£]\s?)(\d{1,2})(?::([0-5]\d))?\s?[-–](?=\s?\d{1,2}(?::[0-5]\d)?\s?[AaPp](?:\.[Mm]\.|[Mm](?![\p{L}\d])))/gu,
     (match) => {
       const [, hour, minute] = match;
       if (Number(hour) < 1 || Number(hour) > 12) return undefined;
