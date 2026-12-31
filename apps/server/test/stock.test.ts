@@ -454,9 +454,9 @@ test("without a key, says what to add, and never asks for something strange", as
   const { config } = server.services;
   config.PEXELS_API_KEY = undefined;
   config.PIXABAY_API_KEY = undefined;
-  const { status, body } = await search({ query: "sea", kind: "video" });
+  const { status, body } = await search({ query: "sea", kind: "video", source: "pexels" });
   expect(status).toBe(422);
-  expect(body.error.message).toContain("Add a free Pexels or Pixabay key");
+  expect(body.error.message).toContain("Add a free Pexels key");
   expect((await search({ query: "sea", kind: "video", source: "openverse" })).status).toBe(422);
   expect((await add("openverse", "audio", "../images/1")).status).toBe(400);
   expect((await server.anonymous("GET", "/api/stock?query=a&kind=image")).status).toBe(401);

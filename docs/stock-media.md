@@ -14,19 +14,31 @@ Free files that others made, to use in your videos.
    [space](media.md#space).
 6. When the button says **Add to timeline**, press it.
 
+## Ask the chat
+
+The chat finds pictures for a whole script at once: "Add a picture for each sentence". It looks at up to
+six for each, puts in the ones that show what is said, and uses none twice. Where none is right, it can
+draw a graphic. The dark part of a picture in its search is what your video's shape cuts off. If a
+licence asks for the author's name, the answer has the text to publish with your video.
+
 ## Keys
 
 | Source | Has | Key |
 |---|---|---|
 | Pexels | Pictures, video | Free |
 | Pixabay | Pictures, video | Free |
+| Wikimedia Commons | Pictures, some video | None |
 | Openverse | Pictures, sounds | None |
 
-So video needs a Pexels or Pixabay key. Add yours under **Settings**, **Your keys**, unless the
-person who runs the server has added one for everybody (`PEXELS_API_KEY`, `PIXABAY_API_KEY`).
+Commons is best for things with a name: places, animals, machines, history. For everyday scenes and
+most video, add a Pexels or Pixabay key under **Settings**, **Your keys**, unless the person who runs
+the server has added one for everybody (`PEXELS_API_KEY`, `PIXABAY_API_KEY`).
 
-A shared source has a daily share for each person: 100 searches and 100 files. Openverse gives only
-5 searches a day, unless the server has an Openverse account (`OPENVERSE_CLIENT_ID`,
+A server on your own computer gets only about 10 requests a minute from Commons, enough for some four
+sentences. Set `CONTACT` to an email or web address of yours to get 200. Only Wikimedia sees it.
+
+A shared source has a daily share for each person: 100 searches and 100 files, and at Commons 500 and
+200. Openverse gives only 5 searches a day, unless the server has an Openverse account (`OPENVERSE_CLIENT_ID`,
 `OPENVERSE_CLIENT_SECRET`); it may also stop earlier for everybody. Your own Pexels or Pixabay key
 has no share.
 

@@ -7,7 +7,7 @@ const PICTURE = Buffer.from(
 );
 async function openStock(page: Page) {
   const seen: string[] = [];
-  await page.route(/openverse\.org|pexels\.com/, (route) => {
+  await page.route(/upload\.wikimedia\.org|pexels\.com/, (route) => {
     seen.push(route.request().url());
     return route.fulfill({ contentType: "image/png", body: PICTURE });
   });
@@ -36,13 +36,13 @@ test("a stock picture is found with its author, copied, and put on the timeline"
   await search(page, "hill");
   const panel = page.getByRole("tabpanel", { name: "Library" });
   const hill = panel.getByRole("listitem").filter({ hasText: /^Hill-1A/ });
-  await expect(hill.getByRole("link", { name: /^Asha, Openverse/ })).toHaveAttribute(
+  await expect(hill.getByRole("link", { name: /^Asha, Wikimedia Commons/ })).toHaveAttribute(
     "href",
     "https://upload.wikimedia.org/about/Hill-1",
   );
   await expect(hill).toContainText("CC BY 4.0 (opens a new tab), name the author");
   // The page is allowed to load it.
-  await expect.poll(() => seen).toContain("https://api.openverse.org/thumb/1");
+  await expect.poll(() => seen).toContain("https://upload.wikimedia.org/thumb/1");
 
   await expect(panel.getByRole("listitem")).toHaveCount(20);
   // The first try to get more fails, and can be repeated.
@@ -111,7 +111,7 @@ test("a search uses a key added later, and does not follow into another project"
 }) => {
   await openStock(page);
   await search(page, "hill");
-  await expect(page.getByRole("link", { name: /^Asha, Openverse/ }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Asha, Wikimedia Commons/ }).first()).toBeVisible();
   const { request } = page.context();
   const headers = { origin: new URL(page.url()).origin };
   const saved = await request.put("/api/providers/pexels/key", {
@@ -136,7 +136,7 @@ test("a search uses a key added later, and does not follow into another project"
   await expect(page.getByText("Free to use in any video")).toBeVisible();
 });
 
-test("clips need a free key, and say where to add it", async ({ page, project: _ }) => {
+test("a source that needs a free key says where to add it", async ({ page, project: _ }) => {
   await openStock(page);
   await page.getByRole("combobox", { name: "Kind of stock media" }).click();
   await page.getByRole("option", { name: "Video" }).click();
@@ -148,7 +148,7 @@ test("clips need a free key, and say where to add it", async ({ page, project: _
     "/settings/your-keys#pixabay",
   );
   await page.getByRole("combobox", { name: "Where to search" }).click();
-  await page.getByRole("option", { name: "Any source" }).click();
+  await page.getByRole("option", { name: "Pexels" }).click();
   const alert = page.getByRole("alert").filter({ hasText: "Pexels" });
   await expect(alert.getByRole("link", { name: /^Settings/ })).toHaveAttribute(
     "href",

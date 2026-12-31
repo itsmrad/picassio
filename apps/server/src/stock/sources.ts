@@ -1,10 +1,13 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { AssetKind } from "@picassio/core";
 import { callProvider } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
+import { sharedWords } from "./rank.ts";
 
-export const STOCK_SOURCES = ["pexels", "pixabay", "openverse"] as const;
+/** Asked in this order. Openverse is last, because it answers few searches without an account. */
+export const STOCK_SOURCES = ["pexels", "pixabay", "commons", "openverse"] as const;
 export type StockSource = (typeof STOCK_SOURCES)[number];
 
 /** Where the pictures and small copies in search results come from, for the page policy. */
@@ -38,8 +41,8 @@ export interface StockItem {
   height?: number;
   durationMs?: number;
 }
-/** With the address and type of the full file. */
-export type StockFile = StockItem & { fileUrl: string; mime: string };
+/** With the address and type of the full file, and what else its source says about it. */
+export type StockFile = StockItem & { fileUrl: string; mime: string; about?: string };
 
 export interface Source {
   kinds: AssetKind[];
@@ -51,7 +54,13 @@ export interface Source {
 export interface Page {
   items: StockFile[];
   more: boolean;
+  /** The source was too busy to say all it has, so ask again soon. */
+  isPart?: boolean;
 }
+
+/** Wikimedia answers twenty times as often when a program says how to reach its owner. */
+export const ourName = ({ APP_URL, CONTACT }: Pick<Config, "APP_URL" | "CONTACT">) =>
+  `Picassio/1.0 (${CONTACT ?? APP_URL})`;
 
 const PER_PAGE = 20;
 async function ask<T>(provider: ProviderId, url: string, key: string, inHeader = true): Promise<T> {
@@ -389,10 +398,252 @@ function openverse(config: Config): Source {
   };
 }
 
+// Wikimedia Commons -----------------------------------------------------------------------------
+
+interface CommonsPage {
+  pageid?: number;
+  title: string;
+  /** Place in the results of a search. */
+  index?: number;
+  videoinfo?: {
+    url: string;
+    descriptionurl: string;
+    thumburl?: string;
+    mime: string;
+    width: number;
+    height: number;
+    /** Seconds. */
+    duration?: number;
+    extmetadata?: Record<string, { value: unknown }>;
+    derivatives?: { src: string; type: string; width: number; height: number }[];
+  }[];
+}
+interface CommonsAnswer {
+  error?: { code: string };
+  continue?: { gsroffset?: number };
+  query?: { pages?: CommonsPage[] };
+}
+interface Article {
+  index: number;
+  images?: { title: string }[];
+}
+
+/**
+ * Free to change and sell. "Share alike" is left out, because the whole film would need that licence.
+ * The numbers are how Wikimedia names them: CC0, CC BY 1.0 to 4.0, and public domain.
+ */
+const COMMONS_FREE = `haswbstatement:${[
+  "P275=Q6938433",
+  "P275=Q30942811",
+  "P275=Q19125117",
+  "P275=Q18810333",
+  "P275=Q14947546",
+  "P275=Q20007257",
+  "P6216=Q19652",
+].join("|")}`;
+const COMMONS_LICENSE = /^(CC0|Public domain|CC BY \d\.\d)(?!.*\b(SA|NC|ND)\b)/i;
+/** Categories of files that are free but of no use in a film. */
+const COMMONS_UNFIT =
+  /watermark|AI[- ]generated|with borders|collages|(poor|low) quality|\bnud(e|ity)\b|genital/i;
+/** They make small copies only in some widths. These are three of them. */
+const SMALL = 330;
+const LARGE = 3840;
+const ARTICLES = 4;
+const MOST_NAMES = 50;
+/** How long to leave the search alone after it said that it is too busy. */
+const REST_MS = 30_000;
+/** The least they ask to wait before the same question is asked again. */
+const BUSY_MS = 5000;
+/** When they ask to wait longer than this, somebody is told instead of kept waiting. */
+const LONGEST_WAIT_MS = 30_000;
+const noAnswer = () =>
+  new AppError(502, "unavailable", "Wikimedia Commons did not answer. Try again in a minute.");
+
+const plainText = (html: unknown) =>
+  String(html ?? "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(amp|lt|gt|quot|nbsp|#0?39);/g, (_, name: string) => ENTITIES[name] ?? "'")
+    .replace(/\s+/g, " ")
+    .trim();
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', nbsp: " " };
+
+function commonsItem(page: CommonsPage, kind: AssetKind): StockFile | undefined {
+  const [info] = page.videoinfo ?? [];
+  if (!page.pageid || !info) return undefined;
+  const about = (name: string) => plainText(info.extmetadata?.[name]?.value);
+  const license = about("LicenseShortName");
+  const author = about("Attribution") || about("Artist");
+  const sourceUrl = link(info.descriptionurl);
+  if (!sourceUrl || !COMMONS_LICENSE.test(license) || COMMONS_UNFIT.test(about("Categories")))
+    return undefined;
+  // One page of a scanned book.
+  if (/\(page \d+\)/i.test(page.title)) return undefined;
+  // Such as a trademark, or a person who has not agreed to be in an ad.
+  if (about("Restrictions")) return undefined;
+  if (/^CC BY/i.test(license) && !author) return undefined;
+  const item = {
+    ...{ source: "commons" as const, id: String(page.pageid), kind, license, sourceUrl },
+    title: page.title.replace(/^File:|\.\w+$/g, ""),
+    about: `${about("Categories").replaceAll("|", ", ")} ${about("ImageDescription")}`.slice(
+      0,
+      2000,
+    ),
+    author: author.slice(0, 200) || undefined,
+    licenseUrl: link(info.extmetadata?.LicenseUrl?.value),
+    thumbUrl: link(info.thumburl),
+  };
+  if (kind === "video") {
+    // Their own copies are in one format that we can read. The original can be in any.
+    const copies = (info.derivatives ?? [])
+      .filter(({ type, width }) => type.startsWith("video/webm") && width)
+      .map((copy) => ({ ...copy, short: Math.min(copy.width, copy.height) }))
+      .sort((a, b) => a.short - b.short);
+    const best = copies.findLast(({ short }) => short <= 1080);
+    if (!best || !info.duration) return undefined;
+    return {
+      ...{ ...item, width: best.width, height: best.height, mime: "video/webm" },
+      durationMs: Math.round(info.duration * 1000),
+      previewUrl: link(copies.find(({ short }) => short >= 240)?.src),
+      fileUrl: best.src,
+    };
+  }
+  if (!["image/jpeg", "image/png", "image/webp"].includes(info.mime)) return undefined;
+  // Many originals are far larger than any film.
+  const isHuge = info.width > LARGE && info.thumburl?.includes(`/${SMALL}px-`);
+  const height = isHuge ? Math.round((info.height * LARGE) / info.width) : info.height;
+  return {
+    ...{ ...item, width: isHuge ? LARGE : info.width, height, mime: info.mime },
+    fileUrl: isHuge ? info.thumburl!.replace(`/${SMALL}px-`, `/${LARGE}px-`) : info.url,
+  };
+}
+
+/** Pictures and clips of nearly everything that has a name, without a key. */
+function commons(config: Config): Source {
+  let last: Promise<unknown> = Promise.resolve();
+  let restUntil = 0;
+  let waitUntil = 0;
+  /** They ask for one request at a time. */
+  const call = <T>(site: string, values: Record<string, string | number>): Promise<T> => {
+    const next = last.then(async () => {
+      const query = params({ action: "query", format: "json", formatversion: 2, ...values });
+      for (const isLast of [false, true]) {
+        const wait = waitUntil - Date.now();
+        if (wait > LONGEST_WAIT_MS) break;
+        if (wait > 0) await sleep(wait);
+        const response = await fetch(`https://${site}/w/api.php?${query}`, {
+          headers: { "user-agent": ourName(config) },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        }).catch(() => undefined);
+        if (response?.ok) return (await response.json()) as T;
+        await response?.body?.cancel();
+        if (response?.status !== 429 && response?.status !== 503) break;
+        const asked = Number(response.headers.get("retry-after")) * 1000 || 0;
+        waitUntil = Date.now() + Math.max(BUSY_MS, asked);
+        if (isLast) break;
+      }
+      throw noAnswer();
+    });
+    last = next.catch(() => {});
+    return next;
+  };
+  const about = {
+    prop: "videoinfo",
+    viprop: "url|size|mime|extmetadata|derivatives",
+    viurlwidth: SMALL,
+    viextmetadatafilter:
+      "LicenseShortName|LicenseUrl|Artist|Attribution|Categories|ImageDescription|Restrictions",
+  };
+  const itemsOf = ({ query }: CommonsAnswer, kind: AssetKind) =>
+    known((query?.pages ?? []).map((page) => commonsItem(page, kind)));
+
+  /** Undefined when the search is too busy, which is often. */
+  const files = async (query: string, kind: AssetKind, page: number): Promise<Page | undefined> => {
+    if (Date.now() < restUntil) return undefined;
+    const type = kind === "video" ? "video" : "bitmap";
+    const answer = await call<CommonsAnswer>("commons.wikimedia.org", {
+      ...{ generator: "search", gsrnamespace: 6, gsrlimit: PER_PAGE },
+      gsroffset: (page - 1) * PER_PAGE,
+      gsrsearch: `${plainWords(query)} filetype:${type} ${COMMONS_FREE}`,
+      ...about,
+    });
+    if (answer.error) {
+      restUntil = Date.now() + REST_MS;
+      return undefined;
+    }
+    answer.query?.pages?.sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    return { items: itemsOf(answer, kind), more: !!answer.continue?.gsroffset };
+  };
+
+  /** What people chose to show in the articles about it. */
+  const inArticles = async (query: string, kind: AssetKind): Promise<StockFile[]> => {
+    const find = () =>
+      call<{ error?: object; query?: { pages?: Article[] } }>("en.wikipedia.org", {
+        ...{ generator: "search", gsrnamespace: 0, gsrlimit: ARTICLES },
+        ...{ gsrsearch: plainWords(query), prop: "images", imlimit: "max" },
+      });
+    let found = await find();
+    if (found.error) {
+      await sleep(BUSY_MS);
+      found = await find();
+    }
+    if (found.error) throw noAnswer();
+    const ending = kind === "video" ? /\.(webm|ogv)$/i : /\.(jpe?g|png|webp)$/i;
+    const articles = (found.query?.pages ?? []).sort((a, b) => a.index - b.index);
+    const all = articles.flatMap(({ images = [] }) => images.map(({ title }) => title));
+    // Their list is in the order of the alphabet, so the names say which ones to look at first.
+    const names = [...new Set(all.filter((title) => ending.test(title)))]
+      .map((name, place) => ({ name, place, score: sharedWords(query, name) }))
+      .sort((a, b) => b.score - a.score || a.place - b.place)
+      .map(({ name }) => name)
+      .slice(0, MOST_NAMES);
+    if (!names.length) return [];
+    const titles = names.join("|");
+    const answer = await call<CommonsAnswer>("commons.wikimedia.org", { titles, ...about });
+    const place = (page: CommonsPage) => names.indexOf(page.title);
+    answer.query?.pages?.sort((a, b) => place(a) - place(b));
+    // An article also shows things that are only near its subject.
+    return itemsOf(answer, kind).filter(
+      ({ title, about }) => sharedWords(query, `${title} ${about}`) >= 0.5,
+    );
+  };
+
+  return {
+    kinds: ["image", "video"],
+    async search(_key, query, kind, page) {
+      const found = await files(query, kind, page);
+      if (page > 1 || (found && found.items.length >= FEW)) return found ?? NOTHING;
+      const more = await inArticles(query, kind);
+      if (!found && !more.length) throw noAnswer();
+      const ids = new Set(found?.items.map((item) => item.id));
+      return {
+        items: [...(found?.items ?? []), ...more.filter((item) => !ids.has(item.id))],
+        more: found?.more ?? false,
+        isPart: !found,
+      };
+    },
+    async get(_key, id, kind) {
+      const asked = { pageids: id, ...about };
+      return itemsOf(await call<CommonsAnswer>("commons.wikimedia.org", asked), kind)[0];
+    },
+  };
+}
+/** With fewer than this, the articles are asked as well. */
+const FEW = 8;
+const NOTHING: Page = { items: [], more: false };
+
+/** Without the signs that mean something to their search. */
+const plainWords = (query: string) =>
+  query
+    .replace(/[^\p{L}\p{N}\s'-]/gu, " ")
+    .replace(/(^|\s)-+/g, " ")
+    .trim();
+
 const known = (items: (StockFile | undefined)[]) => items.filter((item) => item !== undefined);
 
 export const stockSources = (config: Config): Record<StockSource, Source> => ({
   pexels,
   pixabay,
+  commons: commons(config),
   openverse: openverse(config),
 });

@@ -530,10 +530,20 @@ language.
 `speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
 before anything is paid for.
 
-`services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, and Openverse. Only what
-may be changed and sold is shown. Title, author, and licence in `assets.attribution` come from the
+`services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, Wikimedia Commons, and
+Openverse. Only what may be changed and sold is shown, so nothing under a "share alike" licence. Title, author, and licence in `assets.attribution` come from the
 source and never from a browser. Show them wherever results are listed. One person gets so many
 searches a day with a key that everybody shares.
+
+Wikimedia's rules: name the program with `APP_URL`, one search and two downloads at a time, and only
+their own sizes of small copies. The search of Commons is often too busy. The pictures of the Wikipedia
+articles about the same words then take its place.
+
+`find_pictures` (`agent/tools/pictures.ts`) takes every shot of a script in one call, because people pay
+for each call with their subscription. Code drops what is too small and ranks the rest by its words, its
+shape, and where its detail lies (`stock/rank.ts`). The model then sees the best six of each shot, four
+shots on a sheet, with the part that the frame cuts off made dark. `place_pictures` puts the chosen ones
+in as one edit, and refuses a picture that the film has already.
 
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
