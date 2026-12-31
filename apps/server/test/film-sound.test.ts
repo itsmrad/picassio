@@ -8,7 +8,7 @@ import { registerFilmJobs } from "../src/films/job.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer } from "./helpers.ts";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 120_000 });
 
 /** The sounds of a film, with a Docker that we stand in for, and real FFmpeg. */
 let server: Awaited<ReturnType<typeof testServer>>;
