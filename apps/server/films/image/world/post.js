@@ -74,7 +74,7 @@ export function makePost(renderer, W, H, uniforms, { sea = false, bloom = 1 } = 
   const quarter = () => rt((W / 4) | 0, (H / 4) | 0);
   const [cornersAt, softAt, between] = [quarter(), quarter(), quarter()];
   const last = mat(
-    `varying vec2 vUv; uniform sampler2D a,b0,b1,b2,uNoise,uGrain,uCorners,uBlurred; uniform float uT,uBloom,uFrame,uSea,uCorner; ${SHAFTS} ${LENS}
+    `varying vec2 vUv; uniform sampler2D a,b0,b1,b2,uNoise,uGrain,uCorners,uBlurred; uniform float uT,uBloom,uFrame,uSea,uCorner; uniform vec3 uWater; ${SHAFTS} ${LENS}
     vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
     vec3 film(vec3 x){ float m=max(x.r,max(x.g,x.b))+1e-4; return mix(aces(x),x/m*aces(vec3(m)),.62); } // keeps the colour of bright things
     vec3 sq(vec2 p){ vec3 c=texture2D(a,p).rgb; return c/(1.+max(c.r,max(c.g,c.b))); }
@@ -89,7 +89,7 @@ export function makePost(renderer, W, H, uniforms, { sea = false, bloom = 1 } = 
       if(uCorner>0.) c*=mix(texture2D(uCorners,vUv).r,1.,smoothstep(.8,1.6,max(c.r,max(c.g,c.b))));
       if(uSoft>0.){ vec4 b=texture2D(uBlurred,vUv); c=mix(c,b.rgb/b.a,smoothstep(0.,.75,unsharp(vUv))); }
       c += uBloom*(texture2D(b0,vUv).rgb*.55+texture2D(b1,vUv).rgb*.5+texture2D(b2,vUv).rgb*.65);
-      if(uSea>0.) c += vec3(.035,.16,.17)*shafts(vUv,uT,uNoise)*(.5+.5*vUv.y);
+      if(uSea>0.) c += vec3(.035,.16,.17)*uWater*shafts(vUv,uT,uNoise)*(.5+.5*vUv.y);
       vec2 q=(vUv-.5)*vec2(.9,1.); c*=1.-.85*smoothstep(.30,.80,length(q));
       c = pow(film(c*1.12),vec3(1./2.2));
       float g = texture2D(uGrain, gl_FragCoord.xy/256.+vec2(fract(uFrame*.6180),fract(uFrame*.7549))).r-.5;

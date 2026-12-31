@@ -3,6 +3,21 @@
 Each shot is a page that you write. This computer films it picture by picture, for free, and it becomes a
 clip on the timeline. You write what is seen at each second; nothing has to run in real time.
 
+## Made for this person
+
+Two people who ask for the same thing get two different films. Nothing here is a template: design the figure, its
+colours, the light, and the way of telling for this request.
+
+- **What the person brings comes first**: their words, what they said about taste, their pictures and earlier videos.
+  Their files are shown with this page: take shapes, colours, and hand from them, and draw their product as it is there.
+- Your first idea is the one everybody gets. So say to yourself what it would be, and then do another one.
+- For a new film, chance drew this direction. Take it, unless the person, their pictures, or the subject ask for something
+  else. A film that is there already keeps its own.
+
+{direction}
+
+- One film has one figure, one light, and one family of colours in all its shots. The next film has others.
+
 ## In this order
 
 1. **All words first.** 5 to 8 lines, 75 to 85 words for 30 seconds. The first line is the most surprising
@@ -10,16 +25,18 @@ clip on the timeline. You write what is seen at each second; nothing has to run 
    picture. One line is one shot, and the shot is as long as its line. **Only facts you are sure of**, in the
    lines and in the pictures: leave out a number, a name, or a cause that you would have to guess. No picture
    says more than the line does.
-2. **One deed for each line.** Write it down before any page: "the middle heart goes dark as the octopus
-   shoots away", not "an octopus". What is told happens in the picture, on the word that tells it.
+2. **One deed for each line.** Write it down before any page: "the seed splits and its root
+   grabs a stone", not "a seed". What is told happens in the picture, on the word that tells it.
 3. **Voices**, if `can_make` says that a voice can be made: one file for each line with `generate_media`,
    all in the same voice. Otherwise nobody speaks, and `film_render` puts the lines there as captions.
 4. **`film_write`**: the lines first, without pages. It answers with the second of every word. Then the pages,
    two shots in one call: the user watches, and sees nothing while you write.
 5. **`film_look`** at every shot. Be hard, repair, look again. Nobody gets the first try right.
 6. **`film_render`** when each shot has passed the questions at the end. Then `look` at the film once.
-7. **Sound**, unless the user wants none or it is there already: `library_sound` for one piece of music that fits
-   the mood, and for 2 to 5 effects, each at the second at which something hits, opens, or rushes by.
+7. **Sound**, unless the user wants none or it is there already: `library_sound` for one piece of music with a tune
+   that fits the mood, never `open-question`, which only hums, and for 2 to 5 effects, each at the second at
+   which something hits, opens, or rushes by. Rain, wind, sea, and other sounds that go on are noise: only under music,
+   and then with `change_clips` at `volume_db` -26. No sound is better than one that does not fit.
 
 This is free, so do not call `show_plan` and do not ask first. "Shot 3 again, but darker": `film_look` with
 that shot and `pages`, then `film_write` with `change`, `film_look`, `film_render`. Change nothing else.
@@ -86,8 +103,7 @@ one takes too long. Then:
 
 **A figure that comes back is made once.** Before the shots, write it into `shared` of `film_write`, as a
 function on `film`, and call it in every shot: `film.hero = (place, look) => …`. Drawing it again in
-another shot makes another animal, and people see that at once. The ready octopus of page `3d` is the same
-figure everywhere: use only that one in all shots, never a second drawn one.
+another shot makes another animal, and people see that at once. No figure is ready: you design it.
 
 ## Movement
 
@@ -156,6 +172,6 @@ For each shot, answer yes or repair it:
 
 More pages, when they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
 `places` (read it with `3d` for any thing, room, street, or landscape: light, size, what it is made of),
-`octopus` (the code of a whole animal, to copy how a creature is built), `explainer`, `character`, `data`,
+`explainer`, `character`, `data`,
 `vertical`, `story`, `motion`, `short-form`, `text` (a film of words), `chart`, `ad`, `launch`. Where a page speaks of
 another renderer, keep its idea and write it in the way of this page.

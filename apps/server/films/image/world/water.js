@@ -2,10 +2,11 @@ import * as THREE from "three";
 import { seeded } from "./seeded.js";
 // What everything in the sea shares: the water colour at a height of the picture, and fog by distance.
 export const WATER = /* glsl */ `
+uniform vec3 uWater;
 vec3 waterColor(float y){ // y: 0 bottom of the picture, 1 top
   vec3 c = mix(vec3(.0025,.010,.020), vec3(.0035,.024,.038), smoothstep(0.,.45,y));
   c = mix(c, vec3(.006,.068,.092), smoothstep(.32,.85,y));
-  return mix(c, vec3(.022,.180,.215), smoothstep(.72,1.12,y));
+  return mix(c, vec3(.022,.180,.215), smoothstep(.72,1.12,y))*uWater;
 }
 vec3 inWater(vec3 c, float dist, float y, float density){
   float f = 1.-exp(-pow(dist*density,1.5));
@@ -29,16 +30,16 @@ export function waterBackground(uniforms) {
       depthWrite: false,
       depthTest: false,
       vertexShader: quad,
-      fragmentShader: `varying vec2 vUv; uniform float uT,uRush; uniform sampler2D uNoise; ${WATER} ${SHAFTS}
+      fragmentShader: `varying vec2 vUv; uniform float uT,uRush,uWalls; uniform sampler2D uNoise; ${WATER} ${SHAFTS}
     void main(){ vec3 c = waterColor(vUv.y+ (vUv.x-.5)*.10);
       float h = exp(-pow(length((vUv-vec2(.60,1.02))*vec2(1.,1.5)),2.)*5.);
-      c += vec3(.10,.42,.44)*h*.55;
+      c += vec3(.10,.42,.44)*uWater*h*.55;
       // two walls of a canyon, the far one paler
       for(int i=0;i<2;i++){ float k=float(i), side=vUv.x<.5?1.:-1., x=min(vUv.x,1.-vUv.x);
         float y=vUv.y*(1.-.10*k)-uRush*(.012+.020*k), w=texture2D(uNoise,vec2(y*(.42+.25*k)+k*.3,.21+side*.17+k*.4)).r*.62+texture2D(uNoise,vec2(y*1.6,.7+side*.1+k*.2)).r*.14;
         float edge=(w-.18-.05*k)*(1.15-1.05*smoothstep(.0,.85,vUv.y))*(1.-.10*k); edge-=.10*smoothstep(.35,.95,vUv.y); float soft=.022-.008*k;
-        c=mix(c,waterColor(vUv.y-.10)*(.66-.22*k),smoothstep(edge+soft,edge-soft,x)*(.62+.3*k)); }
-      c += vec3(.05,.24,.25)*1.1*shafts(vUv,uT,uNoise);
+        c=mix(c,waterColor(vUv.y-.10)*(.66-.22*k),smoothstep(edge+soft,edge-soft,x)*(.62+.3*k)*uWalls); }
+      c += vec3(.05,.24,.25)*uWater*1.1*shafts(vUv,uT,uNoise);
       gl_FragColor=vec4(c,1.); }`,
     }),
   );
@@ -75,9 +76,9 @@ export function snow(uniforms, count = 700, seed = 3) {
       gl_PointSize = min(s+b, 130.*uPx); vSoft = clamp(b/(s+b),0.,1.);
       vA = (.30+.7*q.x)*smoothstep(17.,9.,d)*smoothstep(.5,1.6,d)*clamp(pow(s/(s+b),1.25)*1.6,.03,1.);
       vY = gl_Position.y/gl_Position.w*.5+.5; }`,
-      fragmentShader: `varying float vA,vSoft,vY; void main(){ float r=length(gl_PointCoord-.5)*2.;
+      fragmentShader: `varying float vA,vSoft,vY; uniform vec3 uWater; void main(){ float r=length(gl_PointCoord-.5)*2.;
       float a = mix(exp(-r*r*4.), smoothstep(1.,.82,r)*(.75+.35*r), vSoft); if(a<.01) discard;
-      gl_FragColor=vec4(mix(vec3(.10,.42,.48),vec3(.55,.95,.95),vY)*a*vA*.75,1.); }`,
+      gl_FragColor=vec4(mix(vec3(.10,.42,.48),vec3(.55,.95,.95),vY)*uWater*a*vA*.75,1.); }`,
     }),
   );
   m.frustumCulled = false;
