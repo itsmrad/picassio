@@ -563,9 +563,14 @@ export class Chats {
 
   /**
    * From here on nothing more is paid for, and the chat does not go on by itself. `isOver`: also when
-   * the answer has ended and waits for nothing.
+   * the answer has ended and waits for nothing. `ofJob`: only while that job writes it, because a stop
+   * of one try is not for the next.
    */
-  private async beginStop(chat: Chat, message: ChatMessage, { isOver = false } = {}) {
+  private async beginStop(
+    chat: Chat,
+    message: ChatMessage,
+    { isOver = false, ofJob }: { isOver?: boolean; ofJob?: string } = {},
+  ) {
     return this.db.transaction(async (tx) => {
       // The chat may go on at this moment. One of the two is first, and the other sees it.
       await this.waitForOthers(tx, chat.ownerId);
@@ -573,8 +578,9 @@ export class Chats {
       const isIt = eq(chatMessages.id, id);
       const [now] = await tx.select().from(chatMessages).where(isIt).for("update");
       if (!now) throw notFound("Message");
+      const isNextTry = !!ofJob && id === message.id && now.jobId !== ofJob;
       // Somebody else has finished it.
-      if (!isGoingOn(now) && !isOver) return { stopping: now, isWriting: false };
+      if (isNextTry || (!isGoingOn(now) && !isOver)) return { stopping: now, isWriting: false };
       const groups = await this.groupsOf(chat, { tx });
       const { isWriting, ...found } = await cancelOrders(this.services, tx, chat, groups, now);
       const [stopping] = await tx
@@ -654,11 +660,12 @@ export class Chats {
     const [message] = await this.db.select().from(chatMessages).where(eq(chatMessages.jobId, id));
     if (!message) return;
     const chat = await this.get(payload.chatId as string, ownerId);
-    await this.finishStop(chat, (await this.beginStop(chat, message)).stopping);
+    await this.finishStop(chat, (await this.beginStop(chat, message, { ofJob: id })).stopping);
   }
 
   /** After an answer: what it could not do itself, because a stop can come until its job is over. */
-  async answered({ type, status, ownerId, payload, result, cancelRequested, askedHere }: Job) {
+  async answered(job: Job) {
+    const { id, type, status, ownerId, payload, result, cancelRequested, askedHere } = job;
     const missing = result?.missing as string | undefined;
     if (type !== TURN_JOB || status !== "succeeded" || !(cancelRequested || missing)) return;
     const { chatId, messageId } = payload as Record<string, string>;
@@ -667,7 +674,7 @@ export class Chats {
     if (!cancelRequested) {
       return actAs(null, () => this.goOnUnfinished(chat, message, missing!), askedHere);
     }
-    const { stopping } = await this.beginStop(chat, message, { isOver: true });
+    const { stopping } = await this.beginStop(chat, message, { isOver: true, ofJob: id });
     await this.finishStop(chat, stopping);
   }
 

@@ -1416,6 +1416,35 @@ test("trying a stopped answer again takes the stop back", { timeout: 60_000 }, a
   }
 });
 
+test("the end of a stopped try does not stop the next one", async () => {
+  const { chats, database, jobs } = server.services;
+  const { db } = database;
+  const { project } = await filmProject();
+  const chat = await chats.create(ownerId, project.id);
+  const payload = { chatId: chat.id };
+  const [first, second] = await Promise.all(
+    [0, 1].map(() => jobs.enqueue({ type: "nobody", ownerId, projectId: project.id, payload })),
+  );
+  const id = crypto.randomUUID();
+  const answer = { id, chatId: chat.id, role: "assistant" as const, jobId: first!.id };
+  await db
+    .insert(chatMessages)
+    .values({ ...answer, status: "stopped", context: { stopped: true } });
+  // The person tries again while the first try cleans up.
+  const get = chats.get.bind(chats);
+  const spy = vi.spyOn(chats, "get").mockImplementationOnce(async (...which) => {
+    const next = { status: "queued" as const, jobId: second!.id, context: null };
+    await db.update(chatMessages).set(next).where(eq(chatMessages.id, id));
+    return get(...which);
+  });
+  await chats.cancelled({ ...first!, status: "cancelled" }).finally(() => spy.mockRestore());
+  expect(await chats.message(chat.id, id, ownerId)).toMatchObject({
+    status: "queued",
+    context: null,
+  });
+  expect((await jobs.get(second!.id, ownerId)).cancelRequested).toBe(false);
+});
+
 test("an upload that nobody finished does not hold up the film", { timeout: 60_000 }, async () => {
   try {
     const { ask, ended, act, project } = await agreedChat();
@@ -1441,7 +1470,7 @@ test("after a stop a small order does not start the work again, but continue doe
   timeout: 60_000,
 }, async () => {
   try {
-    const { act, ask, ended, answer, messages, settled } = await agreedChat();
+    const { chatId, act, ask, ended, answer, messages, settled } = await agreedChat();
     await act(answer.id, "stop");
     const picture = (name: string) => ({ ...makeRice, input: { ...makeRice.input, name } });
     steps = [[picture("Lake")], ["The lake is being made."]];
@@ -1455,6 +1484,8 @@ test("after a stop a small order does not start the work again, but continue doe
     steps = [[picture("Three")], ["The third one is being made."]];
     await ask("continue");
     expect((await ended()).waitsFor).not.toBeNull();
+    // Otherwise it goes on during the tests after this one, and orders what they order.
+    await ana("DELETE", `/api/chats/${chatId}`);
   } finally {
     falIsSlow = false;
   }
