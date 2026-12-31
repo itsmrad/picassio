@@ -25,7 +25,7 @@ const IMAGE_GB = 3;
 /** Docker Desktop can stay silent while it starts. */
 const ANSWER_WITHIN_MS = 10_000;
 const KEPT_LOG = 8000;
-const TAKES = "It takes about 5 minutes and 1.5 GB";
+const TAKES = "It takes about 5 minutes and 2 GB";
 
 const INSTALL = fileURLToPath(new URL("../../../../scripts/install-films", import.meta.url));
 
