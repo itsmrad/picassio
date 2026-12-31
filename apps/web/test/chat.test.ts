@@ -197,6 +197,25 @@ test("messages written during an answer wait, and go one by one", async () => {
   expect(chat.getState().queue.map((q) => q.text)).toEqual(["three"]);
 });
 
+test("a message written just as the answer ends is sent, and does not stay behind", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const chat = createChat(server.remote, "prj_1");
+  await settled();
+  await chat.getState().send(ask("one"));
+  let ended = false;
+  const request = async (_: string, run: () => Promise<unknown>) => {
+    if (!ended) server.finish();
+    ended = true;
+    return run();
+  };
+  vi.stubGlobal("navigator", { locks: { request } });
+  await chat.getState().send(ask("two"));
+  await settled();
+  expect(server.asked()).toEqual(["one", "two"]);
+  expect(chat.getState().queue).toEqual([]);
+});
+
 test("a waiting message is kept after a stop, and survives a reload", async () => {
   memoryStorage();
   const server = fakeServer();
