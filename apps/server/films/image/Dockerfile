@@ -25,6 +25,7 @@ RUN npm install --global bun@1.4.4 && bun install --frozen-lockfile --ignore-scr
 COPY apps/server/films/image/film.js apps/server/films/image/run.mjs ./
 COPY apps/server/films/image/world ./world
 RUN node_modules/.bin/esbuild world/index.js --bundle --minify --format=iife --outfile=world.js
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} +
 ENV HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_NO_AUTO_INSTALL=1 HYPERFRAMES_SKIP_SKILLS=1 HYPERFRAMES_RENDER_LOCK=off \
   HYPERFRAMES_NO_ORPHAN_CLEANUP=1 HYPERFRAMES_FFMPEG_PATH=/usr/local/bin/ffmpeg HYPERFRAMES_FFPROBE_PATH=/usr/local/bin/ffprobe \
   HYPERFRAMES_BROWSER_PATH=/usr/local/bin/headless-shell PRODUCER_HEADLESS_SHELL_PATH=/usr/local/bin/headless-shell \
