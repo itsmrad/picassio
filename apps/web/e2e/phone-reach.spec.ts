@@ -17,6 +17,23 @@ const title = {
   },
 };
 
+test("on a phone a new project opens on the chat, with a small preview until there is a video", async ({
+  page,
+  project,
+}) => {
+  await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+  const heightOf = async (name: string) =>
+    (await page.getByRole("region", { name, exact: true }).boundingBox())!.height;
+  await expect(page.getByText("Your video shows here.")).toBeVisible();
+  expect(await heightOf("Preview")).toBeLessThan(664 / 8);
+  expect(await heightOf("Side panel")).toBeGreaterThan(664 * 0.75);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeInViewport({ ratio: 1 });
+
+  await project.edit(title);
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect.poll(() => heightOf("Preview")).toBeGreaterThan(664 * 0.4);
+});
+
 test("on a phone a finger beside a corner resizes what is on the picture", async ({
   page,
   project,

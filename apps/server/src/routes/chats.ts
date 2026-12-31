@@ -25,7 +25,7 @@ const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
 const OTHER_COMPUTER =
   "This uses a subscription on the computer that runs Picassio, so it works only there.";
 const OWN_SUBSCRIPTION =
-  "Or use your own Claude subscription: set LOCAL_AGENTS=true in .env.local, then start Picassio again.";
+  "Link your Claude first. It draws your film on the plan you already pay for. Set LOCAL_AGENTS=true in .env.local, then start Picassio again. Or add a key in Settings.";
 const inChat = { param: "id" };
 /** What an ordinary request used in that measurement. */
 const TYPICAL = { input: 0, cacheRead: 14_000, cacheWrite: 2000, output: 500 };

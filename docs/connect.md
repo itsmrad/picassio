@@ -46,7 +46,7 @@ not on localhost.
 
 Claude Code uses the sign-in of the computer that runs Picassio. To use your own subscription instead:
 
-1. On any computer with Claude Code, run `claude setup-token` in a terminal and sign in.
+1. On a computer with [Claude Code](https://code.claude.com/docs/en/setup), run `claude setup-token` in a terminal and sign in.
 2. In Picassio, open **Settings**, then **Claude Code and Codex**, and choose **Add token**.
 3. Paste what the command printed at the end, and choose **Check and save**. The check asks Claude Code one
    short question, which uses a little of your subscription.

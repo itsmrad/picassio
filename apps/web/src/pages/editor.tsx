@@ -1,3 +1,4 @@
+import { projectDurationMs } from "@picassio/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type CSSProperties, lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
@@ -364,16 +365,20 @@ const focusDock = () =>
   document.querySelector<HTMLElement>("[data-region][aria-label='Side panel']")?.focus();
 
 /**
- * On a phone the preview stays, and every other panel is a tab below it. A wider window is most
+ * On a phone the preview stays, small while it is empty, and every other panel is a tab below it. A wider window is most
  * often a computer zoomed in to 200%, so it scrolls and has the timeline between them.
  */
 function NarrowLayout() {
   const phone = !useWindow(NOT_PHONE);
+  const empty = useEditor((s) => projectDurationMs(s.doc) === 0);
   return (
     <>
       <TopBar />
       <main className="flex min-h-0 flex-1 flex-col gap-px sm:overflow-y-auto">
-        <Region name="Preview" className="h-[calc(40%+44px)] shrink-0 bg-bg-0 sm:h-60">
+        <Region
+          name="Preview"
+          className={cx("shrink-0 bg-bg-0 sm:h-60", empty ? "h-14" : "h-[calc(40%+44px)]")}
+        >
           <Preview phone={phone} />
         </Region>
         {!phone && (
