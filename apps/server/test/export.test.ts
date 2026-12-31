@@ -912,14 +912,18 @@ test("an export that fills the disk gives the room back", async () => {
     expect(readdirSync(work).some((name) => name.startsWith("part-"))).toBe(true);
     throw new FfmpegError("No space left on device", "disk-full");
   });
-  const id = await project([cuts(film)], { width: 480, height: 270 });
-  const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
-  const error = await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.error);
-  const left = existsSync(work);
-  await ana("POST", `/api/jobs/${job.id}/cancel`);
-  spy.mockRestore();
-  expect(error).toBe("The server has run out of disk space. Try again later.");
-  expect([work.includes(job.id), left]).toEqual([true, false]);
+  try {
+    const id = await project([cuts(film)], { width: 480, height: 270 });
+    const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+    const failed = async () => (await ana("GET", `/api/jobs/${job.id}`)).body.error;
+    const error = await until(failed, 30_000);
+    const left = existsSync(work);
+    await ana("POST", `/api/jobs/${job.id}/cancel`);
+    expect(error).toBe("The server has run out of disk space. Try again later.");
+    expect([work.includes(job.id), left]).toEqual([true, false]);
+  } finally {
+    spy.mockRestore();
+  }
 }, 60_000);
 
 test("a part that is not finished leaves no file", async () => {

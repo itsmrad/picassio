@@ -21,8 +21,12 @@ const video = ({ assets }: TestProject, clip: object = {}): OpInput => ({
   },
 });
 const proxyOf = (project: TestProject) => `**/api/assets/${project.assets.counter.id}/files/proxy`;
+/** The words over the picture. The sign that something loads is a status too. */
 const notes = ({ page }: TestProject) =>
-  page.getByRole("region", { name: "Preview" }).getByRole("status");
+  page
+    .getByRole("region", { name: "Preview" })
+    .getByRole("status")
+    .and(page.locator(':not([aria-label="Loading"])'));
 
 test("the frame at the playhead is the one the export draws", async ({ project }, info) => {
   const { page, assets, open, saved } = project;
