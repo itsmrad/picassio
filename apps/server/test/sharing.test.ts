@@ -296,6 +296,8 @@ const PERSONAL = [
   // One's own styles, also a copy of a shared one.
   "POST /shares/:id/copy",
   /^\w+ \/styles(?!\/:id\/apply)/,
+  // Installs what films need. Only for whoever is at this computer: see films-setup.test.ts.
+  "POST /films/setup",
 ];
 
 test("every route about a project gives each role what it may do, and outsiders nothing", async () => {

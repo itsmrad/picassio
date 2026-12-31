@@ -1034,6 +1034,7 @@ test("a model of the person's own service is listed, and edits the project", asy
       typicalUsd: null,
       paidBy: "key",
       unavailable: null,
+      command: null,
       note: null,
       limits: null,
     });
