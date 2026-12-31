@@ -264,7 +264,8 @@ walk("/opt/films/node_modules"); console.log(JSON.stringify(all));`;
 grep -rlE 'Copyright.{0,40}GreenSock' /opt/films 2>/dev/null; true`;
     expect(await inImage("sh", "-c", find)).toBe("");
     // No program there gives anybody more rights.
-    expect(await inImage("find", "/", "-xdev", "-type", "f", "-perm", "/6000")).toBe("");
+    const more = "find / -xdev -type f -perm /6000 2>/dev/null; true";
+    expect(await inImage("sh", "-c", more)).toBe("");
   });
 
   test("a shot that nobody waits for any more is stopped", async () => {
