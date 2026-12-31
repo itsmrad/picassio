@@ -8,6 +8,7 @@ import { EditSession } from "../src/agent/session.ts";
 import { secondsLeft } from "../src/agent/tools/films.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
+import { labelOf, removeLeft } from "../src/films/locked.ts";
 import { listFilms } from "../src/films/store.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
@@ -324,6 +325,33 @@ test("a person who looks many times at once gets one container after the other",
     if (line === "ends") open--;
   }
   expect(most).toBe(1);
+});
+
+test("an answer that no look gives is told in plain words, and nothing of it is kept", async () => {
+  const projectId = await newProject();
+  const { run } = await message(projectId);
+  const shots = ["null", "Hello", "big"].map((forged) => ({
+    ...{ id: forged.toLowerCase(), seconds: 1, page: `forged: ${forged} ` },
+  }));
+  await run("film_write", { shots });
+  const { text } = await run("film_look");
+  expect(text.match(/could not be looked at/g)).toHaveLength(3);
+  const [film] = await listFilms(server.services, { ownerId, projectId });
+  expect(film!.shots.some(({ seen, picture }) => seen || picture)).toBe(false);
+});
+
+test("the server removes the containers that an earlier run left, and only those", async () => {
+  const { config } = server.services;
+  // One of this run, whose name begins as all of this run do.
+  const { run } = await message(await newProject());
+  await run("film_guide", { page: "motion" });
+  const [, mine] = /"(picassio-film-\w+-\w+)"/.exec(readFileSync(log, "utf8"))!;
+  rmSync(log);
+  vi.stubEnv("FAKE_DOCKER_LEFT", `picassio-film-0-1\n${mine}\npicassio-film-0-2\n`);
+  await removeLeft(server.services);
+  const [asked, removed] = readFileSync(log, "utf8").trim().split("\n");
+  expect(asked).toContain(`"--filter","label=${labelOf(config)}"`);
+  expect(removed).toBe('["rm","--force","picassio-film-0-1","picassio-film-0-2"]');
 });
 
 test("without Docker, nobody writes a word before they are told what to do", async () => {

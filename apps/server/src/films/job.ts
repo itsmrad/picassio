@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { forLog } from "../agent/errors.ts";
 import { handOver, linkStopped } from "../assets/from-link.ts";
 import { makesFilms } from "../env.ts";
 import { AppError, PlainError } from "../errors.ts";
@@ -6,7 +7,7 @@ import { type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { FPS, filesOf, inFolder } from "./index-page.ts";
 import { AT_ONCE, WAITS } from "./line.ts";
-import { filmShot } from "./locked.ts";
+import { filmShot, removeLeft } from "./locked.ts";
 import { TAKE_JOB, takeOfAsset } from "./store.ts";
 
 /** "about 40 s", "about 3 min". */
@@ -16,6 +17,8 @@ export const inWords = (seconds: number) =>
     : `about ${Math.round(seconds / 60)} min`;
 
 export function registerFilmJobs(services: Services) {
+  if (makesFilms(services.config))
+    removeLeft(services).catch((error) => services.log.warn(forLog(error), "film clean-up failed"));
   services.jobs.handle(TAKE_JOB, (context) => filmTake(services, context), {
     places: AT_ONCE,
     stopped: (job) => linkStopped(services, job, "Filming this shot was stopped."),

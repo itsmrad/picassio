@@ -22,6 +22,8 @@ if (args[0] === "info") {
 } else if (args[0] === "image") {
   if (process.env.FAKE_DOCKER === "no image") process.exit(1);
   answer("ok\n");
+} else if (args[0] === "ps") {
+  answer(process.env.FAKE_DOCKER_LEFT ?? "");
 } else if (args[0] === "run") {
   note("begins");
   process.on("exit", () => note("ends"));
@@ -40,7 +42,11 @@ if (args[0] === "info") {
   else {
     const page = readFileSync(join(folder, "compositions/shot.html"), "utf8");
     const colour = page.match(/class="(\w+)"/)?.[1] ?? "gray";
-    if (what[0] === "look") {
+    const forged = page.match(/forged: (\S+)/)?.[1];
+    if (forged) {
+      const big = `/9j/${"A".repeat(400_000)}`;
+      answer(forged === "big" ? JSON.stringify({ checked: "{}", sheet: big, small: big }) : forged);
+    } else if (what[0] === "look") {
       const said = page.match(/wrong: ([^<]*)/)?.[1];
       const findings = said ? [{ severity: "error", message: said }] : [];
       const ms = page.match(/heavy: (\d+)/)?.[1] ?? 100;
@@ -56,7 +62,10 @@ if (args[0] === "info") {
         }),
       );
     } else {
-      if (page.includes("too much")) process.exit(137);
+      if (page.includes("too much")) {
+        process.stderr.write(page);
+        process.exit(137);
+      }
       const seconds = page.match(/data-duration="([\d.]+)"/)[1];
       process.stderr.write('@hf-progress {"code":"capture","done":30,"total":60,"pct":50}\n');
       const path = join(tmpdir(), `picassio-test-docker-${process.pid}.mp4`);

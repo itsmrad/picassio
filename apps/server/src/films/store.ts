@@ -3,12 +3,14 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { may, requireRight } from "../access/project.ts";
 import type { Db, Tx } from "../db/client.ts";
 import { type FilmShot, films, filmTakes } from "../db/schema.ts";
+import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { hashOf, type Made, SIZES } from "./index-page.ts";
 
 export type Film = typeof films.$inferSelect;
 export type Take = typeof filmTakes.$inferSelect;
 export const TAKE_JOB = "film.take";
+const MOST_FILMS = 20;
 
 type Needs = Pick<Services, "database">;
 interface Place {
@@ -38,6 +40,8 @@ export const changeFilm = (
     await requireRight(tx, ownerId, projectId, "edit");
     const empty = { id: newId("flm"), projectId, name, shape: "9:16" as const, shots: [] };
     await tx.insert(films).values(empty).onConflictDoNothing();
+    if ((await tx.$count(films, eq(films.projectId, projectId))) > MOST_FILMS)
+      throw new AppError(422, "too_much", `A project has at most ${MOST_FILMS} films. Change one.`);
     const isIt = and(eq(films.projectId, projectId), eq(films.name, name));
     const [film] = await tx.select().from(films).where(isIt).for("update");
     const [saved] = await tx
@@ -72,6 +76,8 @@ export const startTake = (
   made: Made,
 ): Promise<Take> =>
   database.db.transaction(async (tx) => {
+    // How large it gets is not known yet, but whoever is full hears it before the filming.
+    await assets.checkRoom(ownerId, 1, tx);
     const asset = await assets.create(
       {
         ...{ ownerId, projectId, name: `${film.name}: ${shotId}`, kind: "video" },
