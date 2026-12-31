@@ -905,6 +905,78 @@ test("a Sarvam voice that fails after its sound was made is counted", async () =
   expect(await booked(none)).toBeUndefined();
 });
 
+test("words beside a number keep their times when Sarvam's listener writes digits", async () => {
+  server.services.config.SARVAM_API_KEY = "sarvam-secret";
+  answers["POST https://api.sarvam.ai/text-to-speech"] = () =>
+    json({ audios: [Buffer.alloc(24_000 * 2 * 5).toString("base64")] });
+  const hear = async (language: string, rows: [string, number][]) => {
+    let at = 0;
+    const truth = rows.map(([text, ms]) => {
+      at += ms;
+      return { text, startMs: at - ms, endMs: at };
+    });
+    answers["POST https://api.sarvam.ai/speech-to-text"] = () =>
+      json({
+        language_code: `${language}-IN`,
+        words: truth.map((w) => ({ text: w.text, start: w.startMs / 1000, end: w.endMs / 1000 })),
+      });
+    const { body } = await generate({
+      ...{ kind: "voice", model: "sarvam/bulbul-v4-flash", params: { language } },
+      prompt: rows.map(([text]) => text).join(" "),
+    });
+    const { words } = (await settled(body.id)).transcript;
+    expect(words.map((w: { text: string }) => w.text)).toEqual(truth.map((w) => w.text));
+    for (const [i, { startMs, endMs }] of truth.entries()) {
+      expect(Math.abs(words[i].startMs - startMs), rows[i]![0]).toBeLessThan(50);
+      expect(Math.abs(words[i].endMs - endMs), rows[i]![0]).toBeLessThan(50);
+    }
+    return words;
+  };
+  const sold: [string, number][] = [
+    ...([
+      ["We", 150],
+      ["sold", 300],
+      ["42", 550],
+      ["cakes", 400],
+    ] as [string, number][]),
+    ...([
+      ["in", 150],
+      ["1999", 1050],
+      ["and", 150],
+      ["left", 350],
+    ] as [string, number][]),
+  ];
+  expect((await hear("en", sold))[5]).toEqual({ text: "1999", startMs: 1550, endMs: 2600 });
+  await hear("en", [
+    ...([
+      ["Our", 200],
+      ["sale", 300],
+      ["ends", 300],
+      ["on", 150],
+    ] as [string, number][]),
+    ...([
+      ["28", 700],
+      ["December", 500],
+      ["at", 150],
+      ["₹1,499", 1900],
+    ] as [string, number][]),
+    ["only", 400],
+  ]);
+  const off = await hear("hi", [
+    ...([
+      ["सिर्फ़", 300],
+      ["₹1,499", 1700],
+      ["में", 150],
+    ] as [string, number][]),
+    ...([
+      ["और", 150],
+      ["10%", 600],
+      ["छूट", 350],
+    ] as [string, number][]),
+  ]);
+  expect(off[4]).toEqual({ text: "10%", startMs: 2300, endMs: 2900 });
+});
+
 test("cancelling gives the money back and frees the asset", async () => {
   answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_QUEUE", queue_position: 3 });
   answers[`PUT ${ticket.cancel_url}`] = () => json({ status: "CANCELLATION_REQUESTED" }, 202);
@@ -953,6 +1025,31 @@ test("say returns the asset with the time of every word", async () => {
     { text: "you", startMs: 1200, endMs: 1500 },
   ]);
   expect((await settled(asset.id)).transcript.words).toEqual(words);
+});
+
+test("a voice is sent words for signs and numbers, and the captions keep what is written", async () => {
+  const spoken = "Only four hundred ninety-nine rupees now";
+  const url = "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps";
+  answers[`POST ${url}`] = () =>
+    json({
+      audio_base64: Buffer.from("sound").toString("base64"),
+      alignment: {
+        characters: [...spoken],
+        character_start_times_seconds: [...spoken].map((_, i) => i / 10),
+        character_end_times_seconds: [...spoken].map((_, i) => (i + 1) / 10),
+      },
+    });
+  const context = { ownerId: ana.userId, purpose: "voice" };
+  const { asset, words } = await server.services.speech.say(context, { text: "Only ₹499 now 🔥" });
+  expect(JSON.stringify(calls.find((c) => c.url.startsWith(url)))).toContain(spoken);
+  expect(words).toEqual([
+    { text: "Only", startMs: 0, endMs: 400 },
+    { text: "₹499", startMs: 500, endMs: 3600 },
+    { text: "now", startMs: 3700, endMs: 3925 },
+    { text: "🔥", startMs: 3925, endMs: 4000 },
+  ]);
+  // Paid for by what was sent.
+  expect((await booked(asset))!.units).toEqual({ characters: spoken.length });
 });
 
 test("refuses what a model cannot do, with its limits", async () => {

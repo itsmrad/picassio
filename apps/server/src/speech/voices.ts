@@ -1,3 +1,5 @@
+import { asSaid, type Said } from "@picassio/core";
+
 export interface Voice {
   id: string;
   name: string;
@@ -84,3 +86,17 @@ export const VOICES = {
     chiranjeevi_te_stories
   `),
 };
+
+/** What a voice is asked to say, with "₹1,499" and "28 Dec" in words. It is longer, and paid for as such. */
+export function saidBy(request: {
+  prompt: string;
+  voice?: string;
+  params: { language?: string };
+}): Said {
+  const own = VOICES.sarvam.find(({ id }) => id === request.voice)?.languages;
+  // A voice of two languages leaves it to the text.
+  return asSaid(
+    request.prompt,
+    request.params.language ?? (own?.length === 1 ? own[0] : undefined),
+  );
+}

@@ -1,4 +1,5 @@
 import { type Region, regionOf } from "@picassio/render/east";
+import { characters } from "@picassio/render/lines";
 import { z } from "zod";
 import { texture, veil } from "./art.ts";
 import { beatsFromCues, MIN_GAP_MS, type SpokenWord } from "./cues.ts";
@@ -186,7 +187,7 @@ function parseSaved(graphic: Record<string, unknown>) {
     const most = issue.code === "custom" && issue.params?.mostLetters;
     if (!most) continue;
     const full = timesSigns(at(content, issue.path) as string);
-    const cut = full.replaceAll("*", "").trim().slice(0, most).trim();
+    const cut = upTo(full.replaceAll("*", "").trim(), most).trim();
     put(short, issue.path, cut);
     swapped.push({ path: issue.path, full: full.trim(), cut });
   }
@@ -195,6 +196,16 @@ function parseSaved(graphic: Record<string, unknown>) {
     for (const { path, full, cut } of swapped)
       if (at(parsed.spec.content, path) === cut) put(parsed.spec.content, path, full);
   return parsed;
+}
+
+/** The first letters of a text, never a part of one: कि without its sign is another letter. */
+function upTo(text: string, most: number): string {
+  let cut = "";
+  for (const letter of characters(text)) {
+    if (cut.length + letter.length > most) break;
+    cut += letter;
+  }
+  return cut;
 }
 
 const at = (value: unknown, path: PropertyKey[]) =>
