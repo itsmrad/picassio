@@ -6,6 +6,7 @@ import { type Asset, Assets } from "../../assets/service.ts";
 import type { FilmEffect } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
 import { inFolder } from "../../films/index-page.ts";
+import { looksOf } from "../../films/line.ts";
 import { makeSounds } from "../../films/locked.ts";
 import { saveFilm } from "../../films/store.ts";
 import { Draft } from "../draft.ts";
@@ -14,7 +15,7 @@ import { fetchSound, whenReady } from "../free-sound.ts";
 import { setLevel } from "../level.ts";
 import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
-import { FilmName, filmCalled, ShotId } from "./films.ts";
+import { FilmName, filmCalled, ShotId, waitingOf } from "./films.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { patienceMs } from "./waiting.ts";
 
@@ -153,10 +154,15 @@ async function soundsOf(
 ): Promise<({ asset: Asset; credit?: string } | undefined)[]> {
   const { services, options } = session;
   const written = effects.filter(({ code }) => code);
+  const waiting = waitingOf(session, signal);
   const sounds = JSON.stringify(written.map(({ code, seconds }) => ({ code, seconds })));
   const made = written.length
-    ? await inFolder(services, options, { "sounds.json": sounds }, (folder) =>
-        makeSounds(services, folder, signal),
+    ? await looksOf(options.ownerId).in(
+        () =>
+          inFolder(services, options, { "sounds.json": sounds }, (folder) =>
+            makeSounds(services, folder, waiting),
+          ),
+        waiting,
       )
     : [];
   const files: ({ asset: Asset; credit?: string } | undefined)[] = [];

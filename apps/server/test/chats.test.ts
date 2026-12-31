@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { TURN_JOB } from "../src/agent/chats.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
@@ -661,7 +662,8 @@ test("words in a video cannot leave the part marked as material or reach other p
   expect(answer.parts.slice(1, 3)).toMatchObject([{ status: "failed" }, { status: "failed" }]);
   expect(await seconds()).toBe(10);
   // No tool takes a project, an owner, an address, or a command.
-  const names = agentTools(server.services).map((t) => t.name);
+  const offered = actAs(undefined, () => agentTools(server.services), true);
+  const names = offered.map((t) => t.name);
   expect(first!.tools.map((t) => t.name)).toEqual(names);
   expect(JSON.stringify(first!.tools)).not.toMatch(/"(project_?id|owner_?id|url|path|command)"/i);
 });

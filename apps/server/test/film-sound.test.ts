@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Clip } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { loudestAt } from "../src/agent/film-effects.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
@@ -29,8 +30,11 @@ async function message(projectId: string) {
     ...{ ownerId, projectId, groupId: crypto.randomUUID() },
   });
   const run = (name: string, input: object = {}): Promise<ToolResult> => {
-    const tool = agentTools(server.services).find((t) => t.name === name)!;
-    return tool.run(session, tool.input.parse(input), new AbortController().signal);
+    const use = () => {
+      const tool = agentTools(server.services).find((t) => t.name === name)!;
+      return tool.run(session, tool.input.parse(input), new AbortController().signal);
+    };
+    return actAs(undefined, use, true);
   };
   const clips = (role: string) =>
     session.doc.tracks.filter((t) => t.role === role).flatMap((t) => t.clips);
