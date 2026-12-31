@@ -347,8 +347,8 @@ export const filmRender = defineTool({
         return { seconds: made.duration, progress, startedAt };
       });
       const wait = secondsLeft(shots);
-      const done = `Filming, ${toPlace.length - left.length} of ${toPlace.length} shots done`;
-      await session.tell?.(wait ? `${done}, ${inWords(wait)} left` : done);
+      const toGo = `Filming, ${left.length} ${left.length === 1 ? "shot" : "shots"} left`;
+      await session.tell?.(wait ? `${toGo}, ${inWords(wait)}` : toGo);
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
     const list = (ids: string[]) => ids.join(", ");
