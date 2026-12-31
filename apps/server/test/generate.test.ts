@@ -1004,6 +1004,7 @@ test("a voice whose sound cannot be opened is kept as it came", async () => {
       });
   const context = { ownerId: ana.userId, purpose: "voice" };
   const { asset } = await server.services.speech.say(context, { text: "[pause 0.8] Rain." });
+  await until(async () => stored[asset.id]);
   expect(stored[asset.id]!.toString()).toBe("sound");
 });
 
