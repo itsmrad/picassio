@@ -88,13 +88,14 @@ export function studioWorld() {
   let server: Awaited<ReturnType<typeof testServer>>;
   let person: Awaited<ReturnType<typeof server.signUp>>;
 
-  /** Sound that lasts two seconds, whatever the text. The last word ends too late. */
+  /** Two seconds of sound for any text. A direction takes no time. The last word ends too late. */
   const say = async (text: string): Promise<Response> => {
     const { stdout: sound } = await server.services.ffmpeg.run([
       ...["-f", "lavfi", "-i", "sine=duration=2", "-f", "mp3", "-"],
     ]);
     const characters = [...text];
-    const at = (i: number) => (i / characters.length) * 2.5;
+    const spoken = (part: string) => part.replace(/\[[^\]]*\]?/g, "").length;
+    const at = (i: number) => (spoken(text.slice(0, i)) / spoken(text)) * 2.5;
     return Response.json({
       audio_base64: sound.toString("base64"),
       alignment: {

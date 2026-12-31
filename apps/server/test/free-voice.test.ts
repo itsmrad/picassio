@@ -414,6 +414,21 @@ describe("on a server", () => {
     expect(keys.map((k: { id: string }) => k.id)).not.toContain("server-voice");
   });
 
+  test("a pause before a line is as long as asked, and no direction is spoken", async () => {
+    const said = async (prompt: string) => {
+      const { id } = (await generate({ prompt })).body;
+      await settled(id);
+      const [asset] = await server.services.assets.getMany([id], ana.userId);
+      return asset!.transcript!.words;
+    };
+    const plain = await said("The fox ran. It hid.");
+    const words = await said("[calm] The fox ran. [sad, slow, pause 2] It hid.");
+    expect(wishes.map((wish) => wish.text)).toEqual(Array(2).fill(wishes[0]!.text));
+    expect(words.map((w) => w.text)).toEqual(plain.map((w) => w.text));
+    expect(words[2]).toEqual(plain[2]);
+    expect(words[3]!.startMs - words[2]!.endMs).toBe(2000);
+  });
+
   test("nobody with a key gets it without choosing it, and other languages never do", async () => {
     const price = async (body: object) =>
       (await ana("POST", "/api/generate/estimate", { kind: "voice", ...body })).body;

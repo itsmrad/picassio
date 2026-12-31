@@ -105,12 +105,15 @@ export class Speech {
       language?: string;
       name?: string;
       speed?: number;
+      before?: string;
+      after?: string;
     },
     id?: string,
     { checked, signal }: { checked?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
-    const { text, language, speed, ...rest } = input;
-    const request = { kind: "voice" as const, prompt: text, params: { language, speed }, ...rest };
+    const { text, language, speed, before, after, ...rest } = input;
+    const params = { language, speed, before, after };
+    const request = { kind: "voice" as const, prompt: text, params, ...rest };
     const asset = await this.deps.generate.makeNow(context, request, id, { checked, signal });
     return { asset, words: asset.transcript?.words ?? [] };
   }

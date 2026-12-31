@@ -1,4 +1,5 @@
 import type { ProviderId } from "../ai/providers.ts";
+import { forEleven } from "../speech/directions.ts";
 import { ENGINES } from "../speech/engines.ts";
 import { USD_PER_RUPEE } from "../speech/rupees.ts";
 import { saidBy, VOICES, type Voice } from "../speech/voices.ts";
@@ -63,6 +64,9 @@ interface PricedModel extends MediaModel {
 const seconds = ({ durationMs }: FinalRequest) => (durationMs ?? 0) / 1000;
 const minutes = (request: FinalRequest) => seconds(request) / 60;
 const thousandCharacters = (request: FinalRequest) => saidBy(request).text.length / 1000;
+/** Directions are counted like words. */
+const elevenThousands = (request: FinalRequest) =>
+  forEleven(saidBy(request).text, request.params.speed).length / 1000;
 const pick = (prices: Record<string, number>, { resolution }: FinalRequest) => prices[resolution!]!;
 
 /** How many pictures a picture is made from. */
@@ -410,19 +414,19 @@ export const MEDIA_MODELS: PricedModel[] = [
     voices: VOICES.elevenlabs,
     price: "$0.04 for 1,000 characters",
     seconds: 5,
-    cost: (r) => 0.04 * thousandCharacters(r),
+    cost: (r) => 0.04 * elevenThousands(r),
   },
   {
     id: "elevenlabs/eleven_v4",
     kind: "voice",
     provider: "elevenlabs",
     label: "Eleven v4",
-    note: "The most expressive. Reads directions such as [whispers].",
+    note: "The most expressive. Follows directions such as [sad, slow] best.",
     maxPrompt: 10_000,
     voices: VOICES.elevenlabs,
     price: "$0.08 for 1,000 characters",
     seconds: 10,
-    cost: (r) => 0.08 * thousandCharacters(r),
+    cost: (r) => 0.08 * elevenThousands(r),
   },
   {
     id: "sarvam/bulbul-v4-flash",

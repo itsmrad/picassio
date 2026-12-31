@@ -93,4 +93,18 @@ deleted.
 professional clone of your own voice, once ElevenLabs has verified it. Any other voice is refused with
 `voice_not_verified`, also a quick clone and a voice that somebody shares.
 
+Say in the words how they are spoken: `[sad, slow, pause 0.5] He never came back. [happy] Until today.`
+
+- A feeling: calm, warm, happy, excited, laughing, curious, surprised, sad, scared, angry, or whisper.
+- A pace: slow or fast.
+- `pause` with seconds, up to 3. Without a number it is half a second.
+
+It holds until the next bracket. Captions and word times never have it. ElevenLabs acts on all feelings.
+Sarvam gets a pace and how lively to speak, so it cannot whisper or laugh, and it says warm and curious as
+usual. The free voices of the server keep only the pause. What a service cannot do is left out, and is never read aloud. Pauses are the same with every
+service. ElevenLabs also reads brackets with other words, such as `[strong French accent]`.
+
+`before` and `after` in `params` are the words around these ones. They are not spoken. ElevenLabs uses
+them to keep a voice even from one file to the next.
+
 We ran only the free calls and this refusal. `/docs/api` on your server lists every field.

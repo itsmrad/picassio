@@ -6,6 +6,7 @@ import { AppError } from "../errors.ts";
 import type { Maker } from "../generate/maker.ts";
 import { line, withMemory } from "../generate/on-server.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
+import { withoutDirections } from "./directions.ts";
 import { ENGINES, filesFor, type VoiceEngine } from "./engines.ts";
 import { fetchFiles } from "./fetch-files.ts";
 import { finishVoice } from "./finish.ts";
@@ -68,7 +69,7 @@ export function voiceMaker(folder: string, ffmpeg: Ffmpeg, speaker?: Speaker): M
       const { language = "en" } = request.params;
       const reading = saidBy({ ...request, params: { language } });
       // It would read a direction such as [whispers] aloud.
-      const plain = reading.text.replace(/\[[^\]]*\]/g, " ");
+      const plain = withoutDirections(reading.text);
       const parts = splitText(plain, PART_LETTERS).filter((part) => /[\p{L}\p{N}]/u.test(part));
       if (!parts.length) throw new AppError(422, "not_possible", "There are no words to say.");
       const spoken: Spoken[] = [];
