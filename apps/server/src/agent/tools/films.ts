@@ -163,7 +163,7 @@ export const filmWrite = defineTool({
 export const filmLook = defineTool({
   name: "film_look",
   title: "Looking at the shots",
-  description: `See ${PICTURES} pictures of each shot, and what is wrong with its page. One call sees all new shots, or as many as fit in the time, so never send two at once. Always look after writing or changing a shot, and be hard: would a stranger know the sentence from the pictures? With pages, also get the page of each shot as it is now, which you need before you change a shot of an earlier message.`,
+  description: `See ${PICTURES} pictures of each shot, and what is wrong with its page. One call sees all new shots, or as many as fit in the time, so never send two at once. Always look after writing or changing a shot, and be hard: would a stranger know the sentence from the pictures? With pages, also get the page of each shot as it is now, which you need before you change a shot that you did not write just now.`,
   input: z.object({
     film: FilmName,
     shots: z.array(ShotId).max(MOST_SHOTS).optional().describe("Leave out for all not seen yet"),
