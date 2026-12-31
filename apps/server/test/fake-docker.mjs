@@ -54,8 +54,11 @@ if (args[0] === "info") {
       const seconds = page.match(/data-duration="([\d.]+)"/)[1];
       process.stderr.write('@hf-progress {"code":"capture","done":30,"total":60,"pct":50}\n');
       const path = join(tmpdir(), `picassio-test-docker-${process.pid}.mp4`);
-      const source = `color=${colour}:s=108x192:r=30:d=${seconds}`;
-      film("-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p", path);
+      const size = `s=108x192:r=30:d=${seconds}`;
+      // A page can name filters of FFmpeg, which then make its video.
+      const more = page.match(/<!-- video: (.*?) -->/)?.[1];
+      const source = more === undefined ? `color=${colour}:${size}` : `testsrc2=${size}${more}`;
+      film("-f", "lavfi", "-i", source, "-t", seconds, "-pix_fmt", "yuv420p", path);
       answer(readFileSync(path));
       rmSync(path);
     }

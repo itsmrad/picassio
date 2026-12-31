@@ -17,9 +17,16 @@ import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
 import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
-import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
+import {
+  asOneText,
+  INSTRUCTIONS,
+  PROGRAM_INSTRUCTIONS,
+  turnMessages,
+  watchFirst,
+} from "./prompt.ts";
 import { EditSession, mediaRun } from "./session.ts";
 import { type Call, serveTools } from "./tool-server.ts";
+import { isUnwatched, showAgain, stillWrong } from "./tools/film-check.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
@@ -84,6 +91,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       waitsForYes: plan?.status === "open",
     });
     session.tell = (text) => answer.toolTells(text);
+    const asked = [...older, request!].filter(({ role }) => role === "user");
+    session.given = asked.map(textOf).join("\n");
     await answer.start();
     const exportsOf = (exports: Job[]) =>
       exports.map((e) => exportOf(session!, e.payload.settings as ExportSettings));
@@ -99,22 +108,34 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       ready: await whatIsReady(services, job.ownerId),
       work: { plan, limitUsd: budget?.limitUsd, spentUsd: await session.mediaSpent() },
     });
-    if (program) {
-      await converseWithProgram(program, session, answer, messages, results, signal);
-    } else {
-      const context = {
-        ownerId: job.ownerId,
-        projectId: chat.projectId,
-        jobId: job.id,
-        purpose: "chat",
-        runId: message.groupId!,
-        runLimitUsd: TURN_LIMIT_USD,
-      };
+    const context = {
+      ownerId: job.ownerId,
+      projectId: chat.projectId,
+      jobId: job.id,
+      purpose: "chat",
+      runId: message.groupId!,
+      runLimitUsd: TURN_LIMIT_USD,
+    };
+    const talk = async (said: ModelMessage[]) => {
+      if (program) return converseWithProgram(program, session!, answer, said, results, signal);
       const model = await services.ai.model(context, message.model!);
-      const stopped = await converse(model, session, answer, messages, results, signal);
-      if (stopped === "steps") {
-        answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
-      }
+      return converse(model, session!, answer, said, results, signal);
+    };
+    let stopped = await talk(messages);
+    if (stopped !== "steps" && isUnwatched(session)) {
+      // Nobody has seen what this calls ready, so the user does not read it.
+      const early = await answer.takeBack();
+      showAgain(session);
+      stopped = await talk([
+        ...messages,
+        ...(early ? [{ role: "assistant" as const, content: early }] : []),
+        { role: "user", content: watchFirst(session) },
+      ]);
+    }
+    const wrong = await stillWrong(session, signal);
+    if (wrong) answer.say(wrong);
+    if (stopped === "steps") {
+      answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
     }
     const proposal = session.proposed.length
       ? {
@@ -228,7 +249,7 @@ async function converseWithProgram(
   messages: ModelMessage[],
   results: Results,
   signal: AbortSignal,
-) {
+): Promise<undefined> {
   const { services } = session;
   const own = await services.programTokens.find(session.options.ownerId, program);
   const keyId = currentKeyId();
@@ -430,6 +451,15 @@ class Answer {
   say(text: string) {
     this.newText();
     this.type(text);
+  }
+
+  /** Removes what was written since the last step, and answers with it. */
+  async takeBack(): Promise<string> {
+    this.newText();
+    const from = this.parts.findLastIndex(({ type }) => type === "tool") + 1;
+    const taken = this.parts.splice(from);
+    await this.save();
+    return taken.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
   }
 
   type(text: string) {

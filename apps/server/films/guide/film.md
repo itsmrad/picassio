@@ -17,9 +17,11 @@ clip on the timeline. You write what is seen at each second; nothing has to run 
 4. **`film_write`**: the lines first, without pages. It answers with the second of every word. Then the pages,
    two shots in one call: the user watches, and sees nothing while you write.
 5. **`film_look`** at every shot. Be hard, repair, look again. Nobody gets the first try right.
-6. **`film_render`** when each shot has passed the questions at the end. Then `look` at the film once.
+6. **`film_render`** when each shot has passed the questions at the end.
 7. **Sound**, unless the user wants none or it is there already: `library_sound` for one piece of music that fits
    the mood, and for 2 to 5 effects, each at the second at which something hits, opens, or rushes by.
+8. **`film_check`** watches the whole film and shows it to you on one sheet. Answer for each shot, repair only what
+   is wrong, and call it again. Never call a film ready before it says so.
 
 This is free, so do not call `show_plan` and do not ask first. "Shot 3 again, but darker": `film_look` with
 that shot and `pages`, then `film_write` with `change`, `film_look`, `film_render`. Change nothing else.

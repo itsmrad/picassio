@@ -3,6 +3,7 @@ import type { Services } from "../../services.ts";
 import { addMedia, text } from "./adding.ts";
 import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
+import { filmCheck } from "./film-check.ts";
 import { filmGuide, filmLook, filmRender, filmWrite } from "./films.ts";
 import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
 import { graphic, graphicTemplates } from "./graphics.ts";
@@ -42,7 +43,7 @@ export function agentTools({ config }: Services): AgentTool[] {
     markers,
     showPlan,
     generateMedia,
-    ...(makesFilms(config) ? [filmGuide, filmWrite, filmLook, filmRender] : []),
+    ...(makesFilms(config) ? [filmGuide, filmWrite, filmLook, filmRender, filmCheck] : []),
     makeClips,
     progress,
     exportVideo,

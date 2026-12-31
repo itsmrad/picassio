@@ -50,7 +50,7 @@ const PICTURES = 6;
 const LOOKS_AT_ONCE = 2;
 const MOST_PROBLEMS = 12;
 
-const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
+export const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
 const Change = z
   .array(z.object({ find: z.string().min(1), replace: z.string() }))
   .max(30)
@@ -338,6 +338,7 @@ export const filmRender = defineTool({
           placed.push(shot.id);
         }
         await saveFilm(services, options, film);
+        session.filmed.add(film.name);
       }
       left = left.filter((one) => fileOf(one)?.status === "processing");
       if (!left.length || Date.now() > until) break;
@@ -361,7 +362,7 @@ export const filmRender = defineTool({
         left.length
           ? `Still being filmed: ${list(left.map(({ shot }) => shot.id))}. They get onto the timeline only by film_render: call it again now, until all are there. Do not end your answer before, and do not place them with another tool.`
           : !failed.length &&
-            `All shots are there. Look at the film once with look, then add the sound as the guide says.${isSilent ? " Nobody speaks in it: tell the user that, and what they need for a voice." : ""}`,
+            `All shots are there. Add the sound as the guide says, then watch the film with film_check.${isSilent ? " Nobody speaks in it: tell the user that, and what they need for a voice." : ""}`,
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -418,7 +419,7 @@ async function stripOf(session: EditSession, film: Film, shots: FilmShot[], sign
 }
 
 /** Where a version of a shot is on the timeline. It can be cut into several clips. */
-function clipsOf(doc: ProjectDoc, takes: Take[], shotId: string) {
+export function clipsOf(doc: ProjectDoc, takes: Take[], shotId: string) {
   const files = new Set(takes.filter((t) => t.shotId === shotId).map((t) => t.assetId));
   return doc.tracks.flatMap((track) =>
     track.clips.flatMap((clip) =>
@@ -730,7 +731,7 @@ async function findFilm(session: EditSession, name: string) {
   return { film: { ...found, shared, shots }, takes };
 }
 
-function hashNow(session: EditSession, film: Film, shot: FilmShot) {
+export function hashNow(session: EditSession, film: Film, shot: FilmShot) {
   try {
     return hashOf(madeOf(session, film, shot));
   } catch (error) {
@@ -739,7 +740,7 @@ function hashNow(session: EditSession, film: Film, shot: FilmShot) {
   }
 }
 
-async function filmCalled(session: EditSession, name: string) {
+export async function filmCalled(session: EditSession, name: string) {
   const found = await findFilm(session, name);
   if (found) return found;
   const names = (await listFilms(session.services, session.options)).map((f) => `"${f.name}"`);
