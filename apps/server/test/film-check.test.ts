@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { AssetRef, type Clip, clipEnd, type Op } from "@picassio/core";
+import { AssetRef, CHOSEN_SOUNDS, type Clip, clipEnd, type Op } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
@@ -112,7 +112,7 @@ test("each of eleven faults is found in its own shot, and nothing in the shots t
   const pages: Record<string, string> = {
     black: video("drawbox=t=fill:c=black:enable='between(t,0.7,1.4)'"),
     frozen: video("loop=loop=-1:size=1:start=6"),
-    price: `${GOOD}<div class="price"><b>₹</b>449</div>`,
+    price: `${GOOD}<div id="price"><b>₹</b>449</div>`,
     name: `${GOOD}<script>pen.fillText("HEMOCYNAIN", 9, 9)</script>`,
     last: `${GOOD}<p>₹499</p>`,
   };
@@ -237,6 +237,7 @@ test("what fails goes back to its shot twice, and then the user is told", async 
   );
 });
 
+const NOISY = ["rain", "night", "traffic"];
 test("a film that only hums and rains is repaired without asking, and good music stays", async () => {
   const { film, run, on, session } = await message(await newProject());
   await film(SILENT);
@@ -254,13 +255,16 @@ test("a film that only hums and rains is repaired without asking, and good music
   expect(text).toContain("It is taken out");
 
   await run("library_sound", { sound: "easy-stroll" });
-  await run("library_sound", { sound: "pop", at: 2 });
+  // With the volumes that the app gives them, short effects are never too loud.
+  const short = CHOSEN_SOUNDS.filter(({ kind, id }) => kind === "effect" && !NOISY.includes(id));
+  expect(short.length).toBeGreaterThan(8);
+  for (const { id } of short) await run("library_sound", { sound: id, at: 2 });
   await run("library_sound", { sound: "rain", at: 3, seconds: 4 });
   const again = await run("film_check");
   const rain = on("sfx").find(({ name }) => name === "Rain")!;
   expect(listIn(again.text, "The sound was repaired")).toMatch(/"Rain" .*changed by -\d+ dB/);
   expect(rain).toMatchObject({ fadeInMs: 800, fadeOutMs: 800 });
-  expect(again.text).not.toMatch(/Easy stroll|Pop|Wrong:/);
+  expect(again.text).not.toMatch(/Easy stroll|louder than|Wrong:/);
   expect(on("music")).not.toEqual([]);
   expect(await stillWrong(session, NEVER)).toBe("");
 });

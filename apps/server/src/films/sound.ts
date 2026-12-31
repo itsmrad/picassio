@@ -153,7 +153,8 @@ const ENOUGH = 0.2;
 const HUM_DB = 30;
 /** Effects may be this much louder than music at most, and no louder than a voice. */
 const OVER_MUSIC_DB = 6;
-const HIT_STEPS = 2;
+/** Loudness is heard over 0.4 seconds, so a tap that is over sooner counts for less. */
+const HIT_STEPS = 8;
 const [FADE_MS, SHORT_FADE_MS] = [800, 300];
 
 /** The parts of a sound in which `is` holds for each window of `steps`. */
@@ -330,9 +331,11 @@ export function soundFaults(
           { shot: id },
         );
 
-  const loudest = (p: Played) =>
+  const loudest = ({ moments }: Played) =>
     Math.max(
-      ...p.moments.map((_, i) => mean(p.moments.slice(i, i + HIT_STEPS).map(({ db }) => db))),
+      ...moments.map((_, i) =>
+        mean(Array.from({ length: HIT_STEPS }, (_, k) => moments[i + k]?.db ?? NOTHING.db)),
+      ),
     );
   const music = sum(played.filter((p) => p.role === "music" && !bad.has(p))).filter(
     (db) => db > SILENT_DB,

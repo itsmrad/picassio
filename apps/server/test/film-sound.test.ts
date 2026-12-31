@@ -108,8 +108,8 @@ test.each<[string, Part[], RegExp, object | undefined]>([
   ],
   [
     "a loud hit",
-    [{ is: "sfx", sound: "pop", at: 2, gainDb: 12, fade: 0 }],
-    /"pop" is louder than the v/,
+    [{ is: "sfx", sound: "hit-deep", at: 2, gainDb: 6, fade: 0 }],
+    /"hit-deep" is louder than the v/,
     {},
   ],
   ["a clipped voice", [{ ...voice, sound: "crackles" }], /"crackles" crackles/, undefined],
