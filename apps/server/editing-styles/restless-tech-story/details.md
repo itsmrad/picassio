@@ -1,6 +1,6 @@
 # Restless tech story, in detail
 
-*Measured* numbers come from two whole pieces of 100 s and 71 s, 33 stills, and the chapter lists of 7 films. *Start* means a first value of ours.
+**First version.** *Measured* numbers come from two whole pieces of 100 s and 71 s, 33 stills, and the chapter lists of 7 films. No whole wide film could be measured. *Start* means a first value of ours.
 
 ## The words
 - Each fact turns the story: a nice thing → *it is not real* → a second one, just like it → the same *words* → four more → what it is → a joke → how many → the proof in the picture → its name.

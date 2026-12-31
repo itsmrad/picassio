@@ -1,6 +1,6 @@
 # Two sides on a dark board, in detail
 
-*Measured* numbers come from 33 stills, the chapter lists of 6 films, and the sound of 3 films. No moving film could be measured: **the lengths of shots are good first values of ours** (start), not findings.
+**First version.** *Measured* numbers come from 33 stills, the chapter lists of 6 films, and the sound of 3 films. No moving film could be measured: **the lengths of shots are good first values of ours** (start), not findings.
 
 ## The words
 - **Belief → one dry joke → "but" → the question.** Three ways to open: (a) five years ago all said collapse, now all say triumph, "both could be just as wrong"; (b) eleven troubles in one breath, then "everything is stretched, or overdue"; (c) a grand term, "which sounds very cool. But what does that actually mean?"

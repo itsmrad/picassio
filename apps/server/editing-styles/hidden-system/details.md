@@ -1,6 +1,6 @@
 # The hidden system, in detail
 
-*Measured* numbers come from 33 full-size stills of 11 films, chapter lists, and credits. No moving film could be measured: **all lengths of shots are first values of ours** (start).
+**First version.** *Measured* numbers come from 33 full-size stills of 11 films, chapter lists, and credits. No moving film could be measured: **all lengths of shots are first values of ours** (start).
 
 ## The story
 - Chapters of long films (measured, 6 films): 8 to 14, 84 to 159 s each, the first 56 to 130 s. Their order: the isolated place or the visible oddity → history → the problem → the rule behind it → who pays → the future.
