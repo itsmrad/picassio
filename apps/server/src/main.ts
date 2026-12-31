@@ -12,7 +12,7 @@ import { webApp } from "./web-app.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, runs, events, accounts, assets, projects, webhooks, database } = services;
+const { log, jobs, runs, events, accounts, assets, chats, projects, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
@@ -21,6 +21,7 @@ if (config.ROLE !== "web") {
   services.styleUse.registerJobs();
   registerSmartJobs(services);
   await jobs.start(config.WORKER_CONCURRENCY);
+  chats.goOnForAll().catch((err) => log.warn({ err }, "could not go on with the chats"));
   runs.start();
   await webhooks.start();
   log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");

@@ -4,7 +4,7 @@ import { LANGUAGE_MODELS, type LanguageModelInfo, tokenCost } from "../ai/catalo
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext } from "../ai/spending.ts";
 import { AppError } from "../errors.ts";
-import { ask, CACHED } from "../studio/ask.ts";
+import { ask, CACHED, read } from "../studio/ask.ts";
 import { appErrorIn } from "../studio/runs.ts";
 import type { FinalRequest, GivenPicture } from "./request.ts";
 
@@ -85,8 +85,21 @@ export async function findCheckers(ai: Ai, ownerId: string): Promise<LanguageMod
   );
 }
 
+/** Reads a request without a key and for nothing. Asked only when no model above can be. */
+export interface FreeChecker {
+  isReady(ownerId: string): Promise<boolean>;
+  answer(ownerId: string, rules: string, request: string, signal: AbortSignal): Promise<string>;
+}
+/** Whether nobody but the free one can check what this person asks for. */
+async function isFree(ai: Ai, ownerId: string, free?: FreeChecker): Promise<boolean> {
+  if (!free) return false;
+  const usable = await Promise.all(CHECKING_PROVIDERS.map((p) => ai.hasKey(ownerId, p)));
+  return !usable.includes(true) && (await free.isReady(ownerId));
+}
+
 /** What one check usually costs, by the model that is asked first, and the most, by the dearest. */
-export async function priceOfCheck(ai: Ai, request: Words, ownerId?: string) {
+export async function priceOfCheck(ai: Ai, request: Words, ownerId?: string, free?: FreeChecker) {
+  if (ownerId && (await isFree(ai, ownerId, free))) return { usualUsd: 0, mostUsd: 0 };
   const models = ownerId ? await findCheckers(ai, ownerId) : CHECKERS.slice(0, 1);
   const cacheWrite = estimateTokens({
     prompt: [
@@ -103,23 +116,15 @@ export async function priceOfCheck(ai: Ai, request: Words, ownerId?: string) {
 }
 
 /** Refuses a request for a real person. When nobody can tell, it is refused too. */
-export async function refuseRealPeople(ai: Ai, context: SpendContext, request: Words) {
-  const [model, ...fallbacks] = (await findCheckers(ai, context.ownerId)).map((m) => m.id);
-  const verdict = await ask(
-    {
-      ...{ ai, model: model!, fallbacks, effort: "low", rules: RULES },
-      spend: { ...context, purpose: "check" },
-      request: wordsOf(request),
-      schema: Verdict,
-      maxOutputTokens: MAX_OUTPUT_TOKENS,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    },
-    0,
-  ).catch((error) => {
-    const known = appErrorIn(error);
-    if (known && known.code !== "declined") throw known;
-    return null;
-  });
+export async function refuseRealPeople(
+  ai: Ai,
+  context: SpendContext,
+  request: Words,
+  free?: FreeChecker,
+) {
+  const verdict = (await isFree(ai, context.ownerId, free))
+    ? await askFree(free!, context.ownerId, request)
+    : await askModel(ai, context, request);
   if (!verdict?.value) {
     const message = "We could not check this for real people. Try again, or change the words.";
     throw new AppError(502, "not_checked", message);
@@ -134,4 +139,32 @@ export async function refuseRealPeople(ai: Ai, context: SpendContext, request: W
       ? `This text speaks as a real person${name}. Write about them, not as them.`
       : `This asks for a real person${name}. Describe an invented person instead, without the name.`,
   );
+}
+
+async function askModel(ai: Ai, context: SpendContext, request: Words) {
+  const [model, ...fallbacks] = (await findCheckers(ai, context.ownerId)).map((m) => m.id);
+  return ask(
+    {
+      ...{ ai, model: model!, fallbacks, effort: "low", rules: RULES },
+      spend: { ...context, purpose: "check" },
+      request: wordsOf(request),
+      schema: Verdict,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    },
+    0,
+  ).catch((error) => {
+    const known = appErrorIn(error);
+    if (known && known.code !== "declined") throw known;
+    return null;
+  });
+}
+
+async function askFree(free: FreeChecker, ownerId: string, request: Words) {
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const answer = await free.answer(ownerId, RULES, wordsOf(request), signal).catch((error) => {
+    if (error instanceof AppError) throw error;
+    return "";
+  });
+  return read(answer, { schema: Verdict });
 }

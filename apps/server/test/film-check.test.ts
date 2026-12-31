@@ -47,12 +47,11 @@ afterAll(() => server.close());
 const NEVER = new AbortController().signal;
 const newProject = async () => (await server.services.projects.create(ana.userId, "Film")).id;
 
-async function message(projectId: string, given = "") {
+async function message(projectId: string, asked = "") {
   const jobId = crypto.randomUUID();
   const session = await EditSession.open(server.services, {
-    ...{ ownerId: ana.userId, projectId, groupId: crypto.randomUUID(), jobId },
+    ...{ ownerId: ana.userId, projectId, groupId: crypto.randomUUID(), jobId, asked },
   });
-  session.given = given;
   const run = (name: string, input: object = {}): Promise<ToolResult> => {
     const use = () => {
       const tool = agentTools(server.services).find((t) => t.name === name)!;

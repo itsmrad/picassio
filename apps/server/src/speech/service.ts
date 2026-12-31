@@ -386,7 +386,7 @@ export class Speech {
     );
     if (!(await this.remember(job, true))) {
       await reservation.release();
-      throw new PermanentError("Another worker has taken over.");
+      throw new PermanentError("This was stopped, or another worker has taken over.");
     }
     progress(0.3, "Listening");
     let transcript: Transcript;
@@ -408,13 +408,14 @@ export class Speech {
 
   /**
    * Written down before the sound leaves, so that a later try knows about it. Says false, and writes
-   * nothing, when this run has lost the job to a later one.
+   * nothing, when this run has lost the job to a later one, or somebody has stopped it.
    */
   private async remember(job: Job, sent: boolean): Promise<boolean> {
     const held = and(
       eq(jobTable.id, job.id),
       eq(jobTable.workerId, job.workerId!),
       eq(jobTable.status, "running"),
+      sent ? eq(jobTable.cancelRequested, false) : undefined,
     );
     const rows = await this.deps.database.db
       .update(jobTable)

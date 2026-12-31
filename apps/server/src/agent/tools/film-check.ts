@@ -214,7 +214,7 @@ function verdict(session: EditSession, name: string, check: FilmCheck) {
   };
 }
 
-function faultsOf({ given }: EditSession, { shots, measured, seen }: FilmCheck): Fault[] {
+function faultsOf({ options }: EditSession, { shots, measured, seen }: FilmCheck): Fault[] {
   const reads = new Map([...seen].map(([id, { answer }]) => [id, answer.reads]));
   const judged = shots.flatMap(({ id, startMs }): Fault[] => {
     const answer = seen.get(id)?.answer;
@@ -228,7 +228,7 @@ function faultsOf({ given }: EditSession, { shots, measured, seen }: FilmCheck):
       : "Change its page.";
     return [{ shot: id, atMs: startMs, what, fix, isSure: true }];
   });
-  return [...measured, ...textFaults(shots, given, reads), ...judged].sort(
+  return [...measured, ...textFaults(shots, options.asked, reads), ...judged].sort(
     (a, b) => a.atMs - b.atMs,
   );
 }

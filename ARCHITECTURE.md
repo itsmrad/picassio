@@ -109,7 +109,8 @@ The sounds in `SET_ASIDE` are never chosen for someone, but people can add them.
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
-`stopped` cleans up after a job that failed or was cancelled.
+`stopped` cleans up after a job that failed or was cancelled. When that fails for a cancelled job, the next
+worker does it again.
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
@@ -400,6 +401,28 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing that
   costs money is started (`checkLimit` in `tools/plan.ts`, for every tool that does). A no ends the
   sums that were agreed before in this chat. At a limit the answer orders nothing more, and shows one button for the rest.
+- Inside such an agreement no answer waits long for files. It ends, and keeps in `waitsFor` what is still being
+  made. When all of it is finished, `chats.goOn` (called after each job) starts the next answer, whose
+  question has `context.finished` in place of words of a person. It goes on only while money of the
+  agreement is left and when at least one file is ready, so each time needs something new that was paid
+  for. A stop, a retry, or a password reset ends the wait. What is written meanwhile does not.
+- A plan holds one style and one description of each character and place (`ChatOffer.looks`).
+  `generate_media` puts them word for word before each prompt, also in later answers. A later clip of a
+  character needs a picture to start from, and is looked at before it is placed. The person sees in the chat
+  what is looked at (`file` of a step), so they see the characters before the clips are ordered.
+- A plan also says what the finished video has (`ChatOffer.has`). When an answer ends, the server reads the
+  timeline (`whatIsMissing` in `turn.ts`): a picture as long as the voice, every word of the voice, and
+  each of these parts. For what is missing, the chat goes on by itself, twice at most, with
+  `context.missing`. This ends when nothing is missing (`complete`), or when the person changes something.
+- What a chat had made but did not place is told to each later answer (`mediaNotPlaced`), so that it is
+  not ordered again.
+- A stop ends the spending too (`agent/stopping.ts`): what no service has yet is cancelled and not paid, and
+  the rest is kept. At most as many clips as Modal has machines are sent there at once, so the others can still be cancelled.
+  The stop and the cancelling are saved in one transaction (`cancelOrders`), so there is never one without the
+  other. An order that a worker already has is sent before the stop, or not at all: `sent` is saved under the
+  same lock. What became of the files is said after that. If that fails, `context.stopping` keeps what was found, and
+  the next press, or the next worker, finishes it. The chat stays stopped until the person says "continue", agrees
+  to a price, or tries the answer again, however many messages later.
 - Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same limit.
@@ -410,6 +433,11 @@ because a whole answer can have a thousand. `chat.message` has the whole message
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `study_file` sees and measures a file without the timeline. It uses the measuring part of `style/` and no
+  AI service, so it is free (`style/study.ts`). The result stays with its job, so a video is measured once.
+- To keep faces and places the same, clips start from one picture of each. `show_plan` adds these pictures
+  to the price. `from: ["a12@2.5"]` keeps a moment of a clip as a picture and starts from it, for when
+  only clips can be made.
 - `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
   the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
