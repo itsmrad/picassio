@@ -81,8 +81,11 @@ function OneShot({ film, shot, clip }: { film: Film; shot: Shot; clip?: Clip }) 
   const versions = shot.takes.filter(({ assetId }) => fileOf(assetId)?.status === "ready");
   const words = isLong ? shot.words : shot.words.slice(0, FIRST_WORDS);
   const groups = [
-    { label: "Words", colours: shot.colours.filter(({ isOfWords }) => isOfWords) },
-    { label: "Picture", colours: shot.colours.filter(({ isOfWords }) => !isOfWords) },
+    { label: "Colours of the words", colours: shot.colours.filter(({ isOfWords }) => isOfWords) },
+    {
+      label: "Colours of the picture",
+      colours: shot.colours.filter(({ isOfWords }) => !isOfWords),
+    },
   ];
 
   return (
@@ -96,6 +99,7 @@ function OneShot({ film, shot, clip }: { film: Film; shot: Shot; clip?: Clip }) 
           </p>
         ) : (
           <>
+            {words.length > 0 && <p className="text-sm text-text-2">Words</p>}
             {words.map(({ at, text }, i) => (
               <WordField
                 key={at}
@@ -123,7 +127,7 @@ function OneShot({ film, shot, clip }: { film: Film; shot: Shot; clip?: Clip }) 
                       {colours.map(({ value }, i) => (
                         <ColorField
                           key={value}
-                          label={`${label}, colour ${i + 1}`}
+                          label={`${label}, ${i + 1}`}
                           value={value}
                           onChange={(to) =>
                             to !== value && void change({ colours: [{ from: value, to }] })

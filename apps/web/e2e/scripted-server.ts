@@ -4,7 +4,7 @@
  * formats, so everything around them is the real thing.
  * Playwright starts it. By hand: `PORT=23456 npx tsx e2e/scripted-server.ts` in apps/web, after a build.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,9 +12,12 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { AssetRef, newId, Op, type TranscriptWord } from "@picassio/core";
 import { createApp } from "@picassio/server/app";
+import { EditSession } from "../../server/src/agent/session.ts";
+import { agentTools } from "../../server/src/agent/tools/index.ts";
 import { Assets } from "../../server/src/assets/service.ts";
 import { styleExamples } from "../../server/src/db/schema.ts";
 import { loadConfig } from "../../server/src/env.ts";
+import { registerFilmJobs } from "../../server/src/films/job.ts";
 import { PermanentError } from "../../server/src/jobs/queue.ts";
 import { registerMediaJobs } from "../../server/src/media/index.ts";
 import { createServices } from "../../server/src/services.ts";
@@ -50,6 +53,18 @@ echo picassio-progress:20; sleep 2
 `,
   { mode: 0o755 },
 );
+/** What a film's page loads, without the container: the real player's other half, and our real helpers. */
+const runtime = new URL("../node_modules/@hyperframes/player/dist/", import.meta.url);
+const helpers = new URL("../../server/films/image/", import.meta.url);
+process.env.FAKE_FILM_LIBRARY = join(dataDir, "film-library.json");
+writeFileSync(
+  process.env.FAKE_FILM_LIBRARY,
+  JSON.stringify({
+    "runtime.js": readFileSync(new URL("hyperframe.runtime.iife.js", runtime), "utf8"),
+    "film.js": readFileSync(new URL("film.js", helpers), "utf8"),
+    ...{ "anime.js": "", "world.js": "", "fonts.css": "" },
+  }),
+);
 const services = await createServices(
   loadConfig({
     NODE_ENV: "test",
@@ -59,6 +74,7 @@ const services = await createServices(
     ANTHROPIC_API_KEY: liveKey ?? "scripted",
     PLATFORM_LIMIT_USD: "100",
     YTDLP_PATH: fetchLinks,
+    FILMS_DOCKER: fileURLToPath(new URL("../../server/test/fake-docker.mjs", import.meta.url)),
     ...(process.env.FFMPEG_PATH && { FFMPEG_PATH: process.env.FFMPEG_PATH }),
     ...(process.env.FFPROBE_PATH && { FFPROBE_PATH: process.env.FFPROBE_PATH }),
   }),
@@ -73,6 +89,7 @@ scriptListening();
 registerMediaJobs(services);
 services.styles.registerJobs();
 registerSmartJobs(services);
+registerFilmJobs(services);
 const { projects } = services;
 const create = projects.create.bind(projects);
 let refused = false;
@@ -134,6 +151,21 @@ app.post("/test/project", async (c) => {
     ops: ops.map((op) => Op.parse(op)),
   });
   return c.json({ id: project.id });
+});
+/** A film that the chat wrote and looked at. */
+app.post("/test/film", async (c) => {
+  const session = await services.auth.api.getSession({ headers: c.req.raw.headers });
+  const ownerId = session!.user.id;
+  const { id: projectId } = await services.projects.create(ownerId, "Sea");
+  const run = async (name: string, input: object) => {
+    const place = { ownerId, projectId, groupId: crypto.randomUUID() };
+    const tool = agentTools(services).find((one) => one.name === name)!;
+    const editing = await EditSession.open(services, place);
+    await tool.run(editing, tool.input.parse(input), new AbortController().signal);
+  };
+  await run("film_write", await c.req.json());
+  await run("film_look", {});
+  return c.json({ id: projectId });
 });
 /** A long video without a project, or of another one. */
 app.post("/test/video", async (c) => {

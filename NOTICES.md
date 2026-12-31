@@ -22,4 +22,5 @@ Parts of Picassio made by others, where the licence asks us to say more than the
   copies of GSAP inside it, because the licence of GSAP does not let us hand it on in a program like this one.
   Sources: https://github.com/heygen-com/hyperframes, https://github.com/juliangarnier/anime and
   https://github.com/mrdoob/three.js
+  The player of HyperFrames (`@hyperframes/player`), Apache 2.0, is in the app and plays a draft.
 - **Fonts**: their licences are in `packages/render/fonts/licenses/`.

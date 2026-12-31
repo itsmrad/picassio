@@ -1,6 +1,10 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { ZodType } from "zod";
+import { EditSession } from "../src/agent/session.ts";
+import { findFilm, madeOf } from "../src/agent/tools/films.ts";
 import {
   assets,
   chatMessages,
@@ -13,6 +17,8 @@ import {
   styles,
   styleUses,
 } from "../src/db/schema.ts";
+import { hashOf } from "../src/films/index-page.ts";
+import { saveFilm } from "../src/films/store.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { Plan } from "../src/studio/plan.ts";
@@ -26,7 +32,7 @@ let server: Server;
 let ana: Awaited<ReturnType<Server["signUp"]>>;
 let spec: Spec;
 beforeAll(async () => {
-  server = await testServer();
+  server = await testServer({ FILMS_DOCKER: join(import.meta.dirname, "fake-docker.mjs") });
   ana = await server.signUp("ana");
   spec = (await server.anonymous("GET", "/api/openapi.json")).body;
 });
@@ -403,12 +409,44 @@ test("real answers match what the reference says", async () => {
   await matches("DELETE /styles/:id", `/styles/${style.id}`);
   await matches("GET /sounds", "/sounds");
   await matches("POST /sounds/:id", "/sounds/pop", {});
+  await triesFilms(id, matches);
+
   const described = operations().filter(([name]) => NOTES[name]?.answer);
   expect(described.map(([name]) => name).filter((name) => !tried.has(name))).toEqual([]);
   expect(operations().filter(([name]) => !NOTES[name]?.answer && !NOTES[name]?.answers)).toEqual(
     [],
   );
 });
+
+type Matches = (name: string, path: string, body?: unknown) => Promise<{ [key: string]: string }>;
+
+/** A film as if the chat had written it and looked at it. */
+async function triesFilms(projectId: string, matches: Matches) {
+  const { services } = server;
+  const place = { ownerId: ana.userId, projectId };
+  const shot = { id: "one", line: "Three hearts beat.", page: "<b>Three hearts</b>" };
+  const film = { name: "Sea", shape: "9:16", shared: "" } as const;
+  await saveFilm(services, place, { ...film, shots: [shot] });
+  const session = await EditSession.open(services, { ...place, groupId: "films" });
+  const found = (await findFilm(session, "Sea"))!.film;
+  const seen = hashOf(madeOf(session, found, found.shots[0]!));
+  await saveFilm(services, place, { ...film, shots: [{ ...shot, seen }] });
+  const library = join(services.config.DATA_DIR, "library.json");
+  writeFileSync(library, "{}");
+  vi.stubEnv("FAKE_FILM_LIBRARY", library);
+
+  await matches("GET /projects/:id/films", `/projects/${projectId}/films`);
+  const at = (what: string) => `/projects/${projectId}/films/${found.id}/shots/one/${what}`;
+  const name = (what: string) => `POST /projects/:id/films/:filmId/shots/:shotId/${what}`;
+  await matches(name("play"), at("play"), {});
+  const change = { hash: seen, words: [{ at: 0, text: "Two hearts" }], colours: [] };
+  await matches(name("change"), at("change"), change);
+  const { assetId } = await matches(name("film"), at("film"), {});
+  const ready = { status: "ready", sizeBytes: 1, durationMs: 2000 } as const;
+  await services.database.db.update(assets).set(ready).where(eq(assets.id, assetId!));
+  await matches(name("place"), at("place"), { assetId });
+  vi.unstubAllEnvs();
+}
 
 test("long lists continue from the last one, also when many share a moment", async () => {
   const bea = await server.signUp("bea");

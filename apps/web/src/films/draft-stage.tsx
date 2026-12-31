@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { openTab } from "../dock/open.ts";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useOptions } from "../preview/options.ts";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { Spinner } from "../ui/spinner.tsx";
@@ -188,7 +190,7 @@ function FilmAll({ film }: { film: Film }) {
   const start = async () => {
     setBusy(true);
     try {
-      for (const { id } of drafts)
+      for (const { id } of waiting)
         await filmShot(queries, { projectId, filmId: film.id, shotId: id });
     } catch (error) {
       editor.getState().say((error as Error).message, "error");
@@ -197,7 +199,11 @@ function FilmAll({ film }: { film: Film }) {
   };
   return (
     <Button size="sm" busy={busy || !waiting.length} onClick={start}>
-      {waiting.length ? `Film ${drafts.length} shots` : "Filming"}
+      {waiting.length > 1
+        ? `Film ${waiting.length} shots`
+        : waiting.length
+          ? "Film 1 shot"
+          : "Filming"}
     </Button>
   );
 }
@@ -205,6 +211,8 @@ function FilmAll({ film }: { film: Film }) {
 /** Says that there is a draft. In the middle while the timeline is empty, or else in a corner. */
 export function DraftOffer({ films, isEmpty }: { films: Film[]; isEmpty: boolean }) {
   const refused = useDraft((s) => s.refused);
+  // Another note is in the corner while one track is heard alone.
+  const isBelow = useOptions((s) => !!s.solo);
   const film = films.find((one) => draftsOf(one).length);
   if (!film) return null;
   const drafts = draftsOf(film);
@@ -226,7 +234,12 @@ export function DraftOffer({ films, isEmpty }: { films: Film[]; isEmpty: boolean
   if (key === refused) return null;
   const count = drafts.length === 1 ? "1 shot is" : `${drafts.length} shots are`;
   return (
-    <div className="absolute bottom-2 left-2 flex max-w-[90%] items-center gap-2 rounded-control bg-bg-2 p-1 pl-2 text-sm text-text-1">
+    <div
+      className={cx(
+        "absolute left-2 flex max-w-[90%] items-center gap-2 rounded-control bg-bg-2 p-1 pl-2 text-sm text-text-1",
+        isBelow ? "top-11" : "top-2",
+      )}
+    >
       <span className="truncate">{count} not filmed yet</span>
       {watch}
       <IconButton size="sm" label="Hide" onClick={() => useDraft.setState({ refused: key })}>

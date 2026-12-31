@@ -109,7 +109,10 @@ function coloursIn(page: string): ColourSpan[] {
 const isName = (page: string, name: string) =>
   new RegExp(`\\bid\\s*=\\s*["']?${name}\\b`).test(page);
 
-/** The colours of words first, then those that are there most often. */
+/** Darkness behind everything, which mostly cannot be seen to change. */
+const isNearlyBlack = (hex: string) => partsOfHex(hex).every((part) => part < 40);
+
+/** The colours of words first, then those that are there most often, and what is nearly black last. */
 export function partsOf(page: string) {
   const colours = new Map<string, { value: string; isOfWords: boolean; count: number }>();
   for (const { value, isOfWords } of coloursIn(page)) {
@@ -122,7 +125,12 @@ export function partsOf(page: string) {
   return {
     words: wordsIn(page).map(({ text }, at) => ({ at, text })),
     colours: [...colours.values()]
-      .sort((a, b) => Number(b.isOfWords) - Number(a.isOfWords) || b.count - a.count)
+      .sort(
+        (a, b) =>
+          Number(b.isOfWords) - Number(a.isOfWords) ||
+          Number(isNearlyBlack(a.value)) - Number(isNearlyBlack(b.value)) ||
+          b.count - a.count,
+      )
       .slice(0, MOST_COLOURS)
       .map(({ value, isOfWords }) => ({ value, isOfWords })),
   };
