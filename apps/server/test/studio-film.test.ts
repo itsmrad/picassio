@@ -639,6 +639,11 @@ test("what cannot be made is refused before anything is paid", async () => {
     "missing",
   );
   expect(await refused({ recipe, clipModel: "fal/muse-image-2" })).toContain("cannot make");
+  world.services.config.LOCAL_VOICES = true;
+  const voice = { model: "server-voice/phonon", voice: "finn" };
+  const inHindi = await refused({ recipe }, { voice, language: "hi" });
+  world.services.config.LOCAL_VOICES = false;
+  expect(inHindi).toContain("cannot speak the language of this film");
 });
 
 test("the shots keep the lengths and parts of the reference", () => {

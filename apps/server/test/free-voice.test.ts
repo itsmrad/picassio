@@ -9,7 +9,7 @@ import { assets, usage } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import type { Making } from "../src/generate/maker.ts";
 import { Ffmpeg } from "../src/media/ffmpeg.ts";
-import { ENGINES } from "../src/speech/engines.ts";
+import { ENGINES, filesFor } from "../src/speech/engines.ts";
 import { fetchFiles } from "../src/speech/fetch-files.ts";
 import { finishVoice } from "../src/speech/finish.ts";
 import * as freeVoice from "../src/speech/free-voice.ts";
@@ -308,6 +308,16 @@ describe("a voice", () => {
     expect(transcript!.words.map((w) => w.text)).toEqual(["Run!"]);
   });
 
+  test("each engine has a folder of its own, next to the model that listens", () => {
+    ENGINES.second = { ...ENGINES.phonon! };
+    const [first, second] = ["phonon", "second"].map((id) =>
+      filesFor(id, "finn").map((file) => file.path),
+    );
+    delete ENGINES.second;
+    expect(first!.filter((path) => second!.includes(path))).toEqual(["ear.onnx"]);
+    expect(first).toContain("phonon/config.json");
+  });
+
   test("each has its own name, and says how it sounds and that it speaks English", () => {
     expect(new Set(FREE_VOICES.map((v) => v.id)).size).toBe(FREE_VOICES.length);
     for (const voice of FREE_VOICES) {
@@ -323,7 +333,7 @@ test.runIf(existsSync(join(models, "ear.onnx")))(
   "the real model says the words, and stops when it is told to",
   async () => {
     const never = new AbortController().signal;
-    await fetchFiles(models, ENGINES.phonon!.files("finn"), {
+    await fetchFiles(models, filesFor("phonon", "finn"), {
       what: "voice",
       signal: never,
       say: () => {},
@@ -351,7 +361,7 @@ describe("on a server", () => {
   let read: string[] = [];
 
   beforeAll(async () => {
-    server = await testServer({ LOCAL_VOICES: "true", LOCAL_VOICES_A_DAY: "3" });
+    server = await testServer({ LOCAL_VOICES: "true", LOCAL_VOICE_LETTERS_A_DAY: "200" });
     vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
       const checked = findsNobody(String(input), init);
       if (checked) {
@@ -463,14 +473,24 @@ describe("on a server", () => {
     expect(calls).toEqual([]);
   });
 
-  test("each person has a number for a day", async () => {
-    const made = await Promise.all(
-      ["one", "two", "three", "four"].map((prompt) => generate({ prompt })),
-    );
-    expect(made.map((m) => m.status).sort()).toEqual([201, 201, 201, 429]);
+  test("each person has a number of letters for a day, as they are said", async () => {
+    // 80 letters as it is said.
+    const prompt = `It was $5. ${"a".repeat(80 - "It was five dollars. ".length)}`;
+    const made = await Promise.all([1, 2, 3, 4].map(() => generate({ prompt })));
+    expect(made.map((m) => m.status).sort()).toEqual([201, 201, 429, 429]);
     const { error } = made.find((m) => m.status === 429)!.body;
-    expect(error.message).toContain("3 free voices in 24 hours");
-    await Promise.all(made.flatMap(({ body }) => (body.id ? [settled(body.id)] : [])));
+    expect(error.message).toContain("200 letters in 24 hours");
+    const short = await generate({ prompt: "This one still fits." });
+    expect(short.status).toBe(201);
+    await Promise.all([...made, short].flatMap(({ body }) => (body.id ? [settled(body.id)] : [])));
+  });
+
+  test("a text without a word is refused before anything is done", async () => {
+    for (const prompt of ["...", "🙂 🙂", "[laughs]"]) {
+      const { status, body } = await generate({ prompt });
+      expect([status, body.error?.message]).toEqual([422, "There are no words to say."]);
+    }
+    expect([read, wishes]).toEqual([[], []]);
   });
 
   test("cancelling stops it, and a server that is not set up does not offer it", async () => {

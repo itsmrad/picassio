@@ -441,7 +441,7 @@ export class Generate {
     const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
     const aDay: Partial<Record<string, number>> = {
       server: config.LOCAL_PICTURES_A_DAY,
-      "server-voice": config.LOCAL_VOICES_A_DAY,
+      "server-voice": config.LOCAL_VOICE_LETTERS_A_DAY,
     };
     const { id: usageId } = await spending.reserve(context, {
       provider: model.provider,
@@ -449,6 +449,7 @@ export class Generate {
       paidBy,
       maxUsd: mostUsd,
       mostPerDay: aDay[model.provider],
+      ...(model.provider === "server-voice" && { letters: unitsOf(request).characters }),
     });
     const about = { request, ...(checked && { checked }), context: rest };
     return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
@@ -739,6 +740,9 @@ export class Generate {
     const sent = model.kind === "voice" ? saidBy(request).text : fullPrompt(request);
     if (sent.length > model.maxPrompt) {
       refuse(`${label} takes up to ${model.maxPrompt.toLocaleString("en")} characters.`);
+    }
+    if (model.kind === "voice" && !/[\p{L}\p{N}]/u.test(sent.replace(/\[[^\]]*\]/g, " "))) {
+      refuse("There are no words to say.");
     }
     const problem = problemWithRoles(model, input);
     if (problem) refuse(problem);
