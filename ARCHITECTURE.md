@@ -377,7 +377,21 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   has read it again, even if the change had nothing to do with the edit before.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
-- An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
+- How much an answer may use is each person's choice (`access/usage-limits.ts`, Settings, Usage limits). It is
+  read when an answer begins. A linked program has no limit unless its owner sets one, and what whoever
+  runs a server for others allows (`machineLimit`, `PER_MINUTE`) stays above any choice. An answer that
+  such a limit stopped ends as `done` with `your_limit`, and the chat shows a button to Settings.
+- A program that says nothing is looked at every 5 minutes, and ended only after 6 looks in a row
+  without any sign of life (`SILENCE`). Waiting for one of our tools is one.
+- An answer with a key stops at 80 steps or $0.50 by default. Whatever a person chose, the server's own key
+  pays at most $0.50 for an answer and $1 for what is made for it (`sharedLimitUsd`). One that reached a
+  limit, or whose provider got busy or silent after the first step, ends as `done` with `cut_off`, because
+  its work is kept. The next one gets what its tools had told it (`agent/learned.ts`), also after a stop or
+  a failure.
+- Claude through OpenRouter speaks Anthropic's own format, so caching, thinking, and pictures are the same
+  as with a key of Anthropic. For all others a picture from a tool follows as a message
+  (`picturesAfterTools`), because their format takes only text there.
+- One person has at most three answers written at once. If a worker
   dies, the next one is told what is already done, exports and new media too. Trying an answer again
   takes its edits back but keeps what was paid for. The new try is told to use that, and has a budget of
   its own.

@@ -106,7 +106,7 @@ export async function makeClips(services: Services, context: JobContext) {
   // The worker that had this job before may have died in the middle of a call.
   if (job.attempts > 1) await spending.closeJobs(job.id);
   const work = job.payload as unknown as Work;
-  const { assetId, aspect, captionStyle, runId, runLimitUsd, budgetId } = work;
+  const { assetId, aspect, captionStyle, runId, runLimitUsd, budgetId, sharedLimitUsd } = work;
   try {
     if (!work.found) {
       await listen(services, context);
@@ -114,7 +114,7 @@ export async function makeClips(services: Services, context: JobContext) {
       const asset = await assets.get(assetId, job.ownerId);
       const found = await findHighlights(services, asset, {
         ...{ job, signal, wishes: Wishes.parse(work) },
-        run: { runId, runLimitUsd, budgetId },
+        run: { runId, runLimitUsd, budgetId, sharedLimitUsd },
       });
       await remember(services, job, { found });
     }
@@ -133,7 +133,8 @@ const workOf = (job: Job) => job.payload as unknown as Work;
 async function listen(services: Services, { job, signal, progress }: JobContext) {
   const { assets, jobs, speech } = services;
   const { ownerId } = job;
-  const { assetId, language, runId, runLimitUsd, budgetId, listening } = workOf(job);
+  const { assetId, language, runId, runLimitUsd, budgetId, sharedLimitUsd, listening } =
+    workOf(job);
   if ((await assets.get(assetId, ownerId)).transcript) return;
   const theirs = { type: "asset.transcribe", ownerId, payload: { assetId } };
   const known = listening ? await jobs.get(listening, ownerId) : await jobs.unfinished(theirs);
@@ -141,7 +142,7 @@ async function listen(services: Services, { job, signal, progress }: JobContext)
     known ??
     (await speech.transcribe(assetId, ownerId, {
       language: language ?? undefined,
-      ...{ runId, runLimitUsd, budgetId },
+      ...{ runId, runLimitUsd, budgetId, sharedLimitUsd },
     }));
   if (!known) await remember(services, job, { listening: started.id });
   const done = await ended(services, started, signal, (part) =>

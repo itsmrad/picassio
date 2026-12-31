@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import { machineLimit } from "./access/usage-limits.ts";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./env.ts";
 import { registerMediaJobs } from "./media/index.ts";
@@ -18,7 +19,7 @@ if (config.ROLE !== "web") {
   services.styles.registerJobs();
   services.styleUse.registerJobs();
   registerSmartJobs(services);
-  await jobs.start(config.WORKER_CONCURRENCY);
+  await jobs.start(config.WORKER_CONCURRENCY, machineLimit(config, config.WAITING_JOBS, 16));
   runs.start();
   await webhooks.start();
   log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");

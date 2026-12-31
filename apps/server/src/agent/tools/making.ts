@@ -259,8 +259,11 @@ export const exportVideo = defineTool({
       const text = "The API key that sent this message may not export. Tell the user.";
       throw new AppError(403, "missing_scope", text);
     }
-    if ((await session.startedExports()).length >= MAX_EXPORTS_PER_MESSAGE) {
-      const text = `One message can start ${MAX_EXPORTS_PER_MESSAGE} exports, and they are started. Tell the user that more can be started under Export in the editor.`;
+    const most = session.options.isProgram
+      ? session.limits.program.exports
+      : MAX_EXPORTS_PER_MESSAGE;
+    if (most !== null && (await session.startedExports()).length >= most) {
+      const text = `One message can start ${most === 1 ? "1 export" : `${most} exports`}, and no more now. Tell the user that more can be started under Export in the editor.`;
       throw new AppError(429, "too_many_exports", text);
     }
     const parsed = ExportSettings.safeParse({

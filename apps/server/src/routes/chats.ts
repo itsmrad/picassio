@@ -15,6 +15,8 @@ import { valid } from "./valid.ts";
 
 /** Measured in docs/benchmarks/editing-agent.md. */
 const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
+/** The same model for people whose only key is one of OpenRouter. */
+const DEFAULT_ROUTED = "openrouter/anthropic/claude-haiku-5.5";
 const OTHER_COMPUTER =
   "This uses a subscription on the computer that runs Picassio, so it works only there.";
 const inChat = { param: "id" };
@@ -73,10 +75,12 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
         unavailable: m.available
           ? null
           : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
-        note: null,
+        note: m.sees === false ? "It cannot see pictures." : null,
         limits: null,
       }));
-      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local.flat()] });
+      const canAnswer = (id: string) => models.some((m) => m.id === id && !m.unavailable);
+      const usual = [DEFAULT_MODEL, DEFAULT_ROUTED].find(canAnswer) ?? DEFAULT_MODEL;
+      return c.json({ default: usual, models: [...models, ...local.flat()] });
     })
     .get(
       "/",

@@ -42,7 +42,7 @@ export type Run = typeof runs.$inferSelect;
 export type RunTask = typeof runTasks.$inferSelect;
 type Data = Record<string, unknown>;
 /** Whose limit refused a paid call: the codes of the errors with status 402. */
-type Limit = "run_limit" | "key_limit" | "platform_limit" | "no_credit";
+type Limit = "run_limit" | "key_limit" | "platform_limit" | "your_limit" | "no_credit";
 /** A task without what it was given and what it made, which can be large. */
 type TaskState = Omit<RunTask, "input" | "output">;
 

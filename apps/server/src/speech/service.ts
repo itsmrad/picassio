@@ -337,7 +337,7 @@ export class Speech {
     { signal, progress }: Pick<JobContext, "signal" | "progress">,
   ) {
     const work = job.payload as unknown as TranscribeWork;
-    const { language, runId, runLimitUsd, budgetId, provider } = work;
+    const { language, runId, runLimitUsd, budgetId, sharedLimitUsd, provider } = work;
     const { ai, assets, spending } = this.deps;
     const { ownerId, id: jobId, workerId } = job;
     const done = async (transcript: Transcript) => {
@@ -366,7 +366,7 @@ export class Speech {
     const reservation = await spending.reserve(
       {
         ...{ ownerId, projectId: job.projectId, purpose: "transcript" },
-        ...{ runId, runLimitUsd, budgetId, jobId, workerId },
+        ...{ runId, runLimitUsd, budgetId, sharedLimitUsd, jobId, workerId },
       },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
     );

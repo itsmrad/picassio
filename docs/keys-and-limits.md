@@ -24,7 +24,15 @@ Every paid AI call first sets money aside, and is refused if it could pass a lim
 
 - the monthly limit of an API key,
 - the budget of a run (a video made in steps),
+- what you set for one message and for one month under **Settings**, then **Usage limits**,
 - `PLATFORM_LIMIT_USD` (5 by default): the most the server's own provider key may ever spend.
+
+**Usage limits** are your own. Claude Code and Codex run on your plan, so they have no limit until you choose
+one: Low, Normal, High, or your own numbers. They can also stop when a part of your plan is left. For paid
+services, Normal is $1.50 for one message: a third of it for the answer, the rest for what is made. The
+chat can show a plan with its price first. When you agree to it, that sum counts for the work instead of the
+limit for one message, but never passes your limit for the month. The month counts what your own keys
+cost. An API key can neither see nor change any of this, and keeps its own limit.
 
 If a call is cut off and nobody knows whether it was charged, Picassio counts it in full.
 
