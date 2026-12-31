@@ -161,22 +161,48 @@ function wasSaid(words: string[], recorded: string[]): boolean {
 /** Hindi digits as others. */
 const withDigits = (text: string) =>
   text.replace(/[०-९]/g, (digit) => String(digit.charCodeAt(0) - 0x966));
-/** A telephone number, however it is divided. */
-const LONG_NUMBER = /\d(?:[\s-]?\d){6,}/g;
+/** Seven digits or more on one line, however they are divided. Another number can stand beside the telephone number. */
+const LONG_NUMBER = /\+?\d(?:(?:[ \t\u00a0]?[-–()][ \t\u00a0]?|[. \t\u00a0])?\d){6,}/g;
+/** A telephone number with its area has so many digits. */
+const WHOLE_NUMBER = 10;
 const digitsOf = (number: string) => number.replace(/\D/g, "");
+/** With or without +91, 0, or 1 before it. */
+const withoutCountry = (digits: string) => digits.replace(/^(?:91|0|1)(?=\d{10}$)/, "");
+
+/** All of a long number, and each row of its groups that is long enough to be a telephone number. */
+function phonesIn(run: string) {
+  const groups = [...run.matchAll(/\d+/g)];
+  return groups.flatMap((first, from) =>
+    groups
+      .slice(from)
+      .map((last, i) => {
+        const [start, end] = [first.index, last.index + last[0].length];
+        const isAll = from === 0 && i === groups.length - 1;
+        return { start, end, isAll, digits: digitsOf(run.slice(start, end)) };
+      })
+      .filter(({ isAll, digits }) => isAll || digits.length >= WHOLE_NUMBER),
+  );
+}
+
+/** The text without the telephone numbers that the user gave. */
+function withoutPhones(text: string, given: string): string {
+  const known = (given.match(LONG_NUMBER) ?? []).flatMap(phonesIn).map(({ digits }) => digits);
+  return text.replace(LONG_NUMBER, (run) => {
+    const phone = phonesIn(run).find(({ digits, isAll }) =>
+      known.some(
+        (one) => withoutCountry(one) === withoutCountry(digits) || (isAll && one.endsWith(digits)),
+      ),
+    );
+    if (!phone) return run;
+    const before = run.slice(0, phone.start).replace(/(?:\+\d{1,3}|(?<!\d)(?:91|0|1))?\D*$/, "");
+    return `${before} ${run.slice(phone.end)}`;
+  });
+}
 
 /** Figures that stand nowhere in what the user gave. */
 function numbersNobodyGave(texts: string[], { given, transcript = "" }: Known): string[] {
   const all = withDigits(`${given}\n${transcript}`);
   const known = figuresIn(all);
-  const long = (all.match(LONG_NUMBER) ?? []).map(digitsOf);
-  // With or without +91.
-  const withoutLong = (text: string) =>
-    withDigits(text).replace(LONG_NUMBER, (number) =>
-      long.some((one) => one.endsWith(digitsOf(number)) || digitsOf(number).endsWith(one))
-        ? ""
-        : number,
-    );
   const everywhere = known.flatMap((figure) => figure.units);
   const isHarmless = ({ text, values, units }: Figure) =>
     PART.test(text) ||
@@ -188,7 +214,7 @@ function numbersNobodyGave(texts: string[], { given, transcript = "" }: Known): 
         sameUnit(one.units, figure.units, everywhere),
     );
   const strange = texts
-    .flatMap((text) => figuresIn(withoutLong(text)))
+    .flatMap((text) => figuresIn(withoutPhones(withDigits(text), all)))
     .filter((figure) => !isHarmless(figure) && !wasGiven(figure));
   return [...new Set(strange.map(({ text, units }) => [text, ...units.slice(0, 1)].join(" ")))];
 }
