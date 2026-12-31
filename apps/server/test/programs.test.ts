@@ -297,8 +297,12 @@ test("the list says whose money it is, and why a program cannot answer", async (
   Object.assign(config, { CLAUDE_PATH: "/nowhere/claude", CODEX_PATH: "false" });
   try {
     const [claude, codex] = await list();
-    expect(claude.unavailable).toBe("Claude Code is not installed on this computer.");
+    expect(claude.unavailable).toBe(
+      "Claude Code is not installed on this computer. Install it, then sign in.",
+    );
+    expect(claude.command).toBe("npm install --global @anthropic-ai/claude-code");
     expect(codex.unavailable).toContain("Codex is not signed in.");
+    expect(codex.command).toBe("false login");
     const { ask, answered } = await newChat();
     await ask(PROGRAMS[0]!, []);
     expect(await answered()).toMatchObject({ status: "failed", errorCode: "no_program" });

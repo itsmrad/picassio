@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
-import { AppError, PlainError } from "../errors.ts";
+import { PlainError } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { imageName, needFilms } from "./setup.ts";
 
 /**
  * Pages that a model wrote run only in here: a container without a network, without rights, and with
@@ -28,17 +27,10 @@ const PAGE = { seconds: 30, maxBytes: 200_000 };
 const GRACE_SECONDS = 10;
 const KEPT_LOG = 4000;
 
-const PACKAGE = fileURLToPath(new URL("../../films/image/package.json", import.meta.url));
-let image: Promise<string> | undefined;
-const imageName = () => {
-  image ??= readFile(PACKAGE, "utf8").then((text) => `picassio-films:${JSON.parse(text).version}`);
-  return image;
-};
-
 type Needs = Pick<Services, "config" | "log">;
 const NEVER = new AbortController().signal;
 
-/** Ends with its code, or `undefined` when there is no such program. */
+/** Ends with its code. */
 function run(
   program: string,
   args: string[],
@@ -51,20 +43,13 @@ function run(
     log = (log + data).slice(-KEPT_LOG);
     heard?.(log);
   });
-  const code = new Promise<number | null | undefined>((resolve, reject) => {
+  const code = new Promise<number | null>((resolve, reject) => {
     child.on("close", resolve);
-    child.on("error", (error: NodeJS.ErrnoException) =>
-      error.code === "ENOENT" ? resolve(undefined) : reject(error),
-    );
+    child.on("error", reject);
   });
   return Promise.all([code, pipeline(child.stdout, to)]).then(([ended]) => ({ code: ended, log }));
 }
 
-async function textOf(program: string, args: string[]) {
-  const chunks: Buffer[] = [];
-  const { code } = await run(program, args, collect(chunks));
-  return { code, text: Buffer.concat(chunks).toString() };
-}
 const collect = (chunks: Buffer[]) =>
   new Writable({
     write(chunk, _encoding, done) {
@@ -72,21 +57,6 @@ const collect = (chunks: Buffer[]) =>
       done();
     },
   });
-
-/** Says in plain words what a person has to do before films can be made here. */
-export async function needFilms({ config }: Pick<Services, "config">): Promise<{ cores: number }> {
-  const docker = config.FILMS_DOCKER;
-  const { code, text } = await textOf(docker, ["info", "--format", "{{.NCPU}}"]);
-  const cores = Number(text.trim());
-  const refuse = (what: string) => new AppError(503, "no_films", `${what}, then say go on.`);
-  if (code === undefined) throw refuse("Films need Docker. Install it, open it");
-  if (code || !cores) throw refuse("Films need Docker, and it is not running. Open it");
-  const found = await textOf(docker, ["image", "inspect", "--format", "ok", await imageName()]);
-  if (found.code) {
-    throw refuse("Films are not set up yet. Run scripts/install-films in Picassio's folder once");
-  }
-  return { cores };
-}
 
 interface Work {
   /** The folder of one shot. */
@@ -147,7 +117,7 @@ async function inContainer(
     throw error;
   } finally {
     // Ending the command leaves its container running.
-    await textOf(config.FILMS_DOCKER, ["rm", "--force", name]);
+    await run(config.FILMS_DOCKER, ["rm", "--force", name], collect([]));
   }
 }
 

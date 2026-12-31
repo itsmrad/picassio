@@ -17,8 +17,9 @@ import type { FilmShot } from "../../db/schema.ts";
 import { AppError, PlainError } from "../../errors.ts";
 import { GUIDES, guidePage } from "../../films/guide.ts";
 import { FPS, filesOf, hashOf, inFolder, type Made, SIZES } from "../../films/index-page.ts";
-import { AT_ONCE, inWords } from "../../films/job.ts";
-import { besideEachOther, lookAtShot, needFilms } from "../../films/locked.ts";
+import { inWords } from "../../films/job.ts";
+import { besideEachOther, lookAtShot } from "../../films/locked.ts";
+import { needFilms } from "../../films/setup.ts";
 import {
   type Film,
   filming,
@@ -28,6 +29,7 @@ import {
   type Take,
   takesOf,
 } from "../../films/store.ts";
+import { filmingTime, HEAVY, secondsLeft, timeToFilm, usualMinutes } from "../../films/time.ts";
 import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
@@ -35,10 +37,6 @@ import { LETTERS_A_SECOND } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { ASK_EVERY_MS, patienceMs } from "./waiting.ts";
 
-/** Seconds that one picture takes besides its drawing, and the browsers that draw a shot. */
-const [PER_PICTURE, BROWSERS] = [0.2, 2];
-/** Seconds for drawing one picture. More makes a person wait for many minutes. */
-const HEAVY = 1.2;
 const NEVER = new AbortController().signal;
 const MAX_PAGE = 60_000;
 const MOST_SHOTS = 40;
@@ -68,10 +66,13 @@ export const filmGuide = defineTool({
     "How to make a film from nothing: moving pictures that you write as pages, and that this computer films for free. Read it before anything else when the user wants a new video, a scene, or an animation, or wants a shot of such a film changed. Without page, the order of the work and all that a shot can use. Then read the pages that fit the film.",
   input: z.object({ page: z.enum(GUIDES).optional() }),
   does: "read",
-  async run({ services }, { page }) {
+  async run({ services, options }, { page }) {
     await needFilms(services);
-    const text = await guidePage(services, page);
-    return { text, said: page ? `Read the guide: ${page}` : "Read how films are made" };
+    const guide = await guidePage(services, page);
+    if (page) return { text: guide, said: `Read the guide: ${page}` };
+    const minutes = await usualMinutes(services, options.ownerId);
+    const text = `${guide}\n\nHere 30 seconds of film take about ${minutes} min from the request to the end, and a longer film longer. For a new film, tell the user in one short line before you begin.`;
+    return { text, said: "Read how films are made" };
   },
 });
 
@@ -343,8 +344,9 @@ export const filmRender = defineTool({
       if (!left.length || Date.now() > until) break;
       const jobs = await filming(services, options);
       const shots = left.map(({ shot, made }) => {
-        const { progress = 0, startedAt } = jobs.get(takeOf.get(shot.id)!.assetId) ?? {};
-        return { seconds: made.duration, progress, startedAt };
+        const job = jobs.get(takeOf.get(shot.id)!.assetId);
+        const { progress, startedAt } = job ?? { progress: 1 };
+        return { seconds: made.duration, draws: shot.draws, progress, startedAt };
       });
       const wait = secondsLeft(shots);
       const toGo = `Filming, ${left.length} ${left.length === 1 ? "shot" : "shots"} left`;
@@ -372,31 +374,13 @@ export const filmRender = defineTool({
   },
 });
 
-const filmingTime = (seconds: number, draws: number) =>
-  (seconds * FPS * (draws + PER_PICTURE)) / BROWSERS;
-
 const tooHeavy = (seconds: number, draws: number) =>
   `It takes ${draws.toFixed(1)} s to draw one picture, so filming this shot takes ${inWords(filmingTime(seconds, draws))}. Make it lighter before you film it, to less than ${HEAVY} s, as the guide says under "Light work".`;
 
 /** So that nobody waits without knowing. While it films, there is a better guess. */
 function howLong(shots: (FilmShot & { seconds: number })[]) {
   const isNew = shots.filter(({ seen, placed }) => !placed || seen !== placed);
-  const work = isNew.reduce((sum, s) => sum + filmingTime(s.seconds, s.draws ?? HEAVY), 0);
-  const wait = inWords(work / Math.max(1, Math.min(AT_ONCE, isNew.length)));
-  return `Filming will take ${wait} here: tell the user in one short line before you begin.`;
-}
-
-/** How long all shots still take, as those that are being filmed now show it. */
-export function secondsLeft(
-  shots: { seconds: number; progress: number; startedAt?: Date | null }[],
-  now = Date.now(),
-) {
-  const begun = shots.filter(({ progress, startedAt }) => startedAt && progress > 0.1);
-  if (!begun.length) return undefined;
-  const worked = begun.reduce((sum, { startedAt }) => sum + now - startedAt!.getTime(), 0) / 1000;
-  const filmed = begun.reduce((sum, { seconds, progress }) => sum + seconds * progress, 0);
-  const toFilm = shots.reduce((sum, { seconds, progress }) => sum + seconds * (1 - progress), 0);
-  return (toFilm * (worked / filmed)) / begun.length;
+  return `Filming will take ${inWords(timeToFilm(isNew))} here: tell the user in one short line before you begin.`;
 }
 
 /** One picture of each shot, because a figure that comes back has to be the same figure. */

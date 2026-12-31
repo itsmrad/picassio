@@ -531,8 +531,29 @@ const ChatMessage = z.strictObject({
   durationMs: z.int().nullable(),
   createdAt: date,
 });
+const FilmSetup = z.union([
+  z.strictObject({ offered: z.literal(false) }),
+  z.strictObject({
+    offered: z.literal(true),
+    ready: z.boolean(),
+    missing: z
+      .strictObject({
+        text: z.string().describe("What to do first."),
+        command: z.string().optional().describe("What to run in a terminal."),
+        link: z.strictObject({ text: z.string(), url: z.string() }).optional(),
+        button: z.string().optional().describe("Only in the app: it sets films up."),
+      })
+      .nullable(),
+    building: z
+      .strictObject({ share: z.number().describe("0 to 1."), doing: z.string() })
+      .nullable(),
+    failed: nullableText.describe("Why setting up did not work."),
+    minutes: z.number().describe("How long 30 seconds of film take here, from request to end."),
+  }),
+]);
 const ChatModels = z.strictObject({
   default: z.string(),
+  hint: nullableText.describe("Another way to get answers on your own computer."),
   models: z.array(
     z.strictObject({
       id: z.string(),
@@ -548,6 +569,7 @@ const ChatModels = z.strictObject({
         .enum(["key", "subscription"])
         .describe("subscription: a program on your own computer, with your own sign-in."),
       unavailable: nullableText.describe("Why it cannot answer now."),
+      command: nullableText.describe("What to run in a terminal, so that it can."),
       note: nullableText.describe("What it is good for."),
       limits: z
         .strictObject({
@@ -1031,6 +1053,11 @@ export const NOTES: Record<string, Note> = {
     about:
       "Name them by key. Steps that build on them are done again too. Once the video is on the timeline, only voices, drawings, pictures, or the review can be done again. This can cost money.",
     answer: Run,
+  },
+  "GET /films/setup": {
+    title: "Ask whether films can be made",
+    about: "Films from nothing, which the chat makes. Only for Picassio on your own computer.",
+    answer: FilmSetup,
   },
   "GET /chats/models": { title: "List models for chats", answer: ChatModels },
   "GET /chats": { title: "List a project's chats", answer: z.array(Chat) },

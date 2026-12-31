@@ -77,6 +77,9 @@ export interface Program {
   path: "CLAUDE_PATH" | "CODEX_PATH";
   /** Succeeds when someone is signed in. We never look at who, or at the sign-in itself. */
   signedIn: string[];
+  /** Commands that a person copies: to get it, and what comes after its name to sign in. */
+  install: string;
+  signIn: string;
   /** Where it reads a token that a person made for it, if it takes one. */
   tokenEnv?: string;
   /** More to turn off, for what has no argument. */
@@ -98,6 +101,8 @@ const PROGRAMS: Program[] = [
       { id: "haiku", name: "Haiku", note: "For quick, simple edits. Uses your plan slowest." },
     ],
     signedIn: ["auth", "status"],
+    install: "npm install --global @anthropic-ai/claude-code",
+    signIn: "auth login",
     tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
     // It reads files named "@/like/this" in a request, even without any tools.
     env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1", MCP_TOOL_TIMEOUT: `${TOOL_SECONDS}000` },
@@ -136,6 +141,8 @@ const PROGRAMS: Program[] = [
     name: "Codex",
     path: "CODEX_PATH",
     signedIn: ["login", "status"],
+    install: "npm install --global @openai/codex",
+    signIn: "login",
     args: (url, instructions) => [
       ...["exec", "--json", "--ephemeral", "--skip-git-repo-check"],
       ...["--ignore-user-config", "--ignore-rules", "--sandbox", "read-only"],
@@ -251,9 +258,16 @@ function environment(extra: NodeJS.ProcessEnv = {}) {
   };
 }
 
-const missing = ({ name }: Program) => `${name} is not installed on this computer.`;
+const missing = ({ name }: Program) =>
+  `${name} is not installed on this computer. Install it, then sign in.`;
 const signedOut = ({ name, tokenEnv }: Program) =>
   `${name} is not signed in. Open it in a terminal and sign in${tokenEnv ? ", or add a token in Settings" : ", and come back"}.`;
+
+/** What to copy into a terminal, for a reason that `whyUnavailable` gave. */
+export function commandFor(program: Program, config: Config, why: string | null) {
+  if (why === missing(program)) return program.install;
+  return why === signedOut(program) ? `${config[program.path]} ${program.signIn}` : null;
+}
 
 const checks = new Map<string, { at: number; answer: Promise<string | null> }>();
 /** shortcut: known to this process only, keep it in Postgres when chats are answered by another one. */
@@ -324,6 +338,8 @@ function whyNotReady(program: Program, config: Config, hasToken: boolean): Promi
     });
   });
   checks.set(name, { at: Date.now(), answer });
+  // Whoever signs in now does not wait.
+  void answer.then((why) => why && checks.delete(name));
   return answer;
 }
 

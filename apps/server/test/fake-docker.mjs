@@ -2,7 +2,7 @@
 // Stands in for Docker with the film image: takes the same commands, runs no page, and makes a plain video
 // in the colour that the page names. What a page can do in the real container is tested in films-locked.test.ts.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,10 +17,33 @@ const answer = (data) => process.stdout.write(data);
 
 if (args[0] === "info") {
   if (process.env.FAKE_DOCKER === "stopped") process.exit(1);
-  answer("4\n");
+  if (process.env.FAKE_DOCKER === "no rights") {
+    console.error(
+      "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+    );
+    process.exit(1);
+  }
+  answer(`4 ${process.env.FAKE_DOCKER_ROOT ?? ""}\n`);
+} else if (args[0] === "image" && args[1] === "ls") {
+  if (process.env.FAKE_DOCKER === "old image") answer("8ad57862d20f\n");
 } else if (args[0] === "image") {
-  if (process.env.FAKE_DOCKER === "no image") process.exit(1);
+  if (["no image", "old image"].includes(process.env.FAKE_DOCKER)) {
+    const { FAKE_DOCKER_BUILT: built } = process.env;
+    if (!built || !existsSync(built)) process.exit(1);
+  }
   answer("ok\n");
+} else if (args[0] === "build") {
+  const { FAKE_DOCKER_BUILD: script, FAKE_DOCKER_BUILT: built } = process.env;
+  console.error("#7 [ 2/11] RUN apt-get update");
+  console.error("#12 [ 7/11] RUN npm install --global bun@1.4.4 && bun install");
+  // Until the test has seen how far it is.
+  while (existsSync(`${built}.wait`))
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  if (script) {
+    console.error(script);
+    process.exit(1);
+  }
+  writeFileSync(built, "");
 } else if (args[0] === "run") {
   const folder = args.find((a) => a.startsWith("type=bind"))?.match(/src=([^,]+)/)[1];
   const what = args.slice(args.findIndex((a) => a.startsWith("picassio-films:")) + 1);
