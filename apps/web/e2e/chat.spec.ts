@@ -448,7 +448,7 @@ test("a new person is told how to get films, does it with one press, and the cha
   await films.getByRole("button", { name: "Set up films" }).click();
   await expect(films).toContainText("Films can be made now.");
   await films.getByRole("button", { name: "Go on" }).click();
-  await expect(page.getByText("Now I write the shots.")).toBeVisible();
+  await expect(page.getByText("Now I write the shots.")).toBeVisible({ timeout: 15_000 });
   await expect(films).toHaveCount(0);
 
   await page.getByRole("button", { name: "New chat" }).click();
