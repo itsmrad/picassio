@@ -5,7 +5,7 @@ import { type Clip, clipEnd } from "@picassio/core";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
-import { secondsLeft } from "../src/agent/tools/films.ts";
+import { neverMore, secondsLeft } from "../src/agent/tools/films.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
 import { labelOf, removeLeft } from "../src/films/locked.ts";
@@ -388,4 +388,14 @@ test("the time that is left counts all shots, also those that nobody films yet",
   const begun = { seconds: 4, progress: 0.5, startedAt: new Date(0) };
   expect(secondsLeft([begun, waiting], 40_000)).toBe(120);
   expect(secondsLeft([begun, begun, waiting], 40_000)).toBe(80);
+});
+
+test("the time that is left never goes up, unless there is more to film", () => {
+  const answer = {} as EditSession;
+  expect(neverMore(answer, 3, undefined)).toBeUndefined();
+  expect(neverMore(answer, 3, 80)).toBe(80);
+  expect(neverMore(answer, 3, 120)).toBe(80);
+  expect(neverMore(answer, 2, undefined)).toBe(80);
+  expect(neverMore(answer, 2, 60)).toBe(60);
+  expect(neverMore(answer, 5, 200)).toBe(200);
 });
