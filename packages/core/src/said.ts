@@ -1,5 +1,6 @@
 import { digitsInWords, inWords, placeInWords, type SaidIn, yearInWords } from "./number-words.ts";
 import * as w from "./said-words.ts";
+import { SMALL_WORDS } from "./small-words.ts";
 import type { TranscriptWord } from "./speech.ts";
 
 /**
@@ -20,8 +21,11 @@ interface Change {
   from: number;
   to: number;
   said: string;
+  /** Two of the same kind with a dash between them go from one to the other. */
+  kind?: Kind;
 }
-type Read = { to: number; said: string };
+type Kind = "date" | "time" | "percent" | "karat";
+type Read = { to: number; said: string; kind?: Kind };
 
 const AMOUNT = /\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?(?![\d,]*\d)|\d+(?:\.\d+)?/y;
 const NO_LETTER = /(?![\p{L}\p{M}\d])/uy;
@@ -31,23 +35,34 @@ const wordsIn = (text: string) => text.split(/\s+/).filter(Boolean);
 
 /**
  * How a text is spoken. Hindi in Latin letters is told from English by its small words. Undefined for
- * other languages, whose texts are left to the voice.
+ * other languages, whose texts are left to the voice, and where nobody named the language and the
+ * text does not show it for certain.
  */
 export function spokenLanguage(text: string, language?: string): SaidIn | undefined {
+  if (language === "hi-Latn") return language;
   const code = language?.toLowerCase().split("-")[0];
   if (code && code !== "en" && code !== "hi") return undefined;
-  const words = text.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? [];
+  const words =
+    text
+      .normalize("NFC")
+      .toLowerCase()
+      .match(/[\p{L}\p{M}]+/gu) ?? [];
+  if (!code) return surelyIn(words);
   const hindi = words.filter((word) => DEVANAGARI.test(word)).length;
   if (hindi && (code === "hi" || hindi * 2 >= words.length - hindi)) return "hi";
-  if (code === "hi" && !words.length) return "hi";
-  const hinglish = words.filter((word) => w.HINGLISH_WORDS.has(word)).length;
-  const english = words.filter((word) => w.ENGLISH_WORDS.has(word)).length;
-  if (hinglish > english) return "hi-Latn";
-  if (code === "hi") return english > hinglish ? "en" : "hi-Latn";
-  if (code === "en" || english) return "en";
-  // Only a price, a date, or a few capitals: there is nothing that another language would say.
-  const isBare = !/\p{L}/u.test(text.replace(/[A-Z]{2,}|Rs/g, "").replace(BRACKETED, ""));
-  return isBare ? "en" : undefined;
+  if (code === "en") return surelyIn(words) === "hi-Latn" ? "hi-Latn" : "en";
+  if (!words.length) return "hi";
+  const count = (known: Set<string>) => words.filter((word) => known.has(word)).length;
+  return count(w.ENGLISH_WORDS) > count(w.HINGLISH_WORDS) ? "en" : "hi-Latn";
+}
+
+/** The language with the most small words of the text. Where two have as many, nobody knows. */
+function surelyIn(words: string[]): SaidIn | undefined {
+  const own = [...new Set(words)];
+  const [best, next] = SMALL_WORDS.map(({ language, words }) => ({
+    ...{ language, count: own.filter((word) => words.has(word)).length },
+  })).sort((a, b) => b.count - a.count);
+  return best!.count > next!.count ? best!.language : undefined;
 }
 
 /** The text as it is spoken. What it does not know stays as it is. */
@@ -63,6 +78,41 @@ const emojiIn = (text: string): Change[] =>
   [...text.matchAll(EMOJI)].map(({ 0: emoji, index }) => ({
     ...{ from: index, to: index + emoji.length, said: "" },
   }));
+
+/**
+ * Whether all of a part can be said. A number that touches a letter, a digit, or a sign belongs to
+ * something unknown, and half of it in words is worse than all of it as it is written.
+ */
+function isWhole(written: string, from: number, to: number, changes: Change[]): boolean {
+  let shape = "";
+  let at = from;
+  let hasNumber = false;
+  for (const change of changes) {
+    const isNumber =
+      /[\d०-९]/.test(written.slice(change.from, change.to)) && !/\d/.test(change.said);
+    hasNumber ||= isNumber;
+    shape += written.slice(at, change.from);
+    // An address keeps its digits, and is read as a whole all the same.
+    const isSame = change.said === written.slice(change.from, change.to);
+    shape += isNumber ? "\0" : isSame ? change.said : change.said.replace(/\d/g, "x");
+    // What is said may end in a space of its own.
+    if (isNumber && change.said.endsWith(" ")) shape += " ";
+    at = change.to;
+  }
+  shape += written.slice(at, to);
+  if (!hasNumber) return true;
+  if (/[\d०-९]/.test(shape)) return false;
+  const before = /(?:^|[\s—]|[\p{L}\p{M}][-–:,;.!?…])[\p{Ps}\p{Pi}"'*]*$/u;
+  const after = /^(?:[\p{Pe}\p{Pf}"'*….,:;!?।–-]*(?:$|[\s—])|[\p{Pe}\p{Pf}"'….,:;!?–-]+\p{L})/u;
+  const pieces = shape.split("\0");
+  return pieces.every(
+    (piece, i) =>
+      // Between two numbers there has to be something.
+      (i === 0 || i === pieces.length - 1 || piece !== "") &&
+      (i === 0 || after.test(piece)) &&
+      (i === pieces.length - 1 || before.test(piece)),
+  );
+}
 
 /** Puts the text together again, word by word. A change can reach over several written words. */
 function joinParts(written: string, changes: Change[]): Said {
@@ -96,7 +146,9 @@ function joinParts(written: string, changes: Change[]): Said {
     }
     let said = "";
     let at = from;
-    for (const change of inside) {
+    // Emoji go in any case.
+    const isKnown = isWhole(written, from, to, inside);
+    for (const change of isKnown ? inside : inside.filter((change) => !change.said)) {
       said += written.slice(at, change.from) + change.said;
       at = change.to;
     }
@@ -153,12 +205,14 @@ export function asWritten(said: Said, heard: TranscriptWord[]): TranscriptWord[]
     const isSilent = !spoken.length;
     const startMs = isSilent ? 0 : timeAt(from, false);
     const endMs = isSilent ? 0 : Math.max(startMs, timeAt(at * scale, true));
-    const all = written.join("").length;
+    // "28 December" is two words in both, so each has the time of its own.
+    const shares = written.length === spoken.length ? spoken : written;
+    const all = shares.join("").length;
     let before = 0;
-    return written.map((text) => {
+    return written.map((text, i) => {
       const share = (count: number) => Math.round(startMs + ((endMs - startMs) * count) / all);
       const start = share(before);
-      before += text.length;
+      before += shares[i]!.length;
       return { text, startMs: start, endMs: share(before), isSilent };
     });
   });
@@ -192,14 +246,17 @@ function changesIn(written: string, language: SaidIn): Change[] {
   const changes: Change[] = [];
   const isFree = (from: number, to: number) =>
     changes.every((change) => change.to <= from || change.from >= to);
-  const add = (from: number, to: number, said: string) => {
-    if (to > from && isFree(from, to)) changes.push({ from, to, said });
+  const add = (from: number, to: number, said: string, kind?: Kind) => {
+    if (to > from && isFree(from, to)) changes.push({ from, to, said, kind });
   };
   type Say = (match: RegExpExecArray) => string | undefined;
-  const each = (pattern: RegExp, say: Say) => {
+  const each = (pattern: RegExp, say: Say, kind?: Kind) => {
     for (const match of text.matchAll(pattern)) {
       const said = isFree(match.index, match.index + match[0].length) ? say(match) : undefined;
-      if (said !== undefined) add(match.index, match.index + match[0].length, said);
+      if (said !== undefined) {
+        const isSaid = said !== match[0];
+        add(match.index, match.index + match[0].length, said, isSaid ? kind : undefined);
+      }
     }
   };
   const row = (one: w.Row) => w.inRow(one, language);
@@ -209,6 +266,10 @@ function changesIn(written: string, language: SaidIn): Change[] {
 
   each(BRACKETED, ([direction]) => direction);
   addresses(each, language);
+  // Nobody says a number this long, and nobody could follow it.
+  each(/\d(?:[\d,]*\d)?/g, ([number]) =>
+    number.replaceAll(",", "").length > 15 ? number : undefined,
+  );
   each(/(\d)\ufe0f?\u20e3/g, ([, digit]) => whole(digit!));
   changes.push(...emojiIn(text).filter(({ from, to }) => isFree(from, to)));
   each(/(?<!\d)24\s?[/x×]\s?7(?!\d)/g, () => join("always"));
@@ -220,23 +281,48 @@ function changesIn(written: string, language: SaidIn): Change[] {
         .map((n) => whole(n))
         .join(` ${join("by")} `),
   );
-  dates(each, language, text);
-  times(each, language);
+  const oneByOne = (number: string) =>
+    number
+      .split(/[\s()-]+/)
+      .filter(Boolean)
+      .flatMap((group) => (/^\d{10}$/.test(group) ? [group.slice(0, 5), group.slice(5)] : [group]))
+      .map((group) => {
+        const plus = group.startsWith("+") ? `${join("plus")} ` : "";
+        return plus + digitsInWords(group.replace("+", ""), language);
+      })
+      .join(", ");
+  for (const pattern of w.CODES) each(pattern, ([code]) => oneByOne(code));
+  dates(
+    (pattern, say) => {
+      const isNamed = (match: RegExpExecArray) => /\p{L}/u.test(match[0]);
+      each(pattern, (match) => (isNamed(match) ? say(match) : undefined), "date");
+      each(pattern, (match) => (isNamed(match) ? undefined : say(match)));
+    },
+    language,
+    text,
+  );
+  times((pattern, say, kind) => each(pattern, say, kind), language);
 
   // Telephone numbers.
   each(
+    /(?<![\d.,₹$€£\p{L}-]|(?:₹|Rs\.?|\$)\s)(?:\+\d{1,3}[\s-]?(?:\(\d{2,4}\)[\s-]?)?|\(\d{2,4}\)[\s-]?|0\d{2,5}[\s-])\d{2,}(?:[\s-]\d{2,})*(?![\d,.]*\d|[%\p{L}])/gu,
+    ([number]) => {
+      const { length } = number.replace(/\D/g, "");
+      const isLong = length > (/\d[\s()-]+\d/.test(number) ? 7 : 9) && length < 16;
+      return isLong ? oneByOne(number) : undefined;
+    },
+  );
+  // An Aadhaar number or a card, but not three years.
+  each(/(?<![\d.,₹$€£+-])\d{4}([\s-])\d{4}(?:\1\d{4}){1,2}(?![\d,.]*\d|[%-])/g, ([number]) =>
+    number.split(/[\s-]/).every((group) => /^(?:19|20)/.test(group)) ? number : oneByOne(number),
+  );
+  each(
     /(?<![\d.,₹$€£+-]|(?:₹|Rs\.?|\$)\s)(?:\+\d{1,3}[\s-]?)?(?:[6-9]\d{4}[\s-]?\d{5}|1800[\s-]\d{3}[\s-]\d{3,4}|(?:1-)?\d{3}-\d{3}-\d{4})(?![\d,.]*\d)/g,
-    ([number]) =>
-      number
-        .split(/[\s-]/)
-        .flatMap((group) =>
-          /^\d{10}$/.test(group) ? [group.slice(0, 5), group.slice(5)] : [group],
-        )
-        .map((group) => {
-          const plus = group.startsWith("+") ? `${join("plus")} ` : "";
-          return plus + digitsInWords(group.replace("+", ""), language);
-        })
-        .join(", "),
+    ([number]) => oneByOne(number),
+  );
+  // "555-1234" is no range, unlike "100-1000".
+  each(/(?<![\d.,₹$€£+-])\d{3}-\d{4}(?![\d,.]*\d|[%-])/g, ([number]) =>
+    /0-\d+0$/.test(number) ? undefined : number,
   );
   each(/(?<![\p{L}\p{M}\d.])\d+(?:\.\d+){2,}(?![\d\p{L}])/gu, ([version]) =>
     version
@@ -262,9 +348,9 @@ function changesIn(written: string, language: SaidIn): Change[] {
       ].join(" "),
   );
   fractions(each, language);
-  for (const { 0: fraction, index } of text.matchAll(/[½¼¾]|\d\/[234](?!\d)/g)) {
+  for (const { 0: fraction, index } of text.matchAll(/[½¼¾]|(?<!\d)\d\/[234](?!\d)/g)) {
     const from = index + fraction.length;
-    const unit = unitAt(from, true);
+    const unit = unitAt(from, !/\d\s?$/.test(text.slice(0, index)));
     if (unit && !isFree(index, from)) add(from, unit.to, ` ${unit.said}`);
   }
   each(/(?<=\d\s?)[+=](?=\s?\d)/g, ([sign]) => ` ${join(sign === "+" ? "plus" : "equals")} `);
@@ -274,7 +360,8 @@ function changesIn(written: string, language: SaidIn): Change[] {
       const after = text.slice(index + form.length);
       // The dot can end the sentence too.
       const isEnd = /^etc|^Ltd|^Inc|^approx/.test(form) && form.endsWith(".");
-      return row(name) + (isEnd && /^\s*$|^\s+\p{Lu}/u.test(after) ? "." : "");
+      const end = isEnd && /^\s*$|^\s+\p{Lu}/u.test(after) ? "." : "";
+      return row(name) + end + (/^\d/.test(after) ? " " : "");
     });
   }
   each(/(?<=\S)&(?=\S)|(?<=\s)&(?=\s)/g, () => ` ${join("and")} `);
@@ -288,22 +375,59 @@ function changesIn(written: string, language: SaidIn): Change[] {
   );
   each(/(?<![\p{L}\p{M}\d])Ph\.?D\.?(?![\p{L}\d])/gu, () => w.spellOut("PHD", language));
 
+  const notMoney = "(?<![\\d.,₹$€£]|[₹$€£]\\s|Rs\\.?\\s)";
+  const notCounted = `(?![\\p{L}\\d+]|\\s(?:${w.COUNTED}))`;
+  // "24K gold". Without gold it may be anything.
+  each(
+    new RegExp(`${notMoney}(9|10|14|18|22|24)\\s?K${notCounted}`, "gu"),
+    ([all, n]) => {
+      if (w.GOLD.test(text)) return `${whole(n!)} ${join("karat")}`;
+      return Number(n) > 10 ? all : undefined;
+    },
+    "karat",
+  );
+  // "Run a 5K"
+  each(
+    /(?<=(?<!\p{L})(?:a|an|the|my|your|our|first|this)\s)\d{1,2}[Kk](?![\p{L}\d+])|(?<![\d.,₹$€£])\d{1,2}[Kk](?=\s(?:run|race|walk|marathon)(?!\p{L}))/giu,
+    ([run]) => sayModel(run.slice(0, -1), "K", 0).said,
+  );
+  // The maker of tape.
+  each(new RegExp(`${notMoney}3M${notCounted}`, "gu"), ([name]) => name);
+
   const start = /(?<![\p{L}\p{M}\d]|\d[.,])\d/gu;
   for (const { index } of text.matchAll(start)) {
     const before = signBefore(text, index);
     const read = isFree(before.from, index + 1) ? numberAt(index, before) : undefined;
-    if (read) add(before.from, read.to, before.said + read.said);
+    if (read) add(before.from, read.to, before.said + read.said, read.kind);
   }
 
   each(/(?<=\d\s?)(?:AD|CE)(?![\p{L}\d])/gu, ([era]) => ` ${w.spellOut(era, language)}`);
-  const isShouted = !/\p{Ll}/u.test(text) && /\p{Lu}{3,}\s+\p{Lu}{3,}/u.test(text);
-  each(/(?<![\p{Lu}\p{M}\d]|\p{Lu}[.'’])[A-Z]{2,5}(?=s?(?![\p{L}\p{M}\d]))/gu, ([letters]) => {
-    const hasVowel = /[AEIOUY]/.test(letters);
-    if (hasVowel ? !w.SPELLED.has(letters) : w.NOT_SPELLED.has(letters)) return undefined;
-    if (isShouted && w.ALSO_WORDS.has(letters)) return undefined;
-    return ` ${w.spellOut(letters, language)}`;
+  const isSpelled = (letters: string) =>
+    /[AEIOUY]/.test(letters) ? w.SPELLED.has(letters) : !w.NOT_SPELLED.has(letters);
+  /** "BUY IT NOW": beside a word in capitals, capitals say nothing. */
+  const isShouted = (from: number, to: number) =>
+    [
+      /(\p{L}+)[^\p{L}\d]*$/u.exec(text.slice(0, from)),
+      /^[^\p{L}\d]*(\p{L}+)/u.exec(text.slice(to)),
+    ].some((beside) => /^[A-Z]{2,}$/.test(beside?.[1] ?? "") && !isSpelled(beside![1]!));
+  each(
+    /(?<![\p{Lu}\p{M}\d]|\p{Lu}[.'’])[A-Z]{2,5}(?=s?(?![\p{L}\p{M}\d]))/gu,
+    ({ 0: letters, index }) => {
+      if (!isSpelled(letters)) return undefined;
+      if (w.ALSO_WORDS.has(letters) && isShouted(index, index + letters.length)) return undefined;
+      return ` ${w.spellOut(letters, language)}`;
+    },
+  );
+  changes.sort((a, b) => a.from - b.from);
+  // "9am-5pm", "5 Jan - 7 Jan", "20%-50%"
+  return changes.flatMap((change, i) => {
+    const next = changes[i + 1];
+    if (!change.kind || next?.kind !== change.kind) return [change];
+    const dash = /^(\s?)[-–—]\s?$/.exec(text.slice(change.to, next.from));
+    if (!dash) return [change];
+    const from = change.to + dash[1]!.length;
+    return [change, { from, to: from + 1, said: ` ${join("to")} ` }];
   });
-  return changes.sort((a, b) => a.from - b.from);
 
   /** What stands before a number and belongs to it: a minus, "about", or a sign for money. */
   function signBefore(all: string, at: number) {
@@ -313,7 +437,7 @@ function changesIn(written: string, language: SaidIn): Change[] {
     let [found, sign, money] = match as unknown as [string, string?, string?];
     const before = all[at - found.length - 1] ?? " ";
     // In "GPT-5" and "3-1" it joins, and a dash with a space after it is only a dash.
-    const joins = /[\p{L}\p{M}\d).,]/u.test(before) || /^[-−+#]\s/.test(found);
+    const joins = /[\p{L}\p{M}\d).,%°]/u.test(before) || /^[-−+#]\s/.test(found);
     if (sign && joins) {
       found = money ?? "";
       sign = undefined;
@@ -335,12 +459,17 @@ function changesIn(written: string, language: SaidIn): Change[] {
 
   function scaleAt(at: number, isMoney: boolean): (Read & { short: string }) | undefined {
     const from = at + (/\s/.test(text[at] ?? "") ? 1 : 0);
-    for (const [pattern, name] of isMoney ? [...w.SCALES, w.MONEY_SCALE] : w.SCALES) {
+    for (const [pattern, name] of isMoney ? [...w.SCALES, ...w.MONEY_SCALES] : w.SCALES) {
       const found = matchAt(pattern, text, from);
       if (!found || !endsAt(from + found.length)) continue;
       // "5 k" and "5 M" with a space are something else.
       if (from > at && found.length === 1 && !isMoney) continue;
-      return { to: from + found.length, said: row(name), short: found };
+      const to = from + found.length;
+      const [crores, crore] = w.CRORES;
+      const more = w.OF_CRORES.test(found) ? matchAt(crores, text, to) : undefined;
+      if (more && endsAt(to + more.length))
+        return { to: to + more.length, said: `${row(name)} ${row(crore)}`, short: found };
+      return { to, said: row(name), short: found };
     }
     return undefined;
   }
@@ -458,7 +587,10 @@ function changesIn(written: string, language: SaidIn): Change[] {
     }
 
     const percent = matchAt(/\s?%/y, text, to);
-    if (percent) return { to: to + percent.length, said: `${say(true)} ${join("percent")}` };
+    if (percent) {
+      const said = `${say(true)} ${join("percent")}`;
+      return { to: to + percent.length, said, kind: "percent" };
+    }
     if (!scale) {
       const times = matchAt(/[xX×](?![\p{L}\p{M}\d])/uy, text, to);
       if (times) {
@@ -524,7 +656,11 @@ function matchAt(pattern: RegExp, text: string, at: number): string | undefined 
   return pattern.exec(text)?.[0];
 }
 
-type Each = (pattern: RegExp, say: (match: RegExpExecArray) => string | undefined) => void;
+type Each = (
+  pattern: RegExp,
+  say: (match: RegExpExecArray) => string | undefined,
+  kind?: Kind,
+) => void;
 
 /** Web addresses, mail, names with @, and hashtags. */
 function addresses(each: Each, language: SaidIn) {
@@ -551,11 +687,21 @@ function addresses(each: Each, language: SaidIn) {
   };
   each(/(?<![\p{L}\d])[\w.+-]*\w@\w[\w-]*(?:\.\w[\w-]*)+/gu, ([mail]) => say(mail));
   const host = `(?:[a-z\\d][a-z\\d-]*\\.)+(?:${w.ENDINGS})(?![\\w-]|\\.\\w)`;
+  // What follows a question mark is for computers.
+  each(
+    new RegExp(`(?<![\\w@.])(?:https?://)?${host}(?:/[^\\s?#]*)?[?#][^\\s?#]\\S*`, "gi"),
+    ([all]) => all,
+  );
   each(
     new RegExp(`(?<![\\w@.])(?:https?://(?:www\\.)?|www\\.)?${host}(?:/[\\w./-]*[\\w-]|/)?`, "gi"),
     ([address]) => say(address.replace(/^(?:https?:\/\/)?(?:www\.)?/i, "").replace(/\/$/, "")),
   );
   each(/https?:\/\/\S+/gi, ([address]) => address);
+  // The digits of a name stay as they are.
+  each(
+    /(?<![\p{L}\p{M}\d&])([#@])(?=[\w.]*\d)([\p{L}_](?:[\p{L}\p{M}\w.]*[\p{L}\p{M}\w])?)/gu,
+    ([, sign, name]) => ` ${join(sign === "#" ? "hashtag" : "at")} ${name}`,
+  );
   each(
     /(?<![\p{L}\p{M}\d&])([#@])(?=[\p{L}_])/gu,
     ([, sign]) => ` ${join(sign === "#" ? "hashtag" : "at")} `,
@@ -582,7 +728,7 @@ function dates(each: Each, language: SaidIn, text: string) {
   };
   each(
     new RegExp(
-      `(?<![\\d\\p{L}/.,-]|[₹$€£]\\s?)(?:(\\d{1,2})(?:st|nd|rd|th)?\\s?[-–]\\s?)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s|-|\\sof\\s)?(${w.MONTH})(?![\\p{L}\\p{M}])\\.?(?:,?[\\s-]((?:1[5-9]|20)\\d\\d)(?![\\d%]|,\\d))?`,
+      `(?:(?<![\\d\\p{L}/.,-]|[₹$€£]\\s?)|(?<=(?:${w.MONTH})\\.?-))(?:(\\d{1,2})(?:st|nd|rd|th)?\\s?[-–]\\s?)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s|-|\\sof\\s)?(${w.MONTH})(?![\\p{L}\\p{M}])\\.?(?:,?[\\s-]((?:1[5-9]|20)\\d\\d)(?![\\d%]|,\\d))?`,
       "gu",
     ),
     (match) => {
@@ -716,6 +862,16 @@ function times(each: Each, language: SaidIn) {
     const after = match.input.slice(match.index + match[0].length);
     return match[0].endsWith(".") && /^\s*$|^\s+\p{Lu}/u.test(after) ? "." : "";
   };
+  // "7-9 pm", "7:30-9:30 pm": the first gets its half of the day from the second.
+  each(
+    /(?<![\d:.,\p{L}/-]|[₹$€£]\s?)(\d{1,2})(?::([0-5]\d))?\s?[-–]\s?(?=\d{1,2}(?::[0-5]\d)?\s?[AaPp](?:\.[Mm]\.|[Mm](?![\p{L}\d])))/gu,
+    (match) => {
+      const [, hour, minute] = match;
+      if (Number(hour) < 1 || Number(hour) > 12) return undefined;
+      const said = Number(minute) ? say(match, Number(minute)) : inWords(Number(hour), language);
+      return said && `${said} ${w.inRow(w.JOIN.to, language)} `;
+    },
+  );
   each(
     /(?<![\d:.,])(\d{1,2}):([0-5]\d)(?![\d:])(?:\s?([AaPp])(?:\.[Mm]\.|[Mm](?![\p{L}\d])))?(\s(?:बजे|baje)(?![\p{L}\p{M}]))?/gu,
     (match) => {
@@ -723,6 +879,7 @@ function times(each: Each, language: SaidIn) {
       const said = say(match, Number(minute), half, !!clock);
       return said && said + end(match);
     },
+    "time",
   );
   each(
     /(?<![\d:.,\p{L}])(\d{1,2})\s?([AaPp])(?:\.[Mm]\.|[Mm](?![\p{L}\d]))(\s(?:बजे|baje)(?![\p{L}\p{M}]))?/gu,
@@ -730,6 +887,7 @@ function times(each: Each, language: SaidIn) {
       const said = say(match, 0, match[2], !!match[3]);
       return said && said + end(match);
     },
+    "time",
   );
 }
 
@@ -744,13 +902,34 @@ function fractions(each: Each, language: SaidIn) {
     "1/3": ["one third", "एक तिहाई", "ek tihaai"],
     "2/3": ["two thirds", "दो तिहाई", "do tihaai"],
   };
-  each(/(?<![\d.,/])(\d+)\s?½/g, ([, n]) => {
-    if (language === "en") return `${inWords(Number(n), "en")} and a half`;
-    const isHindi = language === "hi";
-    if (n === "1") return isHindi ? "डेढ़" : "dedh";
-    if (n === "2") return isHindi ? "ढाई" : "dhaai";
-    return `${isHindi ? "साढ़े" : "saadhe"} ${inWords(Number(n), language)}`;
-  });
+  const [quarter, half, most] = ["1/4", "1/2", "3/4"];
+  const plain: Record<string, string> = { "¼": quarter!, "½": half!, "¾": most! };
+  const notCounting = "(?<![\\d/.,]|(?:part|step|episode|page|day|भाग)\\s)";
+  each(
+    new RegExp(
+      `${notCounting}(\\d{1,3})(?:\\s?([½¼¾])|\\s(1/[234]|2/3|3/4)(?![\\d/]|[.,]\\d))`,
+      "giu",
+    ),
+    ([, whole, sign, written]) => {
+      const n = Number(whole);
+      const fraction = sign ? plain[sign]! : written!;
+      const name = w.inRow(names[fraction]!, language);
+      const and = `${inWords(n, language)} ${w.inRow(w.JOIN.and, language)}`;
+      if (language === "en") return `${and} ${fraction === half ? "a half" : name}`;
+      const pick = (hindi: string, latin: string) => (language === "hi" ? hindi : latin);
+      if (fraction === half) {
+        if (n === 1) return pick("डेढ़", "dedh");
+        if (n === 2) return pick("ढाई", "dhaai");
+        return `${pick("साढ़े", "saadhe")} ${inWords(n, language)}`;
+      }
+      if (fraction === quarter)
+        return pick("सवा", "sava") + (n === 1 ? "" : ` ${inWords(n, language)}`);
+      if (fraction === most) return `${pick("पौने", "paune")} ${inWords(n + 1, language)}`;
+      return `${and} ${name}`;
+    },
+  );
+  // "1 1/8" is one thing, and so is "Step 1 1/2 cup" to anybody who does not know better.
+  each(/(?<![\d.,/])\d{1,3}\s\d{1,3}\/\d{1,3}(?![\d/])/g, ([all]) => all);
   each(
     /(?<![\d/.,]|(?:part|step|episode|page|day|भाग)\s)(?:[½¼¾]|(?:1\/[234]|2\/3|3\/4)(?![\d/]|[.,]\d))/giu,
     ({ 0: fraction }) => w.inRow(names[fraction]!, language),

@@ -31,6 +31,7 @@ export const JOIN = {
   underscore: ["underscore", "अंडरस्कोर", "underscore"],
   always: ["twenty-four seven", "चौबीसों घंटे", "chaubeeson ghante"],
   pixelRows: ["p", "पी", "p"],
+  karat: ["karat", "कैरेट", "karat"],
 } as const satisfies Record<string, Row>;
 
 type Money = { signs: RegExp; one: Row; many: Row; cent: Row; cents: Row };
@@ -75,8 +76,22 @@ export const SCALES: [RegExp, Row][] = [
   [/trillion/y, ["trillion", "ट्रिलियन", "trillion"]],
   [/thousand|hazaa?r|ह[\u095bज]\u093c?ार/y, ["thousand", "हज़ार", "hazaar"]],
 ];
-/** Only next to a sign for money: "5L" can also be five litres. */
-export const MONEY_SCALE: [RegExp, Row] = [/L/y, ["lakh", "लाख", "lakh"]];
+/** Only next to a sign for money: "5L" can also be five litres, and "5m" five metres. */
+export const MONEY_SCALES: [RegExp, Row][] = [
+  [/L/y, ["lakh", "लाख", "lakh"]],
+  [/(?<=\d)m/y, ["million", "मिलियन", "million"]],
+];
+/** "₹5 lakh crore" */
+export const OF_CRORES = /^(?:lakhs?|lacs?|लाख|thousand|hazaa?r|ह[\u095bज]\u093c?ार)$/i;
+export const CRORES: [RegExp, Row] = [
+  /\s(?:crores?|cr|करो[\u095cड]\u093c?)/iy,
+  ["crore", "करोड़", "crore"],
+];
+
+/** What is counted in thousands and millions. "3M" and "24K" can also be a name and a kind of gold. */
+export const COUNTED =
+  "people|users|views|followers|subscribers|likes|downloads|customers|orders|fans|copies|streams|members|log|लोग";
+export const GOLD = /gold|karat|carat|jewel|hallmark|सोन[ाेी]|(?<!\p{L})son[ae](?!\p{L})/iu;
 
 export const UNITS: [RegExp, one: Row, many?: Row][] = [
   [
@@ -255,12 +270,13 @@ export const ENDING_NAMES: Record<string, string> = {
 };
 export const READ_ENDINGS = new Set(["co", "in", "me"]);
 
-/** Words that show the language of a text in Latin letters. None is common in another one. */
+/** Words that show the language of a text in Latin letters. */
 export const ENGLISH_WORDS = new Set(
   (
     "the and to for you your with this that it is now only get just from at are we our what how new by be " +
     "can more off they she have has were when why who there here their about up if save today free buy " +
-    "sale price people years minutes hours days steps ways best make every over under first than most"
+    "sale price people years minutes hours days steps ways best make every over under first than most " +
+    "of my his them these those not would could should into some many after before been does did"
   ).split(" "),
 );
 export const HINGLISH_WORDS = new Set(
@@ -268,6 +284,24 @@ export const HINGLISH_WORDS = new Set(
     "hai hain ka ki ke ko se mein mai aur kya nahi nahin yeh ye woh wo bhi toh aap tum hum mera meri apna " +
     "apni apne kaise kyun kyon sirf bas abhi yahan wahan kar karo karein karna raha rahe rahi tha thi " +
     "gaya gayi hoga liye wala wali wale aaj kal ek aapka aapke aapki ab jab tak saath kitna kitne koi kuch " +
-    "bahut accha acha dekho dekhiye chahiye milega sabse hazaar rupaye rupaiye din saal ghante"
+    "bahut accha acha dekho dekhiye chahiye milega sabse hazaar rupaye rupaiye din saal ghante " +
+    "khula tez banao baje subah shaam naya nayi gaye aaye"
   ).split(" "),
 );
+
+/** Numbers that are read digit by digit, because of the word before them. */
+const DIGITS = "\\d+(?:[\\s-]\\d{3,})*(?![\\d\\p{L}%:/]|[.,-]\\d)";
+const LINK = "(?:\\s?[:#-]|\\s(?:is|no\\.?|number|on|at|us|now|hai|है|नंबर|करें))*\\s?";
+const END =
+  "(?:[.,!?;:)।]|\\s*$|\\s(?:now|today|for|or|to|and|if|at|in|is|from|right|when|par|pe|aur|abhi|karo|पर|पे|और|अभी)(?![\\p{L}\\p{M}]|\\s\\d))";
+export const CODES = [
+  new RegExp(
+    `(?<=(?<![\\p{L}\\p{M}])(?:OTP|PNR|PIN|(?:pin|zip|postal) ?code|Aadhaar|ओटीपी|पिन|आधार)${LINK})(?=(?:\\d[\\s-]?){3})${DIGITS}`,
+    "giu",
+  ),
+  // "Call 911", but not "Call 100 people".
+  new RegExp(
+    `(?<=(?<![\\p{L}\\p{M}])(?:call|dial|code|helpline|कॉल|कोड)${LINK}(?:\\d{3,}\\sor\\s)?)(?=(?:\\d[\\s-]?){3})${DIGITS}(?=${END}|\\sor\\s\\d{3,}${END})`,
+    "giu",
+  ),
+];

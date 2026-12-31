@@ -1,4 +1,4 @@
-import type { TranscriptWord } from "@picassio/core";
+import { asSaid, spokenLanguage, type TranscriptWord } from "@picassio/core";
 import { callProvider, ProviderError } from "../ai/http.ts";
 import { AppError } from "../errors.ts";
 import { guessLanguage, shortCode } from "./elevenlabs.ts";
@@ -48,7 +48,7 @@ export const sarvamVoice: Voicer = {
       const sound = fromBytes(Buffer.concat(audios.map((a) => Buffer.from(a, "base64"))), RATE);
       // It does not say when each word is spoken, so listen to the result.
       const heard = await hear(key, sound, spoken);
-      const words = alignScript(heard.words, part);
+      const words = alignScript(inWordsLike(part, heard.words, spoken), part);
       return { sound, ms: lengthMs(sound), words, id: request_id };
     });
     return {
@@ -60,6 +60,30 @@ export const sarvamVoice: Voicer = {
     };
   },
 };
+
+/**
+ * The listener writes "1999" for what the script has as "nineteen ninety-nine". Only what is said in
+ * the same way can be compared, so its numbers become words too, unless the script has them in digits.
+ */
+export function inWordsLike(script: string, heard: TranscriptWord[], language: string) {
+  const digits = new Set(script.match(/\d+/g));
+  const words = heard.flatMap((word) => {
+    const texts = word.text.split(/\s+/).filter(Boolean);
+    const step = (word.endMs - word.startMs) / texts.length;
+    return texts.map((text, i) => ({
+      ...{ text, startMs: word.startMs + i * step, endMs: word.startMs + (i + 1) * step },
+    }));
+  });
+  const written = words.map(({ text }) => text).join(" ");
+  let next = 0;
+  return asSaid(written, spokenLanguage(script, language) ?? language).parts.flatMap((part) => {
+    const own = words.slice(next, next + part.written.length);
+    next += own.length;
+    const numbers = part.written.join(" ").match(/\d+/g);
+    if (!numbers || !part.spoken.length || numbers.some((n) => digits.has(n))) return own;
+    return [{ text: part.spoken.join(" "), startMs: own[0]!.startMs, endMs: own.at(-1)!.endMs }];
+  });
+}
 
 export const sarvamListener: Listener = {
   usdPerMinute: 0.49 * USD_PER_RUPEE,
