@@ -61,7 +61,7 @@ Only what is inside the picture: `<style>`, elements, `<script>`. The picture is
 | `film.spring(t, start, seconds, bounce)` | 0 to 1 and a little past it: for what lands or is born |
 | `film.wander(t, seed)`, `film.chance(seed, more)` | Soft swaying, and chance that is always the same |
 | `film.clamp`, `film.mix`, `film.seconds`, `film.width`, `film.height`, `film.words` | As they are called |
-| `film.paint("#el", glsl, (t) => ({ name: value }), sharp)` | Each point by a sum: water, sky, fire, light. `noise(p)`, `clouds(p)`, `t` are there. y goes from -0.5 to 0.5 |
+| `film.paint("#el", glsl, (t) => ({ name: value }), sharp)` | Each point by a sum: water, sky, fire, light. `noise(p)`, `clouds(p)`, `puff(p, age)`, `t` are there. y goes from -0.5 to 0.5. With `vec4 paint(vec2 p)`, the fourth number is how solid it is: for smoke, mist, or light over other things |
 | `film.canvas("#el", (pen, t) => …)` | Hundreds of strokes or dots: sparks, bubbles, hair, rain |
 | `film.space("#el", ({ THREE, scene, camera }) => …)` | 3D with three.js, with light, glow, and grading done for you. Page `3d` |
 | `film.timeline(defaults)` | A timeline of anime.js: `.add(what, { x: [0, 300], duration: 500, ease: "outExpo", delay: anime.stagger(60) }, milliseconds)` |
@@ -98,6 +98,9 @@ figure everywhere: use only that one in all shots, never a second drawn one.
 - **Begin in the middle.** At second 0 the subject is large and already moving. No title, no black.
 - **The subject is drawn, not an icon.** Shaded with gradients, a rim of light, a shadow, marks on its skin.
   At least 30 shapes for a hero, or 3D. What lives has eyes with a white spot, which look at what happens.
+- **Soft things have folds**: ink, smoke, steam, clouds, dust. A blurred shape of one colour is a stain. Two or
+  three puffs, born one after the other, thin enough to see what is behind them:
+  `vec4 paint(vec2 p){ float d = puff((p-vec2(0.,.1))*4., t-1.2); return vec4(mix(vec3(.3),vec3(.95),clouds(p*9.+t*.2)), d); }`
 - **Change the world from shot to shot**: size, place, colour, 2D and 3D, outside and inside.
 - **Few words in the picture**: one number or name, 125 to 210 pixels, never the sentence that is said.
 
@@ -125,8 +128,9 @@ For each shot, answer yes or repair it:
 3. Does the deed happen on its word, and does something act in each second?
 4. Is it the real thing, and is each number right?
 5. Is the subject large, in the free space, and is no half of the picture empty?
-6. Beside the other shots: is each figure the same one, and does each neighbour look different?
-7. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
+6. Does anything look like a flat stain, a sticker, or a toy? Give it folds, light, and an edge that is not even.
+7. Beside the other shots: is each figure the same one, and does each neighbour look different?
+8. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
 
 More pages, when they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
 `octopus` (the code of a whole animal, to copy how a creature is built), `explainer`, `character`, `data`,

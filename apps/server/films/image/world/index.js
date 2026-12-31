@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { bubbles } from "./bubbles.js";
 import { makeOctopus } from "./octopus.js";
 import { makePost } from "./post.js";
+import { puff } from "./puff.js";
 import { noiseTexture, seeded, smooth } from "./seeded.js";
 import { snow, WATER, waterBackground } from "./water.js";
 
@@ -44,6 +45,7 @@ film.space = (place, start, { sea = false, glow = 1, sharp = 1 } = {}) => {
       return add(made, made.group);
     },
     bubbles: (jets, each) => add(bubbles(uniforms, jets, each)),
+    puff: (options) => add(puff(uniforms, options)),
   });
   const post = makePost(renderer, width, height, uniforms, { sea, bloom: glow });
   film.draw((t) => {

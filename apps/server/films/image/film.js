@@ -44,6 +44,18 @@
     return canvas;
   }
 
+  const NOISE = `
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+float clouds(vec2 p){ float v=0.,a=.5; for(int i=0;i<5;i++){ v+=a*noise(p); p=p*2.03+17.1; a*=.5; } return v; }
+// How thick a puff of ink, smoke, or dust is, which is born at age 0 and spreads until p is 1 long.
+float puff(vec2 p, float age){ if(age<=0.) return 0.; p/=.25+.75*(1.-exp(-age*1.8));
+  vec2 w=vec2(clouds(p*1.5+age*.12), clouds(p*1.5+9.-age*.1))-.5;
+  vec2 v=vec2(clouds(p*2.6+w*3.+4.), clouds(p*2.6-w*3.+21.-age*.15))-.5;
+  return smoothstep(0.,.7,1.-length(p+w*1.3+v*.5))*smoothstep(.3,.72,clouds(p*2.2+v*3.4))*exp(-age*.22); }
+`;
+
   window.film = {
     seconds,
     width,
@@ -109,20 +121,27 @@
         draw(pen, t);
       });
     },
+    /** For the shaders of a scene in 3D: noise, clouds, puff. */
+    noise: NOISE,
     /**
-     * Paints each point with a sum: `vec3 paint(vec2 p)`, where p is 0 in the middle and y goes up to
-     * 0.5 at the top. It can use t, noise(p), clouds(p), and the numbers that `values(t)` gives.
+     * Paints each point with a sum: `vec3 paint(vec2 p)`, or `vec4` with how solid it is, where p is 0 in
+     * the middle and y goes up to 0.5 at the top. It can use t, noise(p), clouds(p), puff(p, age), and the
+     * numbers that `values(t)` gives.
      */
     paint(place, code, values = () => ({}), sharp = 0.4) {
       const canvas = canvasIn(place, sharp);
       const gl = canvas.getContext("webgl", { preserveDrawingBuffer: true });
       const program = gl.createProgram();
       const names = Object.keys(values(0));
+      const at = "paint((gl_FragCoord.xy-size*.5)/size.y)";
+      const end = /\bvec4\s+paint\b/.test(code)
+        ? `${at}; gl_FragColor.rgb*=gl_FragColor.a`
+        : `vec4(${at},1)`;
       const texts = [
         "attribute vec2 a; void main(){ gl_Position=vec4(a,0,1); }",
-        `${NOISE}${names.map((name) => `uniform float ${name};`).join("")}
+        `precision highp float; uniform vec2 size; uniform float t;${NOISE}${names.map((name) => `uniform float ${name};`).join("")}
 ${code}
-void main(){ gl_FragColor=vec4(paint((gl_FragCoord.xy-size*.5)/size.y),1); }`,
+void main(){ gl_FragColor=${end}; }`,
       ];
       for (const [i, text] of texts.entries()) {
         const shader = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
@@ -148,11 +167,4 @@ void main(){ gl_FragColor=vec4(paint((gl_FragCoord.xy-size*.5)/size.y),1); }`,
       });
     },
   };
-  const NOISE = `precision highp float;
-uniform vec2 size; uniform float t;
-float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
-float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
-float clouds(vec2 p){ float v=0.,a=.5; for(int i=0;i<5;i++){ v+=a*noise(p); p=p*2.03+17.1; a*=.5; } return v; }
-`;
 })();

@@ -85,8 +85,11 @@ test("a film gets from its lines to the timeline, with its shots in order and it
   const { run, shots, clips, session } = await message(projectId);
   expect((await run("film_guide")).text).toContain("# How to make a film");
 
-  const { text } = await run("film_write", { shots: SHOTS });
+  const lines = SHOTS.map(({ id, line }) => ({ id, line }));
+  const { text } = await run("film_write", { shots: lines });
   expect(text).toMatch(/1\. one: .*Words begin at: An 0\.1, octopus 0\.\d/);
+  await expect(run("film_look")).rejects.toThrow("Write the pages of these first: one, two, three");
+  await run("film_write", { shots: SHOTS.map(({ id, page }) => ({ id, page })) });
   await expect(run("film_render")).rejects.toThrow("You have not seen these as they are now");
   const seen = await run("film_look", { pages: true });
   expect(seen.text).toContain(`<page shot="two">\n${page("green")}`);

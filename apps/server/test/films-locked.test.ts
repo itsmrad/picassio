@@ -102,25 +102,26 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
     expect(reached).toEqual([]);
   });
 
-  test.concurrent("a page that never ends, or takes all memory, is stopped", async () => {
-    const pages = [
-      ["<script>while (true) {}</script>", "too long|could not be opened|no picture"],
-      [
-        "<script>const keep = []; for (;;) keep.push(new Uint8Array(2 ** 28).fill(7));</script>",
-        "too much memory|too long|could not be opened|no picture",
-      ],
-      [
-        `<script>const u = URL.createObjectURL(new Blob(["for(;;){}"])); for (let i = 0; i < 3000; i++) new Worker(u);</script>`,
-        "",
-      ],
-    ] as const;
-    for (const [page, why] of pages) {
-      const ended = await lookAt(page).then(
-        () => "",
-        (error: Error) => error.message,
-      );
-      if (why) expect(ended).toMatch(new RegExp(why));
-    }
+  const LATE = /too long|too much memory|could not be opened|no picture/;
+  test.concurrent.each([
+    ["never ends", "while (true) {}", LATE],
+    [
+      "takes all memory",
+      "const keep = []; for (;;) keep.push(new Uint8Array(2 ** 28).fill(7));",
+      LATE,
+    ],
+    // The picture may still be made. What counts is that it ends.
+    [
+      "starts thousands of workers",
+      'const u = URL.createObjectURL(new Blob(["for(;;){}"])); for (let i = 0; i < 3000; i++) new Worker(u);',
+      /^$|too long|too much memory|could not be opened|no picture/,
+    ],
+  ])("a page that %s is stopped", async (_, script, why) => {
+    const ended = await lookAt(`<script>${script}</script>`).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    expect(ended).toMatch(why);
   });
 
   test("whoever gets out of the browser has no rights, and can write nowhere that stays", async () => {
