@@ -129,6 +129,28 @@ film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t
     expect(shares.at(-1)).toBe(1);
   });
 
+  test("Mesa draws a page with WebGL, because the browser's own drawer takes five times as long", async () => {
+    const { checked } = await lookAt(`<div id="ground"></div><script>
+film.paint("#ground", "vec3 paint(vec2 p){ return vec3(p,0.); }");
+const gl = document.querySelector("#ground canvas").getContext("webgl");
+console.error("PROBE " + gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info").UNMASKED_RENDERER_WEBGL));</script>`);
+    expect(told(checked)[0]).toContain("llvmpipe");
+  });
+
+  test("only our own libraries are not read for mistakes, never what a model wrote", async () => {
+    const made = { shape: "9:16", duration: 1, words, shared: "", page: "<p>Hi</p>" } as const;
+    const mistake = "<script>window.x = Math.random();</script>";
+    for (const wrong of [{ page: mistake }, { shared: mistake }, {}]) {
+      const { checked } = await lookAtShot(
+        needs,
+        folderOf(filesOf({ ...made, ...wrong })),
+        [0.1, 0.3, 0.5, 0.7],
+        {},
+      );
+      expect(checked.includes("non_deterministic_code")).toBe("page" in wrong || "shared" in wrong);
+    }
+  });
+
   test("a page reaches no network and no file of this computer", async () => {
     const { checked } =
       await lookAt(`<img src="http://${bridge}:${port}/picture"><iframe src="file:///etc/passwd"></iframe>
@@ -181,7 +203,7 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
     [
       "takes all memory",
       "<script>const keep = []; for (;;) keep.push(new Uint8Array(2 ** 28).fill(7));</script>",
-      STOPPED,
+      /too much memory/,
     ],
     [
       "has hundreds of giant canvases",
