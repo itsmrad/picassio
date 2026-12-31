@@ -84,7 +84,7 @@ test("the picture changes on beats, and nothing is left out or left empty", () =
       expect(shot.from).toBe(end);
       end = shot.to;
     }
-    expect(end % 4).toBe(0);
+    expect(end % 2, "it ends with half a bar").toBe(0);
     for (const s of shots) expect((s.to - s.from) * 500).toBeGreaterThanOrEqual(500);
   }
 });
@@ -97,6 +97,18 @@ test("twelve photos take 15 to 25 seconds at any speed of the music, or the leng
     expect(ms(), `${bpm}`).toBeGreaterThan(15_000);
     expect(ms(), `${bpm}`).toBeLessThan(25_000);
     expect(ms(40_000)).toBeGreaterThan(ms(10_000));
+  }
+});
+
+test("views pass more quickly than people and texts, at any usual speed of the music", () => {
+  // As the chat chose them for a real trip: views between a few people and texts.
+  const near = wide({ things: [person(0.5)] });
+  const words = wide({ readingMs: 1800 });
+  const photos = [near, wide(), words, wide(), words, wide(), words, wide(), near, near, near];
+  for (const bpm of [82.5, 95, 105, 120]) {
+    const long = timing(photos, 60_000 / bpm).map((s) => ((s.to - s.from) * 60_000) / bpm);
+    expect(long[1], `${bpm}`).toBeLessThan(long[8]! * 0.6);
+    expect(long.reduce((sum, ms) => sum + ms)).toBeLessThan(27_000);
   }
 });
 

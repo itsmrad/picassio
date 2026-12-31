@@ -44,9 +44,10 @@ const MOST = 40;
 
 /** Given with the photos, because that is when it is needed. */
 const HOW_TO_TELL = `If you make a video of them:
-- The travellers are the people who come up in several photos or look at the camera. The video is about them, and the place is only where it happens. Everybody else is a stranger: never open on one, and never make one the subject.
+- The travellers are the people who come up in several photos or look at the camera. The video is about them, and the place is only where it happens. Everybody else is a stranger: never open on one, and leave out a photo in which a stranger stands alone, however good the place looks.
 - First photo: a traveller in the middle of doing something, such as running, jumping, or laughing, near and in good light. Never a view, and never a stranger. Show only that person: close, with x and y on the face.
 - Then where they are, and the trip in the order it was taken. Never more than two views in a row without a traveller or a text: the story must not stop for scenery. With few photos of them, show a photo twice: once close on one person, later with everybody in it, or close on somebody else.
+- At most four others between two photos of the travellers, or nobody remembers who this is about. If the texts look for somebody, they are not seen until they are found: the text that says so is on that very photo, and the video ends soon after.
 - Two photos with the same thing in them, such as two boats, go side by side with match. Two views that are nearly the same: leave one out. Leave out dark, blurred, empty, or ugly ones too, such as rubble.
 - Last photo: the travellers again, or evening light with somebody in it.
 - 8 to 12 shots.
@@ -145,7 +146,7 @@ export const photoReel = defineTool({
       .min(5)
       .max(180)
       .optional()
-      .describe("Only if the user named a length. It ends on the nearest bar of the music"),
+      .describe("Only if the user named a length. It ends on the nearest half bar of the music"),
   }),
   does: "edit",
   async run(session, input, signal = new AbortController().signal) {
@@ -346,7 +347,8 @@ function titleClip(text: string, y: number, startMs: number, durationMs: number,
       shadow: true,
       stroke: { color: "#000000", width: 0.05 },
     },
-    animateIn: "pop" as const,
+    // The first one is there from the start, because that is the picture people see before it plays.
+    animateIn: isFirst ? ("none" as const) : ("pop" as const),
     animateOut: "none" as const,
   } satisfies ClipInput;
 }

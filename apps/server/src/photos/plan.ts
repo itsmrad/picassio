@@ -344,14 +344,18 @@ function between(from: Place, to: Place, lengthMs: number): Partial<Transform> {
   };
 }
 
-/** Beats in a bar. Every bar begins with a new photo, or with the same one held on purpose. */
+/** Beats in a bar. Photos change with a bar, in the middle of one, or on each beat when they are quick. */
 const BAR = 4;
+/** From this length on, half a bar is enough for a view. Otherwise every photo would stay equally long. */
+const LONG_BAR_MS = 2000;
 /** Less than this and a photo is only a flash. */
 const SHORTEST_MS = 500;
 /** The last photo stays at least this long. */
 const LAST_MS = 2800;
 /** Photos with people as near as this are never quick. */
 export const NEAR = 0.2;
+/** And they stay at least this long. */
+const NEAR_MS = 1700;
 /** Beats of quick photos that share a bar, by how many there are. */
 const QUICK = [[BAR], [BAR], [2, 2], [2, 1, 1], [1, 1, 1, 1]];
 
@@ -388,6 +392,7 @@ function shots(photos: Photo[], beatMs: number, held: Set<number>): Shot[] {
   };
   const isQuick = (i: number) =>
     i > 0 && i < last && !held.has(i) && !photos[i]!.readingMs && nearness(photos[i]!) < NEAR;
+  const bar = BAR * beatMs >= LONG_BAR_MS ? BAR / 2 : BAR;
   const most = [4, 2, 1].find((n) => n === 1 || (BAR / n) * beatMs >= SHORTEST_MS)!;
   while (result.length <= last) {
     const i = result.length;
@@ -396,8 +401,13 @@ function shots(photos: Photo[], beatMs: number, held: Set<number>): Shot[] {
     if (quick > 1) {
       for (const beats of QUICK[quick]!) add(beats);
     } else {
-      const needsMs = Math.max(photos[i]!.readingMs ?? 0, i === last ? LAST_MS : 0);
-      add(BAR * Math.max(1, Math.ceil(needsMs / (BAR * beatMs) - 0.1)));
+      const isHeld = held.has(i) || nearness(photos[i]!) >= NEAR;
+      const needsMs = Math.max(
+        photos[i]!.readingMs ?? 0,
+        isHeld ? NEAR_MS : 0,
+        i === last ? LAST_MS : 0,
+      );
+      add(bar * Math.max(1, Math.ceil(needsMs / (bar * beatMs) - 0.1)));
     }
   }
   return result;
