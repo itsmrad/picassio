@@ -102,9 +102,9 @@ test("a person changes a word and a colour, and only that shot is filmed again",
   const change = {
     ...{ words: [{ at: 0, text: "3 hearts" }], colours: [{ from: "#ffe9c9", to: "#ff0000" }] },
   };
-  expect((await ask("change", { hash: old.hash, ...change })).status).toBe(200);
-  // Not twice on a shot that is another one by now.
-  expect((await ask("change", { hash: old.hash, ...change })).status).toBe(409);
+  // Of two at once, the second is told that the shot is another one by now.
+  const both = [1, 2].map(() => ask("change", { hash: old.hash, ...change }));
+  expect((await Promise.all(both)).map(({ status }) => status).sort()).toEqual([200, 409]);
   expect(await shot()).toMatchObject({
     ...{ canPlay: true, isDraft: true, words: [{ at: 0, text: "3 hearts" }] },
   });

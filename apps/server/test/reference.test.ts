@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { ZodType } from "zod";
 import { EditSession } from "../src/agent/session.ts";
-import { findFilm, madeOf } from "../src/agent/tools/films.ts";
+import { madeOf } from "../src/agent/tools/films.ts";
 import {
   assets,
   chatMessages,
@@ -18,7 +18,7 @@ import {
   styleUses,
 } from "../src/db/schema.ts";
 import { hashOf } from "../src/films/index-page.ts";
-import { saveFilm } from "../src/films/store.ts";
+import { changeFilm, noteShot } from "../src/films/store.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { Plan } from "../src/studio/plan.ts";
@@ -425,18 +425,16 @@ async function triesFilms(projectId: string, matches: Matches) {
   const { services } = server;
   const place = { ownerId: ana.userId, projectId };
   const shot = { id: "one", line: "Three hearts beat.", page: "<b>Three hearts</b>" };
-  const film = { name: "Sea", shape: "9:16", shared: "" } as const;
-  await saveFilm(services, place, { ...film, shots: [shot] });
+  const film = await changeFilm(services, place, "Sea", async () => ({ shots: [shot] }));
   const session = await EditSession.open(services, { ...place, groupId: "films" });
-  const found = (await findFilm(session, "Sea"))!.film;
-  const seen = hashOf(madeOf(session, found, found.shots[0]!));
-  await saveFilm(services, place, { ...film, shots: [{ ...shot, seen }] });
+  const seen = hashOf(madeOf(session, film, shot));
+  await noteShot(services, place, "Sea", "one", { seen });
   const library = join(services.config.DATA_DIR, "library.json");
   writeFileSync(library, "{}");
   vi.stubEnv("FAKE_FILM_LIBRARY", library);
 
   await matches("GET /projects/:id/films", `/projects/${projectId}/films`);
-  const at = (what: string) => `/projects/${projectId}/films/${found.id}/shots/one/${what}`;
+  const at = (what: string) => `/projects/${projectId}/films/${film.id}/shots/one/${what}`;
   const name = (what: string) => `POST /projects/:id/films/:filmId/shots/:shotId/${what}`;
   await matches(name("play"), at("play"), {});
   const change = { hash: seen, words: [{ at: 0, text: "Two hearts" }], colours: [] };

@@ -469,20 +469,25 @@ picture by picture on the user's own computer, and the video becomes an ordinary
 
 - `films` holds the draft: the lines and pages of all shots, and `shared`, with the figures that are seen in
   several shots. `film_takes` holds each version that was filmed, with all it was made from. A take never
-  changes. The timeline says which one is shown, so undo needs nothing of its own: `findFilm` goes on from the
-  take that is on the timeline.
+  changes. The timeline says which one is shown, so undo needs nothing of its own: `asShown` goes on from the
+  take that is on the timeline. Whether a shot is there, gone, or old is always read from the timeline.
+- Several answers and programs may work on one film. `changeFilm` locks its row for each change, a version is
+  filmed once whoever asks first, and answers put shots on the timeline one after the other.
 - The tools are in `agent/tools/films.ts`. `film_guide` gives the pages of `apps/server/films/guide/`, some
   copied (NOTICES.md) and some from the image, in our words (`films/guide.ts`). `film_write` saves lines and
   pages. `film_look` shows six pictures of each shot, what the renderer found, and all shots beside each other.
   `film_render` films only what is new, refuses what the model has not seen, and swaps the file of a clip in its
-  place, so cuts and effects stay.
+  place, so cuts and effects stay (`agent/tools/film-place.ts`). It also moves and removes shots. A voice or
+  captions change only when something else is said, and what a person took away stays away.
 - A shot is as long as its voice, or as its line takes to read. The page asks `film.at("word")` for the second
   of a word. `films/image/film.js` is all that a page has ready. Pictures are made out of order, so each may
   depend on its second only.
 - `films/locked.ts` is the only way to run a page: a container without network, rights, or a place to write,
   which can read the folder of one shot. The video comes out through stdout, with a largest size and a time
   limit. There is no other way when Docker is missing: the tools say what to do before anything is written.
-- `film.take` jobs film, up to four at once, with the time that is left in their message.
+- `film.take` jobs film, with the time that is left in their message. All containers, also those for a look,
+  wait in one line (`films/line.ts`), as long as the cores and the memory of the computer make it.
+- After a crash containers go on alone. They carry the name of their server, which removes them when it starts.
 - A draft plays in the app before it is filmed. `films/sealed.ts` serves the page of a shot at `/film-files/`,
   with the runtime, helpers and fonts from the image, so the draft is drawn by the code that films. A model
   wrote the page, so the player has `sandbox-origin="opaque"` and the answer has a policy that allows no
@@ -494,9 +499,12 @@ picture by picture on the user's own computer, and the video becomes an ordinary
   The browser saves them as the person's own edit, so undo works as for any other. What is seen in several shots,
   in `shared`, is changed in the chat only.
 - The page is in `apps/web/src/films/`: the draft over the preview, and "This shot" in the inspector.
-- Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`.
-- `scripts/install-films` builds the image. Its packages are pinned in `apps/server/films/image/`. Raise the
-  version there when anything in that folder changes. `FILMS=1 npx vitest run apps/server/test/films-locked.test.ts --maxConcurrency=3`
+- Only for whoever asks on the computer that runs the server (`askedHere`), also over `/mcp` and in jobs.
+- Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`. It has to stay
+  off there: the browser in the container runs without a sandbox of its own, so the container is the only wall,
+  and it shares the kernel. Pages of strangers need a virtual machine for each film.
+- `scripts/install-films` builds the image. Its packages are pinned in `apps/server/films/image/`, and its name
+  is a hash of that folder, so after a change there it has to be built again. `FILMS=1 npx vitest run apps/server/test/films-locked.test.ts --maxConcurrency=3`
   tests hostile pages and licences in the real container.
 
 ## API keys

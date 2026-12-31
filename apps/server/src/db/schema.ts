@@ -593,8 +593,12 @@ export interface FilmShot {
   picture?: string;
   /** Seconds for drawing one picture of that version. */
   draws?: number;
-  /** Which version of it was put on the timeline last. */
+  /** Which version of it was put on the timeline last. Empty again when it is written anew. */
   placed?: string;
+  /** The film ends with it, so it stays a moment longer. */
+  closes?: boolean;
+  /** Taken out of the film. Its clips are still to be removed, or it is done and only undo brings it back. */
+  removed?: "wanted" | "done";
 }
 
 /** Films whose shots are pages that a model writes. Here is the draft, and on the timeline the videos. */
@@ -610,6 +614,8 @@ export const films = pgTable(
     /** What every shot begins with: the figures that come back, so that they look the same each time. */
     shared: text("shared").notNull().default(""),
     shots: jsonb("shots").$type<FilmShot[]>().notNull(),
+    /** The shots have a new order that the timeline does not have yet. */
+    moved: boolean("moved").notNull().default(false),
     createdAt,
     updatedAt,
   },
@@ -635,7 +641,7 @@ export const filmTakes = pgTable(
     hash: text("hash").notNull(),
     made: jsonb("made")
       .$type<
-        Pick<FilmShot, "line" | "voice" | "seconds" | "page"> & {
+        Pick<FilmShot, "line" | "voice" | "seconds" | "page" | "closes"> & {
           shape: "9:16" | "16:9";
           shared: string;
           /** In seconds, as the times of the words are. */
