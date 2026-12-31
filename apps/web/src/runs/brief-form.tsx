@@ -22,6 +22,7 @@ import {
   limitOf,
   SHAPES,
   toRequest,
+  withOffered,
 } from "./brief.ts";
 import { estimate, start } from "./server.ts";
 
@@ -30,7 +31,8 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
   const projectId = useEditor((s) => s.projectId);
   const saved = useEditor((s) => s.status === "saved");
   const queries = useQueryClient();
-  const [brief, setBrief] = useKeptBrief(projectId);
+  const [kept, setBrief] = useKeptBrief(projectId);
+  const brief = withOffered(kept, useWriters().models);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Pressing twice, or again after a lost answer, starts one run.

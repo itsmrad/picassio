@@ -252,6 +252,42 @@ test("a whole video from a brief is written, drawn, and reviewed by the linked p
   });
 });
 
+test("with only Claude Code linked, a whole video has a price with every model of the list", async () => {
+  const { config, projects } = server.services;
+  const keys = { FAL_KEY: undefined, ELEVENLABS_API_KEY: undefined };
+  const before = { FAL_KEY: config.FAL_KEY, ELEVENLABS_API_KEY: config.ELEVENLABS_API_KEY };
+  Object.assign(config, keys);
+  try {
+    const { id: projectId } = await projects.create(ownerId, "Rivers");
+    const price = (choice: object) =>
+      ana("POST", "/api/runs/estimate", {
+        ...{ projectId, brief: "Why rivers bend", voice: "none", ...choice },
+      });
+    const { models } = (await ana("GET", "/api/chats/models")).body;
+    const offered = models.filter((m: { alsoOutsideChat: boolean }) => m.alsoOutsideChat);
+    const able = offered.filter((m: { unavailable: string | null }) => !m.unavailable);
+    expect(able.map((m: { id: string }) => m.id)).toEqual(
+      ["opus", "sonnet", "haiku"].map((name) => `local/claude-code/${name}`),
+    );
+    const single = (lead?: string) => ({ mode: "single", ...(lead && { models: { lead } }) });
+    for (const choice of [
+      { mode: "auto" },
+      single(),
+      ...able.map((m: { id: string }) => single(m.id)),
+    ]) {
+      const { status, body } = await price(choice);
+      expect([status, body.error], JSON.stringify(choice)).toEqual([200, undefined]);
+      expect(body.highUsd).toBe(0);
+    }
+    // The others are offered too, and say what is missing.
+    for (const { id } of offered.filter((m: { unavailable: string | null }) => m.unavailable)) {
+      expect((await price(single(id))).body.error, id).toMatchObject({ code: "no_key" });
+    }
+  } finally {
+    Object.assign(config, before);
+  }
+});
+
 test("a question that is stopped while it waits its turn is not asked", async () => {
   const { ai } = server.services;
   const signal = AbortSignal.abort();

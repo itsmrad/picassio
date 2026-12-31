@@ -32,6 +32,12 @@ export const FIRST: Brief = {
   limitUsd: null,
 };
 
+/** A kept model that is not offered any more counts as the strongest one. No models: not loaded yet. */
+export const withOffered = (brief: Brief, models: { id: string }[]): Brief =>
+  !brief.model || !models.length || models.some((m) => m.id === brief.model)
+    ? brief
+    : { ...brief, model: undefined };
+
 export const limitOf = ({ limitUsd, durationMs }: Brief) =>
   limitUsd ?? defaultBudgetUsd(durationMs);
 
