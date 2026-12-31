@@ -18,8 +18,8 @@ clip on the timeline. You write what is seen at each second; nothing has to run 
    two shots in one call: the user watches, and sees nothing while you write.
 5. **`film_look`** at every shot. Be hard, repair, look again. Nobody gets the first try right.
 6. **`film_render`** when each shot has passed the questions at the end. Then `look` at the film once.
-7. **Sound**, unless the user wants none or it is there already: `library_sound` for one piece of music that fits
-   the mood, and for 2 to 5 effects, each at the second at which something hits, opens, or rushes by.
+7. **Sound**, unless the user wants none or it is there already. Read page `sound` first: `find_sound` for music
+   that fits this film, `film_sound` for what hits, opens, or rushes by. Silence is better than noise.
 
 This is free, so do not call `show_plan` and do not ask first. "Shot 3 again, but darker": `film_look` with
 that shot and `pages`, then `film_write` with `change`, `film_look`, `film_render`. Change nothing else.
@@ -154,7 +154,7 @@ For each shot, answer yes or repair it:
 7. Beside the other shots: is each figure the same one, and does each neighbour look different?
 8. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
 
-More pages, when they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
+More pages: `sound`, before step 7. When they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
 `octopus` (the code of a whole animal, to copy how a creature is built), `explainer`, `character`, `data`,
 `vertical`, `story`, `motion`, `short-form`, `text` (a film of words), `chart`, `ad`, `launch`. Where a page speaks of
 another renderer, keep its idea and write it in the way of this page.

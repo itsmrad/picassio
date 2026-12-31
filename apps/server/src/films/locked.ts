@@ -7,7 +7,6 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { AppError, PlainError } from "../errors.ts";
 import type { Services } from "../services.ts";
-import { inFolder } from "./index-page.ts";
 
 /**
  * Pages that a model wrote run only in here: a container without a network, without rights, and with
@@ -210,36 +209,28 @@ export async function besideEachOther(
   return jpeg(Buffer.concat(chunks).toString("base64"));
 }
 
-export interface WrittenSound {
-  /** What a function does with an `OfflineAudioContext`. */
-  code: string;
-  seconds: number;
-}
-
-/** Makes sounds that a model wrote as code, each a WAV file or what is wrong with it. */
+/**
+ * Makes the sounds that a model wrote as code in `sounds.json` of the folder. Each is a WAV file, or what
+ * is wrong with it.
+ */
 export async function makeSounds(
-  services: Pick<Services, "config" | "database" | "log">,
-  place: { ownerId: string; projectId: string },
-  sounds: WrittenSound[],
+  needs: Needs,
+  folder: string,
   signal: AbortSignal,
 ): Promise<(Buffer | string)[]> {
   const chunks: Buffer[] = [];
   const script = await readFile(SOUND_MAKER, "utf8");
   const args = ["--input-type=module", "-e", script, String(SOUNDS.seconds)];
-  const files = { "sounds.json": JSON.stringify(sounds) };
-  await inFolder(services, place, files, (folder) =>
-    inContainer(services, {
-      ...{ folder, args, entrypoint: "node", ...SOUNDS, to: collect(chunks), signal },
-    }),
-  ).catch((error) => {
+  await inContainer(needs, {
+    ...{ folder, args, entrypoint: "node", ...SOUNDS, to: collect(chunks), signal },
+  }).catch((error) => {
     if (!(error instanceof PlainError)) throw error;
     throw new PlainError("These sounds could not be made. Write them shorter and simpler.");
   });
   const made: { wav?: string; error?: string }[] = JSON.parse(Buffer.concat(chunks).toString());
-  return sounds.map((_, i) => {
-    const { wav, error } = made[i] ?? {};
-    return wav ? Buffer.from(wav, "base64") : String(error ?? "It could not be made.");
-  });
+  return made.map(({ wav, error }) =>
+    wav ? Buffer.from(wav, "base64") : String(error ?? "It could not be made."),
+  );
 }
 
 /** A file of the image, such as a page of the skills that come with HyperFrames. */

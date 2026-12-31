@@ -5,6 +5,7 @@ import { z } from "zod";
 import { type Asset, Assets } from "../../assets/service.ts";
 import type { FilmEffect } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
+import { inFolder } from "../../films/index-page.ts";
 import { makeSounds } from "../../films/locked.ts";
 import { saveFilm } from "../../films/store.ts";
 import { Draft } from "../draft.ts";
@@ -152,8 +153,12 @@ async function soundsOf(
 ): Promise<({ asset: Asset; credit?: string } | undefined)[]> {
   const { services, options } = session;
   const written = effects.filter(({ code }) => code);
-  const sounds = written.map(({ code, seconds }) => ({ code: code!, seconds }));
-  const made = sounds.length ? await makeSounds(services, options, sounds, signal) : [];
+  const sounds = JSON.stringify(written.map(({ code, seconds }) => ({ code, seconds })));
+  const made = written.length
+    ? await inFolder(services, options, { "sounds.json": sounds }, (folder) =>
+        makeSounds(services, folder, signal),
+      )
+    : [];
   const files: ({ asset: Asset; credit?: string } | undefined)[] = [];
   // One after the other, so that chance never takes one recording twice.
   for (const effect of effects) {
