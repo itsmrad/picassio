@@ -36,7 +36,8 @@ Send the first three with an [`Idempotency-Key`](limits-and-errors.md#send-again
 request sent twice is paid for once.
 
 Without a key for speech, the server writes down English for free, unless `LOCAL_SPEECH` is off. Send
-`{"language":"en"}` for it. Everything else is refused without a key, and nothing is charged:
+`{"language":"en"}` for it. English voices are free too, unless `LOCAL_VOICES` is off: the model
+is `server-voice/phonon`. Everything else is refused without a key, and nothing is charged:
 
 ```
 {"error":{"code":"no_key","message":"Add a key for fal in Settings to use this model."}} 422

@@ -58,6 +58,7 @@ const services = await createServices(
     APP_URL: `http://localhost:${port}`,
     ANTHROPIC_API_KEY: liveKey ?? "scripted",
     PLATFORM_LIMIT_USD: "100",
+    LOCAL_VOICES: "false",
     YTDLP_PATH: fetchLinks,
     ...(process.env.FFMPEG_PATH && { FFMPEG_PATH: process.env.FFMPEG_PATH }),
     ...(process.env.FFPROBE_PATH && { FFPROBE_PATH: process.env.FFPROBE_PATH }),

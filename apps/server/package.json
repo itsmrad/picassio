@@ -41,6 +41,7 @@
     "ipaddr.js": "^2.5.0",
     "onnxruntime-node": "^1.31.1",
     "pg": "^8.23.1",
+    "phonon-tts": "0.10.2",
     "pino": "^10.4.0",
     "request-filtering-agent": "3.3.2",
     "tsx": "^4.23.0",

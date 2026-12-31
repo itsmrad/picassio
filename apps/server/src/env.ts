@@ -45,6 +45,10 @@ const Env = z.object({
   LOCAL_PICTURES_MEMORY_GB: z.coerce.number().min(1).default(8),
   /** Free pictures that one person may make in 24 hours. */
   LOCAL_PICTURES_A_DAY: z.coerce.number().int().min(1).default(20),
+  /** Free English voices for everybody. Need about 1 GB of memory while they speak. */
+  LOCAL_VOICES: z.stringbool().default(true),
+  /** Free voices, one for each line, that one person may make in 24 hours. */
+  LOCAL_VOICES_A_DAY: z.coerce.number().int().min(1).default(500),
   /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
   S3_BUCKET: z.string().optional(),
   /** Neon Realtime. Without it, the editor hears about jobs only through /api/events. */

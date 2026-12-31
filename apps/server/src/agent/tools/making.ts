@@ -16,7 +16,7 @@ import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
 import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool } from "./tool.ts";
-import { ASK_EVERY_MS, dollars, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
+import { ASK_EVERY_MS, dollars, forPrice, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
 
 /** How many exports `progress` tells about. */
 const MAX_EXPORTS = 5;
@@ -122,9 +122,9 @@ export const generateMedia = defineTool({
   name: "generate_media",
   title: "Making something new",
   description:
-    "Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Files that are there and library_sound are free. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.",
+    "Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, except for the free voices of this server, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Files that are there and library_sound are free. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.",
   outside:
-    'Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Before you plan work around new media, call it with model "list": it says what can be made now, and what is missing. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.',
+    'Make a new picture, video clip, voice, piece of music, or sound effect with AI. It costs the user money, except for the free voices of this server, so call it only when the user asks for something new to be made, never as an extra, and tell them the price. Before you plan work around new media, call it with model "list": it says what can be made now, and what is missing. It takes seconds to minutes: start all you need, call progress to wait for them, then place them with add_media.',
   input: z.object({
     kind: MediaKind,
     prompt: z
@@ -186,8 +186,8 @@ export const generateMedia = defineTool({
     session.library.unshift(asset);
     const name = quoted(asset.name);
     return {
-      text: `Started making ${name}, file ${session.assets.of(asset.id)}. It costs about ${dollars(usd)} and usually takes ${seconds}s. It is not on the timeline yet.`,
-      said: `Making ${name}, about ${dollars(usd)}`,
+      text: `Started making ${name}, file ${session.assets.of(asset.id)}. It ${usd ? `costs about ${dollars(usd)}` : "is free"} and usually takes ${seconds}s. It is not on the timeline yet.`,
+      said: `Making ${name} ${forPrice(usd)}`,
     };
   },
 });

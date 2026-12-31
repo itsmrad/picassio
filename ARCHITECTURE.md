@@ -520,6 +520,21 @@ file must have the checksum in `speech/whisper.ts`. It runs in its own process, 
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
 
+Without a key for a voice, the server speaks English itself (provider `server-voice`). Each engine in
+`speech/engines.ts` only speaks. Another one is one file such as `speech/phonon.ts` and one entry there.
+Everything else is the same for all: few engines tell when they say a word, so a second model writes down the
+letters that it hears, every 20 ms (`speech/voice-child.ts`). From these come the times of the words, and a line
+of which too much was heard wrong is said again, up to four times (`speech/free-voice.ts`).
+`speech/finish.ts` then treats it as a studio does: no rumble, softer peaks and sharp sounds, and each line as
+loud as the others. Both models run in one process of their own, one line at a time for the whole server, with a
+limit on memory, and it ends after a minute without work. They are downloaded to `MODELS_DIR/voice` when first
+needed, about 160 MB, and each voice when it first speaks. Every file has a fixed checksum. Words are
+checked for real people as for every other voice. `speech/reading.ts` is the place for writing out figures as
+words before they are said.
+
+What a spoken line gives, whoever spoke it, is an asset: its file, `durationMs`, and `transcript.words`, each word
+as it is written with `startMs` and `endMs` from the start of that file.
+
 `smart/translate.ts` translates captions. It asks for whole sentences, because words change places
 between languages, and then shares the translation out over the captions the sentence was in, so the
 times stay. Code checks that no line or number is lost and that there is time to read each line. If the
