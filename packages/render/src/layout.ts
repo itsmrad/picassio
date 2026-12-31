@@ -134,7 +134,10 @@ function place(
     size *= Math.max(0.5, (maxWidth / widest) * 0.995);
     setSize(size);
   }
-  const space = measure(" ") + gap * size;
+  const tall = TALL.test(joined);
+  // Hindi in a font for code would get gaps as wide as a letter, and by hand its words would touch.
+  const own = measure(" ");
+  const space = (tall ? Math.min(Math.max(own, 0.25 * size), 0.32 * size) : own) + gap * size;
 
   const { capHeight } = designFont(style.font, style.weight);
   const lines: Array<{ tokens: MeasuredWord[]; rtl: boolean }> = [];
@@ -142,7 +145,6 @@ function place(
     const rtl = isRtl(words.map((w) => w.text).join(" "));
     for (const tokens of wrapWords(words, maxWidth, measure, space)) lines.push({ tokens, rtl });
   }
-  const tall = TALL.test(joined);
   const lineHeight = size * style.lineHeight * (tall ? TALL_SCRIPT : 1);
   const layout: Layout = {
     words: [],

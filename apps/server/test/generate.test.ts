@@ -955,6 +955,31 @@ test("say returns the asset with the time of every word", async () => {
   expect((await settled(asset.id)).transcript.words).toEqual(words);
 });
 
+test("a voice is sent words for signs and numbers, and the captions keep what is written", async () => {
+  const spoken = "Only four hundred ninety-nine rupees now";
+  const url = "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps";
+  answers[`POST ${url}`] = () =>
+    json({
+      audio_base64: Buffer.from("sound").toString("base64"),
+      alignment: {
+        characters: [...spoken],
+        character_start_times_seconds: [...spoken].map((_, i) => i / 10),
+        character_end_times_seconds: [...spoken].map((_, i) => (i + 1) / 10),
+      },
+    });
+  const context = { ownerId: ana.userId, purpose: "voice" };
+  const { asset, words } = await server.services.speech.say(context, { text: "Only ₹499 now 🔥" });
+  expect(JSON.stringify(calls.find((c) => c.url.startsWith(url)))).toContain(spoken);
+  expect(words).toEqual([
+    { text: "Only", startMs: 0, endMs: 400 },
+    { text: "₹499", startMs: 500, endMs: 3600 },
+    { text: "now", startMs: 3700, endMs: 3925 },
+    { text: "🔥", startMs: 3925, endMs: 4000 },
+  ]);
+  // Paid for by what was sent.
+  expect((await booked(asset))!.units).toEqual({ characters: spoken.length });
+});
+
 test("refuses what a model cannot do, with its limits", async () => {
   const cases: [object, string][] = [
     [{ kind: "video", prompt: "x", durationMs: 60_000 }, "1 to 15 seconds"],

@@ -1,7 +1,7 @@
 import type { ProviderId } from "../ai/providers.ts";
 import { ENGINES } from "../speech/engines.ts";
 import { USD_PER_RUPEE } from "../speech/rupees.ts";
-import { VOICES, type Voice } from "../speech/voices.ts";
+import { saidBy, VOICES, type Voice } from "../speech/voices.ts";
 import { type FinalRequest, keptPictures, type MediaKind } from "./request.ts";
 
 /** What a person can choose, and what it costs. Safe to send to a browser. */
@@ -62,7 +62,7 @@ interface PricedModel extends MediaModel {
 
 const seconds = ({ durationMs }: FinalRequest) => (durationMs ?? 0) / 1000;
 const minutes = (request: FinalRequest) => seconds(request) / 60;
-const thousandCharacters = ({ prompt }: FinalRequest) => prompt.length / 1000;
+const thousandCharacters = (request: FinalRequest) => saidBy(request).text.length / 1000;
 const pick = (prices: Record<string, number>, { resolution }: FinalRequest) => prices[resolution!]!;
 
 /** How many pictures a picture is made from. */
