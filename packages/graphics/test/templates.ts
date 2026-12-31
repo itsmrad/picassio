@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { picture, SAMPLES } from "../scripts/samples.ts";
 import {
   drawGraphic,
+  EDITION,
   type GraphicSpec,
   isOpaque,
   lintGraphic,
@@ -40,6 +41,8 @@ function valid(template: string, variant: string, seed: number): GraphicSpec {
       ground: (["base", "alt", "accent", "none"] as const)[seed % 4],
       seed,
       look: seed,
+      // Both ways of moving: saved graphics keep the first.
+      ...(seed % 2 && { edition: EDITION }),
     });
     if (parsed.ok) return parsed.spec;
   }
@@ -123,7 +126,14 @@ export function checkTemplates(part: number, parts: number) {
       for (const sample of SAMPLES[id]!)
         for (const variant of sample.variant ? [sample.variant] : variants)
           for (const [width, height] of SHAPES.slice(0, 2)) {
-            const spec = { template: id, variant, theme: "signal", seed: 1, ...sample };
+            const spec = {
+              template: id,
+              variant,
+              theme: "signal",
+              seed: 1,
+              edition: EDITION,
+              ...sample,
+            };
             const { ctx } = context(width, height);
             const options = { durationMs: 7000, width, height, image: picture };
             const frames = Array.from({ length: 200 }, (_, i) => {
@@ -153,7 +163,15 @@ export function checkTemplates(part: number, parts: number) {
           for (const theme of themes) {
             const count = items?.(sample.content as never).length ?? 0;
             const beats = Array.from({ length: count }, (_, i) => 5000 + i * 2000);
-            const spec = { template: id, variant, theme, seed: 1, ...sample, beats };
+            const spec = {
+              template: id,
+              variant,
+              theme,
+              seed: 1,
+              edition: EDITION,
+              ...sample,
+              beats,
+            };
             const size = { width: 480, height: 270, durationMs: 20_000 };
             expect(lintGraphic(spec, size).join(), `${variant} ${theme}`).not.toMatch(/empty/);
           }
@@ -165,7 +183,7 @@ export function checkTemplates(part: number, parts: number) {
         for (const variant of sample.variant ? [sample.variant] : variants)
           for (const theme of themes)
             for (const [width, height] of SHAPES) {
-              const spec = { template: id, variant, theme, seed: 1, ...sample };
+              const spec = { template: id, variant, theme, seed: 1, edition: EDITION, ...sample };
               const parsed = parseGraphic(spec);
               if (!parsed.ok) throw new Error(parsed.problems.join("\n"));
               const problems = lintGraphic(parsed.spec, { width, height });

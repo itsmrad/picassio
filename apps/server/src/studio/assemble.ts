@@ -357,7 +357,16 @@ const OPENED_MS = 800;
 /** The video starts on a picture, not on an empty frame. Items still come as they are said. */
 function opened(graphic: GraphicSpec): GraphicSpec {
   const beats = graphic.beats?.map((ms) => ms + OPENED_MS);
-  return { ...graphic, ...(beats && { beats }) };
+  const words = graphic.speech?.words?.map((word) => ({
+    ...word,
+    startMs: word.startMs + OPENED_MS,
+    endMs: word.endMs + OPENED_MS,
+  }));
+  return {
+    ...graphic,
+    ...(beats && { beats }),
+    ...(words && { speech: { ...graphic.speech, words } }),
+  };
 }
 
 const ZOOM_IN = { shot: { camera: "Slow zoom in" } as Shot };
