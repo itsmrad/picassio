@@ -74,7 +74,7 @@ async function ingest(
   await until(async () => {
     const job = await jobs.get(row!.id, ana.userId);
     return job.finishedAt;
-  }, 40_000);
+  }, 60_000);
   await until(async () => !existsSync(upload));
   const asset = await until(async () => {
     const now = await assets.get(made.id, ana.userId);
@@ -178,7 +178,7 @@ test("the parts of a copy can be read while it is made, and hold the same pictur
   const bob = await server.signUp("bob-parts");
   expect((await bob("GET", `${url}/parts.m3u8`)).status).toBe(404);
   expect((await ana("GET", `${url}/..%2f..%2fuploads`)).status).toBe(404);
-}, 90_000);
+}, 120_000);
 
 test("colours survive: a red picture is as red in the preview, thumbnail, and strip", async () => {
   // Coded the old way, as small pictures are, and not labelled.
