@@ -162,6 +162,31 @@ test("a new person starts from words, and hears about a missing voice key before
   await expect(about).toBeInViewport();
 });
 
+test("a kept choice of a model that is no longer offered counts as the strongest one", async ({
+  page,
+}) => {
+  const kept = { text: "Why rivers bend", narrator: false, mode: "single" };
+  const open = async (model: string) => {
+    const brief = JSON.stringify({ ...kept, model });
+    await page.evaluate(
+      ([key, value]) => sessionStorage.setItem(key!, value!),
+      [`picassio.brief.${projectId}`, brief],
+    );
+    await page.reload();
+    await button(page, "Make a whole video").click();
+  };
+  await open("local/claude-code");
+  const model = page.getByRole("combobox", { name: "Model" });
+  await expect(model).toHaveText("The strongest one");
+  await expect(page.getByText(/^Usually \$/)).toBeVisible();
+  await expect(page.getByText("No price yet")).toHaveCount(0);
+
+  const { models } = await (await page.request.get("/api/chats/models")).json();
+  const { id, label } = models.findLast((m: { alsoOutsideChat: boolean }) => m.alsoOutsideChat);
+  await open(id);
+  await expect(model).toHaveText(label);
+});
+
 test("an empty account at the model's company pauses the work, and asks for no higher limit", async ({
   page,
 }) => {

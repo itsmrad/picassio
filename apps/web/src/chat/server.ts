@@ -177,5 +177,11 @@ export function useEngines() {
     // A key added in another tab brings models.
     refetchOnWindowFocus: "always",
   });
-  return data ?? { default: undefined, models: [] };
+  return data ?? { default: undefined, defaultOutsideChat: undefined, models: [] };
+}
+
+/** Models that write texts, scripts, and translations, and which of them to start with. */
+export function useWriters() {
+  const { defaultOutsideChat, models } = useEngines();
+  return { default: defaultOutsideChat, models: models.filter((m) => m.alsoOutsideChat) };
 }

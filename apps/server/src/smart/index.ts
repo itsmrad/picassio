@@ -1,6 +1,5 @@
 import { type CaptionLook, findClip, type Op, type ProjectDoc } from "@picassio/core";
 import { z } from "zod";
-import type { ProviderId } from "../ai/providers.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -27,6 +26,7 @@ import {
   Cut,
   checkTalk,
   findHighlights,
+  HIGHLIGHT_MODEL,
   highlightsEstimate,
   makeHighlightProject,
   mustBeVideo,
@@ -380,7 +380,7 @@ export async function estimateHighlights(
 ) {
   const asset = await services.assets.get(assetId, ownerId);
   await checkTalk(services, asset);
-  return highlightsEstimate(services, asset, wishes);
+  return highlightsEstimate(services, ownerId, asset, wishes);
 }
 
 /** Finds the best short clips in a long video. The job's result is `{ highlights }`. */
@@ -394,7 +394,7 @@ export async function startHighlights(
   const projectId = await assets.placeToEdit(asset, ownerId);
   await checkTalk(services, asset);
   // Says at once that a key is missing, instead of in a failed job.
-  await ai.keyFor(ownerId, "anthropic");
+  await ai.ready(ownerId, HIGHLIGHT_MODEL);
   return startOnce(services, {
     ...{ type: FIND, ownerId, projectId },
     payload,
@@ -410,18 +410,19 @@ export async function estimatePublishText(
   { projectId, model }: { projectId: string; model: string },
 ) {
   const project = await services.projects.get(projectId, ownerId);
-  return publishEstimate(services, project, { ownerId, model });
+  const answers = await services.ai.standIn(ownerId, model);
+  return publishEstimate(services, project, { ownerId, model: answers });
 }
 
 /** Writes the text to publish a video with. The job's result is a `PublishText`. */
 export async function startPublishText(
   services: Services,
   ownerId: string,
-  payload: { projectId: string; model: string },
+  asked: { projectId: string; model: string },
 ): Promise<Job> {
-  await services.projects.get(payload.projectId, ownerId, "edit");
-  await estimatePublishText(services, ownerId, payload);
-  await services.ai.keyFor(ownerId, payload.model.split("/")[0] as ProviderId);
+  await services.projects.get(asked.projectId, ownerId, "edit");
+  await estimatePublishText(services, ownerId, asked);
+  const payload = { ...asked, model: await services.ai.ready(ownerId, asked.model) };
   return startOnce(services, {
     ...{ type: PUBLISH, ownerId, projectId: payload.projectId, payload },
     // Someone is waiting for it.

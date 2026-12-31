@@ -92,6 +92,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const start = async () => {
     setBusy(true);
     setStartedId(null);
+    setProblem(null);
     try {
       const still = format === "png" ? { startMs: stillMs } : null;
       const { id } = await read(
