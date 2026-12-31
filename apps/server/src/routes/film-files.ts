@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { askedHere } from "../access/current.ts";
 import { requireScope } from "../access/scope.ts";
 import { Draft } from "../agent/draft.ts";
 import { EditSession } from "../agent/session.ts";
@@ -29,7 +30,7 @@ export const filmRoutes = (services: Services, sealed: SealedFilms) => {
   /** One shot as it is now, with all that decides how it looks. */
   async function shotAt(c: Context<AppEnv>) {
     const { id, filmId, shotId } = c.req.param() as Record<string, string>;
-    if (!makesFilms(services.config)) throw notFound("Film");
+    if (!makesFilms(services.config) || !askedHere()) throw notFound("Film");
     const session = await open(c, id!);
     const named = (await listFilms(services, session.options)).find((film) => film.id === filmId);
     const found = named && (await findFilm(session, named.name));
@@ -47,7 +48,7 @@ export const filmRoutes = (services: Services, sealed: SealedFilms) => {
 
   return new Hono<AppEnv>()
     .get("/:id/films", requireScope("read", { param: "id" }), async (c) => {
-      if (!makesFilms(services.config)) {
+      if (!makesFilms(services.config) || !askedHere()) {
         await services.projects.get(c.req.param("id"), c.get("userId"));
         return c.json([]);
       }

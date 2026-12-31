@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
+import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { GUARD, GUARD_POLICY, tamed } from "./guard.ts";
 import { filesOf, type Made } from "./index-page.ts";
+import { NoPlace } from "./line.ts";
 import { filmLibrary } from "./locked.ts";
 
 /** Long enough to load a shot and look at it for a while. A page that is loaded needs it no more. */
@@ -31,7 +33,14 @@ export class SealedFilms {
   /** The address of a page. Only of one that was looked at in the locked container, where it came to an end. */
   async open(made: Made): Promise<string> {
     // Here, so that whoever asks hears why it cannot be played.
-    await this.files();
+    await this.files().catch((error) => {
+      if (!(error instanceof NoPlace)) throw error;
+      throw new AppError(
+        503,
+        "busy",
+        "This computer is busy with other films. Try again in a minute.",
+      );
+    });
     const now = Date.now();
     for (const [token, { until }] of this.shots)
       if (until < now || this.shots.size >= MOST) this.shots.delete(token);

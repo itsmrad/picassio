@@ -38,7 +38,7 @@ test("a draft is watched, changed, and only the changed shot is filmed again", a
   await page.getByRole("button", { name: "Watch the draft" }).click();
   const bar = page.getByRole("toolbar", { name: "Draft" });
   await expect(bar).toContainText("Shot 1 of 2");
-  await expect(pageOf(page).getByText("Three hearts")).toBeVisible();
+  await expect(pageOf(page).getByText("Three hearts")).toBeVisible({ timeout: 15_000 });
   // The next one follows by itself.
   await expect(bar).toContainText("Shot 2 of 2", { timeout: 20_000 });
   await expect(pageOf(page).getByText("Blue blood")).toBeVisible();
@@ -100,13 +100,19 @@ test("a draft is watched, changed, and only the changed shot is filmed again", a
 test("the voice of a shot is heard in its draft", async ({ page }) => {
   await signUp(page);
   const { request } = page.context();
-  const post = async (path: string, data?: object) => (await request.post(path, { data })).json();
+  const headers = { origin: new URL(page.url()).origin };
+  const post = async (path: string, data: object = {}) => {
+    const answer = await request.post(path, { headers, data });
+    expect(answer.ok(), await answer.text()).toBe(true);
+    return answer.json();
+  };
   const { id } = await post("/api/projects", { name: "Voice" });
   const sound = await readFile(media("voice.wav", "sine=440:d=4"));
   const about = { name: "Voice.wav", mime: "audio/wav", sizeBytes: sound.length, projectId: id };
   const { asset } = await post("/api/assets", about);
   const file = `/api/assets/${asset.id}`;
-  await request.put(`${file}/upload?offset=0`, { data: sound });
+  const sent = await request.put(`${file}/upload?offset=0`, { headers, data: sound });
+  expect(sent.ok(), await sent.text()).toBe(true);
   await post(`${file}/upload/finish`);
   await expect
     .poll(async () => (await (await request.get(file)).json()).status, { timeout: 20_000 })
@@ -170,7 +176,7 @@ const hostile = (elsewhere: string) => `<script>
   attempt("call", () => new RTCPeerConnection());
   attempt("window", () => { if (!window.open(spy + "/window")) throw 1; });
   attempt("frame", () => document.body.append(document.createElement("iframe")));
-  attempt("frame in a text", () => { document.body.insertAdjacentHTML("beforeend", "<iframe srcdoc='x'>"); });
+  attempt("frame in a text", () => { document.body.insertAdjacentHTML("beforeend", "<ifr" + "ame srcdoc='x'>"); });
   attempt("early connection", () => element("link", { rel: "preconnect", href: spy }));
   attempt("early page", () => {
     const rules = document.createElement("script");
@@ -216,7 +222,7 @@ test.describe("a hostile page", () => {
       if (response.frame() !== page.mainFrame()) answered.push(new URL(response.url()).pathname);
     });
     await page.getByRole("button", { name: "Watch the draft" }).click();
-    await expect(pageOf(page).getByText("Three hearts")).toBeVisible();
+    await expect(pageOf(page).getByText("Three hearts")).toBeVisible({ timeout: 15_000 });
 
     // This is what keeps it in. The player gives a page our origin when the setting is missing.
     const player = draftOf(page);

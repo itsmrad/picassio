@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
@@ -51,8 +52,11 @@ async function film({ isFilmed = true } = {}) {
     const session = await EditSession.open(server.services, {
       ...{ ownerId: ana.userId, projectId: id, groupId: crypto.randomUUID() },
     });
-    const tool = agentTools(server.services).find((one) => one.name === name)!;
-    return tool.run(session, tool.input.parse(input), new AbortController().signal);
+    const use = () => {
+      const tool = agentTools(server.services).find((one) => one.name === name)!;
+      return tool.run(session, tool.input.parse(input), new AbortController().signal);
+    };
+    return actAs(undefined, use, true);
   };
   await run("film_write", { shots: SHOTS });
   await run("film_look");
@@ -217,4 +221,15 @@ test("where films are not made, there are none", async () => {
   config.APP_URL = "https://example.com";
   expect((await ana("GET", films)).body).toEqual([]);
   config.APP_URL = APP_URL;
+});
+
+test("somebody who asks from another computer sees no films and films nothing", async () => {
+  const { films, shot } = await film({ isFilmed: false });
+  const { filmId } = await shot();
+  const far = { "x-forwarded-for": "203.0.113.9" };
+  expect((await ana("GET", films, undefined, far)).body).toEqual([]);
+  for (const what of ["play", "film"]) {
+    const answer = await ana("POST", `${films}/${filmId}/shots/two/${what}`, {}, far);
+    expect(answer.status).toBe(404);
+  }
 });

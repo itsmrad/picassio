@@ -25,6 +25,20 @@ const run = (program, args) =>
   });
 const hyperframes = (...args) => run(process.execPath, [HYPERFRAMES, ...args]);
 
+/** A page can write errors without end. */
+const cut = (report) => {
+  try {
+    return JSON.stringify(
+      JSON.parse(report, (_, value) => {
+        if (typeof value === "string") return value.slice(0, 500);
+        return Array.isArray(value) ? value.slice(0, 200) : value;
+      }),
+    );
+  } catch {
+    return "";
+  }
+};
+
 for (const name of ["home", "cache", "config", "fonts"])
   await mkdir(`/tmp/${name}`, { mode: 0o700 });
 // It writes beside index.html, so it works on a copy.
@@ -70,7 +84,7 @@ if (what === "film") {
   const [sheet, small] = await Promise.all(
     ["contact-sheet", "small"].map((name) => readFile(`/tmp/look/${name}.jpg`, "base64")),
   );
-  const answer = { checked: checked.said, sheet, small };
+  const answer = { checked: cut(checked.said), sheet, small };
   await pipeline([JSON.stringify(answer)], process.stdout);
 }
 process.exit(0);

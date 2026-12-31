@@ -487,7 +487,8 @@ picture by picture on the user's own computer, and the video becomes an ordinary
   with the runtime, helpers and fonts from the image, so the draft is drawn by the code that films. A model
   wrote the page, so the player has `sandbox-origin="opaque"` and the answer has a policy that allows no
   origin, no connection and no other address. The address is made for one shot and one person, and ends after ten
-  minutes. Only pages that `film_look` passed are played. `apps/web/e2e/films.spec.ts` has a hostile page.
+  minutes. The rules of a page cannot stop calls from a frame inside it, so `films/guard.ts` lets it make none.
+  Only pages that `film_look` passed are played. `apps/web/e2e/films.spec.ts` has a hostile page.
 - A person changes words and colours without a model: `films/parts.ts` finds both in the page and puts others in
   their place. `routes/film-files.ts` plays, changes and films one shot, and answers with the `Op`s that place it.
   The browser saves them as the person's own edit, so undo works as for any other. What is seen in several shots,

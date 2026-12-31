@@ -12,6 +12,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { AssetRef, newId, Op, type TranscriptWord } from "@picassio/core";
 import { createApp } from "@picassio/server/app";
+import { actAs } from "../../server/src/access/current.ts";
 import { EditSession } from "../../server/src/agent/session.ts";
 import { agentTools } from "../../server/src/agent/tools/index.ts";
 import { Assets } from "../../server/src/assets/service.ts";
@@ -159,9 +160,12 @@ app.post("/test/film", async (c) => {
   const projectId = c.req.query("projectId") ?? (await services.projects.create(ownerId, "Sea")).id;
   const run = async (name: string, input: object) => {
     const place = { ownerId, projectId, groupId: crypto.randomUUID() };
-    const tool = agentTools(services).find((one) => one.name === name)!;
     const editing = await EditSession.open(services, place);
-    await tool.run(editing, tool.input.parse(input), new AbortController().signal);
+    const use = () => {
+      const tool = agentTools(services).find((one) => one.name === name)!;
+      return tool.run(editing, tool.input.parse(input), new AbortController().signal);
+    };
+    await actAs(undefined, use, true);
   };
   await run("film_write", await c.req.json());
   await run("film_look", {});
