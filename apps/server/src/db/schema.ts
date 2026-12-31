@@ -715,6 +715,8 @@ export type ChatPart =
       summary?: string;
       /** What it did, in one line for people. */
       said?: string;
+      /** What people should know until the answer ends. */
+      note?: string;
       /** Why it failed, for people. */
       why?: string;
       offer?: ChatOffer;

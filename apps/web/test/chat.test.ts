@@ -476,6 +476,34 @@ test("a failed step is quiet when a later one of its kind worked", () => {
   expect(shown).toEqual(["done", "corrected", "Once more.", "done", "failed", "failed"]);
 });
 
+test("a film shows people its words, pictures, filming, and sound", () => {
+  const phases = (...names: string[]) => {
+    const parts = names.map((name, at) => {
+      const status = "done" as const;
+      return { type: "tool" as const, id: `${at}`, name, title: name, status };
+    });
+    const [turn] = toTurns([message({ id: "q", role: "user" }), message({ id: "a", parts })]);
+    return turn!.parts.map((p) => (p.type === "step" ? p.phase : p.text));
+  };
+  expect(
+    phases(
+      ...["film_guide", "film_guide", "film_write", "film_write", "film_guide", "film_look"],
+      ...["film_render", "film_look", "film_render", "look", "library_sound"],
+      ...["film_guide", "find_sound", "film_sound"],
+    ),
+  ).toEqual([
+    ...["Words", "Words", "Words", "Pictures", undefined, "Pictures"],
+    ...["Filming", "Pictures", "Filming", undefined, "Sound"],
+    ...[undefined, "Sound", "Sound"],
+  ]);
+  // One shot of a film that is there already has no new words.
+  expect(phases("film_guide", "film_look", "film_write", "film_render")).toEqual([
+    ...[undefined, "Pictures", "Pictures", "Filming"],
+  ]);
+  // Music for footage is no film.
+  expect(phases("look", "library_sound")).toEqual([undefined, undefined]);
+});
+
 test("a turn that did not change stays the same object, so it is not drawn again", () => {
   const messages = [
     message({ id: "q", role: "user", parts: [text("Cut it")] }),
