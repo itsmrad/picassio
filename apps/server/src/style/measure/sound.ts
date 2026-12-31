@@ -221,6 +221,19 @@ function describeMusic(
   };
 }
 
+/** For each length `2 * half`, the turn of step k is at `half + k`. */
+const turns = (of: (angle: number) => number) => {
+  const all = new Float64Array(WINDOW);
+  for (let half = 1; half < WINDOW; half *= 2)
+    for (let k = 0; k < half; k++) all[half + k] = of((-2 * Math.PI * k) / (2 * half));
+  return all;
+};
+const [COS, SIN] = [turns(Math.cos), turns(Math.sin)];
+const HANN = Float64Array.from(
+  { length: WINDOW },
+  (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / WINDOW),
+);
+
 /** How strongly new sound starts in each short window. Drums count most, voices least. */
 export async function onsetCurve(samples: Float32Array): Promise<Float32Array> {
   const frames = Math.max(0, Math.floor((samples.length - WINDOW) / HOP));
@@ -233,13 +246,13 @@ export async function onsetCurve(samples: Float32Array): Promise<Float32Array> {
   for (let f = 0; f < frames; f++) {
     await breathe();
     for (let i = 0; i < WINDOW; i++) {
-      re[i] = samples[f * HOP + i]! * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / WINDOW));
+      re[i] = samples[f * HOP + i]! * HANN[i]!;
       im[i] = 0;
     }
     transform(re, im);
     let rise = 0;
     for (let b = 1; b < bins; b++) {
-      now[b] = Math.log1p(50 * Math.hypot(re[b]!, im[b]!));
+      now[b] = Math.log1p(50 * Math.sqrt(re[b]! ** 2 + im[b]! ** 2));
       const up = now[b]! - before[b]!;
       const weight = b * hz < 200 ? 6 : b * hz > 5000 ? 1 : 0.25;
       if (up > 0 && f > 0) rise += up * weight;
@@ -264,11 +277,12 @@ function transform(re: Float32Array, im: Float32Array) {
   }
   for (let size = 2; size <= n; size <<= 1) {
     const half = size >> 1;
-    for (let k = 0; k < half; k++) {
-      const angle = (-2 * Math.PI * k) / size;
-      const [wr, wi] = [Math.cos(angle), Math.sin(angle)];
-      for (let i = k; i < n; i += size) {
-        const j = i + half;
+    // Whole blocks in the order they lie in memory, with the turns worked out once.
+    for (let from = 0; from < n; from += size) {
+      for (let k = 0; k < half; k++) {
+        const [i, j] = [from + k, from + k + half];
+        const wr = COS[half + k]!;
+        const wi = SIN[half + k]!;
         const tr = re[j]! * wr - im[j]! * wi;
         const ti = re[j]! * wi + im[j]! * wr;
         re[j] = re[i]! - tr;
