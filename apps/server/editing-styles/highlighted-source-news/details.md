@@ -71,7 +71,7 @@ The ink on the paper at least 10 to 1, dimmed text about 2 to 1, the letters in 
 ## Captions
 Measured: 1 to 3 words, white, small, in a black rounded box, always at one height. Here 0.6 of the height, because phone buttons cover what is lower.
 - `captions` style: `words_at_once` 3, `size` 0.035 to 0.04, `height` 0.6, look `box`, with the box and the letters in this film's two tones and its quiet typeface.
-- The source is the main text, so captions are the quiet one: no accent colour, no movement. Where the bar runs through exactly the words that are spoken, the source must stand clear above the caption.
+- The source is the main text, so captions are the quiet one: no accent colour, no movement. **Where the voice reads the very words that the bar marks, the source is the caption: delete the captions of that sentence**, or everything stands there twice. They stay where the voice says something in its own words.
 
 ## Plans
 ### 30 s, about 75 to 95 words

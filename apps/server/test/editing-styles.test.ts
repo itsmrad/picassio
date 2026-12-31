@@ -18,7 +18,15 @@ test("every chat pays for one line of each style, and the page is short", async 
 test("the details of each style have its grade, sound, captions, and three lengths of a plan", async () => {
   for (const name of STYLE_NAMES) {
     const details = await styleText(name, true);
-    for (const part of ["## Grade", "## Sound", "## Captions", "## Plans", "### 30 s", "### 60 s", "### 10 minutes"])
+    for (const part of [
+      "## Grade",
+      "## Sound",
+      "## Captions",
+      "## Plans",
+      "### 30 s",
+      "### 60 s",
+      "### 10 minutes",
+    ])
       expect(details, `${name} ${part}`).toContain(part);
   }
 });
