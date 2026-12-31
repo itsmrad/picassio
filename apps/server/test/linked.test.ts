@@ -279,9 +279,11 @@ test("with only Claude Code linked, a whole video has a price with every model o
       expect([status, body.error], JSON.stringify(choice)).toEqual([200, undefined]);
       expect(body.highUsd).toBe(0);
     }
-    // The others are offered too, and say what is missing.
+    // Claude Code answers for the models of its own maker. Every other one says what is missing.
     for (const { id } of offered.filter((m: { unavailable: string | null }) => m.unavailable)) {
-      expect((await price(single(id))).body.error, id).toMatchObject({ code: "no_key" });
+      const { body } = await price(single(id));
+      if (id.startsWith("anthropic/")) expect(body, id).toMatchObject({ highUsd: 0 });
+      else expect(body.error, id).toMatchObject({ code: "no_key" });
     }
   } finally {
     Object.assign(config, before);
