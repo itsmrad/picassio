@@ -56,6 +56,25 @@ test("an ad has only the figures and promises of the user", () => {
   expect(check("ad", ["Get 5 rupees back."], { given })).toContain("The user gave no 5");
 });
 
+test("a number of the user may be written in another way", () => {
+  const called = { given: "ad, call 9876543210" };
+  expect(check("ad", ["Call 98765 43210."], called)).toBe("");
+  expect(check("ad", ["Call +91 98765-43210."], called)).toBe("");
+  expect(check("ad", ["Call 98765 43211."], called)).toContain("The user gave no 98765");
+  expect(check("ad", ["Call 9876543210."], { given: "ad, +91 98765 43210" })).toBe("");
+  expect(check("ad", ["सिर्फ़ ₹299।"], { given: "मेरे साबुन का विज्ञापन, ₹२९९" })).toBe("");
+  expect(check("ad", ["सिर्फ़ ₹२९९।"], { given: "साबुन, 299 रुपये" })).toBe("");
+  expect(check("ad", ["सिर्फ़ ₹३९९।"], { given: "साबुन, ₹२९९" })).toContain("The user gave no 399");
+});
+
+test("the guide for ads fixes no order and has no sentence to copy", () => {
+  const { text } = GUIDES.ad;
+  expect(text).not.toMatch(/^\d\. /m);
+  expect(text).toContain("the price always comes before what to do next");
+  for (const ready of ["Send me a message", "Come by", "One hundred twenty euros"])
+    expect(text).not.toContain(ready);
+});
+
 test("figures in facts are allowed, and named so that somebody makes sure", () => {
   const words = { said: ["Honey is 80% sugar.", "A bee has two wings on each side."], shown: [] };
   const known = { given: "facts about honey" };
