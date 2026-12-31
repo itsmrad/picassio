@@ -256,7 +256,15 @@ export const SOUNDS: readonly Sound[] = [
 ];
 
 /** Not good enough to be chosen for someone. People can still add them, and projects with them keep them. */
-const SET_ASIDE = ["whoosh-soft", "whoosh-fast", "thud-soft", "traffic"];
+const SET_ASIDE = [
+  "whoosh-soft",
+  "whoosh-fast",
+  "thud-soft",
+  "traffic",
+  // Measured: a hum without notes, and hiss with a drone.
+  "open-question",
+  "on-the-move",
+];
 
 /** What the assistant and the studio may choose from. */
 export const CHOSEN_SOUNDS = SOUNDS.filter((s) => !SET_ASIDE.includes(s.id));
