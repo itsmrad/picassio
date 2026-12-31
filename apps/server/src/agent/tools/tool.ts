@@ -9,9 +9,13 @@ export interface ToolResult {
   text: string;
   /** One line for people. Without it, they see the names of the edits that were made. */
   said?: string;
+  /** For people, to be seen until the answer ends: how long it takes. */
+  note?: string;
   images?: { mime: string; data: Buffer; caption: string }[];
   /** A price for the person to agree to. */
   offer?: ChatOffer;
+  /** A picture or a clip that the person sees too. */
+  file?: string;
 }
 
 /** One thing a helper can do. The chat, and programs connected from outside, use the same list. */

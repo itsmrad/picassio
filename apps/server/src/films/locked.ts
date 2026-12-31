@@ -219,20 +219,21 @@ export async function lookAtShot(
   folder: string,
   moments: number[],
   waiting: Waiting = {},
-): Promise<{ checked: string; sheet: Buffer; small: Buffer }> {
+): Promise<{ checked: string; sheet: Buffer; small: Buffer; share: number }> {
   const chunks: Buffer[] = [];
   const at = moments.map((moment) => moment.toFixed(2));
   const args = ["look", String(LOOK.seconds), ...at];
   await inContainer(needs, { folder, args, ...LOOK, to: collect(chunks), ...waiting });
-  const { checked, sheet, small } = answerOf(Buffer.concat(chunks).toString());
-  return { checked, sheet: jpeg(sheet), small: jpeg(small) };
+  const { checked, sheet, small, share } = answerOf(Buffer.concat(chunks).toString());
+  return { checked, sheet: jpeg(sheet), small: jpeg(small), share };
 }
 
-/** `small` is kept in the database, for each shot. */
+/** `small` is kept in the database, for each shot. `share` is how much of the processor it got. */
 const Looked = z.object({
   checked: z.string().max(5_000_000),
   sheet: z.string(),
   small: z.string().max(280_000),
+  share: z.number().min(0).max(1),
 });
 function answerOf(text: string) {
   try {

@@ -10,8 +10,16 @@ export type Attachment =
 /** `edit` changes the project. `propose` shows the change first. */
 export type Mode = "edit" | "propose";
 
+/** What a person sees of the making of a film. */
+export const PHASES = ["Words", "Pictures", "Filming", "Sound"] as const;
+export type Phase = (typeof PHASES)[number];
+
 export interface Step {
   id: string;
+  /** Of the film that it is a part of. */
+  phase?: Phase;
+  /** Shown until the answer ends. */
+  note?: string;
   /** What is being done, or what came of it: "Removed 14 pauses, 9.2 s shorter". */
   text: string;
   /** `corrected`: it failed, and a later step of the same kind worked. */
@@ -19,6 +27,8 @@ export interface Step {
   /** Why it failed, when the person can do something about it. */
   why?: string;
   offer?: Offer;
+  /** A picture or a clip that was made, and is shown. */
+  file?: string;
 }
 
 /** A price that waits for a yes: of a plan, or of more of what stopped at its limit. */
@@ -60,6 +70,10 @@ export interface Turn {
   /** Its edits carry this id in the project's history. */
   groupId: string;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
+  /** Files that are still being made. The chat goes on by itself when they are ready. */
+  waitsFor: string[];
+  /** No person asked: why the chat went on by itself. */
+  goesOn?: string;
   costUsd: number | null;
   /** Written by a program on this computer, with the person's own subscription. */
   onSubscription?: boolean;

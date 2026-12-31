@@ -2,7 +2,8 @@
 FROM node:24-trixie-slim
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers DO_NOT_TRACK=1 HYPERFRAMES_NO_TELEMETRY=1 PUPPETEER_SKIP_DOWNLOAD=true
 RUN apt-get update && \
-  apt-get install --yes --no-install-recommends ca-certificates curl xz-utils tini fonts-noto-core fonts-noto-color-emoji
+  apt-get install --yes --no-install-recommends ca-certificates curl xz-utils tini fonts-noto-core fonts-noto-color-emoji \
+  libegl1 libegl-mesa0 libgl1-mesa-dri
 COPY scripts/install-ffmpeg /install-ffmpeg
 RUN /install-ffmpeg /usr/local/bin
 WORKDIR /opt/films
@@ -13,6 +14,7 @@ RUN npm install --global bun@1.4.4 && bun install --frozen-lockfile --ignore-scr
   node node_modules/playwright/cli.js install --with-deps --only-shell chromium && \
   ln -s "$(find /opt/browsers -type f \( -name chrome-headless-shell -o -name headless_shell \))" /usr/local/bin/headless-shell && \
   rm -rf /var/lib/apt/lists/* /root/.bun
+COPY apps/server/films/image/browser-with-mesa /usr/local/bin/
 COPY apps/server/films/image/film.js apps/server/films/image/run.mjs ./
 COPY apps/server/films/image/world ./world
 RUN bun build world/index.js --minify --format=iife --outfile=world.js

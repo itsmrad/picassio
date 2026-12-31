@@ -43,6 +43,8 @@ const MOST_SHOTS = 40;
 /** Quiet after a line, and at the end of the film. In seconds. */
 const [AFTER, END] = [0.18, 0.8];
 const LONGEST_SHOT = 30;
+/** From the request to the film. Measured with seven films of 15 to 30 seconds. */
+const NEW_FILM = "A new film takes about 10 to 20 minutes. You can close this page.";
 const PICTURES = 6;
 /** Files of the person that are shown before a film is designed. */
 const MOST_OWN = 6;
@@ -84,7 +86,11 @@ export const filmGuide = defineTool({
       data: await buffer(services.storage.read(asset.files.thumb!)),
       caption: `The user's file ${session.assets.of(asset.id)} ${quoted(asset.name)}:`,
     }));
-    return { text, said: "Read how films are made", images: await Promise.all(images) };
+    const isFirst = !(await listFilms(services, options)).length;
+    return {
+      ...{ text, said: "Read how films are made", images: await Promise.all(images) },
+      note: isFirst ? NEW_FILM : undefined,
+    };
   },
 });
 
@@ -134,8 +140,10 @@ export const filmWrite = defineTool({
     refuseInReview(session);
     await needFilms(session.services);
     const problems: string[] = [];
+    let isNew = false;
     const film = kept(
       await changeFilm(session.services, session.options, input.film, async (row, tx) => {
+        isNew = !row.shots.length;
         const shown = await asShown(session, row, tx);
         return written(session, shown, await takesOf(tx, row), input, problems);
       }),
@@ -150,6 +158,7 @@ export const filmWrite = defineTool({
         .filter(Boolean)
         .join("\n\n"),
       said: `Wrote ${input.shots.length} ${input.shots.length === 1 ? "shot" : "shots"}`,
+      note: isNew ? NEW_FILM : undefined,
     };
   },
 });
@@ -271,7 +280,7 @@ async function lookAt(
       const { shot, made } = one;
       const about = { id: shot.id, seconds: made.duration, page: shot.page };
       try {
-        const { checked, sheet, small } = await inFolder(
+        const { checked, sheet, small, share } = await inFolder(
           services,
           options,
           filesOf(made),
@@ -279,12 +288,15 @@ async function lookAt(
         );
         const missing = missingIn(checked);
         const draws = drawingTime(checked);
+        // A picture is not made poorer because others use this computer. Threads of the shot that wait for
+        // each other's place count too, so this judges mildly.
+        const alone = draws * share;
         const hole = `The film would have a hole: ${missing.join(", ")} is not there. There is no internet and there are no files, so draw it. Before that, this shot cannot be filmed.`;
         looks.push({
           ...{ ...about, sheet },
           notes: [
             ...(missing.length ? [hole] : []),
-            ...(draws > HEAVY ? [tooHeavy(made.duration, draws)] : []),
+            ...(alone > HEAVY ? [tooHeavy(made.duration, alone)] : []),
             ...problemsIn(checked),
           ],
         });
@@ -440,7 +452,7 @@ export const filmRender = defineTool({
         const { progress = 0, startedAt } = jobs.get(takeOf.get(shot.id)!.assetId) ?? {};
         return { seconds: made.duration, progress, startedAt };
       });
-      const wait = secondsLeft(shots);
+      const wait = neverMore(session, left.length, secondsLeft(shots));
       const toGo = `Filming, ${left.length} ${left.length === 1 ? "shot" : "shots"} left`;
       await session.tell?.(wait ? `${toGo}, ${inWords(wait)}` : toGo);
       await sleep(ASK_EVERY_MS, undefined, { signal });
@@ -588,6 +600,16 @@ function howLong(shots: (FilmShot & { seconds: number })[]) {
   const work = isNew.reduce((sum, s) => sum + filmingTime(s.seconds, s.draws ?? HEAVY), 0);
   const wait = inWords(work / Math.max(1, Math.min(AT_ONCE, isNew.length)));
   return `Filming will take ${wait} here: tell the user in one short line before you begin.`;
+}
+
+const lastTold = new WeakMap<EditSession, { shots: number; seconds: number }>();
+/** A computer that gets busy makes the guess longer. People see it only go down, unless there are more shots. */
+export function neverMore(session: EditSession, shots: number, seconds: number | undefined) {
+  const last = lastTold.get(session);
+  if (seconds === undefined) return last && last.shots >= shots ? last.seconds : undefined;
+  const least = last && last.shots >= shots ? Math.min(last.seconds, seconds) : seconds;
+  lastTold.set(session, { shots, seconds: least });
+  return least;
 }
 
 /** How long all shots still take, as those that are being filmed now show it. */
