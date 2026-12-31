@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { clamp01, mix, seeded, smooth } from "./seeded.js";
-import { WATER } from "./water.js";
+import { clamp01, mix, seeded, smooth } from "../seeded.js";
+import { WATER } from "../water.js";
 
 // An octopus whose whole shape is calculated from t. Its own axis is y: head and mantle up, arms down. It looks along +z.
 const ARMS = 8,
@@ -139,7 +139,7 @@ const outline = new THREE.CatmullRomCurve3(
 ).getPoints(HV - 1);
 
 /** jets: seconds at which it pushes water out. uniforms must hold uNoise, uT, uFog. */
-export function makeOctopus(uniforms, jets) {
+export function makeOctopus(uniforms, { jets = [] } = {}) {
   const group = new THREE.Group(),
     body = new THREE.Group();
   group.add(body);

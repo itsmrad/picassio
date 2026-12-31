@@ -479,6 +479,9 @@ picture by picture on the user's own computer, and the video becomes an ordinary
 - A shot is as long as its voice, or as its line takes to read. The page asks `film.at("word")` for the second
   of a word. `films/image/film.js` is all that a page has ready. Pictures are made out of order, so each may
   depend on its second only.
+- Ready figures are in `films/image/world/figures/`, one file each, which `world/build.js` builds. `index.html`
+  loads those that a page names in `figure("heart")`. One with a model file (`.glb`) says when it is read
+  (`ready`), and HyperFrames waits for it. Name a new one in `films/guide/figures.md`.
 - `films/locked.ts` is the only way to run a page: a container without network, rights, or a place to write,
   which can read the folder of one shot. The video comes out through stdout, with a largest size and a time
   limit. There is no other way when Docker is missing: the tools say what to do before anything is written.

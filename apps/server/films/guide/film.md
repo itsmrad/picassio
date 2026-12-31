@@ -68,7 +68,7 @@ Only what is inside the picture: `<style>`, elements, `<script>`. The picture is
 | `film.clamp`, `film.mix`, `film.seconds`, `film.width`, `film.height`, `film.words` | As they are called |
 | `film.paint("#el", glsl, (t) => ({ name: value }), sharp)` | Each point by a sum: water, sky, fire, light. `noise(p)`, `clouds(p)`, `puff(p, age)`, `t` are there. y goes from -0.5 to 0.5. With `vec4 paint(vec2 p)`, the fourth number is how solid it is: for smoke, mist, or light over other things |
 | `film.canvas("#el", (pen, t) => …)` | Hundreds of strokes or dots: sparks, bubbles, hair, rain |
-| `film.space("#el", ({ THREE, scene, camera }) => …)` | 3D with three.js, with light, glow, and grading done for you. Page `3d` |
+| `film.space("#el", ({ THREE, scene, camera }) => …)` | 3D with three.js, with light, glow, and grading done for you. Page `3d`, and page `figures` for what is ready to use |
 | `film.timeline(defaults)` | A timeline of anime.js: `.add(what, { x: [0, 300], duration: 500, ease: "outExpo", delay: anime.stagger(60) }, milliseconds)` |
 
 Also there: `anime` (`splitText`, `svg.createDrawable`, `svg.morphTo`, `svg.createMotionPath`), CSS, SVG with
@@ -154,7 +154,7 @@ For each shot, answer yes or repair it:
 7. Beside the other shots: is each figure the same one, and does each neighbour look different?
 8. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
 
-More pages, when they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
+More pages, when they fit: `figures` (ready animals, bodies, and things for 3D: look here first), `3d` (for animals, bodies, things, places: nearly always the best looking),
 `octopus` (the code of a whole animal, to copy how a creature is built), `explainer`, `character`, `data`,
 `vertical`, `story`, `motion`, `short-form`, `text` (a film of words), `chart`, `ad`, `launch`. Where a page speaks of
 another renderer, keep its idea and write it in the way of this page.

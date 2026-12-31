@@ -1,5 +1,13 @@
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +29,18 @@ test("the film image gets only what was chosen, and no GSAP", () => {
     Object.keys(JSON.parse(readFileSync(join(IMAGE, "package.json"), "utf8")).dependencies),
   ).toEqual(["animejs", "hyperframes", "playwright", "three"]);
   expect(lock).not.toMatch(/^ {4}"(@gsap\/.*|gsap|remotion|@remotion\/.*)":/m);
+});
+
+const FIGURES = readdirSync(join(IMAGE, "world/figures"))
+  .filter((name) => name.endsWith(".js"))
+  .map((name) => name.slice(0, -3));
+
+test("the guide names each figure, and a page loads only those that it uses", () => {
+  const guide = readFileSync(join(IMAGE, "../guide/figures.md"), "utf8");
+  expect(FIGURES.filter((name) => !guide.includes(`\`${name}\``))).toEqual([]);
+  const page = `film.space("#a", ({ figure }) => { figure("octopus"); figure( 'octopus' ); });`;
+  const files = filesOf({ shape: "9:16", duration: 1, words: [], shared: "", page });
+  expect(files["index.html"].match(/lib\/figures\/[^"]*/g)).toEqual(["lib/figures/octopus.js"]);
 });
 
 /** With the real container: scripts/install-films, then FILMS=1. */
@@ -73,7 +93,7 @@ describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
 <script>
 film.paint("#ground", "vec3 paint(vec2 p){ return vec3(.1,.2,.4)*clouds(p*3.+more); }", (t) => ({ more: t }));
 film.canvas("#dots", (pen, t) => pen.fillRect(t * 99, 9, 99, 99));
-film.space("#sea", ({ octopus, bubbles }) => { const octo = octopus([0]); bubbles([0]); return (t) => octo.pose(t); }, { sea: true });
+film.space("#sea", ({ figure, bubbles }) => { const octo = figure("octopus", { jets: [0] }); bubbles([0]); return (t) => octo.pose(t); }, { sea: true });
 film.timeline().add(".big", { opacity: [0, 1], duration: 200 }, film.at("hearts") * 1000);
 film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t, [[0, 0], [1, 540, "over"]]) + film.spring(t) + film.wander(t)));
 </script>`;
@@ -96,6 +116,43 @@ film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t
     expect(readFileSync(path).subarray(4, 8).toString()).toBe("ftyp");
     expect(shares.at(-1)).toBe(1);
   });
+
+  const MOST_TRIANGLES = 60_000;
+  const MORE: Record<string, number> = { octopus: 100_000 };
+  test.concurrent.each(FIGURES)(
+    "the figure %s is seen, light enough, and the same twice",
+    async (name) => {
+      const { checked } = await lookAt(`<div id="here"></div><script>
+let triangles = 0;
+film.space("#here", ({ THREE, scene, camera, figure }) => {
+  scene.add(new THREE.HemisphereLight("#fff", "#456", 3));
+  const made = figure("${name}");
+  made.pose(0);
+  made.group.traverse(({ geometry, count = 1, isMesh }) => {
+    if (isMesh) triangles += ((geometry.index ?? geometry.attributes.position).count / 3) * count;
+  });
+  camera.position.set(0, 1, 9.4);
+  return (t) => made.pose(t);
+});
+const drawn = (time) => {
+  dispatchEvent(new CustomEvent("hf-seek", { detail: { time } }));
+  const small = Object.assign(document.createElement("canvas"), { width: 90, height: 160 });
+  const pen = small.getContext("2d");
+  pen.drawImage(document.querySelector("#here canvas"), 0, 0, 90, 160);
+  return [...pen.getImageData(0, 0, 90, 160).data];
+};
+Promise.all(Object.values(window.__hf?.buildReady ?? {})).then(() => {
+  const [first, , again] = [0.8, 0.2, 0.8].map(drawn);
+  const lit = first.filter((value, i) => i % 4 < 3 && value > 60).length / (90 * 160 * 3);
+  console.error("PROBE", Math.round(triangles), lit, first.every((value, i) => value === again[i]));
+});
+</script>`);
+      const [triangles, lit, same] = told(checked)[0]!.split(" ");
+      expect(Number(triangles)).toBeLessThanOrEqual(MORE[name] ?? MOST_TRIANGLES);
+      expect(Number(lit)).toBeGreaterThan(0.02);
+      expect(same).toBe("true");
+    },
+  );
 
   test("a page reaches no network and no file of this computer", async () => {
     const { checked } =
