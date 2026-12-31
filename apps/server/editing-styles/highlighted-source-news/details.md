@@ -4,6 +4,9 @@
 
 ## The words
 - **First sentence = the whole news**, 9 to 13 words, no greeting: "[Thing] now has its own [surprise]". Not "you will not believe".
+- **Never begin with the source's name and date:** they stand on the page from the first picture; the voice begins with the news. If the text must be read word for word, the name and date take 2 s at most, and the first drawing already does what the news says.
+- **The last 3 s still change:** the open question, the shape that turns once more, or the person. Never the full text with all of it marked, standing.
+- A drawing of an earlier time has its year in the picture. A size that the source does not give is drawn small and careful, or as a plain sign.
 - **Seconds 3 to 6: a comparison or a limit.** "It is like X, except that ..." / "But how do you teach a ... to ...?"
 - Each sentence raises the stake; the largest claim comes last, and it has a source too.
 - Order in all three: claim with the person → where it is written → how it was, or why it is hard → 2 or 3 steps → the number → "What this means is" → the person with an open question or a warning.
