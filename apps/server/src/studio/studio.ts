@@ -618,7 +618,8 @@ export class Studio {
         name: `${scene.id} ${scene.headline}`,
       };
       const checked = ctx.task.input.checked === true;
-      return (await this.deps.speech.say(ctx.spend("voice"), input, id, checked)).asset;
+      const options = { checked, signal: ctx.signal };
+      return (await this.deps.speech.say(ctx.spend("voice"), input, id, options)).asset;
     });
     const heard = asset.transcript?.words ?? [];
     const durationMs = asset.durationMs!;

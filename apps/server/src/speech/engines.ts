@@ -21,7 +21,7 @@ export interface VoiceEngine {
   voices: Voice[];
   /** shortcut: English only, because the model that listens knows no other language. */
   languages: string[];
-  /** What it needs for this voice. Downloaded once, all into one folder. */
+  /** What it needs for this voice. Downloaded once. Every engine has the same folder, so choose names of its own. */
   files(voice: string): WantedFile[];
   /**
    * Gets it ready, with that folder. Runs in a process of its own, so load what speaks in here, with

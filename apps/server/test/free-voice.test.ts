@@ -22,7 +22,8 @@ import { findsNobody } from "./provider.ts";
 
 /*
  * Free voices, with a tone in place of the model: each letter sounds for 40 ms, and each space is
- * 100 ms of quiet. In "slip" the first try gets every letter wrong, and "slow" never ends.
+ * 100 ms of quiet. In "slip" the first try gets every letter wrong, in "mumble" each one does, and
+ * "slow" never ends.
  */
 const RATE = 24_000;
 const FINISHED_RATE = 48_000;
@@ -31,11 +32,12 @@ const wishes: Wish[] = [];
 
 function pretend({ text, seed }: Wish): Said {
   const letters: number[] = [0, 0, 0, 0, 0];
+  const isWrong = text.includes("mumble") || (text.includes("slip") && seed === 1);
   for (const letter of text.toUpperCase()) {
     const known = ALPHABET.indexOf(letter);
     if (letter === " ") letters.push(4, 0, 0, 0, 0);
     // Each is followed by nothing, so that "ll" is two letters.
-    else if (known > 4) letters.push(text.includes("slip") && seed === 1 ? 31 : known, 0);
+    else if (known > 4) letters.push(isWrong ? 31 : known, 0);
   }
   letters.push(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   const moment = RATE / 50;
@@ -69,12 +71,14 @@ const say = (
     speed,
     model = "server-voice/phonon",
     maker = freeVoice.voiceMaker("", ffmpeg),
+    ownerId = "ana",
   } = {} as Options,
 ) => {
   const stop = new AbortController();
   const said: string[] = [];
   const params = { speed };
   const made = maker.make({
+    ownerId,
     ...{ key: "true", seconds: 1, sent: null, signal: stop.signal, save: async () => {} },
     request: { kind: "voice", model, voice: "finn", prompt, referenceAssetIds: [], params },
     references: async () => [],
@@ -87,6 +91,7 @@ interface Options {
   model?: string;
   speed?: number;
   maker?: ReturnType<typeof freeVoice.voiceMaker>;
+  ownerId?: string;
 }
 const samplesOf = (wav: Uint8Array) =>
   new Int16Array(new Uint8Array(wav.subarray(wav.length % 2 ? 45 : 44)).buffer);
@@ -177,6 +182,10 @@ describe("what was heard", () => {
     expect(misheard(heard("ATE FORTY TWO"), "Ate 42 cakes")).toBeCloseTo(5 / 8);
     expect(misheard([], "Run!")).toBe(1);
     expect(misheard(heard("FORTY TWO"), "42")).toBe(0);
+    expect(misheard([], "42")).toBe(1);
+    expect(
+      misheard(heard("DOCTOR LEE LIKES BREAD AND BUTTER"), "Dr. Lee likes bread & butter"),
+    ).toBe(0);
   });
 });
 
@@ -268,6 +277,32 @@ describe("a voice", () => {
     await expect(first.made).rejects.toBe("cancelled");
     await second.made;
     await expect(say("[laughs]", { maker }).made).rejects.toThrow("no words to say");
+  });
+
+  test("people take turns, so a long text or many lines of one hold nobody up", async () => {
+    const maker = freeVoice.voiceMaker("", ffmpeg);
+    const long = "This one goes on for a good while, so that only a few of them fit in one part.";
+    const first = say("slow", { maker, ownerId: "cleo" });
+    const [lines, other] = [
+      [Array(6).fill(long).join(" "), "second", "third"].map((text) => say(text, { maker })),
+      say("other", { maker, ownerId: "ben" }),
+    ];
+    await until(async () => wishes.length === 1);
+    expect(other.said).toEqual(["2 voices are before yours"]);
+    first.stop.abort("cancelled");
+    await Promise.all([other, ...lines].map(({ made }) => made));
+    const order = wishes.slice(1).map(({ text }) => text.replace("Listen to me now. ", ""));
+    expect(order.map((text) => (text.startsWith("This") ? "long" : text))).toEqual([
+      ...["long", "other", "second", "third", "long"],
+    ]);
+  });
+
+  test("a line that was not said is refused, not handed in", async () => {
+    await expect(say("🙂 🙂 ...").made).rejects.toThrow("no words to say");
+    await expect(say("mumble all of this").made).rejects.toThrow(
+      'could not say "mumble all of this"',
+    );
+    expect(wishes).toHaveLength(4);
   });
 
   test("another engine is one more entry", async () => {
@@ -393,10 +428,17 @@ describe("on a server", () => {
     const price = async (body: object) =>
       (await ana("POST", "/api/generate/estimate", { kind: "voice", ...body })).body;
     expect((await price({ prompt: "The fox ran." })).model).toBe(FREE);
-    expect((await price({ prompt: "Una niña corrió." })).model).toBe(FREE);
+    for (const prompt of ["Bread & butter, 5 μm thick.", "Las Vegas and Los Angeles", "Buy now!"]) {
+      expect((await price({ prompt })).model).toBe(FREE);
+    }
+    const named = { prompt: "Una is a fox. Para is a fox. Una!", params: { language: "en" } };
+    expect((await price(named)).model).toBe(FREE);
     for (const other of [
       { prompt: "लोमड़ी भागी" },
-      { prompt: "Una niña corrió.", params: { language: "es" } },
+      { prompt: "Una niña corrió." },
+      { prompt: "Aapka swagat hai, aaj hum chai banayenge." },
+      { prompt: "Der Hund läuft schnell über die Straße." },
+      { prompt: "Hola, amigos.", params: { language: "es" } },
     ]) {
       expect((await price(other)).model).toMatch(/^elevenlabs\//);
       expect((await generate(other)).body.error.code).toBe("no_key");
@@ -430,7 +472,10 @@ describe("on a server", () => {
     };
     expect(await use({ voice: "list" })).toContain("Nell");
     // That is the check for real people. The voice itself is free.
-    const made = await use({ prompt: "The fox digs up a golden bone.", voice: "Stanley" });
+    await expect(use({ prompt: "Hola, amigos.", language: "es" })).rejects.toThrow("needs a key");
+    const made = await use({
+      ...{ prompt: "The fox digs up a golden bone.", voice: "Stanley", language: "en" },
+    });
     expect(made).toContain("It costs about less than $0.01");
     await until(async () => wishes.length === 1);
     expect(wishes[0]).toMatchObject({ engine: "phonon", voice: "stanley" });

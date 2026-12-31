@@ -45,17 +45,18 @@ const LONGEST_PAUSE = 3;
 const isFeeling = (word: string): word is VoiceFeeling => VOICE_FEELINGS.includes(word as never);
 const isPace = (word: string): word is VoicePace => VOICE_PACES.includes(word as never);
 
-/** What a direction asks for, or the first word of it that we do not know. */
-function read(direction: string): Delivery | { unknown: string } {
+/** What a direction asks for, and the words of it that we do not know. */
+function read(direction: string): { asked: Delivery; unknown: string[] } {
   const found: Delivery = {};
+  const unknown: string[] = [];
   for (const part of direction.split(",").map((one) => one.trim().toLowerCase())) {
     const pause = part.match(/^pause(?: (\d+(?:\.\d+)?) ?s?)?$/);
     if (isFeeling(part)) found.feeling = part;
     else if (isPace(part)) found.pace = part;
     else if (pause) found.pause = Math.min(LONGEST_PAUSE, Number(pause[1] ?? USUAL_PAUSE));
-    else return { unknown: part };
+    else unknown.push(part);
   }
-  return found;
+  return { asked: found, unknown };
 }
 
 /** A text without any direction. */
@@ -73,13 +74,14 @@ export function directedLines(text: string): DirectedLine[] {
     lines.at(-1)!.text += words;
   };
   for (const { 0: mark, 1: direction, index } of text.matchAll(BRACKETS)) {
-    const asked = read(direction!);
-    if ("unknown" in asked) continue;
+    const { asked, unknown } = read(direction!);
+    if (!Object.keys(asked).length) continue;
     add(text.slice(from, index));
     from = index + mark.length;
     // Two directions in a row belong together.
     if (wordsHeard(lines.at(-1)!.text).length) lines.push({ text: "", ...asked });
     else Object.assign(lines.at(-1)!, asked);
+    if (unknown.length) add(`[${unknown.join(", ")}]`);
   }
   add(text.slice(from));
   return lines

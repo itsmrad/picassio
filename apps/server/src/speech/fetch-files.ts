@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { hashOf } from "../assets/service.ts";
@@ -20,6 +20,9 @@ interface Options {
   say?: (message: string, done?: number) => void;
 }
 
+/** Read and found right since this process began, so that not every line reads 160 MB again. */
+const checked = new Set<string>();
+
 const DOWNLOAD_MS = 900_000;
 
 /** Downloads what is not in the folder yet, or not what we expect. */
@@ -33,7 +36,11 @@ export async function fetchFiles(
   let have = 0;
   for (const file of files) {
     const path = join(folder, file.path);
-    if ((await hashOf(createReadStream(path)).catch(() => null)) === file.sha256) {
+    const known = `${path} ${file.sha256}`;
+    const isRight = async () =>
+      (await hashOf(createReadStream(path)).catch(() => null)) === file.sha256;
+    if (checked.has(known) ? existsSync(path) : await isRight()) {
+      checked.add(known);
       have += file.size;
       continue;
     }

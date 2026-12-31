@@ -144,6 +144,13 @@ export const generateMedia = defineTool({
       .default([])
       .describe("Files: pictures to change or start from, or one clip to change"),
     voice: z.string().max(100).optional().describe('Its name. "list" says which there are'),
+    language: z
+      .string()
+      .regex(/^[a-z]{2,3}$/)
+      .optional()
+      .describe(
+        'For a voice, always: the language of its words, such as "en" or "es". Hindi in Latin letters is "hi"',
+      ),
     lyrics: z.string().max(3500).optional().describe("Music: words to sing"),
     model: z
       .string()
@@ -169,7 +176,7 @@ export const generateMedia = defineTool({
       ...{ projectId, aspect: input.shape },
       durationMs: input.seconds && Math.round(input.seconds * 1000),
       referenceAssetIds: input.from.map((file) => session.assets.find(file)),
-      params: { lyrics: input.lyrics },
+      params: { lyrics: input.lyrics, language: input.language },
     });
     if (input.kind === "voice" && input.voice) {
       Object.assign(request, findVoice(ready, input.model, input.voice));

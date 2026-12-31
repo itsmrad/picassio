@@ -192,6 +192,11 @@ test("directions in a row belong together, and one without words is left out", (
     { text: "No.", feeling: "whisper", pause: 3 },
   ]);
   expect(directedLines("[happy]")).toEqual([]);
+  // One word that is not ours does not take the others with it.
+  expect(directedLines("He left. [softly, pause 1] It rained.")).toEqual([
+    { text: "He left." },
+    { text: "[softly] It rained.", pause: 1 },
+  ]);
 });
 
 /** A tone while a word is spoken, and silence between them. */
@@ -216,6 +221,17 @@ test("a pause is real silence, and every later word moves with it", () => {
     expect(made.sound.samples[endMs - 1]).toBe(9000);
   }
   expect(made.sound.samples.slice(700, 1300).every((loud) => loud === 0)).toBe(true);
+});
+
+test("the cut is where it is quiet, also when the times of the words are a little off", () => {
+  // The word before sounds 60 ms longer than was heard.
+  const late = [WORDS[0]!, word("left.", 350, 640), word("Rain.", 720, 1200)];
+  const { samples } = sound();
+  samples.fill(9000, 720, 900);
+  samples.fill(0, 700, 720);
+  const made = addPauses({ rate: RATE, samples }, late, directedLines("He left. [pause 1] Rain."));
+  expect(made.sound.samples.slice(710, 1630).every((loud) => loud === 0)).toBe(true);
+  expect(made.sound.samples[698]).toBe(9000);
 });
 
 test("a pause before the first word is silence in front", () => {

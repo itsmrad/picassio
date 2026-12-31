@@ -39,7 +39,14 @@ function making(changes: Partial<Making> = {}) {
     ...{ durationMs: 5000, referenceAssetIds: [], params: {} },
   } as unknown as Making["request"];
   const given: Making = {
-    ...{ key: KEY, request, seconds: 1, sent: null, signal: new AbortController().signal },
+    ...{
+      ownerId: "ana",
+      key: KEY,
+      request,
+      seconds: 1,
+      sent: null,
+      signal: new AbortController().signal,
+    },
     ...{ references: async () => [], save: async (sent) => void saved.push(sent) },
     progress: () => {},
     ...changes,

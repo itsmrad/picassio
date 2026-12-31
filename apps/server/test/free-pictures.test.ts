@@ -80,6 +80,7 @@ describe("the program", () => {
     const stop = new AbortController();
     const said: string[] = [];
     const made = maker.make({
+      ownerId: "ana",
       ...{ key: folder, seconds: 1, sent: null, signal: stop.signal, save: async () => {} },
       request: {
         kind: "image",

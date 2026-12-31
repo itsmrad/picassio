@@ -528,10 +528,14 @@ Without a key for a voice, the server speaks English itself (provider `server-vo
 `speech/engines.ts` only speaks. Another one is one file such as `speech/phonon.ts` and one entry there.
 Everything else is the same for all: few engines tell when they say a word, so a second model writes down the
 letters that it hears, every 20 ms (`speech/voice-child.ts`). From these come the times of the words, and a line
-of which too much was heard wrong is said again, up to four times (`speech/free-voice.ts`).
+of which too much was heard wrong is said again, up to four times (`speech/free-voice.ts`). If the best try is
+hardly the line at all, it is refused. What was heard cannot tell the language, so `speech/english.ts` guesses it
+from common words when nobody names it. Words such as "$450" and "Dr." are said otherwise than written, so they get
+the time between their neighbours (`speech/words.ts`).
 `speech/finish.ts` then treats it as a studio does: no rumble, softer peaks and sharp sounds, and each line as
 loud as the others. Both models run in one process of their own, one line at a time for the whole server, with a
-limit on memory, and it ends after a minute without work. They are downloaded to `MODELS_DIR/voice` when first
+limit on memory. People take turns, and a long text takes a turn for each part (`generate/on-server.ts`). The
+process ends after a minute without work. The models are downloaded to `MODELS_DIR/voice` when first
 needed, about 160 MB, and each voice when it first speaks. Every file has a fixed checksum. Words are
 checked for real people as for every other voice. `speech/reading.ts` is the place for writing out figures as
 words before they are said.

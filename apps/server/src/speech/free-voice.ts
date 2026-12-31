@@ -26,6 +26,11 @@ const PART_LETTERS = 240;
 /** Said again when more of it than this was heard wrong. The best try counts. */
 const WRONG = 0.25;
 const TRIES = 4;
+/**
+ * With more than this wrong in the best try, it did not say the line. Not a test of the language: in
+ * December 2026 good English with rare names came to 0.5, and Spanish to 0.2.
+ */
+const NOT_SAID = 0.6;
 
 /** The quiet to cut in. */
 const GAP_MS = 60;
@@ -45,42 +50,47 @@ export function voiceMaker(folder: string, ffmpeg: Ffmpeg, speaker?: Speaker): M
   const inTurn = line();
   const speak = speaker ?? speakerIn(folder);
   return {
-    async make({ request, references, signal, progress }) {
+    async make({ ownerId, request, references, signal, progress }) {
       await references();
-      const say = (before: number) =>
-        progress(0, before === 1 ? "1 voice is before yours" : `${before} voices are before yours`);
-      return inTurn(signal, say, async () => {
-        const id = request.model.split("/")[1]!;
-        const engine = ENGINES[id]!;
-        const say = (wish: Pick<Wish, "text" | "seed">) =>
-          speak({ ...wish, engine: id, voice: request.voice! }, signal);
-        if (!speaker) {
-          const tell = (message: string, done = 0) => progress(done * 0.5, message);
-          await fetchFiles(folder, [EAR_FILE, ...engine.files(request.voice!)], {
-            what: "voice",
-            signal,
-            say: tell,
-          });
-        }
-        // It would read a direction such as [whispers] aloud.
-        const plain = withoutDirections(request.prompt);
-        const parts = splitText(plain, PART_LETTERS);
-        if (!parts.length) throw new AppError(422, "not_possible", "There are no words to say.");
-        const spoken = [];
-        for (const [i, text] of parts.entries()) {
-          progress(0.5 + (0.4 * i) / parts.length, "Speaking");
-          spoken.push(await sayWell(engine, say, text));
-        }
-        const whole = joinSpoken(spoken, engine.pauseMs);
-        const { speed = 1 } = request.params;
-        progress(0.9, "Finishing the sound");
-        const source = await finishVoice(ffmpeg, whole.sound, speed, signal);
-        const words = whole.words.map(({ text, startMs, endMs }) => ({
-          ...{ text, startMs: Math.round(startMs / speed), endMs: Math.round(endMs / speed) },
-        }));
-        const transcript = { language: request.params.language ?? engine.languages[0]!, words };
-        return { mime: "audio/wav", source, transcript, costUsd: 0 };
-      });
+      const id = request.model.split("/")[1]!;
+      const engine = ENGINES[id]!;
+      const say = (wish: Pick<Wish, "text" | "seed">) =>
+        speak({ ...wish, engine: id, voice: request.voice! }, signal);
+      const getReady = async () => {
+        if (speaker) return;
+        const tell = (message: string, done = 0) => progress(done * 0.5, message);
+        const files = [EAR_FILE, ...engine.files(request.voice!)];
+        await fetchFiles(folder, files, { what: "voice", signal, say: tell });
+      };
+      // It would read a direction such as [whispers] aloud.
+      const plain = withoutDirections(request.prompt);
+      const parts = splitText(plain, PART_LETTERS).filter((part) => /[\p{L}\p{N}]/u.test(part));
+      if (!parts.length) throw new AppError(422, "not_possible", "There are no words to say.");
+      const spoken: Spoken[] = [];
+      for (const [i, text] of parts.entries()) {
+        const done = i && 0.5 + (0.4 * i) / parts.length;
+        const wait = (before: number) =>
+          progress(
+            done,
+            before === 1 ? "1 voice is before yours" : `${before} voices are before yours`,
+          );
+        // A turn for each part, so that nobody waits for all of somebody's long text.
+        const part = await inTurn(ownerId, signal, wait, async () => {
+          await getReady();
+          progress(done || 0.5, "Speaking");
+          return sayWell(engine, say, text);
+        });
+        spoken.push(part);
+      }
+      const whole = joinSpoken(spoken, engine.pauseMs);
+      const { speed = 1 } = request.params;
+      progress(0.9, "Finishing the sound");
+      const source = await finishVoice(ffmpeg, whole.sound, speed, signal);
+      const words = whole.words.map(({ text, startMs, endMs }) => ({
+        ...{ text, startMs: Math.round(startMs / speed), endMs: Math.round(endMs / speed) },
+      }));
+      const transcript = { language: request.params.language ?? engine.languages[0]!, words };
+      return { mime: "audio/wav", source, transcript, costUsd: 0 };
     },
   };
 }
@@ -109,7 +119,12 @@ async function sayWell(
     const wrong = misheard(heard, reading.said);
     if (!best || wrong < best.wrong) best = { said, heard, wrong };
   }
-  const { said, heard } = best!;
+  const { said, heard, wrong } = best!;
+  if (wrong > NOT_SAID) {
+    const line = text.length > 60 ? `${text.slice(0, 60)}…` : text;
+    const message = `The free voice could not say "${line}". Write it in other words, or choose another voice service.`;
+    throw new AppError(422, "not_possible", message);
+  }
   const { sound, fromMs } = tidy(said);
   const most = lengthMs(sound);
   const inside = (ms: number) => Math.min(most, Math.max(0, ms - fromMs));
