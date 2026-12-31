@@ -205,7 +205,7 @@ test("finds the preview, the sounds, the export, and the panels", async ({ conte
   });
   await page.goto(`/project/${project.id}`);
   await ready(page);
-  await find(page, "loop on");
+  await find(page, "loop on off");
   await expect(picked(page)).toBeHidden();
   answer();
   await expect(picked(page)).toContainText("Loop on or off");
