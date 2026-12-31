@@ -418,6 +418,11 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   kind), so that the prompt does not hold them all. Given the words, it counts what code can count: how the first
   sentence opens, words for the length, worn phrases, figures and promises that the user did not give, and sentences
   that nobody says in the recording. It knows the user's messages from `SessionOptions.asked`.
+- `editing_style` answers with how videos of one style are edited (`apps/server/editing-styles`, a folder for each,
+  put together in `src/editing-styles.ts`). A chat holds one line for each style. The page (`SKILL.md`) is read when
+  somebody wants that style, and `details.md`, with every length, level, and plan, before the shots are planned. A
+  style is a way of editing and holds no pictures, music, or ready scenes. Its name says what one sees, never whose
+  style it is: the model knows who is meant and picks the page, or asks for example videos.
 - What a tool `does` is the scope that a key needs for it.
 
 ## Pages
