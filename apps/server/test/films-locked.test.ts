@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { drawingTime, missingIn } from "../src/agent/tools/films.ts";
 import { loadConfig } from "../src/env.ts";
 import { filesOf } from "../src/films/index-page.ts";
 import { besideEachOther, filmShot, imageFile, lookAtShot } from "../src/films/locked.ts";
+import { drawingTime, missingIn, problemsIn } from "../src/films/report.ts";
 import { until } from "./helpers.ts";
 
 const IMAGE = join(import.meta.dirname, "../films/image");
@@ -21,6 +21,26 @@ test("the film image gets only what was chosen, and no GSAP", () => {
     Object.keys(JSON.parse(readFileSync(join(IMAGE, "package.json"), "utf8")).dependencies),
   ).toEqual(["animejs", "hyperframes", "playwright", "three"]);
   expect(lock).not.toMatch(/^ {4}"(@gsap\/.*|gsap|remotion|@remotion\/.*)":/m);
+});
+
+test("a report without end is read in no time, also when it is not cut in the container", () => {
+  const finding = (message: string) => ({ severity: "error", message });
+  const drawn = "film.js: drawn in 100 ms ";
+  for (const findings of [
+    [finding(drawn.repeat(70_000))],
+    Array.from({ length: 200_000 }, (_, i) => finding(drawn + i)),
+  ]) {
+    const checked = JSON.stringify({ runtime: { findings } });
+    const from = performance.now();
+    expect(drawingTime(checked)).toBe(0.4);
+    expect(missingIn(checked)).toEqual([]);
+    expect(problemsIn(checked)).toEqual([]);
+    expect(performance.now() - from).toBeLessThan(5000);
+  }
+  for (const checked of ["", "null", "[]", '{"runtime":7}']) {
+    expect(drawingTime(checked)).toBe(0);
+    expect(missingIn(checked)).toEqual([]);
+  }
 });
 
 /** With the real container: scripts/install-films, then FILMS=1. */
@@ -62,7 +82,7 @@ describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
   const shotOf = (page: string) =>
     folderOf(filesOf({ shape: "9:16", duration: 1, words, shared: "", page }));
   const lookAt = (page: string, signal?: AbortSignal) =>
-    lookAtShot(needs, shotOf(page), [0.1, 0.3, 0.5, 0.7], signal);
+    lookAtShot(needs, shotOf(page), [0.1, 0.3, 0.5, 0.7], { signal });
   /** What a page could find out, which it says as errors, because those are reported. */
   const told = (checked: string) =>
     [...checked.matchAll(/PROBE ([^"\\]*)/g)].map(([, text]) => text);
@@ -73,7 +93,11 @@ describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
 <script>
 film.paint("#ground", "vec3 paint(vec2 p){ return vec3(.1,.2,.4)*clouds(p*3.+more); }", (t) => ({ more: t }));
 film.canvas("#dots", (pen, t) => pen.fillRect(t * 99, 9, 99, 99));
-film.space("#sea", ({ octopus, bubbles }) => { const octo = octopus([0]); bubbles([0]); return (t) => octo.pose(t); }, { sea: true });
+film.space("#sea", ({ THREE, scene, flesh, limb, soft, eye, bubbles, puff }) => {
+  bubbles([0]); puff({ from: 0 }); scene.add(new THREE.HemisphereLight("#fff", "#234", 3));
+  const skin = flesh({ colour: "#c84" }), arm = limb(skin), body = soft(new THREE.SphereGeometry(1), skin), ball = eye();
+  return (t) => { skin.inside[0].set(0, 0, 0, t); arm.bend({ turn: (s) => [s * t, s] }); ball.position.copy(arm.at(1).point); body.shape((p) => { p.y *= 1 + t; }); };
+}, { sea: { colour: "#5a3d7a", walls: false } });
 film.timeline().add(".big", { opacity: [0, 1], duration: 200 }, film.at("hearts") * 1000);
 film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t, [[0, 0], [1, 540, "over"]]) + film.spring(t) + film.wander(t)));
 </script>`;
@@ -90,7 +114,7 @@ film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t
     expect(strip.length).toBeGreaterThan(10_000);
     const shares: number[] = [];
     const path = join(folder, "film.mp4");
-    const still = page.replace(/film\.space.*\n/, "");
+    const still = page.replace(/film\.space[\s\S]*?\n\}, .*\n/, "");
     const signal = new AbortController().signal;
     await filmShot(needs, shotOf(still), path, { signal, progress: (s) => shares.push(s) });
     expect(readFileSync(path).subarray(4, 8).toString()).toBe("ftyp");
@@ -118,6 +142,22 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
       "https://example.com/three.js",
       "two.png",
     ]);
+  });
+
+  test("a page that writes errors without end does not keep the server busy", async () => {
+    const often = (write: string) => `<div style="color:#fff">Hi</div><script>${write}</script>`;
+    for (const page of [
+      often('console.error("film.js: drawn in 100 ms ".repeat(200000))'),
+      often('for (let i = 0; i < 30000; i++) console.error("film.js: drawn in 100 ms " + i)'),
+    ]) {
+      const { checked } = await lookAt(page);
+      expect(checked.length).toBeLessThan(1_000_000);
+      const from = performance.now();
+      drawingTime(checked);
+      missingIn(checked);
+      problemsIn(checked);
+      expect(performance.now() - from).toBeLessThan(1000);
+    }
   });
 
   const STOPPED = /too long|too much memory|could not be opened|no picture/;

@@ -1,3 +1,4 @@
+import { askedHere } from "../../access/current.ts";
 import { makesFilms } from "../../env.ts";
 import type { Services } from "../../services.ts";
 import { addMedia, text } from "./adding.ts";
@@ -16,8 +17,8 @@ import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
 import type { AgentTool } from "./tool.ts";
 
-/** What helpers can do on this server. The order is fixed, because prompt caches depend on it. */
-export function agentTools({ config }: Services): AgentTool[] {
+/** What helpers can do for the request or job in progress. The order is fixed, because prompt caches depend on it. */
+export function agentTools({ config }: Pick<Services, "config">): AgentTool[] {
   return [
     readProject,
     readTranscript,
@@ -43,7 +44,9 @@ export function agentTools({ config }: Services): AgentTool[] {
     markers,
     showPlan,
     generateMedia,
-    ...(makesFilms(config) ? [filmGuide, filmWrite, filmLook, filmRender, filmCheck] : []),
+    ...(makesFilms(config) && askedHere()
+      ? [filmGuide, filmWrite, filmLook, filmRender, filmCheck]
+      : []),
     makeClips,
     progress,
     exportVideo,

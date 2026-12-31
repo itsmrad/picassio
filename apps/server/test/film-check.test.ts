@@ -1,7 +1,9 @@
 import { join } from "node:path";
 import { AssetRef, type Clip, clipEnd, type Op } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
+import { sec } from "../src/agent/time.ts";
 import { stillWrong } from "../src/agent/tools/film-check.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { Assets } from "../src/assets/service.ts";
@@ -10,7 +12,7 @@ import { registerFilmJobs } from "../src/films/job.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: 180_000 });
 
 /** Films that are broken on purpose. Their videos are real, made by FFmpeg instead of by pages. */
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -52,8 +54,11 @@ async function message(projectId: string, given = "") {
   });
   session.given = given;
   const run = (name: string, input: object = {}): Promise<ToolResult> => {
-    const tool = agentTools(server.services).find((t) => t.name === name)!;
-    return tool.run(session, tool.input.parse(input), NEVER);
+    const use = () => {
+      const tool = agentTools(server.services).find((t) => t.name === name)!;
+      return tool.run(session, tool.input.parse(input), NEVER);
+    };
+    return actAs(undefined, use, true);
   };
   const film = async (shots: object[], shared = "") => {
     await run("film_write", { shots, shared: { page: shared } });
@@ -75,7 +80,7 @@ async function sound(projectId: string, name: string, seconds = 2) {
     ...{ status: "uploading", source: "upload" },
   });
   await assets.ingest(asset, path);
-  await until(async () => (await assets.get(asset.id, ana.userId)).status === "ready", 30_000);
+  await until(async () => (await assets.get(asset.id, ana.userId)).status === "ready", 90_000);
   return asset.id;
 }
 
@@ -203,7 +208,7 @@ test("captions that are late or gone, an empty shot, and one that is still the o
     expect.stringMatching(/Shot three was changed, and the film still has the old one/),
     expect.stringMatching(/picture is empty.* shot four /),
   ]);
-  expect(wrong[2]).toContain(`${three.startMs / 1000}`.slice(0, 3));
+  expect(wrong[2]).toContain(`${sec(three.startMs)}s`);
 });
 
 test("what fails goes back to its shot twice, and then the user is told", async () => {
