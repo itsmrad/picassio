@@ -212,5 +212,11 @@ export function useEngines() {
     // Somebody new installs a program or signs in, and then it works here without a reload.
     refetchInterval: ({ state: { data } }) => !!data?.models.every((m) => m.unavailable) && 5000,
   });
-  return data ?? { default: undefined, models: [], hint: null };
+  return data ?? { default: undefined, defaultOutsideChat: undefined, models: [], hint: null };
+}
+
+/** Models that write texts, scripts, and translations, and which of them to start with. */
+export function useWriters() {
+  const { defaultOutsideChat, models } = useEngines();
+  return { default: defaultOutsideChat, models: models.filter((m) => m.alsoOutsideChat) };
 }

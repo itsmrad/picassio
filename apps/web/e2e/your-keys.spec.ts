@@ -127,8 +127,11 @@ test("captions and the chat lead to the missing key too", async ({ page, project
 
   await page.getByRole("button", { name: /^Model:/ }).click();
   await page.getByRole("menuitemradio", { name: /GPT-6 Luna/ }).click();
+  const chat = page.getByRole("region", { name: "Chat" });
+  const open = chat.getByRole("link", { name: /^Settings/ });
+  expect(await opened(open.click())).toBe("/settings/your-keys#openai");
+  // Claude Code is linked here, so a message sent all the same points to it and not to a key.
   await page.getByRole("textbox", { name: "Message" }).fill("Cut the pauses");
   await page.keyboard.press("Enter");
-  const open = page.getByRole("button", { name: "Open Settings" });
-  expect(await opened(open.click())).toBe("/settings/your-keys#openai");
+  await expect(chat.getByRole("alert")).toContainText("Pick Claude Code instead.");
 });

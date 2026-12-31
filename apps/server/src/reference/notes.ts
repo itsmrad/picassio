@@ -560,6 +560,11 @@ const FilmSetup = z.union([
 const ChatModels = z.strictObject({
   default: z.string(),
   hint: nullableText.describe("Another way to get answers on your own computer."),
+  defaultOutsideChat: z
+    .string()
+    .describe(
+      "The usual one for texts, translations, and scripts. Without a key, a linked program.",
+    ),
   models: z.array(
     z.strictObject({
       id: z.string(),
@@ -590,6 +595,7 @@ const ChatModels = z.strictObject({
         })
         .nullable()
         .describe("How much of a subscription was used at its last answer."),
+      alsoOutsideChat: z.boolean().describe("Also writes texts, translations, and scripts."),
     }),
   ),
 });

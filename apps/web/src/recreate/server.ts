@@ -35,6 +35,7 @@ export const useReadingPrice = (known: { durationMs?: number } = {}) =>
     queryFn: async () => {
       const query = known.durationMs ? { durationMs: String(known.durationMs) } : {};
       const { usd, lengthKnown } = await read(api.styles.recipe.estimate.$get({ query }));
+      if (!usd.high) return "with your own plan";
       const [low, high] = [usd.low, usd.high].map((price) => `$${price.toFixed(2)}`);
       const range = low === high ? high : `${low} to ${high}`;
       return `${lengthKnown ? "about" : "usually"} ${range}`;
