@@ -35,6 +35,7 @@ export const providerName = (id: string) =>
  * because a job or an answer that failed long ago has kept nothing else.
  */
 export function keyAddress(message: string): string {
+  if (/your limit of|of your plan is left/.test(message)) return "/settings/usage-limits";
   if (message.includes("Claude Code")) return "/settings/connect";
   const [first] = Object.entries(PROVIDER_NAMES)
     .map(([id, name]) => ({ id, at: message.search(new RegExp(`\\b(${name}|${id})\\b`, "i")) }))

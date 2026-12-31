@@ -8,6 +8,7 @@ export const SETTINGS = [
   { id: "account", label: "Account", also: "email password delete" },
   { id: "appearance", label: "Appearance", also: "theme" },
   { id: "your-keys", label: "Your keys", also: "provider AI models" },
+  { id: "usage-limits", label: "Usage limits", also: "steps unlimited money plan stop" },
   { id: "spending", label: "Spending", also: "cost money limit" },
   { id: "api-keys", label: "API keys", also: "" },
   { id: "webhooks", label: "Webhooks", also: "" },

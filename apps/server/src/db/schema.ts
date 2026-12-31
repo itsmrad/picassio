@@ -18,6 +18,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { InvitedRole } from "../access/project.ts";
 import type { Scope } from "../access/service.ts";
+import type { UsageChoice } from "../access/usage-limits.ts";
 import type { Analysis } from "../style/analyse.ts";
 import type { StyleReport } from "../style/apply.ts";
 import type { Measures, StyleValues } from "../style/fields.ts";
@@ -914,6 +915,8 @@ export const aiSettings = pgTable("ai_settings", {
     .references(() => user.id, { onDelete: "cascade" }),
   /** Language models to try, in this order, when the chosen one cannot answer. */
   fallbacks: jsonb("fallbacks").$type<string[]>().notNull().default([]),
+  /** How much the chat may use before it stops. null: nothing was chosen. */
+  limits: jsonb("limits").$type<UsageChoice>(),
 });
 
 /** What browsers are told. Kept for a day so a reconnecting browser can catch up. */

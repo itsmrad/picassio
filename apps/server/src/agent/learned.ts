@@ -1,3 +1,4 @@
+import { YOUR_LIMIT } from "../access/usage-limits.ts";
 import type { ChatMessage } from "./chats.ts";
 import { contained } from "./view.ts";
 
@@ -14,7 +15,7 @@ const stepsOf = ({ parts }: ChatMessage) =>
       : [],
   );
 const cameToItsEnd = ({ status, errorCode }: ChatMessage) =>
-  status === "done" && errorCode !== CUT_OFF;
+  status === "done" && errorCode !== CUT_OFF && errorCode !== YOUR_LIMIT;
 
 /**
  * What tools told the last answer until it was stopped, or "" when it came to its end. Without this,

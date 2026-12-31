@@ -344,7 +344,7 @@ const Run = RunSummary.extend({
   spentUsd: z.number(),
   reviewSteps: z.array(z.string()).describe("Keys of the steps to read before you continue."),
   pausedBy: z
-    .enum(["run_limit", "key_limit", "platform_limit", "no_credit", "first_part"])
+    .enum(["run_limit", "key_limit", "platform_limit", "your_limit", "no_credit", "first_part"])
     .nullable()
     .describe(
       "Why it paused. first_part: look at what is made so far, then continue for the rest. Otherwise which limit it was: the run's own budget, the API key's monthly limit, the server's allowance, or an empty balance at a provider. Only a higher budgetUsd helps with run_limit.",

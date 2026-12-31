@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, like, lt, notLike, sql } from "drizzle-orm";
 import type { Right } from "../access/project.ts";
+import { atYourLimit, usageLimitsOf } from "../access/usage-limits.ts";
 import type { Database, Tx } from "../db/client.ts";
 import {
   budgets,
@@ -23,8 +24,9 @@ export type ChatMessage = typeof chatMessages.$inferSelect;
 
 export const TURN_JOB = "chat.turn";
 const BUSY = ["queued", "running"] as const;
-/** Answers written for one person at once, over all their chats. */
+/** Answers that a key writes for one person at once, over all their chats. */
 const MAX_AT_ONCE = 3;
+const BY_PROGRAM = "local/%";
 /** Tries whose files an answer is told about. */
 const MAX_TRIES_KNOWN = 20;
 const notOpen = () => new AppError(409, "not_open", "There is nothing waiting for review here.");
@@ -182,22 +184,27 @@ export class Chats {
     return tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`chat:${ownerId}`}, 0))`);
   }
 
-  private async refuseIfTooMany(tx: Tx, ownerId: string) {
+  /** A program costs nothing, so it has the limit that the person set. */
+  private async refuseIfTooMany(tx: Tx, ownerId: string, model: string) {
     await this.waitForOthers(tx, ownerId);
+    const isProgram = !!findProgram(this.services.config, model);
+    const own = isProgram ? (await usageLimitsOf(tx, ownerId)).program.answers : MAX_AT_ONCE;
+    if (own === null) return;
     const busy = await tx.$count(
       chatMessages,
       and(
         inArray(chatMessages.chatId, this.chatsOf(ownerId)),
         inArray(chatMessages.status, [...BUSY]),
+        isProgram ? like(chatMessages.model, BY_PROGRAM) : notLike(chatMessages.model, BY_PROGRAM),
       ),
     );
-    if (busy >= MAX_AT_ONCE) {
-      throw new AppError(
-        429,
-        "too_many_answers",
-        `${MAX_AT_ONCE} answers are already being written in your chats. Wait for one, or stop it.`,
-      );
-    }
+    if (busy < own) return;
+    if (isProgram) throw atYourLimit(`${own} ${own === 1 ? "answer" : "answers"} at the same time`);
+    throw new AppError(
+      429,
+      "too_many_answers",
+      `${MAX_AT_ONCE} answers are already being written in your chats. Wait for one, or stop it.`,
+    );
   }
 
   /** The question that was sent with this id before, and its answer as it is now. */
@@ -368,7 +375,7 @@ export class Chats {
         .select({ id: chatMessages.id })
         .from(chatMessages)
         .where(and(eq(chatMessages.chatId, chatId), inArray(chatMessages.status, [...BUSY])));
-      if (!current) await this.refuseIfTooMany(tx, ownerId);
+      if (!current) await this.refuseIfTooMany(tx, ownerId, input.model);
       const [question] = await tx
         .insert(chatMessages)
         .values({
@@ -430,7 +437,8 @@ export class Chats {
     const { projects, jobs: queue } = this.services;
     await this.closeAbandoned(ownerId);
     // Asked first, so that a refusal leaves the project alone.
-    await this.db.transaction((tx) => this.refuseIfTooMany(tx, ownerId));
+    const next = model ?? message.model!;
+    await this.db.transaction((tx) => this.refuseIfTooMany(tx, ownerId, next));
     await projects.takeBack(chat.projectId, ownerId, message.groupId!);
     // "Undo that" still means what it meant the first time.
     const first = message.jobId ? await queue.get(message.jobId, ownerId).catch(() => null) : null;
@@ -440,7 +448,7 @@ export class Chats {
     const before = (first?.payload.earlierTries as string[] | undefined) ?? [];
     const earlierTries = [...before, message.groupId!].slice(-MAX_TRIES_KNOWN);
     return this.db.transaction(async (tx) => {
-      await this.refuseIfTooMany(tx, ownerId);
+      await this.refuseIfTooMany(tx, ownerId, next);
       const [row] = await tx
         .update(chatMessages)
         .set({
