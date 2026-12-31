@@ -15,7 +15,7 @@ import {
   snapToFrame,
 } from "@picassio/core";
 import { type Asset, soundFiles } from "../assets/service.ts";
-import { decode, findBeats } from "../style/measure/sound.ts";
+import { decode, findBeats, heardFrom } from "../style/measure/sound.ts";
 import type { Draft } from "./draft.ts";
 import type { EditSession } from "./session.ts";
 
@@ -58,7 +58,7 @@ export async function beatsOf(
   for (const clip of music.filter(isSourced)) {
     const asset = session.library.find((a) => a.id === clip.assetId);
     if (clip.muted || !asset) continue;
-    if (!read.has(asset.id)) read.set(asset.id, await readBeats(session, asset, signal));
+    if (!read.has(asset.id)) read.set(asset.id, (await readMusic(session, asset, signal)).beats);
     const toMs = clip.inMs + clip.durationMs * clip.speed;
     const heard = read.get(asset.id)!.filter((ms) => ms >= clip.inMs && ms < toMs);
     beats.push(...heard.map((ms) => clip.startMs + (ms - clip.inMs) / clip.speed));
@@ -66,31 +66,34 @@ export async function beatsOf(
   return beats.sort((a, b) => a - b);
 }
 
-export async function readBeats(
+/** The beats of a file, and where in it something is heard first. */
+export async function readMusic(
   { services }: EditSession,
   asset: Asset,
   signal: AbortSignal,
-): Promise<number[]> {
+): Promise<{ beats: number[]; fromMs: number }> {
   const { assets, ffmpeg, storage } = services;
-  if (!asset.files.original) return [];
+  if (!asset.files.original) return { beats: [], fromMs: 0 };
   const folder = await mkdtemp(join(tmpdir(), "picassio-beats-"));
   try {
     const path = join(folder, "music");
     await storage.getFile(assets.fileKey(asset, "original"), path, signal);
-    return await findBeats(await decode(ffmpeg, path, signal));
+    const samples = await decode(ffmpeg, path, signal);
+    return { beats: await findBeats(samples), fromMs: heardFrom(samples) };
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
 }
 
 /** Where in its file music should begin, so that beats fall on the cuts, which stay where they are. */
-export function startOnBeat(beats: number[], cutsMs: number[]): number {
-  if (beats.length < 2) return 0;
+export function startOnBeat(all: number[], cutsMs: number[], fromMs = 0): number {
+  const beats = all.filter((ms) => ms >= fromMs);
+  if (beats.length < 2) return fromMs;
   const away = (ms: number) => Math.min(...beats.map((beat) => Math.abs(beat - ms)));
   const moments = [0, ...cutsMs];
-  let best = { startMs: 0, off: Number.POSITIVE_INFINITY };
+  let best = { startMs: fromMs, off: Number.POSITIVE_INFINITY };
   // Later than one bar, the same places come again.
-  for (let startMs = 0; startMs <= beats[Math.min(4, beats.length - 1)]!; startMs += 10) {
+  for (let startMs = fromMs; startMs <= beats[Math.min(4, beats.length - 1)]!; startMs += 10) {
     const off = moments.reduce((sum, ms) => sum + away(ms + startMs), 0);
     if (off < best.off - 0.001) best = { startMs, off };
   }

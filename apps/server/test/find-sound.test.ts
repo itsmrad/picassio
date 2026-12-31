@@ -11,6 +11,9 @@ import { testServer, until, VOICE } from "./helpers.ts";
 
 const SECONDS = 24;
 const TUNE = `aevalsrc='0.3*sin(2*PI*(220+110*mod(floor(2*t),4))*t)*exp(-4*mod(t,0.5))':d=${SECONDS}`;
+/** Many files begin with a pause. */
+const PAUSE = 3;
+const LATE = TUNE.replace("0.3*", `gte(t,${PAUSE})*0.3*`);
 const NOISE = `anoisesrc=c=pink:a=0.3:d=${SECONDS}`;
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -23,13 +26,13 @@ let refusal: (() => Response) | undefined;
 /** The free source is played here, with real sound behind it. Everything after it is real. */
 beforeAll(async () => {
   server = await testServer();
-  ownerId = (await server.signUp("ana")).userId;
   registerMediaJobs(server.services);
   await server.services.jobs.start(2);
   const { config, ffmpeg, stock } = server.services;
   for (const [name, source] of [
     ["tune", TUNE],
     ["noise", NOISE],
+    ["late", LATE],
   ] as const) {
     const path = join(config.DATA_DIR, `${name}.mp3`);
     await ffmpeg.run(["-f", "lavfi", "-i", source, path]);
@@ -52,11 +55,14 @@ afterAll(async () => {
   vi.unstubAllGlobals();
   await server.close();
 });
-beforeEach(() => {
+let people = 0;
+beforeEach(async () => {
   refusal = undefined;
+  // A person has only a few searches a day.
+  ownerId = (await server.signUp(`ana${people++}`)).userId;
 });
 
-const recording = (sound: "tune" | "noise", license: "cc0" | "by" = "cc0") => ({
+const recording = (sound: "tune" | "noise" | "late", license: "cc0" | "by" = "cc0") => ({
   ...{ id: crypto.randomUUID(), title: `A ${sound}`, creator: "Asha", license, thumbnail: null },
   license_version: license === "cc0" ? "1.0" : "4.0",
   license_url: "https://creativecommons.org/licenses/by/4.0/",
@@ -110,6 +116,16 @@ test("music from the internet lies under the video, ends with it, and is easy to
   expect(again).not.toContain("credit");
   expect(clips("music")).toHaveLength(1);
   expect(clips("music")[0]!.assetId).not.toBe(first!.assetId);
+}, 60_000);
+
+test("a film does not begin with the pause that a file begins with", async () => {
+  const { use, clips } = await video();
+  found = [recording("late")];
+  await use("find_sound", { words: "bright banjo", kind: "music" });
+  const [music] = clips("music");
+  expect(music!.startMs).toBe(0);
+  expect(music!.inMs).toBeGreaterThan(PAUSE * 1000 - 50);
+  expect(music!.inMs).toBeLessThan(PAUSE * 1000 + 2500);
 }, 60_000);
 
 test("noise is never taken for music", async () => {
