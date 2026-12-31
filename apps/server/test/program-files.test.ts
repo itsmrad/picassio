@@ -179,7 +179,7 @@ test("a connected program films shots here under a voice it made, and takes the 
   expect(main.map(({ name }) => name)).toEqual(["one", "two"]);
   const spoken = doc.tracks.find(({ role }) => role === "voice")!.clips;
   expect(spoken).toMatchObject([{ assetId: file, durationMs: 1500 }]);
-  const [{ assetId }] = main as [{ assetId: string }];
+  const { assetId } = main[0] as { assetId: string };
   const saved = join(dir, "one.mp4");
   await run((await use("get_file", { project, file: assetId })).text, saved);
   expect((await readFile(saved)).subarray(4, 8).toString()).toBe("ftyp");
