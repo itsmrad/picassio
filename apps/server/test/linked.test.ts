@@ -264,26 +264,20 @@ test("with only Claude Code linked, a whole video has a price with every model o
         ...{ projectId, brief: "Why rivers bend", voice: "none", ...choice },
       });
     const { models } = (await ana("GET", "/api/chats/models")).body;
-    const offered = models.filter((m: { alsoOutsideChat: boolean }) => m.alsoOutsideChat);
-    const able = offered.filter((m: { unavailable: string | null }) => !m.unavailable);
-    expect(able.map((m: { id: string }) => m.id)).toEqual(
+    const offered: { id: string; unavailable: string | null }[] = models.filter(
+      (m: { alsoOutsideChat: boolean }) => m.alsoOutsideChat,
+    );
+    expect(offered.filter((m) => !m.unavailable).map((m) => m.id)).toEqual(
       ["opus", "sonnet", "haiku"].map((name) => `local/claude-code/${name}`),
     );
     const single = (lead?: string) => ({ mode: "single", ...(lead && { models: { lead } }) });
-    for (const choice of [
-      { mode: "auto" },
-      single(),
-      ...able.map((m: { id: string }) => single(m.id)),
-    ]) {
+    for (const choice of [{ mode: "auto" }, single(), ...offered.map((m) => single(m.id))]) {
       const { status, body } = await price(choice);
-      expect([status, body.error], JSON.stringify(choice)).toEqual([200, undefined]);
-      expect(body.highUsd).toBe(0);
-    }
-    // Claude Code answers for the models of its own maker. Every other one says what is missing.
-    for (const { id } of offered.filter((m: { unavailable: string | null }) => m.unavailable)) {
-      const { body } = await price(single(id));
-      if (id.startsWith("anthropic/")) expect(body, id).toMatchObject({ highUsd: 0 });
-      else expect(body.error, id).toMatchObject({ code: "no_key" });
+      const asked = JSON.stringify(choice);
+      expect([status, body.error], asked).toEqual([200, undefined]);
+      // Claude Code answers for the models of its own maker too.
+      const isFree = !asked.includes("models") || /"(local|anthropic)\//.test(asked);
+      expect(body.highUsd === 0, asked).toBe(isFree);
     }
   } finally {
     Object.assign(config, before);
