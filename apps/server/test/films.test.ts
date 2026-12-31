@@ -85,7 +85,10 @@ async function filmed() {
 test("a film gets from its lines to the timeline, with its shots in order and its words as captions", async () => {
   const projectId = await newProject();
   const { run, shots, clips, session } = await message(projectId);
-  expect((await run("film_guide")).text).toContain("# How to make a film");
+  const guide = (await run("film_guide")).text;
+  expect(guide).toContain("# How to make a film");
+  // The words come first, and `script` knows how they are written.
+  expect(guide).toContain("Call `script` with the kind that fits");
 
   const lines = SHOTS.map(({ id, line }) => ({ id, line }));
   const { text } = await run("film_write", { shots: lines });

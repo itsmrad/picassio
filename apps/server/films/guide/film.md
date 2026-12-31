@@ -5,11 +5,12 @@ clip on the timeline. You write what is seen at each second; nothing has to run 
 
 ## In this order
 
-1. **All words first.** 5 to 8 lines, 75 to 85 words for 30 seconds. The first line is the most surprising
-   one, in at most 9 words, without a greeting. The last line answers it or leads back to the first
-   picture. One line is one shot, and the shot is as long as its line. **Only facts you are sure of**, in the
-   lines and in the pictures: leave out a number, a name, or a cause that you would have to guess. No picture
-   says more than the line does.
+1. **All words first.** Call `script` with the kind that fits, such as `explainer`, `facts`, `ad`, or `story`: it
+   says how such words are built. Write 5 to 8 lines, 75 to 85 words for 30 seconds. The first line is the
+   most surprising one, in at most 9 words, without a greeting. The last line answers it or leads back to the
+   first picture. Then call `script` with the lines as `said`, and repair what it finds. One line is one shot,
+   and the shot is as long as its line. **Only facts you are sure of**, in the lines and in the pictures:
+   leave out a number, a name, or a cause that you would have to guess. No picture says more than the line does.
 2. **One deed for each line.** Write it down before any page: "the middle heart goes dark as the octopus
    shoots away", not "an octopus". What is told happens in the picture, on the word that tells it.
 3. **Voices**, if `can_make` says that a voice can be made: one file for each line with `generate_media`,
