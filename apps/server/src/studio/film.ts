@@ -14,7 +14,6 @@ import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { MediaModel } from "../generate/catalog.ts";
-import { priceOfCheck } from "../generate/people.ts";
 import type { GivenPicture, MediaKind } from "../generate/request.ts";
 import { type Generate, nearestAspect } from "../generate/service.ts";
 import type { Projects } from "../projects/service.ts";
@@ -338,7 +337,7 @@ export class Filming {
   }
 
   private async price(work: Work, { setup }: Input, ownerId: string) {
-    const { ai, generate } = this.deps;
+    const { generate } = this.deps;
     const { picture, clip, voice, sound } = setup.makers;
     const known = new Map<string, Promise<{ price: Price; check: Price }>>();
     /** One order, with its check for real people. Without the owner, no file is looked for. */
@@ -357,7 +356,7 @@ export class Filming {
       const priced = async () => {
         const { usd } = await generate.price(input);
         const checks = { params: {}, referenceAssetIds: [], ...input };
-        const { usualUsd, mostUsd } = await priceOfCheck(ai, checks, ownerId);
+        const { usualUsd, mostUsd } = await generate.priceOfCheck(checks, ownerId);
         return { price: { low: usd, high: usd }, check: { low: usualUsd, high: mostUsd } };
       };
       const key = JSON.stringify([model, roles, more, prompt]);

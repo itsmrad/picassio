@@ -229,10 +229,14 @@ export function createChat(remote: ChatRemote, projectId: string) {
       arrived();
     };
 
+    /** The answer may have finished while this page was closed or offline, or a message was queued. */
+    const goOn = () => {
+      if (get().messages.at(-1)?.status === "done") void get().sendNext();
+    };
+
     const reload = async () => {
       await refresh();
-      // The answer may have finished while this page was closed or offline.
-      if (get().messages.at(-1)?.status === "done") void get().sendNext();
+      goOn();
     };
 
     let filling = false;
@@ -360,6 +364,7 @@ export function createChat(remote: ChatRemote, projectId: string) {
         setUnanswered(others);
         await changeQueue((queue) => [...queue, input]);
         if (fromDraft) clearDraft(input, chatId);
+        goOn();
         return true;
       }
       sending = true;

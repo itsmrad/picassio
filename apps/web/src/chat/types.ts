@@ -27,6 +27,8 @@ export interface Step {
   /** Why it failed, when the person can do something about it. */
   why?: string;
   offer?: Offer;
+  /** A picture or a clip that was made, and is shown. */
+  file?: string;
 }
 
 /** A price that waits for a yes: of a plan, or of more of what stopped at its limit. */
@@ -68,6 +70,10 @@ export interface Turn {
   /** Its edits carry this id in the project's history. */
   groupId: string;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
+  /** Files that are still being made. The chat goes on by itself when they are ready. */
+  waitsFor: string[];
+  /** No person asked: why the chat went on by itself. */
+  goesOn?: string;
   costUsd: number | null;
   /** Written by a program on this computer, with the person's own subscription. */
   onSubscription?: boolean;
