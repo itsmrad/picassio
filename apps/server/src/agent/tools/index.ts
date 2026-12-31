@@ -4,6 +4,7 @@ import type { Services } from "../../services.ts";
 import { addMedia, text } from "./adding.ts";
 import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
+import { editingStyle } from "./editing-style.ts";
 import { filmGuide, filmLook, filmRender, filmWrite } from "./films.ts";
 import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
 import { graphic, graphicTemplates } from "./graphics.ts";
@@ -33,6 +34,7 @@ export function agentTools({ config }: Pick<Services, "config">): AgentTool[] {
     videoFromLink,
     librarySound,
     script,
+    editingStyle,
     text,
     graphicTemplates,
     graphic,
