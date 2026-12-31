@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type Clip, clipEnd } from "@picassio/core";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
+import { secondsLeft } from "../src/agent/tools/films.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
@@ -235,4 +236,13 @@ test("films are only for people on their own computer", () => {
   expect(names({ APP_URL: "https://example.com" }).filter((n) => n.startsWith("film_"))).toEqual(
     [],
   );
+});
+
+test("the time that is left counts all shots, also those that nobody films yet", () => {
+  const waiting = { seconds: 4, progress: 0 };
+  expect(secondsLeft([waiting, waiting])).toBeUndefined();
+  // Two seconds of film took 40, so six more take 120, or half of that when two are filmed at once.
+  const begun = { seconds: 4, progress: 0.5, startedAt: new Date(0) };
+  expect(secondsLeft([begun, waiting], 40_000)).toBe(120);
+  expect(secondsLeft([begun, begun, waiting], 40_000)).toBe(80);
 });

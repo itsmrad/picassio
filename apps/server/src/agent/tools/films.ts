@@ -17,6 +17,7 @@ import type { FilmShot } from "../../db/schema.ts";
 import { AppError, PlainError } from "../../errors.ts";
 import { GUIDES, guidePage } from "../../films/guide.ts";
 import { FPS, filesOf, hashOf, inFolder, type Made, SIZES } from "../../films/index-page.ts";
+import { inWords } from "../../films/job.ts";
 import { besideEachOther, lookAtShot, needFilms } from "../../films/locked.ts";
 import {
   type Film,
@@ -326,12 +327,13 @@ export const filmRender = defineTool({
       left = left.filter((one) => fileOf(one)?.status === "processing");
       if (!left.length || Date.now() > until) break;
       const jobs = await filming(services, options);
-      const next = left
-        .map((l) => jobs.get(takeOf.get(l.shot.id)!.assetId)?.message)
-        .find((message) => message?.startsWith("Filming, "));
-      await session.tell?.(
-        `Filming, ${toPlace.length - left.length} of ${toPlace.length} shots done${next ? `. ${next.replace("Filming, ", "Next one: ")}` : ""}`,
-      );
+      const shots = left.map(({ shot, made }) => {
+        const { progress = 0, startedAt } = jobs.get(takeOf.get(shot.id)!.assetId) ?? {};
+        return { seconds: made.duration, progress, startedAt };
+      });
+      const wait = secondsLeft(shots);
+      const done = `Filming, ${toPlace.length - left.length} of ${toPlace.length} shots done`;
+      await session.tell?.(wait ? `${done}, ${inWords(wait)} left` : done);
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
     const list = (ids: string[]) => ids.join(", ");
@@ -353,6 +355,19 @@ export const filmRender = defineTool({
     };
   },
 });
+
+/** How long all shots still take, as those that are being filmed now show it. */
+export function secondsLeft(
+  shots: { seconds: number; progress: number; startedAt?: Date | null }[],
+  now = Date.now(),
+) {
+  const begun = shots.filter(({ progress, startedAt }) => startedAt && progress > 0.1);
+  if (!begun.length) return undefined;
+  const worked = begun.reduce((sum, { startedAt }) => sum + now - startedAt!.getTime(), 0) / 1000;
+  const filmed = begun.reduce((sum, { seconds, progress }) => sum + seconds * progress, 0);
+  const toFilm = shots.reduce((sum, { seconds, progress }) => sum + seconds * (1 - progress), 0);
+  return (toFilm * (worked / filmed)) / begun.length;
+}
 
 /** One picture of each shot, because a figure that comes back has to be the same figure. */
 async function stripOf(session: EditSession, film: Film, shots: FilmShot[], signal: AbortSignal) {
