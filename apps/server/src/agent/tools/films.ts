@@ -354,7 +354,7 @@ export const filmRender = defineTool({
         left.length
           ? `Still being filmed: ${list(left.map(({ shot }) => shot.id))}. Call film_render again to wait for them.`
           : !failed.length &&
-            `All shots are there. Look at the film once with look, then tell the user.${isSilent ? " Nobody speaks in it, and it has no sound: say so, and what they need for a voice." : ""}`,
+            `All shots are there. Look at the film once with look, then add the sound as the guide says.${isSilent ? " Nobody speaks in it: tell the user that, and what they need for a voice." : ""}`,
       ]
         .filter(Boolean)
         .join("\n\n"),
