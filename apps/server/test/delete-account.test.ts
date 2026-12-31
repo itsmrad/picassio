@@ -195,6 +195,9 @@ async function fill(person: Person) {
     .insert(schema.chatMessages)
     .values({ id: `msg_${ownerId}`, chatId, role: "user" });
   await db()
+    .insert(schema.budgets)
+    .values({ id: `bdg_${ownerId}`, ownerId, chatId, limitUsd: 5 });
+  await db()
     .insert(schema.runs)
     .values({ id: runId, ...own, input: {}, status: "review", budgetUsd: 1, maxParallel: 1 });
   await db()
