@@ -269,6 +269,26 @@ test("a shot that takes minutes to draw is sent back, and the wait is told from 
   expect((await run("film_look")).text).not.toContain("Make it lighter");
 });
 
+test("a person who looks many times at once gets one container after the other", async () => {
+  const projectId = await newProject();
+  await (await message(projectId)).run("film_write", { shots: SHOTS });
+  rmSync(log);
+  const looks = Array.from({ length: 4 }, async () =>
+    (await message(projectId)).run("film_look", { shots: ["one"] }),
+  );
+  // On a slow computer the last ones hear that they have to call again.
+  const refused = (await Promise.allSettled(looks)).filter(({ status }) => status === "rejected");
+  expect(refused.length).toBeLessThan(4);
+  for (const { reason } of refused as PromiseRejectedResult[])
+    expect(reason.message).toMatch("busy with other films");
+  let [open, most] = [0, 0];
+  for (const line of readFileSync(log, "utf8").split("\n")) {
+    if (line === "begins") most = Math.max(most, ++open);
+    if (line === "ends") open--;
+  }
+  expect(most).toBe(1);
+});
+
 test("without Docker, nobody writes a word before they are told what to do", async () => {
   const { run } = await message(await newProject());
   vi.stubEnv("FAKE_DOCKER", "no image");

@@ -1,15 +1,12 @@
-import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { handOver, linkStopped } from "../assets/from-link.ts";
 import { AppError, PlainError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { FPS, filesOf, inFolder } from "./index-page.ts";
+import { AT_ONCE, WAITS } from "./line.ts";
 import { filmShot } from "./locked.ts";
 import { TAKE_JOB, takeOfAsset } from "./store.ts";
-
-/** Each takes three cores, and a person goes on editing meanwhile. */
-export const AT_ONCE = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 4)));
 
 /** "about 40 s", "about 3 min". */
 export const inWords = (seconds: number) =>
@@ -46,6 +43,7 @@ async function filmTake(services: Services, { job, signal, progress }: JobContex
         progress(0.02, "Filming");
         await filmShot(services, folder, path, {
           signal,
+          waits: () => progress(0.02, WAITS),
           progress(share) {
             // The first pictures also wait for the browser.
             begin ??= { at: Date.now(), share };

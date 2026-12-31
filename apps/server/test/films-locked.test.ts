@@ -82,7 +82,7 @@ describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
   const shotOf = (page: string) =>
     folderOf(filesOf({ shape: "9:16", duration: 1, words, shared: "", page }));
   const lookAt = (page: string, signal?: AbortSignal) =>
-    lookAtShot(needs, shotOf(page), [0.1, 0.3, 0.5, 0.7], signal);
+    lookAtShot(needs, shotOf(page), [0.1, 0.3, 0.5, 0.7], { signal });
   /** What a page could find out, which it says as errors, because those are reported. */
   const told = (checked: string) =>
     [...checked.matchAll(/PROBE ([^"\\]*)/g)].map(([, text]) => text);

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Services } from "../services.ts";
+import type { Waiting } from "./line.ts";
 import { imageFile } from "./locked.ts";
 
 /** Pages of ours, and pages of the skills that come with HyperFrames, in the version that films. */
@@ -33,13 +34,14 @@ const NOT_HERE =
 export async function guidePage(
   services: Pick<Services, "config" | "log">,
   page?: (typeof GUIDES)[number],
+  waiting?: Waiting,
 ): Promise<string> {
   const ours = (name: string) =>
     readFile(new URL(`../../films/guide/${name}.md`, import.meta.url), "utf8");
   if (!page) return (await ours("film")).replace("{direction}", direction());
   if (page === "3d") return ours(page);
   if (isCopied(page)) return inOurWords(withoutCode(await ours(`copied/${page}`)));
-  return inOurWords(await imageFile(services, PAGES[page]));
+  return inOurWords(await imageFile(services, PAGES[page], waiting));
 }
 
 /** A model has the same first idea for everybody. So chance gives each new film a direction. */
