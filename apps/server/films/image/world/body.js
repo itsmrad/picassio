@@ -671,35 +671,6 @@ export function step(gone, stride, offset = 0, planted = 0.62) {
   };
 }
 
-/**
- * A soft way through many places: `through([[second, x, y, z], …])` gives a function of t that answers [x, y, z]. It never
- * stops at a place in between, as `film.keys` does, and never swings past the highest or lowest one.
- */
-export function through(keys) {
-  const last = keys.length - 1;
-  const slope = (i, c) => (keys[i + 1][c] - keys[i][c]) / (keys[i + 1][0] - keys[i][0]);
-  const lean = keys.map((key, i) =>
-    key.map((_, c) => {
-      if (!c || !i || i === last) return 0;
-      const [before, after] = [slope(i - 1, c), slope(i, c)];
-      return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
-    }),
-  );
-  return (t) => {
-    const next = keys.findIndex(([at]) => at > t);
-    if (next < 1) return keys[next ? last : 0].slice(1);
-    const [from, to] = [keys[next - 1], keys[next]];
-    const h = to[0] - from[0];
-    const u = (t - from[0]) / h;
-    return from
-      .map((a, c) => {
-        const [m, n] = [lean[next - 1][c] * h, lean[next][c] * h];
-        return a + u * (m + u * (3 * (to[c] - a) - 2 * m - n + u * (2 * (a - to[c]) + m + n)));
-      })
-      .slice(1);
-  };
-}
-
 /** The elbow or knee of a flat drawing, between two places. It points towards the place `to`: an elbow down and outwards. */
 export function elbow([x, y], [u, v], first, second, to = [x, y + 1e4]) {
   const line = Math.hypot(u - x, v - y) || 1e-6;

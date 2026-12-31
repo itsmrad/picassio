@@ -1,6 +1,6 @@
 // 3D for a shot, as `film.space`. Loaded after film.js.
 import * as THREE from "three";
-import { body, elbow, mouth, outline, step, talk, through } from "./body.js";
+import { body, elbow, mouth, outline, step, talk } from "./body.js";
 import { bubbles } from "./bubbles.js";
 import { eye, flesh, limb, soft } from "./creature.js";
 import { makePost } from "./post.js";
@@ -10,7 +10,7 @@ import { snow, WATER, waterBackground } from "./water.js";
 
 const { film } = window;
 window.THREE = THREE;
-Object.assign(film, { elbow, outline, step, talk, through });
+Object.assign(film, { elbow, outline, step, talk });
 const TEAL = "#1d6f7a";
 
 /**
