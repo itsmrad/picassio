@@ -52,6 +52,19 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: scripts/test-image
+  films:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: scripts/install-films
+      # Hostile pages, and the licences of all that is in the image.
+      - run: npx vitest run apps/server/test/films-locked.test.ts --maxConcurrency=3
+        env: { FILMS: "1" }
   browser:
     strategy:
       fail-fast: false

@@ -42,7 +42,9 @@ export function offerTool(
         }
         return toContent(await run(given, mcpReq.signal));
       } catch (error) {
-        if (!(error instanceof AppError)) log.error(forLog(error), "mcp tool failed");
+        // Whoever asked has closed the call, so nobody reads the answer, and nothing went wrong.
+        const isClosed = mcpReq.signal.aborted;
+        if (!(error instanceof AppError || isClosed)) log.error(forLog(error), "mcp tool failed");
         const text =
           error instanceof AppError ? error.message : "This tool failed on our side. Try again.";
         return { isError: true, content: [{ type: "text", text }] };

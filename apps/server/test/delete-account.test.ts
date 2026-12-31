@@ -195,6 +195,9 @@ async function fill(person: Person) {
     .insert(schema.chatMessages)
     .values({ id: `msg_${ownerId}`, chatId, role: "user" });
   await db()
+    .insert(schema.budgets)
+    .values({ id: `bdg_${ownerId}`, ownerId, chatId, limitUsd: 5 });
+  await db()
     .insert(schema.runs)
     .values({ id: runId, ...own, input: {}, status: "review", budgetUsd: 1, maxParallel: 1 });
   await db()
@@ -202,6 +205,23 @@ async function fill(person: Person) {
     .values({
       ...{ runId, key: "plan", kind: "plan", title: "Plan", position: 0, needs: [], input: {} },
       status: "succeeded",
+    });
+  const shot = { page: "<p>Hi</p>", line: "Hi" };
+  const film = {
+    id: `flm_${ownerId}`,
+    projectId,
+    name: "film",
+    shape: "9:16",
+    shared: "",
+  } as const;
+  await db()
+    .insert(schema.films)
+    .values({ ...film, shots: [{ id: "one", ...shot }] });
+  await db()
+    .insert(schema.filmTakes)
+    .values({
+      ...{ id: `tak_${ownerId}`, filmId: film.id, shotId: "one", assetId, hash: "x" },
+      made: { ...shot, shape: "9:16", shared: "", duration: 1, words: [] },
     });
   await db().insert(schema.aiSettings).values({ ownerId });
   // Not of the shared video, which people still open.

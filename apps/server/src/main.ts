@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./env.ts";
+import { registerFilmJobs } from "./films/job.ts";
 import { registerMediaJobs } from "./media/index.ts";
 import { createServices } from "./services.ts";
 import { registerSmartJobs } from "./smart/index.ts";
@@ -15,6 +16,7 @@ const { log, jobs, runs, events, accounts, assets, projects, webhooks, database 
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
+  registerFilmJobs(services);
   services.styles.registerJobs();
   services.styleUse.registerJobs();
   registerSmartJobs(services);

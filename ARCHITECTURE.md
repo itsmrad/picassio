@@ -116,7 +116,8 @@ Of jobs with the same priority, first comes that of whoever was served longest a
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. One that
 waits for jobs it starts, such as an answer in the chat, says `waitsForJobs`: those have 16 places of
 their own, or they could hold the places their jobs need. The rest use this machine, so
-`WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
+`WORKER_CONCURRENCY` limits them. A handler with `places` runs that many at a time beside all others. One
+that returns `GoOnAs` leaves the rest of its job to the handler of another type. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -197,7 +198,9 @@ half of the memory. `scripts/install-ffmpeg` installs the version we test with. 
 uploads files made to do harm: add one there when you accept a new kind of file.
 
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
-is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
+is `ready` once the original and a thumbnail are stored. That takes seconds and has places of its own, so
+no upload waits for long work. The job then goes on as `asset.ingest.previews`, or for more than three
+minutes of film as `asset.ingest.film`, so that short files and exports do not wait for films. Films get half as many places as `WORKER_CONCURRENCY`. `proxy`, `strip`, and `peaks` follow, and each
 one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
@@ -208,6 +211,10 @@ its copy will, and has whole pictures often enough to step through it: `playsAsI
 the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
 An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
 preview says how far the copy is.
+
+While files are being prepared, the page asks `/api/ready` how the server is (`apps/web/src/lib/stuck.ts`).
+When it does not answer, has a problem, or nothing moves for 30 seconds, the library says so and what to do.
+A job has `canRetry` when it failed on its last try, and not because of the file.
 
 Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
 its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
@@ -359,7 +366,8 @@ counted in full as `unknown`, so spending is never shown too low.
 ## The chat agent
 
 `apps/server/src/agent`. A message starts a `chat.turn` job, so the answer goes on when the browser
-closes. Text arrives as `chat.typing` events; every step is saved and sent as `chat.message`.
+closes. Text arrives as `chat.typing` events. Every step is saved, and sent as `chat.step`: only that step,
+because a whole answer can have a thousand. `chat.message` has the whole message, when it begins and ends.
 
 - Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
@@ -383,9 +391,19 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- What can be made depends on the keys of the person, so `generate/ready.ts` looks it up for each message
+  (`<can_make>`) and for each call. When nothing can make a kind, `generate_media` refuses before any other
+  work, with one message that names the one thing to do. The chat shows it under the step (`why`).
+- For more than that $1, `show_plan` works out the price from what can be made now, and the chat shows it
+  with a button. Pressing it (`chats.agree`, closed to API keys) saves a row in `budgets` together with the
+  message that goes on. From then on that sum is the limit of the work, over all answers of the chat, for a
+  day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing that
+  costs money is started (`checkLimit` in `tools/plan.ts`, for every tool that does). A no ends the
+  sums that were agreed before in this chat. At a limit the answer orders nothing more, and shows one button for the rest.
+- Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
-  costs counts towards the same $1.
-- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same $1. Clips
+  costs counts towards the same limit.
+- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same limit. Clips
   become projects of their own, so a key needs `generate` and `edit`, and may not be limited to one
   project. A long video takes many minutes, so an answer waits only briefly, and
   gives the links when it is asked again. A connected program can wait with `progress`.
@@ -447,6 +465,32 @@ sign-in of the computer.
 - It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
   an answer that was interrupted goes on.
 - Codex sends each paragraph when it is finished, so its text does not appear word by word.
+
+## Films
+
+A film is moving pictures from nothing. The model writes each shot as a small web page, HyperFrames films it
+picture by picture on the user's own computer, and the video becomes an ordinary clip. It is free.
+
+- `films` holds the draft: the lines and pages of all shots, and `shared`, with the figures that are seen in
+  several shots. `film_takes` holds each version that was filmed, with all it was made from. A take never
+  changes. The timeline says which one is shown, so undo needs nothing of its own: `findFilm` goes on from the
+  take that is on the timeline.
+- The tools are in `agent/tools/films.ts`. `film_guide` gives the pages of `apps/server/films/guide/`, some
+  copied (NOTICES.md) and some from the image, in our words (`films/guide.ts`). `film_write` saves lines and
+  pages. `film_look` shows six pictures of each shot, what the renderer found, and all shots beside each other.
+  `film_render` films only what is new, refuses what the model has not seen, and swaps the file of a clip in its
+  place, so cuts and effects stay.
+- A shot is as long as its voice, or as its line takes to read. The page asks `film.at("word")` for the second
+  of a word. `films/image/film.js` is all that a page has ready. Pictures are made out of order, so each may
+  depend on its second only.
+- `films/locked.ts` is the only way to run a page: a container without network, rights, or a place to write,
+  which can read the folder of one shot. The video comes out through stdout, with a largest size and a time
+  limit. There is no other way when Docker is missing: the tools say what to do before anything is written.
+- `film.take` jobs film, up to four at once, with the time that is left in their message.
+- Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`.
+- `scripts/install-films` builds the image. Its packages are pinned in `apps/server/films/image/`. Raise the
+  version there when anything in that folder changes. `FILMS=1 npx vitest run apps/server/test/films-locked.test.ts --maxConcurrency=3`
+  tests hostile pages and licences in the real container.
 
 ## API keys
 
@@ -546,7 +590,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
+| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports`, `films`, `film_takes` | With the `user` row, or its projects |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
@@ -604,4 +648,5 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
-- The server does not run code written by a model. Anything that must goes to an outside sandbox.
+- Code written by a model runs in one place only: the locked container of films (see Films). Never in the
+  server's own process, and never in our web app.
