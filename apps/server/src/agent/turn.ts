@@ -206,7 +206,7 @@ async function converse(
   const endWith = (error: unknown) => {
     const cause = causeOf(error);
     if (steps && cause instanceof AppError && GOES_ON.includes(cause.code)) {
-      return cause.message.replace(/ Try again\.$/, "");
+      return cause.message.replace(/ Try again[^.]*\.$/, "");
     }
     throw error;
   };
