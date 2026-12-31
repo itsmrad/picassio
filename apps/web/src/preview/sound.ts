@@ -25,6 +25,13 @@ function keyOf({ clips, startMs, endMs }: SoundRun): string {
   return [id, assetId, inMs, speed, startMs, endMs].join(" ");
 }
 
+/** Where the files are: `Files.media` is one. */
+export interface Source {
+  ready(assetId: string): Promise<SourceFile> | null;
+  /** The one that is open now. */
+  get(assetId: string): SourceFile | null;
+}
+
 /** Ties the timeline to the audio clock. `startAt` is set once everything needed at the start is here. */
 export interface Timing {
   startMs: number;
@@ -38,19 +45,15 @@ export class Mixer {
   private readonly context: AudioContext;
   private readonly out: GainNode;
   private readonly timing: Timing;
-  private readonly fileOf: (assetId: string) => Promise<SourceFile> | null;
+  private readonly files: Source;
   private voices = new Map<string, Voice>();
   private closed = false;
   private doc: ProjectDoc | null = null;
 
-  constructor(
-    context: AudioContext,
-    timing: Timing,
-    fileOf: (assetId: string) => Promise<SourceFile> | null,
-  ) {
+  constructor(context: AudioContext, timing: Timing, files: Source) {
     this.context = context;
     this.timing = timing;
-    this.fileOf = fileOf;
+    this.files = files;
     this.out = context.createGain();
     this.out.connect(context.destination);
   }
@@ -72,12 +75,16 @@ export class Mixer {
       this.voices.delete(key);
     }
     for (const [key, run] of wanted) {
+      const { assetId } = run.clips[0]!;
       let voice = this.voices.get(key);
-      // Its file may be there by now, for example when an upload has finished.
-      const again = voice && performance.now() - voice.failedAt > RETRY_MS;
+      const failedMs = voice ? performance.now() - voice.failedAt : -1;
+      const open = failedMs >= 0 ? this.files.get(assetId) : null;
+      // Its file may be there by now, for example when an upload has finished. Nobody has to wait
+      // when another one is open, such as the copy once a part of it is gone.
+      const again = failedMs > RETRY_MS || (open && open !== voice!.file);
       if (again) voice!.stop();
       if (!voice || again) {
-        const file = this.fileOf(run.clips[0]!.assetId);
+        const file = this.files.ready(assetId);
         if (!file) continue;
         voice = new Voice(this.context, this.out, this.timing, run, file, nowMs, endMs);
         this.voices.set(key, voice);
@@ -105,6 +112,8 @@ class Voice {
   readonly ready: Promise<void>;
   /** On the clock of the page. */
   failedAt = Number.POSITIVE_INFINITY;
+  /** What it reads from, once that is open. */
+  file: SourceFile | null = null;
   private readonly context: AudioContext;
   private readonly timing: Timing;
   private readonly gain: GainNode;
@@ -147,6 +156,7 @@ class Voice {
     const { startMs, endMs, timing, context } = this;
     const { inMs, speed } = this.run.clips[0]!;
     const file = await opening;
+    this.file = file;
     if (this.closed) return;
     const pace = speed * timing.rate;
     const fromMs = inMs + (startMs - this.run.startMs) * speed - earlierMs(pace);

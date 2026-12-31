@@ -18,6 +18,7 @@ import {
   webhooks,
 } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
+import { ofKind } from "../jobs/queue.ts";
 import { keptSince } from "../keep.ts";
 import { eraseExport } from "../media/export.ts";
 import type { Services } from "../services.ts";
@@ -241,7 +242,7 @@ export class Accounts {
       .where(
         and(
           ...[inArray(jobs.projectId, theirs), ne(jobs.ownerId, userId)],
-          eq(jobs.type, "asset.ingest"),
+          ofKind("asset.ingest"),
           // One that is running first ends, because its folder would go too.
           or(ne(jobs.status, "running"), lte(jobs.leaseUntil, sql`now()`)),
         ),

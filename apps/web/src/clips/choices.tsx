@@ -12,6 +12,7 @@ import { continueWith, resumeUploads, retryUpload, useUploads } from "../dock/up
 import { ApiError } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { useKept } from "../lib/kept.ts";
+import { useStuck } from "../lib/stuck.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Field } from "../ui/field.tsx";
@@ -247,6 +248,9 @@ function Arriving({ video }: { video: LongVideo }) {
   const upload = useUploads((s) => s.uploads[id]);
   const picker = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const preparing = status === "processing";
+  // One from a link is fetched first, which can take minutes.
+  const stuck = useStuck(preparing, preparing && sizeBytes ? id : "");
   // A reload stops an upload. This browser may still have the file.
   useEffect(() => {
     if (status === "uploading" && sizeBytes) void resumeUploads([{ id, sizeBytes }]);
@@ -258,6 +262,15 @@ function Arriving({ video }: { video: LongVideo }) {
       <p role="alert" className="mt-3 text-danger text-sm">
         {error ?? "This video can't be used. Choose another one."}
       </p>
+    );
+  if (stuck.text)
+    return (
+      <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        <p className="min-w-48 flex-1 text-danger">{stuck.text}</p>
+        <Button size="sm" onClick={stuck.again}>
+          Try again
+        </Button>
+      </div>
     );
   if (!upload)
     return (

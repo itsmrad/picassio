@@ -74,7 +74,7 @@ and the server says so when it starts.
 | Setting | Meaning |
 |---|---|
 | `STORAGE_LIMIT_GB` | Media one person may keep. Default 100, `0` for no limit |
-| `WORKER_CONCURRENCY` | Jobs a worker does at a time. Exports leave one place free for shorter jobs. Default 3 |
+| `WORKER_CONCURRENCY` | Jobs a worker does at a time. Exports leave one place free for shorter jobs. Beside them, long films get half as many places for their previews, and up to 4 new files are made usable. Default 3 |
 | `SMTP_URL`, `MAIL_FROM` | Your mail server, to [confirm addresses and reset passwords](../DEPLOYMENT.md#email) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Adds "Continue with Google" |
 | `WEBHOOK_ALLOW_PRIVATE` | `true` lets [webhooks](webhooks.md) call your own network. Keep it off if strangers can sign up |
