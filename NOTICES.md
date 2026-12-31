@@ -91,3 +91,36 @@ Nobody has to be named for it. We cut the pieces so that they repeat, and made t
 - `walking-shoes`: "Walking Shoes" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/INSTRUMENTAL_RB_BEATS_TO_SING_OR_RAP_ON/Loyalty_Freak_Music_-_INSTRUMENTAL_RB_BEATS_TO_SING_OR_RAP_ON_-_15_Walking_Shoes/
 - `warm-strings`: by Monplaisir, https://freemusicarchive.org/music/Monplaisir/Relaxing_Ukulele/Monplaisir_-_Relaxing_Ukulele_-_02_Sincere_Love/
 - `with-purpose`: "Sense Of Purpose" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/spring-at-last-lofi-tape/sense-of-purpose/
+
+## Sound effects
+
+The recorded effects in `apps/server/library` are CC0 1.0 or in the public domain, as their pages said in
+December 2026. Nobody has to be named for them. We cut them and made them equally loud.
+
+- From Impact Sounds 1.0 by Kenney, https://www.kenney.nl, taken from
+  https://github.com/mge372585-png/kenney-audio-packs: `punch`, `fall`, `clatter`, `stone-tap`, `metal-tap`,
+  `glass-tap`, `steps-stone`, `steps-wood`, `steps-grass`, `steps-snow`, and a part of `splash-big`
+- From RPG Audio by Kenney, taken from https://github.com/Boyquotes/kenney-rpg-audio-for-godot: `slam`,
+  `lock-click`, `cloth`, and parts of `fall` and `dig`
+- From PDsounds.org, as Wikimedia Commons keeps them:
+  - `splash`, `splash-big`, `steps-water`: gradha, https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg
+  - `knock`: stephan, https://commons.wikimedia.org/wiki/File:Knocking_on_wood_or_door.ogg
+  - `creak`: stephan, https://commons.wikimedia.org/wiki/File:Door_handle_creaking.ogg
+  - `crunch`: chocoholic, https://commons.wikimedia.org/wiki/File:Cereal_raisin_bran.ogg
+  - `gulp`: gregoryweir, https://commons.wikimedia.org/wiki/File:Swallowing_gulp.ogg
+  - `dig`: stephan, https://commons.wikimedia.org/wiki/File:Assorted_gravel_rock_and_stones.ogg; earthcalling, https://commons.wikimedia.org/wiki/File:Small_pebbles_on_concrete.ogg
+  - `clatter`: stephan, https://commons.wikimedia.org/wiki/File:Clonk_debris_falling_off_table.ogg
+  - `clap`: starlite, https://commons.wikimedia.org/wiki/File:Clapping_hurray.ogg
+  - `spring`: stephan, https://commons.wikimedia.org/wiki/File:Deep_twang_of_loose_bow_string.ogg
+  - `clear-ting`: thore, https://commons.wikimedia.org/wiki/File:Ting.ogg
+  - `switch`: stephan, https://commons.wikimedia.org/wiki/File:Clickick_switch.ogg
+  - `lighter`: stephan, https://commons.wikimedia.org/wiki/File:Cheap_cigarette_lighter.ogg
+- From the sound map of Radio Aporee, as the Internet Archive keeps them:
+  - `sea`: Felix BLUME, https://archive.org/details/aporee_37577_43022
+  - `forest`: Kristijonas Lučinskas, https://archive.org/details/aporee_49373_56277; maciej janasik, https://archive.org/details/aporee_18579_21581
+  - `park-birds`: liorpinsky, https://archive.org/details/aporee_44292_50370
+  - `street`: meir.daniel, https://archive.org/details/aporee_31555_36249
+  - `fire`: Piotrek Zyla, https://archive.org/details/aporee_60408_69385
+  - `crowd`: Frank Schulte, https://archive.org/details/aporee_15493_18042
+  - `playground`: floortje, https://archive.org/details/aporee_19823_23031; adoyle, https://archive.org/details/aporee_33443_38470
+- Made for this library: `boom`, `swish`, `shimmer`, `heartbeat`, `bubbles-rise`, `water-rush`, `dive`, `under-water`

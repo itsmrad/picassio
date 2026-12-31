@@ -70,27 +70,34 @@ export function duckingDb(doc: ProjectDoc, timeMs: number): number {
   return amountDb * depth;
 }
 
-const speechOf = new WeakMap<ProjectDoc["tracks"], Array<[number, number]>>();
+const speechOf = new WeakMap<
+  ProjectDoc["tracks"],
+  { assets: ProjectDoc["assets"]; ranges: Array<[number, number]> }
+>();
 
 /**
- * When someone speaks: clips on voice tracks, and captions, which cover people talking on camera.
- * In order, with those that touch joined, so that their ends are in order too.
+ * When someone speaks: clips on voice tracks, and captions over a picture with sound, which cover
+ * people talking on camera. In order, with those that touch joined, so that their ends are in order too.
  */
 function speech(doc: ProjectDoc): Array<[number, number]> {
-  let ranges = speechOf.get(doc.tracks);
-  if (!ranges) {
-    ranges = [];
-    for (const track of doc.tracks) {
-      if (track.role === "voice" && track.muted) continue;
-      if (track.role !== "voice" && track.role !== "captions") continue;
-      for (const clip of track.clips) {
-        if (clip.type === "audio" && clip.muted) continue;
-        ranges.push([clip.startMs, clipEnd(clip)]);
-      }
-    }
-    ranges = joined(ranges);
-    speechOf.set(doc.tracks, ranges);
-  }
+  const known = speechOf.get(doc.tracks);
+  if (known?.assets === doc.assets) return known.ranges;
+  const rangesOf = (role: Track["role"], counts: (clip: Clip) => boolean) =>
+    doc.tracks
+      .filter((track) => track.role === role && (role === "captions" || !track.muted))
+      .flatMap((track) => track.clips.filter(counts))
+      .map((clip): [number, number] => [clip.startMs, clipEnd(clip)]);
+  const isHeard = (clip: Clip) =>
+    isSourced(clip) && !clip.muted && !!doc.assets[clip.assetId]?.hasAudio;
+  const seen = joined([...rangesOf("main", isHeard), ...rangesOf("overlay", isHeard)]);
+  const ranges = joined([
+    ...rangesOf("voice", (clip) => clip.type !== "audio" || !clip.muted),
+    // Where nobody is heard, captions are only read.
+    ...rangesOf("captions", (clip) =>
+      seen.some(([start, end]) => start < clipEnd(clip) && end > clip.startMs),
+    ),
+  ]);
+  speechOf.set(doc.tracks, { assets: doc.assets, ranges });
   return ranges;
 }
 
