@@ -1,5 +1,6 @@
+import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { SOUNDS, soundClips } from "@picassio/core";
+import { beatsIn, hasBeat, SOUNDS, soundClips } from "@picassio/core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { soundFiles } from "../src/assets/service.ts";
 import { testServer } from "./helpers.ts";
@@ -22,9 +23,53 @@ test("every sound has its files, and a waveform as long as the sound", async () 
     expect(Math.abs(waveform.length - sound.durationMs / 10), sound.id).toBeLessThanOrEqual(1);
     expect(Math.max(...waveform), sound.id).toBeGreaterThan(20);
   }
-  expect(bytes).toBeLessThan(12_000_000);
+  expect(bytes).toBeLessThan(60_000_000);
   expect(new Set(SOUNDS.map((s) => s.id)).size).toBe(SOUNDS.length);
 });
+
+const music = SOUNDS.filter((s) => s.kind === "music");
+test.each(music)(
+  "$id is as loud as the others, and its beats and rises are where it says",
+  async (sound) => {
+    const { ffmpeg, storage, config } = server.services;
+    const path = join(config.DATA_DIR, `${sound.id}.webm`);
+    await storage.getFile(soundFiles(sound).original, path);
+    const { stdout } = await ffmpeg.run([
+      ...["-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"],
+    ]);
+    /** Loudness in dB every 10 ms. */
+    const levels = Array.from({ length: Math.floor(stdout.length / 160) }, (_, i) => {
+      let sum = 1;
+      for (let at = i * 160; at < (i + 1) * 160; at += 2) sum += stdout.readInt16LE(at) ** 2;
+      return 10 * Math.log10(sum / 80);
+    });
+    const mean = (from: number, to: number) => {
+      const part = levels.slice(Math.max(0, Math.round(from / 10)), Math.round(to / 10));
+      return part.reduce((sum, db) => sum + db, 0) / part.length;
+    };
+    expect((await ffmpeg.loudness(path)).lufs).toBeCloseTo(-20, 0);
+    const { startMs, endMs } = sound.loop!;
+    for (const ms of sound.risesMs ?? []) {
+      expect(ms).toBeLessThan(endMs);
+      expect(mean(ms, ms + 4000), `rise at ${ms}`).toBeGreaterThan(mean(ms - 4000, ms));
+    }
+    if (!hasBeat(sound)) return;
+    // The loop is whole bars, so the beat goes on when it repeats.
+    const bars = (endMs - startMs) / (240_000 / sound.tempo!);
+    expect(Math.abs(bars - Math.round(bars))).toBeLessThan(0.02);
+    // Sound grows more at the beats than at other moments.
+    const grows = (ms: number) => Math.max(0, mean(ms, ms + 40) - mean(ms - 40, ms));
+    const beats = beatsIn(sound, { startMs: 0, inMs: 100, durationMs: endMs - 200 }).filter(
+      (ms) => ms > 100,
+    );
+    const every = 60_000 / sound.tempo!;
+    const total = (shift: number) =>
+      beats.reduce((sum, ms) => sum + grows(ms + 100 + shift * every), 0);
+    const others = [0.18, 0.36, 0.64, 0.82].map(total);
+    expect(total(0)).toBeGreaterThan(1.3 * (others.reduce((a, b) => a + b, 0) / others.length));
+  },
+  60_000,
+);
 
 test("a sound becomes a ready asset that takes no storage and can go on the timeline", async () => {
   const { assets } = server.services;

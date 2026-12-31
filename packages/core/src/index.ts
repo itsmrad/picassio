@@ -3,6 +3,7 @@ export * from "./captions.ts";
 export * from "./chapters.ts";
 export * from "./effects.ts";
 export * from "./ids.ts";
+export * from "./music.ts";
 export * from "./ops.ts";
 export * from "./previews.ts";
 export * from "./same.ts";

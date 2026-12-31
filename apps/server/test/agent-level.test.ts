@@ -107,8 +107,8 @@ for (const [where, db] of [
     await use("library_sound", { sound: "pop", at: 6 });
 
     const music = await hear("music");
-    expect(alone.lufs - music.lufs).toBeGreaterThanOrEqual(15);
-    expect(alone.lufs - music.lufs).toBeLessThan(28);
+    expect(alone.lufs - music.lufs).toBeGreaterThanOrEqual(18);
+    expect(alone.lufs - music.lufs).toBeLessThan(26);
     const effects = await hear("sfx");
     expect(alone.lufs - effects.loudest).toBeGreaterThanOrEqual(7);
     expect(alone.lufs - effects.loudest).toBeLessThan(16);

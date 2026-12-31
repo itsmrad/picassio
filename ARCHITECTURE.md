@@ -95,12 +95,19 @@ shown as plain text.
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
 `packages/core`. `services.assets.addSound(ownerId, soundId, projectId)` makes one a ready asset
 that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
-the video needs.
+the video needs. Each piece of music says where its beats are and where it gets fuller, measured once
+from its file; `sounds.test.ts` hears whether that is still true.
+
+`packages/core/src/music.ts` chooses a piece by the kind of film and its mood, always the same for one
+project, and starts it so that cuts fall on beats or its rise comes at a wanted moment. `agent/music.ts`
+moves cuts onto beats: one picture at a cut gives what the other takes, by less than half a second, so
+nothing else moves. Cuts where somebody speaks stay. `EditSession.edit` lets music that ended with the
+film end with it again after every edit of the assistant.
 
 When the assistant adds a sound, `agent/level.ts` measures it and the voice it plays with, then sets the
-volume of the clip, with a fade at both ends. Music and ambience end up at least 16 LU under the voice.
-Music is also at least 10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU under
-while someone speaks. Short effects are at least 8 LU under. New captions switch ducking on for a person on
+volume of the clip, with a fade at both ends. Music ends up about 20 LU under the voice, and ambience at
+least 16. Music is also at least 10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU
+under while someone speaks. Short effects are at least 8 LU under. New captions switch ducking on for a person on
 camera; the answer then names the music to delete and add again, unless a person chose its volume.
 The sounds in `SET_ASIDE` are never chosen for someone, but people can add them.
 
