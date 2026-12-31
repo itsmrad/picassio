@@ -51,6 +51,9 @@ interface Part {
 }
 /** What is wrong with a film in which these sounds play. Each voice is a shot. */
 function heard(...parts: Part[]) {
+  return heardIn({}, ...parts);
+}
+function heardIn(more: { captions?: boolean; video?: string }, ...parts: Part[]) {
   const clips = parts.map(({ is, sound, at = 0, seconds, gainDb = 0, fade = 1 }, i) => ({
     is,
     ...{ type: "audio", id: `${sound}-${i}`, assetId: sound, name: sound, inMs: 0, speed: 1 },
@@ -61,7 +64,14 @@ function heard(...parts: Part[]) {
     ...{ id: role, role, muted: false, gainDb: 0 },
     clips: clips.filter(({ is }) => is === role),
   }));
-  const doc = { tracks, assets: {}, audio: { ducking: { enabled: false } } } as never;
+  for (const track of tracks)
+    for (const clip of track.clips) if (clip.assetId === more.video) clip.type = "video";
+  if (more.captions) {
+    const caption = { type: "caption", id: "words", startMs: 0, durationMs: 10_000 };
+    tracks.push({ id: "captions", role: "captions", clips: [caption] } as never);
+  }
+  const ducking = { enabled: !!more.captions, amountDb: -12, attackMs: 200, releaseMs: 400 };
+  const doc = { tracks, assets: {}, audio: { ducking } } as never;
   const shots = clips
     .filter(({ is }) => is === "voice")
     .map(({ id, assetId, startMs, durationMs }) => ({
@@ -121,6 +131,22 @@ test.each<[string, Part[], RegExp, object | undefined]>([
   expect(faults[0]!.isSure).toBe(true);
   if (repair) expect(faults[0]!.repair!.changeDb).toBeLessThan(-3);
   else expect(faults[0]!.repair).toBeUndefined();
+});
+
+test("music is not turned down for captions that nobody speaks", () => {
+  const effect: Part = { is: "sfx", sound: "hit-deep", at: 2, gainDb: -20, fade: 0 };
+  expect(heardIn({ captions: true }, music, effect)).toMatchObject([
+    { what: expect.stringContaining("as if somebody spoke"), repair: { steadyMusic: true } },
+  ]);
+  expect(heardIn({ captions: true }, music, voice)).toEqual([]);
+});
+
+test("the sound of the user's own video is told, and never changed", () => {
+  const rain: Part = { is: "sfx", sound: "rain", at: 2, seconds: 3, fade: 2 };
+  const [fault, ...more] = heardIn({ video: "rain" }, music, voice, rain);
+  expect(more).toEqual([]);
+  expect(fault!.what).toContain('"rain" is heard as noise');
+  expect(fault!.repair).toBeUndefined();
 });
 
 test("music over the voice, and music that breaks off, are found and can be repaired", () => {

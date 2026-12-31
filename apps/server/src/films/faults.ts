@@ -24,6 +24,8 @@ export interface Repair {
   changeDb?: number;
   fadeInMs?: number;
   fadeOutMs?: number;
+  /** Music no longer drops where there are captions. */
+  steadyMusic?: true;
 }
 
 /** A shot as it lies on the timeline. */

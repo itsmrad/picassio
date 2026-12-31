@@ -267,12 +267,14 @@ async function withGoodSound(session: EditSession, measured: Measured, isOurs: b
   return { faults, repaired };
 }
 
-const doneBy = ({ remove, changeDb }: Repair) =>
-  remove
-    ? "It is taken out. If the film needs sound there, add another one from library_sound, never this one."
-    : changeDb
-      ? `Its volume is changed by ${changeDb} dB.`
-      : "It has a fade now.";
+const doneBy = ({ remove, changeDb, steadyMusic }: Repair) =>
+  steadyMusic
+    ? "It keeps its volume now."
+    : remove
+      ? "It is taken out. If the film needs sound there, add another one from library_sound, never this one."
+      : changeDb
+        ? `Its volume is changed by ${changeDb} dB.`
+        : "It has a fade now.";
 
 /** Several repairs of one clip become one. */
 function repairsOf({ doc }: EditSession, repairs: Repair[]): Op[] {
@@ -291,9 +293,10 @@ function repairsOf({ doc }: EditSession, repairs: Repair[]): Op[] {
     };
     return [{ type: "clip.update", clipId: clip.id, patch }];
   });
-  return gone.size
-    ? [...changes, { type: "clip.remove", clipIds: [...gone], ripple: "none" }]
-    : changes;
+  if (repairs.some(({ steadyMusic }) => steadyMusic))
+    changes.push({ type: "project.update", ducking: { enabled: false } });
+  if (gone.size) changes.push({ type: "clip.remove", clipIds: [...gone], ripple: "none" });
+  return changes;
 }
 
 interface Measured {

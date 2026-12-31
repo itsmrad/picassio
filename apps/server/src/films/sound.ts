@@ -201,6 +201,40 @@ export function soundFaults(
   files: Map<string, Recording>,
   durationMs: number,
 ): Fault[] {
+  // Captions count as speech in the mix. In a film without any, music would be down all the time.
+  const isDown =
+    doc.audio.ducking.enabled &&
+    doc.tracks.some(({ role, clips }) => role === "captions" && clips.length) &&
+    playedIn(doc, shots, files).some(({ role }) => role === "music") &&
+    playedIn(doc, shots, files).every(
+      ({ role, clip }) => role !== "voice" && clip.type === "audio",
+    );
+  const mixed = isDown
+    ? { ...doc, audio: { ...doc.audio, ducking: { ...doc.audio.ducking, enabled: false } } }
+    : doc;
+  const own = new Set(
+    doc.tracks.flatMap(({ clips }) => clips.filter((c) => c.type === "video").map(({ id }) => id)),
+  );
+  const faults = faultsIn(mixed, shots, files, durationMs).map((fault) =>
+    // The sound of a video is the user's own, so code leaves it alone.
+    fault.repair?.clipIds.some((id) => own.has(id)) ? { ...fault, repair: undefined } : fault,
+  );
+  if (isDown)
+    faults.unshift({
+      ...{ atMs: 0, isSure: true },
+      what: "The music is turned down as if somebody spoke, and nobody does.",
+      fix: "Turn that off with sound.",
+      repair: { clipIds: [], steadyMusic: true },
+    });
+  return faults;
+}
+
+function faultsIn(
+  doc: ProjectDoc,
+  shots: Shot[],
+  files: Map<string, Recording>,
+  durationMs: number,
+): Fault[] {
   const played = playedIn(doc, shots, files);
   const steps = Math.floor(durationMs / STEP_MS);
   const sum = (some: Played[]) => {
@@ -342,7 +376,8 @@ export function soundFaults(
   );
   const limit = heard.length ? usual : music.length ? mean(music) + OVER_MUSIC_DB : undefined;
   for (const p of others) {
-    if (p.role !== "effect" || bad.has(p) || limit === undefined) continue;
+    if (p.role !== "effect" || p.clip.type === "video" || bad.has(p) || limit === undefined)
+      continue;
     const over = loudest(p) - limit;
     if (over <= 0.5) continue;
     const changeDb = -Math.ceil(over + 4);
