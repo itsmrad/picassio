@@ -158,9 +158,25 @@ function wasSaid(words: string[], recorded: string[]): boolean {
   });
 }
 
+/** Hindi digits as others. */
+const withDigits = (text: string) =>
+  text.replace(/[०-९]/g, (digit) => String(digit.charCodeAt(0) - 0x966));
+/** A telephone number, however it is divided. */
+const LONG_NUMBER = /\d(?:[\s-]?\d){6,}/g;
+const digitsOf = (number: string) => number.replace(/\D/g, "");
+
 /** Figures that stand nowhere in what the user gave. */
 function numbersNobodyGave(texts: string[], { given, transcript = "" }: Known): string[] {
-  const known = figuresIn(`${given}\n${transcript}`);
+  const all = withDigits(`${given}\n${transcript}`);
+  const known = figuresIn(all);
+  const long = (all.match(LONG_NUMBER) ?? []).map(digitsOf);
+  // With or without +91.
+  const withoutLong = (text: string) =>
+    withDigits(text).replace(LONG_NUMBER, (number) =>
+      long.some((one) => one.endsWith(digitsOf(number)) || digitsOf(number).endsWith(one))
+        ? ""
+        : number,
+    );
   const everywhere = known.flatMap((figure) => figure.units);
   const isHarmless = ({ text, values, units }: Figure) =>
     PART.test(text) ||
@@ -172,7 +188,7 @@ function numbersNobodyGave(texts: string[], { given, transcript = "" }: Known): 
         sameUnit(one.units, figure.units, everywhere),
     );
   const strange = texts
-    .flatMap((text) => figuresIn(text))
+    .flatMap((text) => figuresIn(withoutLong(text)))
     .filter((figure) => !isHarmless(figure) && !wasGiven(figure));
   return [...new Set(strange.map(({ text, units }) => [text, ...units.slice(0, 1)].join(" ")))];
 }
