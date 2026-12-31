@@ -131,6 +131,9 @@ another shot makes another animal, and people see that at once. No figure is rea
 - **Three layers**: a painted ground that moves, the subject, and small things in the air or water before it.
   A subject on one colour looks like a slide. Light comes from one side, and what is far is paler.
 - **Begin in the middle.** At second 0 the subject is large and already moving. No title, no black.
+- **A person, an animal, a hand, a creature: read page `living` before you write it.** It has a body whose skin grows
+  around bones, and the numbers that make it look right. Not for a person who swims: that body stands at rest, and hangs in
+  the water. Draw that one yourself, seen from the side, flat at the surface, one long line from hand to foot.
 - **The subject is drawn, not an icon.** Shaded with gradients, a rim of light, a shadow, marks on its skin.
   At least 30 shapes for a hero, or 3D. What lives has eyes with a white spot, which look at what happens.
 - **Soft things have folds**: ink, smoke, steam, clouds, dust. A blurred shape of one colour is a stain. Two or
@@ -176,6 +179,6 @@ For each shot, answer yes or repair it:
 8. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
 
 More pages, when they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
-`explainer`, `character`, `data`,
+`living` (whatever lives: people, animals, hands, dragons), `explainer`, `character`, `data`,
 `vertical`, `story`, `motion`, `short-form`, `text` (a film of words), `chart`, `ad`, `launch`. Where a page speaks of
 another renderer, keep its idea and write it in the way of this page.

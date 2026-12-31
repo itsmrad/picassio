@@ -1,5 +1,6 @@
 // 3D for a shot, as `film.space`. Loaded after film.js.
 import * as THREE from "three";
+import { body, elbow, mouth, outline, step, talk } from "./body.js";
 import { bubbles } from "./bubbles.js";
 import { eye, flesh, limb, soft } from "./creature.js";
 import { makePost } from "./post.js";
@@ -9,6 +10,7 @@ import { snow, WATER, waterBackground } from "./water.js";
 
 const { film } = window;
 window.THREE = THREE;
+Object.assign(film, { elbow, outline, step, talk });
 const TEAL = "#1d6f7a";
 
 /**
@@ -50,19 +52,28 @@ film.space = (place, start, { sea = false, glow = 1, sharp = 0.7 } = {}) => {
     scene.add(made);
     return made;
   };
+  const bodies = [];
   const move = start({
     ...{ THREE, scene, camera, uniforms, WATER, seeded, smooth },
     flesh: (options) => flesh(uniforms, options),
     limb: (...made) => add(limb(...made)),
     soft: (...made) => add(soft(...made)),
     eye: (options) => add(eye(options)),
+    body: (options) => {
+      const made = body(uniforms, scene, options);
+      bodies.push(made);
+      return made;
+    },
+    mouth,
     bubbles: (jets, each) => add(bubbles(uniforms, jets, each)),
     puff: (options) => add(puff(uniforms, options)),
   });
   const post = makePost(renderer, width, height, uniforms, { sea, bloom: glow });
   film.draw((t) => {
     uniforms.uT.value = t;
+    for (const one of bodies) one.rest();
     move?.(t);
+    for (const one of bodies) one.settle();
     camera.updateMatrixWorld();
     post.render(scene, camera, Math.round(t * 30));
   });

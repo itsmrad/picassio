@@ -155,6 +155,36 @@ console.error("PROBE " + gl.getParameter(gl.getExtension("WEBGL_debug_renderer_i
     }
   });
 
+  test("a body grows around its bones, a hand gets where it is sent, and a foot does not slip", async () => {
+    const page = `<div id="room"></div><svg><path id="arm"/></svg><script>
+const slips = [];
+for (let gone = 0; gone < 3; gone += 0.01) {
+  const [now, next] = [film.step(gone, 1.4), film.step(gone + 0.01, 1.4)];
+  if (!now.up && !next.up) slips.push(Math.abs(next.along - now.along));
+}
+const spoken = [0.1, 0.3].map((t) => film.talk(t).open > 0);
+const elbow = film.elbow([0, 0], [100, 0], 80, 80);
+document.querySelector("#arm").setAttribute("d", film.outline([[0, 0, 20], [...elbow, 15], [100, 0, 9]]));
+film.space("#room", ({ scene, body, mouth, eye, THREE }) => {
+  scene.add(new THREE.HemisphereLight("#fff", "#234", 3));
+  const it = body({ bones: { hips: [null, 0, 1, 0], chest: ["hips", 0, 1.35, 0], armL: ["chest", 0.2, 1.45, 0], foreL: ["armL", 0.4, 1.25, -0.02], handL: ["foreL", 0.59, 1.07, 0] },
+    parts: { skin: { colour: "#a86f4c", kind: "skin", shapes: [{ on: "hips", to: "chest", r: [0.15, 0.17] }, { on: "armL", to: "foreL", r: [0.07, 0.05] }, { on: "foreL", to: "handL", r: [0.045, 0.03] }] } } });
+  const lips = it.on("chest", mouth(), it.front(0, 1.3), 0.1);
+  it.on("chest", eye(), it.front(0.05, 1.4), 0.03);
+  return (t) => {
+    lips.set(t, 0, 1);
+    it.reach("handL", [0.4, 1.4, 0.3], { bend: [0.3, 0, -1] });
+    const far = it.at("handL").distanceTo(new THREE.Vector3(0.4, 1.4, 0.3));
+    console.error("PROBE slip " + Math.max(...slips).toFixed(3) + " far " + far.toFixed(3) + " spoken " + spoken + " bent " + (elbow[1] > 50));
+  };
+});</script>`;
+    const { checked, sheet } = await lookAt(page);
+    expect(new Set(told(checked))).toEqual(
+      new Set(["slip 0.000 far 0.000 spoken false,true bent true"]),
+    );
+    expect(sheet.length).toBeGreaterThan(20_000);
+  });
+
   test("a page reaches no network and no file of this computer", async () => {
     const { checked } =
       await lookAt(`<img src="http://${bridge}:${port}/picture"><iframe src="file:///etc/passwd"></iframe>
