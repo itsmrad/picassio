@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import { Draft } from "../agent/draft.ts";
 import { EditSession } from "../agent/session.ts";
-import { clipsOf, findFilm, madeOf, place } from "../agent/tools/films.ts";
+import { BEFORE, clipsOf, findFilm, madeOf, place } from "../agent/tools/films.ts";
 import { makesFilms } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import { hashOf } from "../films/index-page.ts";
@@ -143,6 +143,8 @@ function shownFilm(session: EditSession, { film, takes }: Found) {
     const shown = clipsOf(session.doc, known, shot.id).map(({ clip }) => clip.assetId);
     return {
       ...{ id: shot.id, line: shot.line ?? "", voice: shot.voice ?? null },
+      /** When it is spoken, counted from the start of the shot. */
+      voiceAtMs: BEFORE * 1000,
       durationMs: made ? Math.round(made.duration * 1000) : null,
       hash: hash ?? null,
       /** Why it cannot be played or filmed as it is. */

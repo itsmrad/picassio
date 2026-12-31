@@ -44,7 +44,8 @@ const NEVER = new AbortController().signal;
 const MAX_PAGE = 60_000;
 const MOST_SHOTS = 40;
 /** Quiet before and after a line, and at the end of the film. In seconds. */
-const [BEFORE, AFTER, END] = [0.1, 0.18, 0.8];
+export const BEFORE = 0.1;
+const [AFTER, END] = [0.18, 0.8];
 const LONGEST_SHOT = 30;
 const PICTURES = 6;
 /** Shots that are looked at beside each other. */

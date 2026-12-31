@@ -335,7 +335,7 @@ export const SoundPicture = ({ asset }: { asset: Asset }) => (
 );
 
 /** How far a video from a link is, or a shot that is being filmed. Only whoever asked for it sees that. */
-const useMaking = ({ id }: Asset, type: "asset.link" | "film.take", enabled: boolean) =>
+export const useMaking = ({ id }: Asset, type: "asset.link" | "film.take", enabled: boolean) =>
   useQuery({
     queryKey: ["fetching", id],
     queryFn: () => read(api.assets[":id"].jobs.$get({ param: { id }, query: { type } })),
