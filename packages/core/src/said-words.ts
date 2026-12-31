@@ -18,6 +18,11 @@ export const JOIN = {
   per: ["per", "प्रति", "per"],
   percent: ["percent", "प्रतिशत", "percent"],
   times: ["times", "गुना", "guna"],
+  power: ["to the power of", "की घात", "ki ghaat"],
+  feet: ["feet", "फ़ुट", "feet"],
+  foot: ["foot", "फ़ुट", "feet"],
+  inches: ["inches", "इंच", "inch"],
+  inch: ["inch", "इंच", "inch"],
   hashtag: ["hashtag", "हैशटैग", "hashtag"],
   at: ["at", "ऐट", "at"],
   dot: ["dot", "डॉट", "dot"],
@@ -28,7 +33,7 @@ export const JOIN = {
   pixelRows: ["p", "पी", "p"],
 } as const satisfies Record<string, Row>;
 
-type Money = { signs: RegExp; one: Row; many: Row; cent?: Row; cents?: Row };
+type Money = { signs: RegExp; one: Row; many: Row; cent: Row; cents: Row };
 export const MONEY: Money[] = [
   {
     signs: /₹|(?:Rs|INR|rs)(?![\p{L}\p{M}])\.?|रु(?![\p{L}\p{M}])[.॰]?/uy,
@@ -44,8 +49,20 @@ export const MONEY: Money[] = [
     cent: ["cent", "सेंट", "cent"],
     cents: ["cents", "सेंट", "cents"],
   },
-  { signs: /€|EUR(?!\p{L})/uy, one: ["euro", "यूरो", "euro"], many: ["euros", "यूरो", "euro"] },
-  { signs: /£|GBP(?!\p{L})/uy, one: ["pound", "पाउंड", "pound"], many: ["pounds", "पाउंड", "pound"] },
+  {
+    signs: /€|EUR(?!\p{L})/uy,
+    one: ["euro", "यूरो", "euro"],
+    many: ["euros", "यूरो", "euro"],
+    cent: ["cent", "सेंट", "cent"],
+    cents: ["cents", "सेंट", "cents"],
+  },
+  {
+    signs: /£|GBP(?!\p{L})/uy,
+    one: ["pound", "पाउंड", "pound"],
+    many: ["pounds", "पाउंड", "pound"],
+    cent: ["penny", "पेनी", "penny"],
+    cents: ["pence", "पेंस", "pence"],
+  },
 ];
 
 /** After a number. A short form is one of these only where no letter follows it. */
@@ -72,6 +89,18 @@ export const UNITS: [RegExp, one: Row, many?: Row][] = [
     ["mile per hour", "मील प्रति घंटा", "mile per hour"],
     ["miles per hour", "मील प्रति घंटा", "mile per hour"],
   ],
+  [
+    /km\/s(?:ec)?/y,
+    ["kilometre per second", "किलोमीटर प्रति सेकंड", "kilometre per second"],
+    ["kilometres per second", "किलोमीटर प्रति सेकंड", "kilometre per second"],
+  ],
+  [
+    /m\/s(?:ec)?/y,
+    ["metre per second", "मीटर प्रति सेकंड", "metre per second"],
+    ["metres per second", "मीटर प्रति सेकंड", "metre per second"],
+  ],
+  // "10m" can also be ten million.
+  [/(?<=\s)m/y, ["metre", "मीटर", "metre"], ["metres", "मीटर", "metre"]],
   [
     /kms?|KMs?|Km|कि\.?मी\.?/y,
     ["kilometre", "किलोमीटर", "kilometre"],
@@ -176,6 +205,8 @@ export const SHORT_FORMS: [RegExp, Row][] = [
   [short(`Ms\\.`), ["Miz", "मिस", "Miss"]],
   [short(`(?:Prof|प्रो)[.॰]`), ["Professor", "प्रोफ़ेसर", "Professor"]],
   [short(`Smt\\.?${NAME}`), ["Shrimati", "श्रीमती", "Shrimati"]],
+  [short(`Mt\\.?${NAME}`), ["Mount", "माउंट", "Mount"]],
+  [short(`Sr\\. ?No\\.`), ["serial number", "क्रम संख्या", "serial number"]],
   [short(`St\\.${NAME}`), ["Saint", "सेंट", "Saint"]],
   [short(`Jr\\.`), ["Junior", "जूनियर", "Junior"]],
   [short(`Sr\\.`), ["Senior", "सीनियर", "Senior"]],
@@ -195,7 +226,7 @@ export const SPELLED = new Set(
   (
     "AI API UPI USA UK US UN EU EMI CEO CTO CFO COO URL MLA IPL IT SEO ATM OTP IIT IIM UPSC CBSE ICSE NDA " +
     "UPA NRI DIY FAQ UHD VIP EV AC RBI SBI ICICI IPO ETF UI UX USB OLED LED MBA BBA CA IAS IPS IPC BA MA AR " +
-    "IQ EQ AQI UAE NGO ID IDE IVF ICU OPD USP ROI AOV KPI OS AWS IOT ITR EPF UAN OBC MRI ECG"
+    "IQ EQ AQI UAE NGO ID IDE IVF ICU OPD USP ROI AOV KPI OS AWS IOT ITR EPF UAN OBC MRI ECG BCE"
   ).split(" "),
 );
 /** These are also words, so where everything is in capitals nobody knows which is meant. */

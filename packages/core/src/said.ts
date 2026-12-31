@@ -225,7 +225,7 @@ function changesIn(written: string, language: SaidIn): Change[] {
 
   // Telephone numbers.
   each(
-    /(?<![\d.,₹$€£+-]|(?:₹|Rs\.?|\$)\s)(?:\+\d{1,3}[\s-]?)?(?:[6-9]\d{4}[\s-]?\d{5}|1800[\s-]\d{3}[\s-]\d{3,4})(?![\d,.]*\d)/g,
+    /(?<![\d.,₹$€£+-]|(?:₹|Rs\.?|\$)\s)(?:\+\d{1,3}[\s-]?)?(?:[6-9]\d{4}[\s-]?\d{5}|1800[\s-]\d{3}[\s-]\d{3,4}|(?:1-)?\d{3}-\d{3}-\d{4})(?![\d,.]*\d)/g,
     ([number]) =>
       number
         .split(/[\s-]/)
@@ -246,6 +246,20 @@ function changesIn(written: string, language: SaidIn): Change[] {
   );
   each(/(?<![\d.,\p{L}])(\d+)(\s?)[x×](\s?)(\d+)(?![\d\p{L}]|[.,]\d)/gu, ([, a, , , b]) =>
     [a!, b!].map((n) => whole(n)).join(` ${join("by")} `),
+  );
+  each(/(?<![\d.,])(\d+)\^(\d+)(?!\d)/g, ([, base, power]) =>
+    [whole(base!), join("power"), whole(power!)].join(" "),
+  );
+  // 5'10"
+  each(
+    /(?<![\d.,])(\d)(?:\s?ft\.?\s?|['’′]\s?)(\d{1,2})(?:\s?in(?![\p{L}\d])|["”″])/gu,
+    ([, feet, inches]) =>
+      [
+        whole(feet!),
+        join(feet === "1" ? "foot" : "feet"),
+        whole(inches!),
+        join(inches === "1" ? "inch" : "inches"),
+      ].join(" "),
   );
   fractions(each, language);
   for (const { 0: fraction, index } of text.matchAll(/[½¼¾]|\d\/[234](?!\d)/g)) {
@@ -281,6 +295,7 @@ function changesIn(written: string, language: SaidIn): Change[] {
     if (read) add(before.from, read.to, before.said + read.said);
   }
 
+  each(/(?<=\d\s?)(?:AD|CE)(?![\p{L}\d])/gu, ([era]) => ` ${w.spellOut(era, language)}`);
   const isShouted = !/\p{Ll}/u.test(text) && /\p{Lu}{3,}\s+\p{Lu}{3,}/u.test(text);
   each(/(?<![\p{Lu}\p{M}\d]|\p{Lu}[.'’])[A-Z]{2,5}(?=s?(?![\p{L}\p{M}\d]))/gu, ([letters]) => {
     const hasVowel = /[AEIOUY]/.test(letters);
@@ -432,12 +447,12 @@ function changesIn(written: string, language: SaidIn): Change[] {
       if (named) to += named.length;
       const [, coins] = last.digits.split(".");
       let said: string;
-      if (coins?.length === 2 && !scale && !isRange && kind.cents) {
+      if (coins?.length === 2 && !scale && !isRange) {
         const bills = first.digits.split(".")[0]!;
         const bill = sayAmount(bills, indian, false);
         said = `${bill} ${row(bills === "1" ? kind.one : kind.many)}`;
         if (Number(coins))
-          said += ` ${whole(coins)} ${row(coins === "01" ? kind.cent! : kind.cents)}`;
+          said += ` ${whole(coins)} ${row(coins === "01" ? kind.cent : kind.cents)}`;
       } else said = `${say(false)} ${row(one ? kind.one : kind.many)}`;
       return withEnd(to, said);
     }
