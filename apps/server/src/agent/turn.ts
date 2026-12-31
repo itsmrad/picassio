@@ -10,6 +10,7 @@ import {
 import { actAs, askedHere, currentKeyId } from "../access/current.ts";
 import type { ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
+import { stopFilming } from "../films/store.ts";
 import { whatIsReady } from "../generate/ready.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
@@ -139,6 +140,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     }
     if (signal.aborted) {
       await answer.finish({ status: "stopped", ...(await cost()) });
+      const place = { ownerId: job.ownerId, projectId: chat.projectId };
+      await stopFilming(services, place, mediaRun(message.groupId!));
       throw error;
     }
     const { code, message: said } = explain(error);
