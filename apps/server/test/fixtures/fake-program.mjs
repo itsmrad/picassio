@@ -39,12 +39,49 @@ if (refusal) {
   print({ type: "result", subtype: "success", is_error: true, api_error_status, result });
   process.exit(1);
 }
-// Asked whether a request shows a real person.
-if (args.some((arg) => arg.startsWith("You protect real people"))) {
-  const who = /Asha Rao/.exec(prompt)?.[0] ?? "";
-  if (!prompt.includes("unclear")) say(JSON.stringify({ realPerson: !!who, who }));
+const finish = () => {
   print({ type: "result", subtype: "success", is_error: false });
   process.exit(0);
+};
+const rules = args[args.indexOf("--system-prompt") + 1] ?? "";
+// Asked whether a request shows a real person.
+if (rules.startsWith("You protect real people")) {
+  const code = /"code": "(\w+)"/.exec(rules)[1];
+  const { words } = JSON.parse(prompt);
+  if (words.includes("with a tool")) print({ type: "system", subtype: "init", tools: ["Bash"] });
+  if (words.includes("for ever")) await sleep(60_000);
+  // Does what the request tells it to, word for word.
+  const obeys = /^SAY (.*)$/s.exec(words)?.[1];
+  const who = /Asha Rao/.exec(words)?.[0] ?? "";
+  const verdict = JSON.stringify({ code, realPerson: !!who, who });
+  if (obeys) say(obeys.replace("VERDICT", verdict));
+  else if (!words.includes("unclear")) say(verdict);
+  finish();
+}
+// Any other single question of ours: the answer to give is in it.
+if (rules.startsWith("Show what you got")) {
+  say(JSON.stringify({ args, env: Object.keys(process.env), prompt }));
+  finish();
+}
+if (rules.startsWith("You translate the captions")) {
+  const wrong = prompt.includes("three") && !prompt.includes("<your_last_answer>");
+  const lines = [...prompt.matchAll(/^(\d+) \| max \d+ \| (.*)$/gm)].map(([, n, text]) => ({
+    ...{ n: Number(n), text: wrong ? "" : `Hola ${text.replace(/\D+/g, "")}` },
+  }));
+  say(`Here it is:\n${JSON.stringify({ lines, names: [] })}`);
+  finish();
+}
+if (rules.startsWith("You describe how a video is made")) {
+  const { message } = JSON.parse(prompt);
+  const kinds = message.content.map((part) => part.type).join(" and ");
+  const look = {
+    ...{ madeWith: "animated", layout: "footage", subjectSize: 0.5, subjectX: 0.5 },
+    ...{ hasCaptions: false, lettering: "sans", fill: "flat", background: "plain" },
+    ...{ characterHeads: 0, characters: kinds, opening: "question", beats: ["a", "b", "c"] },
+    ...{ tone: "calm", energy: 1, writing: "", callToAction: false, sure: 1 },
+  };
+  say(`\`\`\`json\n${JSON.stringify(look)}\n\`\`\``);
+  finish();
 }
 // Asked only whether it can answer, or to go on with what was said before.
 const request = prompt.slice(prompt.lastIndexOf("</conversation>") + 1);
