@@ -18,6 +18,8 @@ description: The user's own recording in which one calm person explains a claim 
 5. **The strongest objection**, on its own card, as its own side would say it.
 6. **Only the person**, last sentence to "you".
 
+**The voice** is the user's own and is never replaced: calm, plain, one thought and then a breath. Leave pauses of 0.4 to 0.6 s after each proof. In a drawn film without a person the voice-over speaks in the same way, 140 to 150 words a minute, never outraged.
+
 ## Numbers
 | What | Tall | Wide |
 |---|---|---|

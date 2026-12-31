@@ -58,19 +58,24 @@ Another opening from the same family: one word three times in two seconds, by th
 
 **Shape.** The trailer may be wider than the rest: black bars above and below that open when the story begins. Only for lying films.
 
-**Captions.** The long films have none. In a tall film, and whenever nobody speaks, there are captions: keep them small and quiet, so that the large words stay the large words.
-
-## Colour (measured, 0 to 255)
-Middle brightness 55 and 70; the darkest tenth 26 to 29; the brightest tenth 89 and 155. The colour strength over the whole picture is low, because most of it is black and grey and only one thing is loud.
-- Drawn: ground between `#0b0b0d` and `#181417`, or as dark a tone of this film's world; greys to `#989089`; the loud colour at full strength on less than a tenth of the picture, with a glow of the same colour at 20 to 40 %.
-- The user's own clips (start): `brightness -0.12, contrast 0.25, saturation -0.35, vignette 0.35, grain 0.12`; old ones `saturation -1`.
-- To colour only the edges of a filmed person is not possible here. Draw the edge light on the drawn figures.
+## Grade
+Measured, 0 to 255: two whole films have the middle at 55 and 70, the darkest tenth at 26 to 29, the brightest tenth at 89 and 155. In 21 stills: black 12, middle 59, white 193; shadows `#181417`, lights `#989089`. Colour strength is low, because only one thing is loud.
+| | Black (darkest tenth) | Middle | White (brightest tenth) | Colour |
+|---|---|---|---|---|
+| Drawn film (start) | 10 to 20, one real black in every picture | 45 to 70 | 180 to 215: the lit edge, the word, the lamp | one colour at full strength on under a tenth |
+**Dark is not dull:** every picture has one small thing near white and one at full colour. A picture whose brightest place is a middle grey is a fault. Ground between `#0b0b0d` and `#181417`, or as dark a tone of this film's world; a glow of the loud colour at 20 to 40 % round its source, falling off to nothing within a third of the picture.
+The user's own clips (start): `brightness -0.12, contrast 0.25, saturation -0.35, vignette 0.35, grain 0.12`; old ones `saturation -1`.
 
 ## Sound
-- Measured: -12.4 and -13.6 LUFS, the range 4 to 6 LU, the trailer up to 3 LU louder. Deliver at -14, the opening 2 LU above.
-- Voice 138 to 160 words a minute, pauses included; calm, never shouting.
-- `riser` that ends exactly at the black. `hit-deep` on the first frame after it, and on the turn: at most four in 30 s. `tick` on the wrong answers.
-- Music: a tense one, out at each black (`change_clips`, two clips with `fade_out` 0.1), and back with the next picture.
+- Measured: -12.4 and -13.6 LUFS, range 4 to 6 LU, the trailer up to 3 LU louder than the rest. Deliver at -14, the opening 2 LU above. Voice 138 to 140 words a minute over a whole film.
+- **Effects (start): 14 to 20 a minute, 7 to 10 in 30 s:** a low hit on the first frame after a black and on the turn; a dull single tick for each wrong answer; the sound of the thing in each built scene (a relay, a door, a shutter, paper that burns); a rush of air as long as the dive; a pen for ring and arrow on the board.
+- **Bed:** one low, tense tone that moves, under everything, 18 dB under the voice; a second layer with a pulse from the rise on; only the low tone after the fall.
+- **Riser** under each question, 1.5 to 3 s, ends exactly at the black.
+- **Silence is an effect:** at each black *everything* stops, the bed too, 0.4 to 0.8 s. The last picture has no music under its last word.
+- Music alone, without the voice, for 1.5 s in a short film and 10 to 25 s before a chapter in a long one.
+
+## Captions
+The long films have none. In a tall film for phones (start): `words_at_once` 4, `size` 0.034, `height` 0.62, light grey `#cfcac4` and not white, no box, a soft dark edge, `highlight` "none". They are the quiet voice; the large words in the picture are the loud one. No caption during a black, on a chapter card, or on the one white word.
 
 ## Plans
 ### 30 s, about 65 words

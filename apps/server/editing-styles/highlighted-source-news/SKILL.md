@@ -17,6 +17,8 @@ description: One piece of news, research, a launch, or a link explained in a tal
 4. **"What this means":** the first picture again, which now reads differently.
 5. **Last 3 to 5 s:** the person, or one line in the picture: an open question or one opinion. No request to follow.
 
+**The voice:** quick and awake, one who heard it first and cannot wait: 160 to 200 words a minute, short stops of 0.2 to 0.3 s before each turn, the name or number stressed, the last line slower and thoughtful. Their own clip keeps its voice; everything else is a voice-over in one voice.
+
 ## Numbers
 | What | Start from |
 |---|---|

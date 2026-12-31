@@ -18,6 +18,8 @@ description: The user's own footage of a challenge, a test, or a comparison in s
 6. **A look ahead** in the middle: under 1 s of the last step.
 7. **The largest step:** 3 s of quiet before the deed, then the deed from every side. Result, last word, **out**.
 
+**The voice** is that of the people who did it. If they said too little, a voice-over by the user, or one made here, tells the steps between: loud, joyful, short sentences, about 170 words a minute, a breath held before the largest deed. The real shouts and laughter stay above it.
+
 ## Numbers
 | What | Start from |
 |---|---|

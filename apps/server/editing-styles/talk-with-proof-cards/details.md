@@ -57,12 +57,23 @@ No cut before 13 s. Not a single hard zoom.
 
 If films cannot be made here: `graphic` (`quote`, `bars`, `number`, `map`, `timeline`) with how "over", ground "none" and one theme.
 
-## Picture and colour
-Person tall: phone in the hand, own room, light clothes, chest up. Three layers that never mix: the person's room; the paper, with its marker and one dark accent; old material on black. Measured middle brightness of the wide film: 81 of 255.
-The person (start): `brightness 0.02, contrast 0.12, temperature -0.03`. Another room behind the person needs a green screen (`remove_color`) or the cut-out in the editor, which the chat cannot use. Without them leave the real room: it is honest.
+## Grade
+Measured, wide film: middle 81 of 255. Three layers that never mix: the person's room; the paper, with its marker and one dark accent; old material on black. Aims (start), 0 to 255:
+| | Black (darkest tenth) | Middle | White (brightest tenth) | Colour |
+|---|---|---|---|---|
+| The person, tall | 20 to 35 | 100 to 130, the face 150 to 185 | 225 to 240 | natural |
+| The person, wide | 12 to 20 | 70 to 90 | 200 to 220 | a little cool, the face warm |
+| Paper | ink 25 to 40 | 215 to 228 | 235 | under 10 %, the marker is the only loud thing |
+The person's clip (start): `brightness 0.02, contrast 0.12, temperature -0.03`. The paper is never brighter than the brightest place of the room, or it looks pasted on. Another room behind the person needs a green screen (`remove_color`) or the cut-out in the editor, which the chat cannot use. Without them leave the real room: it is honest.
 
 ## Sound
-Wide -14.4 LUFS; tall -16.5, no music. Deliver at -14. `paper` when a card lands, `tick` when a number stands; nothing else. Wide: low, dark music under the person.
+- Measured: wide -14.4 LUFS, range 4.3 LU; tall -16.5 LUFS, no music. Deliver at -14.
+- **Effects (start): 6 to 10 a minute, tall:** a sheet of paper that lands for each card, a pen for each marker (as long as it runs, very soft), a tick when the number stands. Wide: 12 to 16, with a rush of warm air on each change of topic.
+- **Bed:** tall none: the room is the bed. Wide: low and dark, 20 dB under the voice, out for the objection.
+- **Silence:** after the largest number 0.6 s with nothing, the person looking at us.
+
+## Captions
+Measured: none in the tall pieces and none in the wide ones. For viewers without sound (start): small, whole phrases of 4 to 6 words, `size` 0.032, `highlight` "none", one quiet typeface. **Cards and captions never share a place:** cards 55 to 75 % down means captions at 0.5 on the chest while no card is there, or cards higher and captions at 0.62. Choose one of the two for the whole film. The title at the start: two short lines, 3 to 4 s, each in its own colour.
 
 ## Plans
 ### 30 s tall, about 85 words

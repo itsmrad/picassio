@@ -48,12 +48,22 @@ Draw the thing and *do something to it* in the page: cut the drawn globe along a
 - **Chart:** 1 series, 2 or 3 bars. A bar grows in 0.8 s, `out`; its number counts with it and stands. The next bar only when it is spoken of; the first one stays, paler. Source: 45 px, below. Scales begin at 0.
 - **Camera on the long drawing:** creeps in by 5 to 8 % in 10 s, or slides to the place that is spoken of, 0.8 s, `smooth`.
 
-## Colour (measured, 0 to 255)
-Middle brightness 216 (tall) and 158 (wide); colour strength nearly none. Ink near black but warm. The loud colour covers less than a tenth of the picture and must reach 3 to 1 against the paper: a light yellow only as a *surface* under dark ink, never as letters.
-The user's clips (start): `brightness 0.03, contrast 0.05`.
+## Grade
+Measured: middle 216 (tall) and 158 (wide), colour strength nearly none. Read off: paper about `#ecebe6`, ink about `#23231f`.
+| | Black (darkest tenth) | Middle | White (brightest tenth) | Colour |
+|---|---|---|---|---|
+| Paper film (start) | 30 to 45: ink, shadows of the things | 200 to 218 | 235 to 242, never pure white | one loud colour on under 10 % |
+| Another ground, such as brown card or dark cloth (start) | 25 to 35 | 90 to 150 | 225 | the same |
+Shadows are the paper's own colour made darker, not grey: that keeps paper from looking dull. The loud colour must reach 3 to 1 against the paper; a light yellow only as a *surface* under dark ink, never as letters. The user's clips (start): `brightness 0.03, contrast 0.05`.
 
 ## Sound
--15.6 to -15.9 LUFS measured, 147 to 153 words a minute; deliver at -14. `paper` when a sheet falls or a strip slides in, `tick` when a number stands, `page-turn` at a change of part. Light music that stops at "and that is the problem".
+- Measured: -15.6 to -15.9 LUFS, 147 to 153 words a minute. Deliver at -14.
+- **Effects (start): 16 to 24 a minute.** Everything that is touched is heard, dry and near: scissors or a tear for the deed, a sheet that slides, a strip laid down, a pencil as long as the line is drawn, a thud when the neighbour lands (low for large things), a tick when the number stands. The long drawing has the fewest: only what changes on it.
+- **Bed:** light and plucked, 18 to 20 dB under the voice.
+- **Silence:** the bed stops at "and that is the problem" for 0.6 to 1 s; only the thing is heard.
+
+## Captions
+Measured: none in two of three, plain white ones in the third. A tall film for phones gets them (start): `words_at_once` 4, `size` 0.036, `height` 0.6, dark ink on a strip in the paper's tone or the other way round, `highlight` "none" or the loud colour as a marker behind the word. The word on a strip in the drawing is not repeated by a caption at the same moment in the same size: the strip is large, the caption small. Drawing above, captions below, always.
 
 ## Plans
 ### 30 s, about 75 words

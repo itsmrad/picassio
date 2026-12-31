@@ -51,11 +51,24 @@ Two typefaces in one line: a heavy grotesque and a thin or a book one, the key w
 6. Two halves: move the face with `x` 0.25 or 0.75, `scale` so that it fills its half, and let the page cover the other half.
 Words *behind* the head need the cut-out, which the chat does not have.
 
-## Colour
-The face (start): `brightness -0.08, contrast 0.25, saturation -0.15, vignette 0.35, grain 0.05`; the black and white moment `saturation -1, contrast 0.4`. Pages: black, white, one accent, two guest colours at most.
+## Grade
+Black, white, one accent, two guest colours at most. Aims (start; not measured), 0 to 255:
+| | Black (darkest tenth) | Middle | White (brightest tenth) | Colour |
+|---|---|---|---|---|
+| The face | 8 to 18 | 45 to 70, the lit side of the face 150 to 180 | 200 to 225 | low, skin warm |
+| Black and white moment | 5 to 12 | 60 to 80 | 235 | none |
+| Pages | black `#0a0a0a` or white `#f4f2ee`, nothing between | | | the accent at full strength on one word or one plane |
+The face (start): `brightness -0.08, contrast 0.25, saturation -0.15, vignette 0.35, grain 0.05`; black and white `saturation -1, contrast 0.4`. A room that was lit brightly: `brightness -0.15`, and check that the eyes can still be seen.
 
 ## Sound
-Measured: 216 words a minute, a range of 8.4 LU, twice that of other styles. **Silences are planted:** 0.72 s before the turn, 0.72 s before the last part, 0.46 s after a strong word; elsewhere 0.2 to 0.3 s. Music climbs and **stops at the silence**: a tense piece in two clips with a hole between them. `hit-deep` under a hammer word, at most one in 5 s; `riser` before the number. Deliver at -14 LUFS.
+- Measured: a range of 8.4 LU, twice that of other styles. Deliver at -14 LUFS and keep that range: the rest lies 6 to 8 LU under the storm.
+- **Silences are planted** (measured): 0.72 s before the turn, 0.72 s before the last part, 0.46 s after a strong word; elsewhere 0.2 to 0.3 s. In them *everything* stops, the music too.
+- **Effects (start): 25 to 35 a minute in the storm, none in the rest:** a rush of air for each plane, 0.2 s, loudest when it stands; a low hit under each hammer word, at most one in 4 s; the sound of the thing for each acting word (keys, a till, glass); a counter that ticks quicker and quicker; a riser of 2 to 3 s into the silence.
+- **Bed:** tense, climbs in three steps (belief, promise, number), out at each silence. Two or three pieces of the same tune with a hole between them.
+
+## Captions
+In the storm the pages *are* the words: no captions there, or everything is written twice. In the rest (measured): plain and small, one line, white, no box. Start: `captions` create, delete those that lie under pages, then style: `words_at_once` 5, `size` 0.03, `height` 0.62, `highlight` "none".
+**Read along**, the first of the four jobs, is drawn in the page, not made with `captions`: two lines, a box in the accent behind the spoken word, moving on in 0.06 s.
 
 ## Plans
 ### 30 s, about 95 words

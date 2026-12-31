@@ -42,12 +42,22 @@ Four kinds of cut: (1) a word → its picture; (2) a deed → a face, within 2 s
 Corner number: `text`, top left, clear of 230 px from the top in a tall film, the same place in the whole film, size 0.05 to 0.06, on a small ground of its own. It changes on the word. In the scene (over the thing, beside it): only on a still shot, because nothing here follows a moving camera. An arrow with one word: a drawn picture on the green ground `#00b140`, taken away with `remove_color`, 1 to 2 s.
 The list: all steps under each other, the done ones pale and crossed out, the next one in the marking colour, the last one hidden ("?") until the middle of the film.
 
-## Picture and colour
-Bright, middle of the day, wide lens, each person in one clear colour: one knows them at the size of a stamp. Measured: middle brightness 115 of 255, darkest tenth 50, brightest 182.
-Clips (start): `brightness 0.05, contrast 0.15, saturation 0.2, temperature 0.05`. Bring clips from different phones to the same brightness first.
+## Grade
+Measured over the whole film, 0 to 255:
+| | Black (darkest tenth) | Middle | White (brightest tenth) | Colour |
+|---|---|---|---|---|
+| Whole film | 50 | 115 | 182 | strong: warm sand, blue sky, one red |
+Bright, middle of the day, wide lens, each person in one clear colour. Clips (start): `brightness 0.05, contrast 0.15, saturation 0.2, temperature 0.05`. **First bring clips from different phones together:** look at one picture of each beside the others, and give the dark ones `brightness` 0.05 to 0.2 until the faces are equally bright. Never a dark, brown, or grey step in this style. A night step gets a light place in it, or `brightness 0.15, contrast 0.1`.
 
 ## Sound
-The film measured is 7 LU louder than usual; deliver at -14 all the same. 172 words a minute, with real sounds between: keep them. Music: another piece at each larger step; it **stops one beat before a large deed**. `riser` before it, `hit-deep` on it, `tick` or `bell` when the number changes.
+- The film measured is 7 LU louder than usual, range 5.2 LU; deliver at -14 all the same. 172 words a minute.
+- **The real sound first:** the splash, the crack, the shout. Raise it by 3 to 6 dB at the deed and let nobody talk over it.
+- **Effects (start): 18 to 25 a minute:** a short rush of air at each new step, a ring or a till when the number changes, a small pop for an arrow or a word, a low hit on the large deed, a riser of 1.5 to 3 s before it.
+- **Bed:** quick and bright, another piece at each larger step, 16 dB under speech and up by 6 dB where nobody speaks.
+- **Silence:** the music stops one beat before each large deed; before the last one for 1 to 3 s, wind and breath only.
+
+## Captions
+Measured: only what is loud, hard to hear, or funny: 3 to 6 words, white capitals, heavy, slanted, low. Start: `captions` create, then keep only those lines, or write them with `text`: `size` 0.045 to 0.055, `animate` "pop", 0.8 to 1.5 s, `place` low but above the phone buttons. A tall reel for people without sound may have captions all the way: then `words_at_once` 3, `size` 0.045, and the funny ones 1.4 times as large. Own letters, own colour; the number of the ladder in the same typeface.
 
 ## Plans
 ### 30 s, about 75 words

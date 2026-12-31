@@ -53,12 +53,25 @@ Changes: hard cut most; a slide up of 0.2 to 0.3 s for posts; *the old thing bec
 
 A page can show a source and a drawing at the same time: source above the middle, drawing below it but above the captions (tall: all of it between 200 and 1030 from the top).
 
-## Colour
-Two of the three were nearly one tone: a white page (middle brightness 217 of 255) or near black (`#0f1113`). One accent, and it marks only **the better number** or the bar. Behind a person one flat strong colour and plain clothes.
-The user's clip (start): `brightness 0.03, contrast 0.1, saturation 0.1`.
+## Grade
+Measured in the reels, 0 to 255: one is a white page (middle 217), one near black (ground `#0f1113`). A film is *one of the two* for most of its time.
+| | Black (darkest tenth) | Middle | White (brightest tenth) | Colour |
+|---|---|---|---|---|
+| Light film (start) | 25 to 40: ink, never grey | 205 to 220 | 240 to 250: paper, not pure white | one accent on under 5 % |
+| Dark film (start) | 12 to 20 | 30 to 55 | 225 to 240: the letters | the same |
+The ink on the paper at least 10 to 1, dimmed text about 2 to 1, the letters in the bar 7 to 1. The accent marks only **the better number** or the bar. Behind a person one flat strong colour and plain clothes; their clip (start): `brightness 0.03, contrast 0.1, saturation 0.1`.
 
 ## Sound
--13 to -18 LUFS measured, range 2.7 to 5.5 LU; deliver at -14. A quiet, even pulse of music 9 to 11 dB under the voice. `tick` when a bar ends or a number lands, `paper` or `page-turn` when a source comes: at most one for each sentence. In the user's own talk shorten pauses to 0.2 s with `clean_up_speech`.
+- Level: -13 to -18 LUFS measured, range 2.7 to 5.5 LU. Deliver at -14.
+- **Bed:** a quiet, even pulse from the first second to the last word, 9 to 11 dB under the voice as measured; when it is a full tune, 18 dB under.
+- **Effects (start): 14 to 18 a minute, 7 to 9 in 30 s**, all small: paper or a short slide when a source comes; a soft pen stroke as long as the bar runs, on the bars that carry a claim; a tick when a number lands; one low hit on the largest number. Never two within 0.4 s, none on a plain cut.
+- **Silence:** the bed stops for 0.3 to 0.5 s once, right before the largest claim or before the last question.
+- In the user's own talk shorten pauses to 0.2 s with `clean_up_speech`.
+
+## Captions
+Measured: 1 to 3 words, white, small, in a black rounded box, always at one height. Here 0.6 of the height, because phone buttons cover what is lower.
+- `captions` style: `words_at_once` 3, `size` 0.035 to 0.04, `height` 0.6, look `box`, with the box and the letters in this film's two tones and its quiet typeface.
+- The source is the main text, so captions are the quiet one: no accent colour, no movement. Where the bar runs through exactly the words that are spoken, the source must stand clear above the caption.
 
 ## Plans
 ### 30 s, about 75 to 95 words

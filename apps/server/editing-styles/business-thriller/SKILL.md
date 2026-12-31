@@ -18,6 +18,8 @@ description: A true story of a company, a product, or a crime told like a dark t
 5. **The fall:** the second colour takes over; shorter pictures, then one long one.
 6. **Back to the first picture**, changed, because now we know. It goes dark last.
 
+**The voice** is a voice-over, always: one calm, low voice, near to the ear, as if it knew the end. About 135 words a minute; a stop of 0.6 to 1 s before the real answer and before the last fact; it gets quieter, not louder, when things get worse. Never a film-trailer roar.
+
 ## Numbers
 | What | Start from |
 |---|---|

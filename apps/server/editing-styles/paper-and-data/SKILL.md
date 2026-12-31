@@ -17,6 +17,8 @@ description: An explainer that turns one idea, size, or number into a thing you 
 5. **Why it is so:** one good reason that somebody had.
 6. **The thing again,** now right, or still wrong. One sentence.
 
+**The voice** is a voice-over in every film of this style: a friendly person who is curious themselves, about 150 words a minute, a smile in the first line, a stop of 0.4 s before "and that is the problem", the number said slowly. Never a newsreader.
+
 ## Numbers
 | What | Start from |
 |---|---|

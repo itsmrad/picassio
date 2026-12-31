@@ -17,6 +17,8 @@ description: The user's own recording of themselves with one idea or piece of ad
 5. **The right version**, with a sum or an example.
 6. **Small against big**, then the last sentence. The picture ends with the last word.
 
+**The voice** is the user's own, always, also under the cards. Quick and sure, 180 words a minute and more once the pauses are cut; the rule in the middle keeps its slower pace. No second voice.
+
 ## Numbers
 | What | Start from |
 |---|---|

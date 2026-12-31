@@ -19,6 +19,8 @@ description: A trailer of 30 to 90 s cut out of the user's recorded podcast, int
 6. **The number and its cause.** The fastest part comes right after it.
 7. **A planted silence of 0.7 s.** Then the first words of the answer. **Out.**
 
+**The voice** is that of the people in the recording, nobody else's: a trailer without their voice is not this style. Quick, about 215 words a minute with planted silences; keep a breath before the largest sentence. Host and guest take turns.
+
 ## Numbers
 | What | Start from |
 |---|---|

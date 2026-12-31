@@ -43,13 +43,26 @@ If films cannot be made here: `text` with a large size and a `background`, or `g
 No cut-out of the person exists in the chat: what should rain behind them rains on the card.
 
 ## Captions
-Measured: 1 to 4 words, thick grotesque, 60 to 63 % down, a new group on every breath. Start: `captions` create, then style with `words_at_once` 3, `height` 0.6, `size` 0.05 to 0.06, and a `highlight` in this film's colour. Take a `font` with character that fits the person. Hide nothing under a card: where a card stands, its own words are the caption, so keep card words away from the caption line or let the card leave that line free.
+Measured: 1 to 4 words, capitals, thick grotesque, white with a dark edge, up to 3 lines, 60 to 63 % down across the chest, a new group on every breath.
+- Start: `captions` create, then style: `words_at_once` 3, `height` 0.6, `size` 0.055 to 0.065, `highlight` "color" or "pop" in this film's colour, a `font` with character that fits the person.
+- **One word in each sentence is the large one**: the noun or the number. Let the highlight fall there, or set it with `text` at twice the size for its 0.4 s.
+- Under a card its own words are the caption: keep the caption line of the card free, or let the card's words stand elsewhere.
+- Never over the mouth, never over a hand that shows something.
 
-## Colour
-Two strong colours in the whole film, both only on cards; the person dark in a dark room. The user's clip (start): `contrast 0.15, saturation 0.05, temperature 0.05, vignette 0.2`. Skin stays skin: look at it.
+## Grade
+Read off one reel, rough: two strong colours in the whole film, both only on cards; the person dark in a dark room. Aims (start), 0 to 255:
+| | Black (darkest tenth) | Middle | White (brightest tenth) | Colour |
+|---|---|---|---|---|
+| The person | 12 to 25 | 60 to 90, the face 140 to 180 | 215 to 235 | natural, a little warm |
+| Cards | the ground at full strength | | letters 7 to 1 against it | two colours, no more |
+The user's clip, to begin with: `contrast 0.15, saturation 0.05, temperature 0.05, vignette 0.2`. A bright room stays bright: then `contrast 0.12`, no vignette, and the cards take the darker tone. `look` at the skin beside the clip as it was: not orange, not grey.
 
 ## Sound
-Measured 249 words a minute, only 4 pauses over 0.2 s in 39 s, the longest 0.36 s. Do not speed the voice up to that: cut the pauses, at most `speed` 1.08. `hit-deep` or `pop` on a card, at most four. No music was found; if the user wants some, 20 dB under the voice.
+- Measured: 249 words a minute, only 4 pauses over 0.2 s in 39 s, the longest 0.36 s; no music. Do not speed the voice up to that: cut the pauses, at most `speed` 1.08. Deliver at -14 LUFS.
+- `clean_voice` first when the room sounds hollow.
+- **Effects (start): 8 to 12 a minute:** a short low hit when a card lands (each card), a small pop or a matching sound for the thing on it (coins, a lid, paper), a short rush of air on at most two steps nearer.
+- **Silence:** the calm middle has no effect at all. That is what makes the next card loud.
+- **Bed:** none, or a quiet beat 20 dB under the voice that also stops in the calm middle.
 
 ## Plans
 ### 30 s, about 90 words
