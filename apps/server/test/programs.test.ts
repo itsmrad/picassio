@@ -9,7 +9,7 @@ import { actAs } from "../src/access/current.ts";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { harmless } from "../src/agent/programs.ts";
 import { Assets } from "../src/assets/service.ts";
-import { chatMessages } from "../src/db/schema.ts";
+import { budgets, chatMessages } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { whatIsReady } from "../src/generate/ready.ts";
 import { GenerateRequest } from "../src/generate/request.ts";
@@ -448,6 +448,60 @@ test("the usual model is one that works now, Claude Code first, and nobody is se
     expect(again.body.error).toMatchObject({ code: "not_connected" });
   } finally {
     Object.assign(config, { ANTHROPIC_API_KEY: key, CLAUDE_PATH: FAKE, CODEX_PATH: FAKE });
+  }
+});
+
+test("a chat stays with its program when that is gone, and never moves to another one", async () => {
+  const { assets, chats, config, database } = server.services;
+  const { project, chat, answered, last, url } = await newChat();
+  const [claude, codex] = PROGRAMS;
+  const say = (text: string) => ana("POST", `/api/chats/${chat.id}/messages`, { text });
+  const cannot = { model: claude, status: "failed", errorCode: "no_program" };
+  const key = config.ANTHROPIC_API_KEY;
+  config.ANTHROPIC_API_KEY = undefined;
+  try {
+    await say("Do this: PLAN[]");
+    expect(await answered()).toMatchObject({ model: claude, status: "done" });
+    config.CLAUDE_PATH = "/nowhere/claude";
+    // This is what a new chat would begin with.
+    expect((await ana("GET", "/api/chats/models")).body.default).toBe(codex);
+
+    await say("Do this: PLAN[]");
+    const refused = await answered();
+    expect(refused).toMatchObject(cannot);
+    expect(refused.error).toContain("Claude Code is not installed");
+
+    await ana("POST", url(refused.id, "retry"), {});
+    expect(await answered()).toMatchObject({ ...cannot, id: refused.id });
+
+    // It waited for a file, inside a plan that the person agreed to.
+    const file = await assets.create({
+      ...{ ownerId: ana.userId, projectId: project.id, kind: "image", name: "Fox" },
+      ...{ status: "ready", source: "upload", mime: "image/png" },
+    });
+    const { db } = database;
+    await db.insert(budgets).values({
+      ...{ id: "bdg_stays", ownerId: ana.userId, chatId: chat.id, limitUsd: 0 },
+    });
+    await db
+      .update(chatMessages)
+      .set({ status: "done", waitsFor: [file.id] })
+      .where(eq(chatMessages.id, refused.id));
+    await chats.goOn(ana.userId);
+    await until(async () => (await last()).id !== refused.id);
+    expect(await answered()).toMatchObject(cannot);
+
+    // The person can change it, and then that one stays.
+    const changed = await ana("POST", `/api/chats/${chat.id}/messages`, {
+      ...{ text: "Do this: PLAN[]", model: codex },
+    });
+    expect(changed.body.answer.model).toBe(codex);
+    await answered();
+    config.CLAUDE_PATH = FAKE;
+    expect((await say("Do this: PLAN[]")).body.answer.model).toBe(codex);
+    await answered();
+  } finally {
+    Object.assign(config, { ANTHROPIC_API_KEY: key, CLAUDE_PATH: FAKE });
   }
 });
 

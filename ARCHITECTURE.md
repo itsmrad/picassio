@@ -490,12 +490,14 @@ sign-in of the computer.
   because it has no setting for that.
 - `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
   the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
-- The chat's usual model is one that works for this person now: Claude Code, then a model with a key, then
-  Codex. The server chooses it for each message sent without a model (`usualModel` in `routes/chats.ts`).
+- A new chat begins with the model the person chose last, or else with one that works now: Claude Code, then
+  a model with a key, then Codex (`usualModel` in `routes/chats.ts`). From then on the chat stays with it
+  (`lastModel`). When it cannot answer, the chat says why, and only the person changes it.
 - Without a key for Anthropic, Claude Code also answers our own questions: scripts, translations, clips from
   long videos, texts to publish with, and what a style or recipe shows (`ai/linked.ts`). `Ai.standIn` picks
   its model of the same size, and `Ai.ready` says at once what is missing. Call one of them when the person
-  asks, and keep the answer in the job. It is a run without tools, two at a time, and free. Requests from
+  asks, and keep the answer in the job. It is a run without tools, two at a time, and free. The
+  check for real people has a third place, because an order waits for it, and ends when the order is stopped. Requests from
   other computers never use it, also not in work that is done later: jobs and runs remember `askedHere`, whoever
   tries a job again or continues a run sets it anew, and nobody knowing means no. `runProgram` refuses the rest.
 - It remembers nothing. Each message brings the conversation with it, so a chat can change models, and

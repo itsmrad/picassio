@@ -202,14 +202,108 @@ test("a chat that goes on by itself stays where it was asked from", async () => 
   }
 });
 
-test("many checks at once start two programs at a time", async () => {
+const orderFox = (more = "", signal?: AbortSignal) =>
+  server.services.generate.start(
+    { ownerId, purpose: "image" },
+    GenerateRequest.parse({ kind: "image", prompt: `a fox ${more}` }),
+    undefined,
+    signal,
+  );
+const files = (projectId?: string) => server.services.assets.list(ownerId, { projectId });
+
+test("many checks at once start one program at a time", async () => {
   mostAtOnce = 0;
-  const order = (_: unknown, i: number) =>
-    server.services.generate.start(
-      { ownerId, purpose: "image" },
-      GenerateRequest.parse({ kind: "image", prompt: `a fox ${i}` }),
-    );
-  await actAs(null, () => Promise.all(Array.from({ length: 6 }, order)), true);
-  expect(asked).toHaveLength(6);
-  expect(mostAtOnce).toBe(2);
+  const orders = () => Promise.all([1, 2, 3, 4].map((i) => orderFox(String(i))));
+  await actAs(null, orders, true);
+  expect(asked).toHaveLength(4);
+  expect(mostAtOnce).toBe(1);
+});
+
+test("an order does not wait behind long questions", async () => {
+  const { ai } = server.services;
+  const stop = new AbortController();
+  // The stand-in program takes its time with these rules only.
+  const rules = 'You protect real people "code": "a"';
+  const request = [JSON.stringify({ words: "runs for ever" })];
+  const long = { model: LINKED, rules, request, signal: stop.signal };
+  await actAs(
+    null,
+    async () => {
+      const questions = [1, 2, 3].map(() => ai.askLinked(ownerId, long).catch(() => "stopped"));
+      await until(async () => asked.length === 2);
+      const quick = AbortSignal.timeout(10_000);
+      expect((await orderFox("beside a video", quick)).status).toBe("processing");
+      stop.abort();
+      expect(await Promise.all(questions)).toEqual(["stopped", "stopped", "stopped"]);
+    },
+    true,
+  );
+});
+
+test("a call that is given up while it is checked orders nothing, so a second one is the only one", async () => {
+  const before = (await files()).length;
+  const order = async () => {
+    const giveUp = new AbortController();
+    const first = orderFox("that runs for ever", giveUp.signal);
+    // One is being checked, and the next one waits for its turn.
+    const second = orderFox("in line", giveUp.signal);
+    await until(async () => asked.length === 1);
+    giveUp.abort(new Error("The program left."));
+    const [left, waited] = await Promise.allSettled([first, second]);
+    expect(String((left as PromiseRejectedResult).reason)).toContain("The program left.");
+    expect(waited.status).toBe("rejected");
+    await orderFox("again");
+  };
+  await actAs(null, order, true);
+  expect((await files()).length).toBe(before + 1);
+}, 20_000);
+
+test("what is being checked when Stop is pressed is not ordered", async () => {
+  const projectId = await newProject();
+  const { id: chatId } = (await ana("POST", "/api/chats", { projectId })).body;
+  const url = `/api/chats/${chatId}`;
+  const last = async () => (await ana("GET", url)).body.messages.at(-1);
+  const linked = server.services.ai.linked!;
+  const real = vi.mocked(linked.answer).getMockImplementation()!;
+  vi.mocked(linked.answer).mockImplementationOnce(async (owner, question) => {
+    await ana("POST", `${url}/messages/${(await last()).id}/stop`, {});
+    // The stop reaches it at the last moment, and the check says yes all the same.
+    await until(async () => question.signal?.aborted, 3000).catch(() => {});
+    return real(owner, { ...question, signal: undefined });
+  });
+  tool = { name: "generate_media", input: fox };
+  const message = { text: "Make a fox", model: "openrouter/some/model" };
+  expect((await ana("POST", `${url}/messages`, message)).status).toBe(201);
+  const answer = await until(async () => {
+    const now = await last();
+    return now.status === "stopped" && now.context?.stopped && now;
+  }, 20_000);
+  expect(asked).toEqual(["local/claude-code/haiku"]);
+  expect(await files(projectId)).toEqual([]);
+  expect(JSON.stringify(answer.parts)).not.toContain("Not made");
+});
+
+test("an answer from before an update says to try again, and that works", async () => {
+  const { jobs } = server.services;
+  const chat = (await ana("POST", "/api/chats", { projectId: await newProject() })).body;
+  const url = `/api/chats/${chat.id}`;
+  const ended = () =>
+    until(async () => {
+      const last = (await ana("GET", url)).body.messages.at(-1);
+      return !["queued", "running"].includes(last.status) && last;
+    }, 20_000);
+  // Its job was saved by a server that did not write down where it was asked from.
+  const enqueue = jobs.enqueue.bind(jobs);
+  const old = vi
+    .spyOn(jobs, "enqueue")
+    .mockImplementationOnce((input, tx) => enqueue({ ...input, askedHere: false }, tx));
+  await ana("POST", `${url}/messages`, { text: "Hello", model: LINKED });
+  const failed = await ended();
+  old.mockRestore();
+  expect([failed.status, failed.error]).toEqual([
+    "failed",
+    "Claude Code answers only on the computer that runs Picassio. If this is that computer, try again. If not, pick another model.",
+  ]);
+  expect((await ana("POST", `${url}/messages/${failed.id}/retry`, {})).status).toBe(200);
+  expect(await ended()).toMatchObject({ status: "done", error: null });
 });

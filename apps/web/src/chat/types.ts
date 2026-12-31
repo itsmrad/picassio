@@ -87,6 +87,6 @@ export interface NewTurn {
   text: string;
   attachments: Attachment[];
   mode: Mode;
-  /** Undefined until the list has loaded: the server uses its usual one. */
+  /** Undefined until the list has loaded: the server knows who answers in this chat. */
   model: string | undefined;
 }

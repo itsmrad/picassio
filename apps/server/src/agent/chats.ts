@@ -1,6 +1,19 @@
 import { createHash } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, isNotNull, lt, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  lt,
+  notInArray,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { actAs } from "../access/current.ts";
 import type { Right } from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
@@ -41,6 +54,10 @@ const BUDGET_LASTS = sql`now() - interval '1 day'`;
 /** Nothing was said in its chat after it. */
 const isNewest = sql`not exists (select 1 from chat_messages newer
   where newer.chat_id = ${chatMessages.chatId} and newer.seq > ${chatMessages.seq})`;
+const isHalfStopped = and(
+  notInArray(chatMessages.status, [...BUSY]),
+  sql`${chatMessages.context} ? 'stopping'`,
+);
 /** The wait was over before the chat could go on. */
 class Ended extends Error {}
 /** Being written, waiting for files, or stopped without having been finished. */
@@ -190,6 +207,18 @@ export class Chats {
           inArray(chatMessages.jobId, ended),
         ),
       );
+  }
+
+  /** Whoever wrote the newest answer of this chat, or is asked to. */
+  async lastModel(chatId: string, ownerId: string): Promise<string | null> {
+    await this.get(chatId, ownerId);
+    const [last] = await this.db
+      .select({ model: chatMessages.model })
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, chatId), eq(chatMessages.role, "assistant")))
+      .orderBy(desc(chatMessages.seq))
+      .limit(1);
+    return last?.model ?? null;
   }
 
   /** Refuses a model that this person does not have, or a program that is not offered here. */
@@ -751,15 +780,26 @@ export class Chats {
         },
       );
     }
+    await this.finishStops(ownerId);
   }
 
-  /** After a start, for files that were finished right before the server stopped. */
+  /** Stops that a server began and did not live to finish. A worker finishes its own answer. */
+  private async finishStops(ownerId: string) {
+    const begun = await this.db
+      .select({ chat: chats, message: chatMessages })
+      .from(chatMessages)
+      .innerJoin(chats, eq(chats.id, chatMessages.chatId))
+      .where(and(eq(chats.ownerId, ownerId), isHalfStopped));
+    for (const { chat, message } of begun) await this.finishStop(chat, message);
+  }
+
+  /** After a start, for what was finished or stopped right before the server stopped. */
   async goOnForAll() {
     const owners = await this.db
       .selectDistinct({ id: chats.ownerId })
       .from(chatMessages)
       .innerJoin(chats, eq(chats.id, chatMessages.chatId))
-      .where(isNotNull(chatMessages.waitsFor));
+      .where(or(isNotNull(chatMessages.waitsFor), isHalfStopped));
     for (const { id } of owners) await this.goOn(id);
   }
 
