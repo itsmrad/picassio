@@ -4,8 +4,12 @@ import type { Job } from "../../jobs/queue.ts";
 import type { Services } from "../../services.ts";
 import type { EditSession, SessionOptions } from "../session.ts";
 
-/** Programs give up on a tool after a minute, and a model's answer after two. */
-export const patienceMs = ({ isProgram }: SessionOptions) => (isProgram ? 45_000 : 100_000);
+/**
+ * Programs give up on a tool after a minute, and a model's answer after two. A program that answers
+ * in the chat is started with more patience, and may be silent for five minutes.
+ */
+export const patienceMs = ({ isProgram, jobId }: SessionOptions) =>
+  isProgram ? (jobId ? 240_000 : 45_000) : 100_000;
 export const ASK_EVERY_MS = 1000;
 export const dollars = (usd: number) => (usd < 0.01 ? "less than $0.01" : `$${usd.toFixed(2)}`);
 

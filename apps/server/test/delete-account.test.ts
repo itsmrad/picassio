@@ -206,6 +206,23 @@ async function fill(person: Person) {
       ...{ runId, key: "plan", kind: "plan", title: "Plan", position: 0, needs: [], input: {} },
       status: "succeeded",
     });
+  const shot = { page: "<p>Hi</p>", line: "Hi" };
+  const film = {
+    id: `flm_${ownerId}`,
+    projectId,
+    name: "film",
+    shape: "9:16",
+    shared: "",
+  } as const;
+  await db()
+    .insert(schema.films)
+    .values({ ...film, shots: [{ id: "one", ...shot }] });
+  await db()
+    .insert(schema.filmTakes)
+    .values({
+      ...{ id: `tak_${ownerId}`, filmId: film.id, shotId: "one", assetId, hash: "x" },
+      made: { ...shot, shape: "9:16", shared: "", duration: 1, words: [] },
+    });
   await db().insert(schema.aiSettings).values({ ownerId });
   // Not of the shared video, which people still open.
   const about = { ownerId, assetId };

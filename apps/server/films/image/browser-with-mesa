@@ -1,0 +1,12 @@
+#!/bin/bash
+# The browser as HyperFrames starts it on a computer without a card, but Mesa draws what is in WebGL: the
+# same picture in a fifth of the work of the browser's own drawer. The page itself is painted as always.
+flags=(--disable-gpu-rasterization)
+for flag; do
+  case "$flag" in
+    --use-angle=swiftshader) flags+=(--use-angle=gl-egl) ;;
+    --disable-gpu | --enable-unsafe-swiftshader) ;;
+    *) flags+=("$flag") ;;
+  esac
+done
+exec /usr/local/bin/headless-shell "${flags[@]}"

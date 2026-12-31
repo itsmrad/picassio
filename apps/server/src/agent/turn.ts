@@ -10,6 +10,7 @@ import {
 import { actAs, askedHere, currentKeyId } from "../access/current.ts";
 import type { ChatOffer, ChatPart, PlanPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
+import { stopFilming } from "../films/store.ts";
 import { whatIsReady } from "../generate/ready.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
@@ -93,6 +94,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       isStopped: await chats.isStopped(message, saysGoOn),
       waitsForYes: plan?.status === "open",
     });
+    session.tell = (text) => answer.toolTells(text);
     await answer.start();
     let ranOut = false;
     const exportsOf = (exports: Job[]) =>
@@ -168,6 +170,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       const { text, context } = await chats.stopWhileWriting(chat, message);
       if (text) answer.say(text);
       await answer.finish({ status: "stopped", context, ...(await cost()) });
+      const place = { ownerId: job.ownerId, projectId: chat.projectId };
+      await stopFilming(services, place, mediaRun(message.groupId!));
       throw error;
     }
     const { code, message: said } = explain(error);
@@ -489,6 +493,8 @@ class Answer {
   private sending: Promise<unknown> = Promise.resolve();
   private saving: NodeJS.Timeout | undefined;
   private inText = false;
+  /** Of tools that are saying how far they are. */
+  private readonly titles = new Map<string, string>();
 
   constructor(services: Services, chat: Chat, message: ChatMessage) {
     this.services = services;
@@ -560,22 +566,51 @@ class Answer {
     await this.saveStep(this.parts.length - 1);
   }
 
-  async toolEnded(id: string, status: "done" | "failed", { text, said, offer, file }: ToolResult) {
+  /** What the tool that is at work is doing now. Its own title comes back when it ends. */
+  async toolTells(title: string) {
+    const at = this.parts.findLastIndex((p) => p.type === "tool" && p.status === "running");
+    const part = this.parts[at];
+    if (part?.type !== "tool" || part.title === title) return;
+    this.titles.set(part.id, this.titles.get(part.id) ?? part.title);
+    part.title = title;
+    await this.saveStep(at);
+  }
+
+  async toolEnded(
+    id: string,
+    status: "done" | "failed",
+    { text, said, note, offer, file }: ToolResult,
+  ) {
     const at = this.parts.findIndex((p) => p.type === "tool" && p.id === id);
     const part = this.parts[at];
     if (part?.type !== "tool" || part.status !== "running") return;
-    const more = { ...(said && { said }), ...(offer && { offer }), ...(file && { file }) };
-    Object.assign(part, { status, summary: text.slice(0, 4000), ...more });
+    const more = {
+      ...(said && { said }),
+      ...(note && { note }),
+      ...(offer && { offer }),
+      ...(file && { file }),
+    };
+    const title = this.titles.get(id) ?? part.title;
+    Object.assign(part, { status, title, summary: text.slice(0, 4000), ...more });
     await this.saveStep(at);
   }
 
   async toolFailed(id: string, error: unknown) {
     const { code, message } = explain(error);
+    // Nothing went wrong: the model only has to look once more before it films.
+    if (code === "not_seen")
+      return this.toolEnded(id, "done", {
+        text: message,
+        said: "Looking once more before filming",
+      });
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
-    // Making something fails for reasons that only the person can put right.
-    if (part?.type === "tool" && part.name === "generate_media" && code !== "review_first") {
-      part.why = message.split("\n")[0]!;
-    }
+    // Making something fails for reasons that only the person can put right. All else that a film
+    // tool refuses is for the model.
+    const name = part?.type === "tool" ? part.name : "";
+    const isForPerson = name.startsWith("film_")
+      ? ["no_films", "storage_full"].includes(code)
+      : name.startsWith("generate_media") && code !== "review_first";
+    if (part?.type === "tool" && isForPerson) part.why = message.split("\n")[0]!;
     const cause = causeOf(error);
     const offer = cause instanceof LimitReached ? cause.offer : undefined;
     await this.toolEnded(id, "failed", { text: message, offer });

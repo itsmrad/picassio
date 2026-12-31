@@ -11,7 +11,7 @@ import { Textarea } from "../ui/textarea.tsx";
 import { useAttachmentName, useFiles } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
 import { OfferCard } from "./offer.tsx";
-import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
+import { type Edit, isActive, type Part, PHASES, type Step, type Turn } from "./types.ts";
 import { beingMade, countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
 
 export interface TurnActions {
@@ -171,19 +171,23 @@ function Progress({ turn }: { turn: Turn }) {
     else groups.push({ key, steps: [part] });
   });
   const last = turn.parts.at(-1);
-  const quiet = running && (!last || (last.type === "step" && last.status !== "running"));
+  const steps = turn.parts.filter((part) => part.type === "step");
+  const isFilm = steps.some(({ phase }) => phase);
+  const quiet =
+    !isFilm && running && (!last || (last.type === "step" && last.status !== "running"));
   return (
     <>
       {groups.map((group) =>
         "steps" in group ? (
           <Fragment key={group.key}>
-            <Steps steps={group.steps} open={running} />
+            {!isFilm && <Steps steps={group.steps} open={running} />}
             <Made ids={group.steps.flatMap((step) => step.file ?? [])} />
           </Fragment>
         ) : (
           <Prose key={group.key} text={group.text} />
         ),
       )}
+      {isFilm && <Film steps={steps} turn={turn} />}
       {quiet && (
         <p className="flex items-center gap-2 text-sm text-text-2">
           <LoaderCircle size={14} className="animate-spin" aria-hidden />
@@ -216,7 +220,46 @@ const Prose = memo(({ text }: { text: string }) => (
   </div>
 ));
 
-function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
+/** A film takes many steps. People see how far it is, and the steps only when they want to. */
+function Film({ steps, turn }: { steps: Step[]; turn: Turn }) {
+  const running = isActive(turn);
+  const last = steps.findLast(({ phase }) => phase)!;
+  const now = PHASES.indexOf(last.phase!);
+  const isNew = steps.some(({ phase }) => phase === "Words");
+  const isPart = (name: (typeof PHASES)[number], at: number) =>
+    steps.some(({ phase }) => phase === name) ? at <= now : running && isNew && at > now;
+  const why = [...new Set(steps.flatMap((step) => step.why ?? []))];
+  const note = steps.findLast((step) => step.note)?.note;
+  return (
+    <div className="flex flex-col gap-2 text-sm text-text-2">
+      <ol aria-label="The film" className="flex flex-col gap-1">
+        {PHASES.map((name, at) => {
+          if (!isPart(name, at)) return null;
+          const isNow = at === now;
+          const status =
+            at < now || turn.status === "done" ? "done" : running ? "running" : "failed";
+          return (
+            <li
+              key={name}
+              aria-current={isNow && running ? "step" : undefined}
+              className={cx("grid grid-cols-[16px_1fr] gap-2", at > now && "text-text-3")}
+            >
+              {at > now ? <span /> : <StepIcon status={status} open={running} />}
+              {isNow && name === "Filming" && last.status === "running" ? last.text : name}
+            </li>
+          );
+        })}
+      </ol>
+      {running && note && <p>{note}</p>}
+      {why.map((text) => (
+        <Why key={text}>{text}</Why>
+      ))}
+      <Steps steps={steps} open={false} folded />
+    </div>
+  );
+}
+
+function Steps({ steps, open, folded }: { steps: Step[]; open: boolean; folded?: boolean }) {
   const [shown, setShown] = useState(false);
   const failed = steps.filter((s) => s.status === "failed").length;
   const list = (
@@ -235,7 +278,7 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
       ))}
     </ul>
   );
-  if (open || steps.length <= 4) return list;
+  if (!folded && (open || steps.length <= 4)) return list;
   const reasons = [...new Set(steps.flatMap((s) => s.why ?? []))];
   return (
     <div className="flex flex-col gap-1">
@@ -246,9 +289,13 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
         onClick={() => setShown(!shown)}
       >
         <ChevronRight size={14} className={shown ? "rotate-90" : ""} aria-hidden />
-        {steps.length} steps{failed ? `, ${failed} did not work` : ""}
+        {folded
+          ? shown
+            ? "Hide the steps"
+            : "Show the steps"
+          : `${steps.length} steps${failed ? `, ${failed} did not work` : ""}`}
       </button>
-      {shown ? list : reasons.map((why) => <Why key={why}>{why}</Why>)}
+      {shown ? list : !folded && reasons.map((why) => <Why key={why}>{why}</Why>)}
     </div>
   );
 }

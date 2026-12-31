@@ -62,3 +62,15 @@ Voices, video clips, and transcripts in other languages than English still need 
 
 Below the chat, and in Settings, you see how much of your plan is left: for the current 5 hours, and for the
 week. Claude Code says this with every answer, so it costs nothing extra.
+
+## Films from nothing
+
+Ask the chat for "30 seconds about why the sea is salty", and it draws and films every shot on your
+computer, for free. This too works only with `APP_URL` on localhost. Once, before the first film:
+
+1. Install [Docker](https://docs.docker.com/get-docker/) and open it. The films are made in a container that
+   has no internet and cannot see your files.
+2. Run `scripts/install-films` in Picassio's folder. It takes a few minutes and about 2 GB.
+
+A film of 30 seconds takes a while: the chat says how long is left. To change a part, say for example "shot 3
+again, but darker". Only that shot is filmed again, and undo brings the old one back.

@@ -15,7 +15,7 @@ const AT_ONCE = 3;
 /** Nobody should agree to more than this with one press. */
 const MOST_USD = 50;
 /** A voice reads about this many letters in a second. */
-const LETTERS_A_SECOND = 15;
+export const LETTERS_A_SECOND = 15;
 
 /** Up to the next ten cents, so that the number on the button is easy to read. */
 export const roundUp = (usd: number) => Math.ceil(Math.round(usd * 1000) / 100) / 10;

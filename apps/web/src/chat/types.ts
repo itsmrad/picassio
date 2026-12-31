@@ -10,8 +10,16 @@ export type Attachment =
 /** `edit` changes the project. `propose` shows the change first. */
 export type Mode = "edit" | "propose";
 
+/** What a person sees of the making of a film. */
+export const PHASES = ["Words", "Pictures", "Filming", "Sound"] as const;
+export type Phase = (typeof PHASES)[number];
+
 export interface Step {
   id: string;
+  /** Of the film that it is a part of. */
+  phase?: Phase;
+  /** Shown until the answer ends. */
+  note?: string;
   /** What is being done, or what came of it: "Removed 14 pauses, 9.2 s shorter". */
   text: string;
   /** `corrected`: it failed, and a later step of the same kind worked. */

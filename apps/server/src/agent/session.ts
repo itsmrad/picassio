@@ -104,6 +104,8 @@ export class EditSession {
   readonly translated = new Map<CaptionLanguage, Translated>();
   /** Every edit so far, in words for people. */
   readonly made: string[] = [];
+  /** Tells the person how far a tool is while it works. */
+  tell?: (text: string) => Promise<void>;
   private transcripts: Transcripts = new Map();
   private edited = false;
   private undoable: number[] | undefined;

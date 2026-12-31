@@ -2,6 +2,7 @@
 // Counts what the table "Engineering facts" in README.md says. Prints it, or writes it with `--write`.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { actAs } from "../apps/server/src/access/current.ts";
 import { agentTools } from "../apps/server/src/agent/tools/index.ts";
 import { LANGUAGE_MODELS } from "../apps/server/src/ai/catalog.ts";
 import { MEDIA_MODELS } from "../apps/server/src/generate/catalog.ts";
@@ -26,13 +27,15 @@ const media = MEDIA_MODELS.filter((model) => !model.old);
 const pages = JSON.parse(read("apps/web/scripts/sizes.json"));
 const kB = (bytes) => `${Math.round(bytes / 1000)} kB`;
 
+const atHome = { APP_URL: "http://localhost" };
+
 const facts = {
   "Lines of TypeScript in the app": lines(files("apps/*/src/*", "packages/*/src/*")),
   "Lines of tests": lines(files("apps/*/test/*", "apps/web/e2e/*", "packages/*/test/*")),
   "Unit and server tests": `${count(unit, TEST)} in ${unit.length} files`,
   "Browser tests": `${count(browser, TEST)} in ${browser.length} files`,
   "Kinds of edit (`Op`)": Op.options.length,
-  "Tools of the chat agent": agentTools({}).length,
+  "Tools of the chat agent": actAs(undefined, () => agentTools({ config: atHome }), true).length,
   "Graphic templates and themes": `${Object.keys(TEMPLATES).length} and ${Object.keys(THEMES).length}`,
   "Music and effects that come with it": SOUNDS.length,
   "Things a style can hold, and ready-made styles": `${FIELD_KEYS.length} and ${PRESETS.length}`,

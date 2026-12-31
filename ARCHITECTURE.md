@@ -502,6 +502,40 @@ sign-in of the computer.
   an answer that was interrupted goes on.
 - Codex sends each paragraph when it is finished, so its text does not appear word by word.
 
+## Films
+
+A film is moving pictures from nothing. The model writes each shot as a small web page, HyperFrames films it
+picture by picture on the user's own computer, and the video becomes an ordinary clip. It is free.
+
+- `films` holds the draft: the lines and pages of all shots, and `shared`, with the figures that are seen in
+  several shots. `film_takes` holds each version that was filmed, with all it was made from. A take never
+  changes. The timeline says which one is shown, so undo needs nothing of its own: `asShown` goes on from the
+  take that is on the timeline. Whether a shot is there, gone, or old is always read from the timeline.
+- Several answers and programs may work on one film. `changeFilm` locks its row for each change, a version is
+  filmed once whoever asks first, and answers put shots on the timeline one after the other.
+- The tools are in `agent/tools/films.ts`. `film_guide` gives the pages of `apps/server/films/guide/`, some
+  copied (NOTICES.md) and some from the image, in our words (`films/guide.ts`). `film_write` saves lines and
+  pages. `film_look` shows six pictures of each shot, what the renderer found, and all shots beside each other.
+  `film_render` films only what is new, refuses what the model has not seen, and swaps the file of a clip in its
+  place, so cuts and effects stay (`agent/tools/film-place.ts`). It also moves and removes shots. A voice or
+  captions change only when something else is said, and what a person took away stays away.
+- A shot is as long as its voice, or as its line takes to read. The page asks `film.at("word")` for the second
+  of a word. `films/image/film.js` is all that a page has ready. Pictures are made out of order, so each may
+  depend on its second only.
+- `films/locked.ts` is the only way to run a page: a container without network, rights, or a place to write,
+  which can read the folder of one shot. The video comes out through stdout, with a largest size and a time
+  limit. There is no other way when Docker is missing: the tools say what to do before anything is written.
+- `film.take` jobs film, with the time that is left in their message. All containers, also those for a look,
+  wait in one line (`films/line.ts`), as long as the cores and the memory of the computer make it.
+- After a crash containers go on alone. They carry the name of their server, which removes them when it starts.
+- Only for whoever asks on the computer that runs the server (`askedHere`), also over `/mcp` and in jobs.
+- Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`. It has to stay
+  off there: the browser in the container runs without a sandbox of its own, so the container is the only wall,
+  and it shares the kernel. Pages of strangers need a virtual machine for each film.
+- `scripts/install-films` builds the image. Its packages are pinned in `apps/server/films/image/`, and its name
+  is a hash of that folder, so after a change there it has to be built again. `FILMS=1 npx vitest run apps/server/test/films-locked.test.ts --maxConcurrency=3`
+  tests hostile pages and licences in the real container.
+
 ## API keys
 
 A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
@@ -603,7 +637,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
+| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports`, `films`, `film_takes` | With the `user` row, or its projects |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
@@ -661,4 +695,5 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
-- The server does not run code written by a model. Anything that must goes to an outside sandbox.
+- Code written by a model runs in one place only: the locked container of films (see Films). Never in the
+  server's own process, and never in our web app.

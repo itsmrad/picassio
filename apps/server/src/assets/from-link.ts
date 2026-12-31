@@ -74,7 +74,7 @@ function stillTheirs(asset: Asset, ownerId: string) {
 
 /** Fetches the video and hands it to the media worker, as the end of an upload does. */
 export async function fetchLink(services: Services, { job, signal, progress }: JobContext) {
-  const { assets, config, database } = services;
+  const { assets, config } = services;
   const { ownerId } = job;
   const { assetId, url } = job.payload as { assetId: string; url: string };
   const find = async () => {
@@ -96,19 +96,9 @@ export async function fetchLink(services: Services, { job, signal, progress }: J
       ...{ ...LIMITS, maxBytes: config.MAX_UPLOAD_BYTES },
       progress: (done) => progress(0.05 + done * 0.9, "Getting the video"),
     });
-    const { size: sizeBytes } = await stat(path);
     await find();
-    const upload = assets.uploadPath(assetId);
-    await mkdir(join(config.DATA_DIR, "uploads"), { recursive: true });
-    await rename(path, upload);
-    await database.db.transaction(async (tx) => {
-      await lockOwner(tx, ownerId);
-      await assets.checkRoom(ownerId, sizeBytes, tx);
-      const mime = MIMES[extname(path)] ?? asset.mime;
-      const change = { name: plainName(title), mime, sizeBytes };
-      const known = stillTheirs(await assets.update(assetId, change, tx), ownerId);
-      await assets.ingest(known, upload, tx);
-    });
+    const mime = MIMES[extname(path)] ?? asset.mime;
+    await handOver(services, asset, path, { name: plainName(title), mime });
     return { assetId };
   } catch (error) {
     if (error instanceof AppError) throw new PermanentError(error.message);
@@ -118,12 +108,35 @@ export async function fetchLink(services: Services, { job, signal, progress }: J
   }
 }
 
+/** Gives a video that was fetched or made to the media worker, for an asset that waits for it. */
+export async function handOver(
+  { assets, config, database }: Services,
+  { id: assetId, ownerId }: Asset,
+  path: string,
+  change: Pick<Partial<Asset>, "name" | "mime"> = {},
+) {
+  const { size: sizeBytes } = await stat(path);
+  const upload = assets.uploadPath(assetId);
+  await mkdir(join(config.DATA_DIR, "uploads"), { recursive: true });
+  await rename(path, upload);
+  await database.db.transaction(async (tx) => {
+    await lockOwner(tx, ownerId);
+    await assets.checkRoom(ownerId, sizeBytes, tx);
+    const known = stillTheirs(await assets.update(assetId, { ...change, sizeBytes }, tx), ownerId);
+    await assets.ingest(known, upload, tx);
+  });
+}
+
 /** Says on the asset why there is no video, also when the job never started. */
-export async function linkStopped({ assets }: Services, job: Job) {
+export async function linkStopped(
+  { assets }: Services,
+  job: Job,
+  stopped = "Fetching this video was stopped.",
+) {
   const assetId = job.payload.assetId as string;
   const asset = await assets.forCleanUp(assetId);
   if (!asset || asset.sizeBytes) return;
   await rm(assets.uploadPath(assetId), { force: true });
-  const error = job.status === "cancelled" ? "Fetching this video was stopped." : job.error;
+  const error = job.status === "cancelled" ? stopped : job.error;
   await assets.update(assetId, { status: "failed", error });
 }

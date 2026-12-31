@@ -1,7 +1,10 @@
+import { askedHere } from "../../access/current.ts";
+import { makesFilms } from "../../env.ts";
 import type { Services } from "../../services.ts";
 import { addMedia, text } from "./adding.ts";
 import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
+import { filmGuide, filmLook, filmRender, filmWrite } from "./films.ts";
 import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
 import { graphic, graphicTemplates } from "./graphics.ts";
 import { videoFromLink } from "./links.ts";
@@ -15,8 +18,8 @@ import { librarySound } from "./sounds.ts";
 import { studyFile } from "./study.ts";
 import type { AgentTool } from "./tool.ts";
 
-/** What helpers can do on this server. The order is fixed, because prompt caches depend on it. */
-export function agentTools(_services: Services): AgentTool[] {
+/** What helpers can do for the request or job in progress. The order is fixed, because prompt caches depend on it. */
+export function agentTools({ config }: Pick<Services, "config">): AgentTool[] {
   return [
     readProject,
     readTranscript,
@@ -44,6 +47,7 @@ export function agentTools(_services: Services): AgentTool[] {
     markers,
     showPlan,
     generateMedia,
+    ...(makesFilms(config) && askedHere() ? [filmGuide, filmWrite, filmLook, filmRender] : []),
     makeClips,
     progress,
     exportVideo,

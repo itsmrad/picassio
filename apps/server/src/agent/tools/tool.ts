@@ -9,6 +9,8 @@ export interface ToolResult {
   text: string;
   /** One line for people. Without it, they see the names of the edits that were made. */
   said?: string;
+  /** For people, to be seen until the answer ends: how long it takes. */
+  note?: string;
   images?: { mime: string; data: Buffer; caption: string }[];
   /** A price for the person to agree to. */
   offer?: ChatOffer;
@@ -27,6 +29,8 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   input: Input;
   /** What a key for a program must be allowed to do. "generate" costs the user money. */
   does: "read" | "edit" | "generate" | "export";
+  /** What a key must be allowed to do, where that is more than what the tool `does` to the project. */
+  needs?: AgentTool["does"];
   /** Only waits, so calls at the same moment wait together instead of one after the other. */
   waits?: boolean;
   /** Also makes projects: a key must be allowed to edit, and not be limited to one project. */

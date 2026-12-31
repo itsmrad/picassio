@@ -101,6 +101,8 @@ const Env = z.object({
   LOCAL_AGENTS: z.stringbool().default(false),
   CLAUDE_PATH: z.string().default("claude"),
   CODEX_PATH: z.string().default("codex"),
+  /** Runs the locked container that films are made in. Or a program that takes the same commands. */
+  FILMS_DOCKER: z.string().default("docker"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(3),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
@@ -118,6 +120,10 @@ export type Config = z.infer<typeof Env> & { AUTH_SECRET: string; ENCRYPTION_KEY
 /** Whether only this computer opens the app at this address. */
 export const isAtHome = (address: string) =>
   ["localhost", "127.0.0.1", "[::1]"].includes(new URL(address).hostname);
+
+/** Films run code that a model wrote, so for now only for people on their own computer. */
+export const makesFilms = ({ NODE_ENV, APP_URL }: Pick<Config, "NODE_ENV" | "APP_URL">) =>
+  NODE_ENV !== "production" && isAtHome(APP_URL);
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   // An empty value in .env means "not set".
