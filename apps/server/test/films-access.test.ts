@@ -106,3 +106,30 @@ test("a shot that somebody elsewhere ordered is not filmed", async () => {
   expect(file.error).toBe("Ask for this shot again on the computer that runs Picassio.");
   expect(containers()).toBe(0);
 });
+
+test("a key that may only read, and a person who may only view, start nothing and change nothing", async () => {
+  const { project, editor, film } = await newFilm();
+  const reader = await connect(ana, ["read"], HERE);
+  expect(await reader.filmTools()).toEqual([]);
+
+  const { email } = (await bob("GET", "/api/auth/get-session")).body.user;
+  const invited = await ana("POST", `/api/projects/${project}/invites`, { email, role: "viewer" });
+  const token = invited.body.link.split("#")[1];
+  expect((await bob("POST", "/api/invites/accept", { token })).status).toBe(200);
+  const viewer = await connect(bob, ["read", "edit"], HERE);
+  const before = await film();
+  rmSync(log, { force: true });
+  for (const [tool, input] of [
+    ["film_look", { project }],
+    ["film_guide", { project, page: "motion" }],
+  ] as const) {
+    const { failed, text } = await viewer.use(tool, input);
+    expect(failed).toBe(true);
+    expect(text).toContain("You can only view this");
+  }
+  expect(containers()).toBe(0);
+  expect(await film()).toEqual(before);
+
+  expect((await editor.use("film_look", { project })).failed).toBe(false);
+  expect((await film()).shots.every(({ seen, picture }) => seen && picture)).toBe(true);
+});

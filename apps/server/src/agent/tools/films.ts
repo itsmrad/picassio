@@ -13,7 +13,9 @@ import {
   type Track,
 } from "@picassio/core";
 import { z } from "zod";
+import { requireRight } from "../../access/project.ts";
 import { Assets } from "../../assets/service.ts";
+import type { Db, Tx } from "../../db/client.ts";
 import type { FilmShot } from "../../db/schema.ts";
 import { AppError, PlainError } from "../../errors.ts";
 import { GUIDES, guidePage } from "../../films/guide.ts";
@@ -23,10 +25,11 @@ import { AT_ONCE, looksOf, NoPlace, WAITS, type Waiting } from "../../films/line
 import { besideEachOther, lookAtShot, needFilms } from "../../films/locked.ts";
 import { drawingTime, missingIn, problemsIn } from "../../films/report.ts";
 import {
+  changeFilm,
   type Film,
   filming,
   listFilms,
-  saveFilm,
+  noteShot,
   startTake,
   type Take,
   takesOf,
@@ -75,9 +78,10 @@ export const filmGuide = defineTool({
     "How to make a film from nothing: moving pictures that you write as pages, and that this computer films for free. Read it before anything else when the user wants a new video, a scene, or an animation, or wants a shot of such a film changed. Without page, the order of the work and all that a shot can use. Then read the pages that fit the film.",
   input: z.object({ page: z.enum(GUIDES).optional() }),
   does: "read",
+  needs: "edit",
   async run(session, { page }, signal) {
     const { services, options } = session;
-    await needFilms(services);
+    await mayFilm(session);
     const text = await guidePage(services, page, waitingOf(session, signal));
     if (page) return { text, said: `Read the guide: ${page}` };
     // What the person brought decides how the film looks, and the model sees it nowhere else.
@@ -93,87 +97,60 @@ export const filmGuide = defineTool({
   },
 });
 
+const Written = z.object({
+  film: FilmName,
+  shape: z.enum(["9:16", "16:9"]).optional().describe("9:16 if you leave it out"),
+  shared: z
+    .object({ page: z.string().max(MAX_PAGE).optional(), change: Change })
+    .optional()
+    .describe(
+      "What every shot begins with: <style> and <script> with each figure that is seen in more than one shot. Made once here, it is the same everywhere",
+    ),
+  shots: z
+    .array(
+      z.object({
+        id: ShotId,
+        line: z.string().max(600).optional().describe("Exactly what is said in this shot"),
+        voice: z.string().optional().describe("The file that says the line, if there is one"),
+        seconds: z
+          .number()
+          .min(0.5)
+          .max(LONGEST_SHOT)
+          .optional()
+          .describe("Only for a shot without a voice that needs another length"),
+        page: z
+          .string()
+          .max(MAX_PAGE)
+          .optional()
+          .describe("What is inside the picture: <style>, elements, <script>"),
+        change: Change,
+      }),
+    )
+    .max(MOST_SHOTS)
+    .default([]),
+  order: z.array(ShotId).max(MOST_SHOTS).optional().describe("All shots, if the order changes"),
+  remove: z.array(ShotId).max(MOST_SHOTS).optional(),
+});
+
 export const filmWrite = defineTool({
   name: "film_write",
   title: "Writing the shots",
   description:
     "Write the shots of a film, or change them. Read film_guide first. Send only what is new or different: a shot that you leave out stays as it is. For a small repair send change, not the whole page again. The length of a shot comes from its voice, or from how long its line takes to read. Then see it with film_look.",
-  input: z.object({
-    film: FilmName,
-    shape: z.enum(["9:16", "16:9"]).optional().describe("9:16 if you leave it out"),
-    shared: z
-      .object({ page: z.string().max(MAX_PAGE).optional(), change: Change })
-      .optional()
-      .describe(
-        "What every shot begins with: <style> and <script> with each figure that is seen in more than one shot. Made once here, it is the same everywhere",
-      ),
-    shots: z
-      .array(
-        z.object({
-          id: ShotId,
-          line: z.string().max(600).optional().describe("Exactly what is said in this shot"),
-          voice: z.string().optional().describe("The file that says the line, if there is one"),
-          seconds: z
-            .number()
-            .min(0.5)
-            .max(LONGEST_SHOT)
-            .optional()
-            .describe("Only for a shot without a voice that needs another length"),
-          page: z
-            .string()
-            .max(MAX_PAGE)
-            .optional()
-            .describe("What is inside the picture: <style>, elements, <script>"),
-          change: Change,
-        }),
-      )
-      .max(MOST_SHOTS)
-      .default([]),
-    order: z.array(ShotId).max(MOST_SHOTS).optional().describe("All shots, if the order changes"),
-    remove: z.array(ShotId).max(MOST_SHOTS).optional(),
-  }),
+  input: Written,
   does: "edit",
   async run(session, input) {
     refuseInReview(session);
     await needFilms(session.services);
-    const old = await findFilm(session, input.film);
-    let shared = input.shared?.page ?? old?.film.shared ?? "";
-    for (const change of input.shared?.change ?? [])
-      shared = replaced("What is shared", shared, change);
-    if (shared) checkPage("What is shared", shared);
-    const shots = new Map((old?.film.shots ?? []).map((shot) => [shot.id, shot]));
-    for (const id of input.remove ?? []) shots.delete(id);
     const problems: string[] = [];
-    for (const { change = [], ...given } of input.shots) {
-      try {
-        const before = shots.get(given.id);
-        const shot = { ...before, ...given, page: given.page ?? before?.page ?? "" };
-        if (given.voice) shot.voice = session.assets.find(given.voice);
-        const name = `Shot ${shot.id}`;
-        for (const one of change) shot.page = replaced(name, shot.page, one);
-        // The lines can come first, because they give the second of every word.
-        if (shot.page || given.page !== undefined) checkPage(name, shot.page);
-        shots.set(shot.id, shot);
-      } catch (error) {
-        if (!(error instanceof AppError)) throw error;
-        problems.push(error.message);
-      }
-    }
-    if (shots.size > MOST_SHOTS)
-      throw new AppError(422, "too_much", `A film has at most ${MOST_SHOTS} shots.`);
-    if (!shots.size) throw new AppError(422, "no_shots", problems.join("\n") || "Send shots.");
-    const order = (input.order ?? []).filter((id) => shots.has(id));
-    const film = await saveFilm(session.services, session.options, {
-      name: input.film,
-      shape: input.shape ?? old?.film.shape ?? "9:16",
-      shared,
-      shots: [...new Set([...order, ...shots.keys()])].map((id) => shots.get(id)!),
-    });
+    const film = await changeFilm(session.services, session.options, input.film, async (row, tx) =>
+      written(session, await asShown(session, row, tx), input, problems),
+    );
     const list = film.shots.map((shot, i) => `- ${told(session, film, shot, i)}`).join("\n");
     return {
       text: [
         problems.length && `These were not saved. Repair them:\n${problems.join("\n")}`,
-        `The film "${film.name}" is ${film.shape} and has these shots:\n${list}`,
+        `The film ${quoted(film.name)} is ${film.shape} and has these shots:\n${list}`,
         "See the new ones with film_look before you film them.",
       ]
         .filter(Boolean)
@@ -182,6 +159,45 @@ export const filmWrite = defineTool({
     };
   },
 });
+
+/** A film after what the model sent. What it cannot be is told in `problems`, and the rest is saved. */
+function written(
+  session: EditSession,
+  film: Film,
+  input: z.output<typeof Written>,
+  problems: string[],
+): Pick<Film, "shape" | "shared" | "shots"> {
+  let shared = input.shared?.page ?? film.shared;
+  for (const change of input.shared?.change ?? [])
+    shared = replaced("What is shared", shared, change);
+  if (shared) checkPage("What is shared", shared);
+  const shots = new Map(film.shots.map((shot) => [shot.id, shot]));
+  for (const id of input.remove ?? []) shots.delete(id);
+  for (const { change = [], ...given } of input.shots) {
+    try {
+      const before = shots.get(given.id);
+      const shot = { ...before, ...given, page: given.page ?? before?.page ?? "" };
+      if (given.voice) shot.voice = session.assets.find(given.voice);
+      const name = `Shot ${shot.id}`;
+      for (const one of change) shot.page = replaced(name, shot.page, one);
+      // The lines can come first, because they give the second of every word.
+      if (shot.page || given.page !== undefined) checkPage(name, shot.page);
+      shots.set(shot.id, shot);
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      problems.push(error.message);
+    }
+  }
+  if (shots.size > MOST_SHOTS)
+    throw new AppError(422, "too_much", `A film has at most ${MOST_SHOTS} shots.`);
+  if (!shots.size) throw new AppError(422, "no_shots", problems.join("\n") || "Send shots.");
+  const order = (input.order ?? []).filter((id) => shots.has(id));
+  return {
+    shape: input.shape ?? film.shape,
+    shared,
+    shots: [...new Set([...order, ...shots.keys()])].map((id) => shots.get(id)!),
+  };
+}
 
 export const filmLook = defineTool({
   name: "film_look",
@@ -193,7 +209,9 @@ export const filmLook = defineTool({
     pages: z.boolean().default(false),
   }),
   does: "read",
-  run(session, input, signal = NEVER) {
+  needs: "edit",
+  async run(session, input, signal = NEVER) {
+    await mayFilm(session);
     const waiting = waitingOf(session, signal);
     return looksOf(session.options.ownerId).in(() => lookAt(session, input, waiting), waiting);
   },
@@ -215,10 +233,9 @@ async function lookAt(
   const empty = chosen.filter(({ shot }) => !shot.page).map(({ shot }) => shot.id);
   if (empty.length) throw refuse(`Write the pages of these first: ${empty.join(", ")}.`);
   if (!chosen.length) return { text: "You have seen all shots as they are now. Film them." };
-  await needFilms(services);
   const looks: { id: string; seconds: number; sheet?: Buffer; notes: string[]; page: string }[] =
     [];
-  const seen = new Map<string, Pick<FilmShot, "seen" | "picture" | "draws">>();
+  const seen = new Map<string, Partial<FilmShot>>();
   const toSee = [...chosen];
   const look = async () => {
     while (toSee.length && (!looks.length || !patience.aborted)) {
@@ -244,7 +261,9 @@ async function lookAt(
           ],
         });
         const picture = small.toString("base64");
-        seen.set(shot.id, { picture, draws, ...(!missing.length && { seen: hashOf(made) }) });
+        const note = { picture, draws, ...(!missing.length && { seen: hashOf(made) }) };
+        seen.set(shot.id, note);
+        await noteShot(services, options, film.name, shot.id, note);
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof NoPlace) {
@@ -259,7 +278,6 @@ async function lookAt(
   await Promise.all(Array.from({ length: LOOKS_AT_ONCE }, look));
   if (!looks.length) throw new NoPlace();
   const shots = film.shots.map((shot) => ({ ...shot, ...seen.get(shot.id) }));
-  if (seen.size) await saveFilm(services, options, { ...film, shots });
   const strip = await stripOf(session, film, shots, signal);
   const place = new Map(film.shots.map(({ id }, i) => [id, i]));
   looks.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
@@ -313,7 +331,11 @@ export const filmRender = defineTool({
   async run(session, input, signal = NEVER) {
     refuseInReview(session);
     const { services, options } = session;
-    const { film, takes } = await filmCalled(session, input.film);
+    await filmCalled(session, input.film);
+    const film = await changeFilm(services, options, input.film, (row, tx) =>
+      asShown(session, row, tx),
+    );
+    const takes = await takesOf(services.database.db, film);
     const wanted = film.shots
       .filter(({ id }) => !input.shots || input.shots.includes(id))
       .map((shot) => ({ shot, made: madeOf(session, film, shot) }))
@@ -366,10 +388,9 @@ export const filmRender = defineTool({
         const what = ready.map(({ shot }) => shot.id).join(", ");
         changes = await session.edit(`Film ${what}`, draft.ops);
         for (const { shot, hash } of ready) {
-          shot.placed = hash;
+          await noteShot(services, options, film.name, shot.id, { placed: hash });
           placed.push(shot.id);
         }
-        await saveFilm(services, options, film);
       }
       left = left.filter((one) => fileOf(one)?.status === "processing");
       if (!left.length || Date.now() > until) break;
@@ -403,6 +424,12 @@ export const filmRender = defineTool({
     };
   },
 });
+
+/** Before the first container, because whoever may only view would use this computer for nothing. */
+async function mayFilm({ services, options }: EditSession) {
+  await requireRight(services.database.db, options.ownerId, options.projectId, "edit");
+  await needFilms(services);
+}
 
 /** A program that waits too long gets nothing at all. */
 const waitingOf = ({ options, tell }: EditSession, signal = NEVER) => ({
@@ -689,13 +716,11 @@ function told(session: EditSession, film: Film, shot: FilmShot, i: number) {
  * A film with its shots as the person sees them: where undo brought back an older version, the work
  * goes on from that one. A draft that is not filmed yet is newer than what is on the timeline.
  */
-async function findFilm(session: EditSession, name: string) {
-  const found = (await listFilms(session.services, session.options)).find((f) => f.name === name);
-  if (!found) return undefined;
-  const takes = await takesOf(session.services, found);
-  let { shared } = found;
-  const shots = found.shots.map((shot): FilmShot => {
-    const isDraft = !shot.placed || shot.placed !== hashNow(session, found, shot);
+async function asShown(session: EditSession, film: Film, db: Db | Tx): Promise<Film> {
+  const takes = await takesOf(db, film);
+  let { shared } = film;
+  const shots = film.shots.map((shot): FilmShot => {
+    const isDraft = !shot.placed || shot.placed !== hashNow(session, film, shot);
     const shown = clipsOf(session.doc, takes, shot.id).map(
       ({ clip }) => takes.find((t) => t.assetId === clip.assetId)!,
     );
@@ -706,7 +731,7 @@ async function findFilm(session: EditSession, name: string) {
     shared = made.shared;
     return { id: shot.id, line, voice, seconds, page, seen: hash, placed: hash };
   });
-  return { film: { ...found, shared, shots }, takes };
+  return { ...film, shared, shots };
 }
 
 function hashNow(session: EditSession, film: Film, shot: FilmShot) {
@@ -719,11 +744,15 @@ function hashNow(session: EditSession, film: Film, shot: FilmShot) {
 }
 
 async function filmCalled(session: EditSession, name: string) {
-  const found = await findFilm(session, name);
-  if (found) return found;
-  const names = (await listFilms(session.services, session.options)).map((f) => `"${f.name}"`);
-  const text = names.length
-    ? `The films here are ${names.join(", ")}.`
+  const { database } = session.services;
+  const all = await listFilms(session.services, session.options);
+  const found = all.find((film) => film.name === name);
+  if (found) {
+    const film = await asShown(session, found, database.db);
+    return { film, takes: await takesOf(database.db, film) };
+  }
+  const text = all.length
+    ? `The films here are ${all.map((film) => quoted(film.name)).join(", ")}.`
     : "Write it with film_write.";
-  throw new AppError(404, "not_found", `There is no film "${name}". ${text}`);
+  throw new AppError(404, "not_found", `There is no film ${quoted(name)}. ${text}`);
 }

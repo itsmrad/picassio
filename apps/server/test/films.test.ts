@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Clip, clipEnd } from "@picassio/core";
@@ -8,6 +8,7 @@ import { EditSession } from "../src/agent/session.ts";
 import { secondsLeft } from "../src/agent/tools/films.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
+import { listFilms } from "../src/films/store.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -19,6 +20,8 @@ let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
 const folder = mkdtempSync(join(tmpdir(), "picassio-test-docker-"));
 const log = join(folder, "log");
+/** While this file is there, nothing in a container gets done. */
+const hold = join(folder, "hold");
 
 beforeAll(async () => {
   server = await testServer({ FILMS_DOCKER: DOCKER });
@@ -30,7 +33,9 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.unstubAllEnvs();
   vi.stubEnv("FAKE_DOCKER_LOG", log);
+  vi.stubEnv("FAKE_DOCKER_HOLD", hold);
   rmSync(log, { force: true });
+  rmSync(hold, { force: true });
   server.services.config.FILMS_DOCKER = DOCKER;
 });
 afterAll(async () => {
@@ -40,10 +45,13 @@ afterAll(async () => {
 });
 
 /** How many shots were filmed since the test began. */
-const timesFilmed = () =>
-  readFileSync(log, "utf8")
-    .split("\n")
-    .filter((line) => line.includes('"film"')).length;
+const timesFilmed = () => used('"film"');
+const used = (what: string) =>
+  existsSync(log)
+    ? readFileSync(log, "utf8")
+        .split("\n")
+        .filter((line) => line.includes(what)).length
+    : 0;
 
 const newProject = async () => (await server.services.projects.create(ownerId, "Sea")).id;
 
@@ -184,7 +192,32 @@ test("a changed shot is filmed alone, and keeps its place, cuts, and effects; un
   expect(text).toContain(page("green"));
   rmSync(log);
   await back.run("film_render");
-  expect(() => timesFilmed()).toThrow();
+  expect(timesFilmed()).toBe(0);
+});
+
+test("what another chat writes while shots are looked at or filmed is not lost", async () => {
+  const { projectId } = await filmed();
+  const pageOf = async (id: string) => {
+    const [film] = await listFilms(server.services, { ownerId, projectId });
+    return film!.shots.find((shot) => shot.id === id)!.page;
+  };
+  const one = await message(projectId);
+  await one.run("film_write", { shots: [{ id: "one", page: page("black") }] });
+  for (const [tool, colour] of [
+    ["film_look", "yellow"],
+    ["film_render", "pink"],
+  ] as const) {
+    rmSync(log, { force: true });
+    writeFileSync(hold, "");
+    const working = one.run(tool, { shots: ["one"] });
+    await until(async () => used("begins") > 0);
+    const other = await message(projectId);
+    await other.run("film_write", { shots: [{ id: "two", page: page(colour) }] });
+    rmSync(hold);
+    await working;
+    expect(await pageOf("two")).toBe(page(colour));
+  }
+  expect(await pageOf("one")).toBe(page("black"));
 });
 
 test("a longer line makes room for itself, and a new shot goes between its neighbours", async () => {

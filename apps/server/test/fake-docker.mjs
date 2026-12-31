@@ -25,6 +25,9 @@ if (args[0] === "info") {
 } else if (args[0] === "run") {
   note("begins");
   process.on("exit", () => note("ends"));
+  // As long as this file is there, everything takes longer.
+  const hold = process.env.FAKE_DOCKER_HOLD;
+  while (hold && existsSync(hold)) await new Promise((resolve) => setTimeout(resolve, 50));
   const folder = args.find((a) => a.startsWith("type=bind"))?.match(/src=([^,]+)/)[1];
   const what = args.slice(args.findIndex((a) => a.startsWith("picassio-films:")) + 1);
   const picture = (colour, size) =>

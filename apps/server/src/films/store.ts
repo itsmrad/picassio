@@ -1,7 +1,8 @@
 import { newId } from "@picassio/core";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { may, requireRight } from "../access/project.ts";
-import { films, filmTakes } from "../db/schema.ts";
+import type { Db, Tx } from "../db/client.ts";
+import { type FilmShot, films, filmTakes } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { hashOf, type Made, SIZES } from "./index-page.ts";
 
@@ -23,29 +24,40 @@ export const listFilms = ({ database }: Needs, { ownerId, projectId }: Place): P
     .where(and(eq(films.projectId, projectId), may(ownerId, "read", films.projectId)))
     .orderBy(desc(films.updatedAt), films.name);
 
-// shortcut: two answers that write the same film at once keep the shots of the last one, until films
-// are edited by several people. Then save shot by shot.
-export const saveFilm = (
+/**
+ * Changes a film as it is at this moment, while nobody else can. Several answers and programs may
+ * write, look at, and film the same one.
+ */
+export const changeFilm = (
   { database }: Needs,
   { ownerId, projectId }: Place,
-  { name, shape, shared, shots }: Pick<Film, "name" | "shape" | "shared" | "shots">,
+  name: string,
+  change: (film: Film, tx: Tx) => Promise<Partial<Pick<Film, "shape" | "shared" | "shots">>>,
 ): Promise<Film> =>
   database.db.transaction(async (tx) => {
     await requireRight(tx, ownerId, projectId, "edit");
+    const empty = { id: newId("flm"), projectId, name, shape: "9:16" as const, shots: [] };
+    await tx.insert(films).values(empty).onConflictDoNothing();
+    const isIt = and(eq(films.projectId, projectId), eq(films.name, name));
+    const [film] = await tx.select().from(films).where(isIt).for("update");
     const [saved] = await tx
-      .insert(films)
-      .values({ id: newId("flm"), projectId, name, shape, shared, shots })
-      .onConflictDoUpdate({
-        target: [films.projectId, films.name],
-        set: { shape, shared, shots, updatedAt: new Date() },
-      })
+      .update(films)
+      .set({ ...(await change(film!, tx)), updatedAt: new Date() })
+      .where(isIt)
       .returning();
     return saved!;
   });
 
+/** Notes something about one shot. All else in the film stays as others have written it meanwhile. */
+export const noteShot = (needs: Needs, place: Place, film: string, id: string, note: Note) =>
+  changeFilm(needs, place, film, async ({ shots }) => ({
+    shots: shots.map((shot) => (shot.id === id ? { ...shot, ...note } : shot)),
+  }));
+type Note = Partial<Pick<FilmShot, "seen" | "picture" | "draws" | "placed">>;
+
 /** Every version of the shots of a film that was filmed, the oldest first. */
-export const takesOf = ({ database }: Needs, film: Film): Promise<Take[]> =>
-  database.db
+export const takesOf = (db: Db | Tx, film: Film): Promise<Take[]> =>
+  db
     .select()
     .from(filmTakes)
     .where(eq(filmTakes.filmId, film.id))
