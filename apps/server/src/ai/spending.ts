@@ -237,6 +237,12 @@ export class Spending {
     return total(this.database.db, eq(usage.budgetId, budgetId));
   }
 
+  /** Without what is only set aside, or still being worked on. */
+  spentIn(runIds: string[]) {
+    const over = inArray(usage.status, ["spent", "unknown"]);
+    return total(this.database.db, and(inArray(usage.runId, runIds), over)!);
+  }
+
   /** Whether calls are under way whose real price is not known yet. */
   async isWaiting(budgetId: string): Promise<boolean> {
     const open = inArray(usage.status, ["reserved", "sent"]);

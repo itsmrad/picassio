@@ -52,8 +52,11 @@ You can also turn the sound off and lay a separate [voice](generate.md#voices), 
 
 ## What it costs
 
-Modal counts seconds: about $0.20 for a clip of 5 seconds. The computer starts for the first clip and stops
-half a minute after the last one, so each clip right after another costs about half. While nothing is made, it costs
-nothing.
+Modal counts seconds: about $0.20 for a clip of 5 seconds. Up to three clips are made at the same time, each on a
+computer of its own. A computer stops half a minute after its last clip, so a clip right after another costs about half.
+While nothing is made, it costs nothing. If you set it up before 28 December 2026, run `modal deploy
+deploy/modal/video.py` again: the older version makes one clip at a time.
+
+When you press Stop, clips that wait for a computer are not made and cost nothing.
 
 To remove it: `modal app stop picassio-video`.

@@ -352,7 +352,9 @@ test("a try that was about to hand in its picture lets the one that took over do
     // The first shot whose picture is complete stands still right before it is handed in. Not a voice:
     // it cannot be asked for again, so nobody takes it over.
     const { stack = "" } = new Error();
-    const handsIn = stack.includes("Generate.make ") && !stack.includes("spending");
+    // Two others are begun there: for the money, and to save that the picture is ordered.
+    const isOther = stack.includes("spending") || stack.includes("at save ");
+    const handsIn = stack.includes("Generate.make ") && !isOther;
     if (!held && handsIn && making.getStore() === "image" && ordered("image").length > 3) {
       held = true;
       waiting.resolve();

@@ -12,6 +12,8 @@ export interface ToolResult {
   images?: { mime: string; data: Buffer; caption: string }[];
   /** A price for the person to agree to. */
   offer?: ChatOffer;
+  /** A picture or a clip that the person sees too. */
+  file?: string;
 }
 
 /** One thing a helper can do. The chat, and programs connected from outside, use the same list. */
