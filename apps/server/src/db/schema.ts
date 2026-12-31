@@ -917,6 +917,8 @@ export const runs = pgTable(
     maxParallel: integer("max_parallel").notNull(),
     /** API key that started or last continued it. New steps count against that key's limit. */
     keyId: text("key_id"),
+    /** As in `jobs`, for whoever started or last continued it. */
+    askedHere: boolean("asked_here").notNull().default(false),
     /** Steps whose results the person has not read yet, while the status is `review`. */
     reviewSteps: jsonb("review_steps").$type<string[]>().notNull().default([]),
     /** Asking twice with the same key returns the first run. */

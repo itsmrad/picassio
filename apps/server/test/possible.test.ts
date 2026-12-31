@@ -3,17 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
-import { findProgram } from "../src/agent/programs.ts";
+import { actAs } from "../src/access/current.ts";
 import { viewerOf } from "../src/agent/viewer.ts";
+import { Ai } from "../src/ai/ai.ts";
+import type { LinkedQuestion } from "../src/ai/linked.ts";
 import { loadConfig } from "../src/env.ts";
 import { type CloseLook, impossibleIn, lookClosely, momentsOf } from "../src/films/possible.ts";
 import { Ffmpeg } from "../src/media/ffmpeg.ts";
 
 const NEVER = new AbortController().signal;
-const config = loadConfig({
-  CLAUDE_PATH: join(import.meta.dirname, "fixtures/fake-program.mjs"),
-  LOCAL_AGENTS: "true",
-});
+const config = loadConfig({});
 const ffmpeg = new Ffmpeg(config);
 let folder: string;
 beforeAll(async () => {
@@ -71,15 +70,27 @@ test("a fault is told with its seconds, also when the numbers of its pictures ar
 });
 
 test("Claude Code gets the pictures in a run of its own, with the model that sees best", async () => {
-  const viewer = (id: string) =>
-    viewerOf({ config } as never, {} as never, id, {
-      ...{ program: findProgram(config, id)!, own: null },
-    });
-  const seen = await viewer("local/claude-code/haiku")!({
+  const asked: LinkedQuestion[] = [];
+  const model = { label: "Sonnet", tier: "balanced" as const, contextTokens: 150_000 };
+  const price = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+  const linked = {
+    models: [{ id: "local/claude-code/sonnet", ...model, price }],
+    problem: async () => null,
+    answer: async (_: string, question: LinkedQuestion) => {
+      asked.push(question);
+      return 'I counted. {"faults":[]}';
+    },
+  };
+  const ai = new Ai({} as never, config, {} as never, linked);
+  const spend = { ownerId: "ana", purpose: "chat" };
+  const question = {
     ...{ rules: "Look.", request: "What is it?", images: [Buffer.from("a"), Buffer.from("b")] },
-    schema: z.object({ pictures: z.number(), asked: z.string(), model: z.string() }),
-    signal: NEVER,
-  });
-  expect(seen).toEqual({ pictures: 2, asked: "What is it?", model: "sonnet" });
-  expect(viewer("local/codex")).toBeUndefined();
+    ...{ schema: z.object({ faults: z.array(z.string()) }), signal: NEVER },
+  };
+  const viewer = viewerOf(ai, spend, "local/claude-code/haiku")!;
+  expect(await actAs(undefined, () => viewer(question), true)).toEqual({ faults: [] });
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toMatchObject({ model: "local/claude-code/sonnet", rules: "Look." });
+  expect(asked[0]!.request.map(String)).toEqual(["a", "b", "What is it?"]);
+  expect(viewerOf(ai, spend, "local/codex")).toBeUndefined();
 });

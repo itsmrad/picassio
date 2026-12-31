@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { askedHere } from "../access/current.ts";
+import { type LinkedQuestion, linkedElsewhere, type Shown } from "../ai/linked.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 
@@ -66,6 +68,13 @@ interface Printed {
   };
 }
 
+interface Asked {
+  model?: string;
+  effort?: LinkedQuestion["effort"];
+  /** The request comes as a line of JSON, because there are pictures in it. */
+  withPictures?: boolean;
+}
+
 export interface Program {
   /** Takes the place of a model's id. */
   id: string;
@@ -82,20 +91,14 @@ export interface Program {
   /** More to turn off, for what has no argument. */
   env?: NodeJS.ProcessEnv;
   /** Turns off its own tools, its settings, and its memory, so that it has only ours. */
-  args(
-    toolsUrl: string | undefined,
-    instructions: string,
-    model?: string,
-    withPictures?: boolean,
-  ): string[];
-  /** The request as it reads it, for one that can be given pictures without our tools. */
-  withPictures?(prompt: string, jpegs: Buffer[]): string;
+  args(toolsUrl: string | undefined, instructions: string, more?: Asked): string[];
   hear(printed: Printed): Heard | undefined;
 }
 
+export const CLAUDE_CODE = "local/claude-code";
 const PROGRAMS: Program[] = [
   {
-    id: "local/claude-code",
+    id: CLAUDE_CODE,
     name: "Claude Code",
     path: "CLAUDE_PATH",
     // Its own short names, which always mean the newest of each.
@@ -108,7 +111,7 @@ const PROGRAMS: Program[] = [
     tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
     // It reads files named "@/like/this" in a request, even without any tools.
     env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1", MCP_TOOL_TIMEOUT: `${TOOL_SECONDS}000` },
-    args: (url, instructions, model, withPictures) => [
+    args: (url, instructions, { model, effort = "medium", withPictures } = {}) => [
       "-p",
       ...(withPictures ? ["--input-format", "stream-json"] : []),
       ...(model ? ["--model", model] : []),
@@ -116,7 +119,7 @@ const PROGRAMS: Program[] = [
       ...["--tools", "", "--allowedTools", "mcp__picassio", "--permission-mode", "dontAsk"],
       ...["--setting-sources", "", "--disable-slash-commands", "--no-chrome"],
       "--no-session-persistence",
-      ...["--effort", "medium", "--system-prompt", instructions],
+      ...["--effort", effort, "--system-prompt", instructions],
       ...["--strict-mcp-config", "--mcp-config"],
       JSON.stringify({
         mcpServers: url
@@ -124,14 +127,6 @@ const PROGRAMS: Program[] = [
           : {},
       }),
     ],
-    withPictures: (text, jpegs) => {
-      const images = jpegs.map((jpeg) => ({
-        type: "image",
-        source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") },
-      }));
-      const content = [...images, { type: "text", text }];
-      return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
-    },
     hear({ type, subtype, tools, event, is_error, api_error_status, result, rate_limit_info }) {
       if (type === "system" && subtype === "init") {
         const others = tools?.some((name) => !name.startsWith("mcp__picassio__"));
@@ -267,6 +262,8 @@ function environment(extra: NodeJS.ProcessEnv = {}) {
   };
 }
 
+/** Whether this is why it cannot answer. */
+export const isMissing = (program: Program, why: string | null) => why === missing(program);
 const missing = ({ name }: Program) => `${name} is not installed on this computer.`;
 const signedOut = ({ name, tokenEnv }: Program) =>
   `${name} is not signed in. Open it in a terminal and sign in${tokenEnv ? ", or add a token in Settings" : ", and come back"}.`;
@@ -349,16 +346,20 @@ interface Task {
   /** Null: the sign-in of this computer. */
   own: OwnToken | null;
   instructions: string;
-  prompt: string;
-  /** JPEG files, only for a program with `withPictures`. */
-  images?: Buffer[];
+  /** Only Claude Code takes pictures. */
+  prompt: string | Shown[];
+  effort?: LinkedQuestion["effort"];
   signal: AbortSignal;
   say(text: string, starts: boolean): void;
 }
 
 /** Lets a program write one answer. Ends when it is done, and throws when it could not. */
 export async function runProgram(program: Program, config: Config, task: Task) {
-  const { tools, own, instructions, prompt, images, signal, say } = task;
+  const { tools, own, instructions, prompt, effort, signal, say } = task;
+  // Asked before too, so that a person hears it sooner. This is the only way to a subscription.
+  if (!askedHere()) throw linkedElsewhere(program.name);
+  const withPictures =
+    typeof prompt !== "string" && prompt.some((part) => typeof part !== "string");
   signal.throwIfAborted();
   const started = performance.now();
   // An empty folder, so that it finds nobody's files or instructions around it.
@@ -368,7 +369,7 @@ export async function runProgram(program: Program, config: Config, task: Task) {
     await mkdir(cwd);
     const child = spawn(
       config[program.path],
-      program.args(tools?.url, instructions, program.model, !!images),
+      program.args(tools?.url, instructions, { model: program.model, effort, withPictures }),
       {
         cwd,
         env: environment({
@@ -418,10 +419,9 @@ export async function runProgram(program: Program, config: Config, task: Task) {
         setTimeout(() => child.stdout.destroy(), CLOSE_WITHIN_MS).unref();
       });
     });
-    const request = harmless(prompt);
     child.stdin
       .on("error", () => {})
-      .end(images ? program.withPictures!(request, images) : request);
+      .end(withPictures ? asLine(prompt as Shown[]) : asText(prompt));
     createInterface({ input: child.stdout }).on("line", (line) => {
       if (!ended) silence.refresh();
       const heard = read(program, line);
@@ -457,6 +457,25 @@ export async function runProgram(program: Program, config: Config, task: Task) {
   } finally {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 });
   }
+}
+
+const asText = (prompt: string | Shown[]) =>
+  harmless(typeof prompt === "string" ? prompt : prompt.join("\n"));
+
+/** One message of a person, in the form that Claude Code reads pictures in. */
+function asLine(prompt: Shown[]): string {
+  const content = prompt.map((part) =>
+    typeof part === "string"
+      ? { type: "text", text: harmless(part) }
+      : {
+          type: "image",
+          source: {
+            ...{ type: "base64", media_type: "image/jpeg" },
+            data: Buffer.from(part).toString("base64"),
+          },
+        },
+  );
+  return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
 }
 
 function read(program: Program, line: string) {

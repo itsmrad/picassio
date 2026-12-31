@@ -88,11 +88,10 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       runId: message.groupId!,
       runLimitUsd: TURN_LIMIT_USD,
     };
-    const own = program ? await services.programTokens.find(job.ownerId, program) : null;
     session = await EditSession.open(services, {
       ownerId: job.ownerId,
       projectId: chat.projectId,
-      viewer: viewerOf(services, context, message.model!, program && { program, own }),
+      viewer: viewerOf(services.ai, context, message.model!),
       groupId: message.groupId!,
       jobId: job.id,
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,

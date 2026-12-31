@@ -1,41 +1,27 @@
+import type { Ai } from "../ai/ai.ts";
 import type { SpendContext } from "../ai/spending.ts";
 import type { Viewer } from "../films/possible.ts";
-import type { Services } from "../services.ts";
-import { ask, read } from "../studio/ask.ts";
-import { type OwnToken, type Program, runProgram } from "./programs.ts";
+import { ask } from "../studio/ask.ts";
+import { CLAUDE_CODE } from "./programs.ts";
 
 const MAX_OUTPUT_TOKENS = 6000;
-/** Of Claude Code. In 24 clips, Haiku missed 2 of 12 faults and Sonnet none. Opus uses a plan faster. */
-const LOOKS_BEST = "sonnet";
+/** In 24 clips, Haiku missed 2 of 12 faults and Sonnet none. Opus uses a plan faster. */
+const SEES_BEST = `${CLAUDE_CODE}/sonnet`;
 
 /**
  * Somebody who looks at pictures and knows nothing of the chat, so that nobody judges their own work. It is a run
  * of its own, paid as the chat is. Undefined for a program that cannot be given pictures.
  */
-export function viewerOf(
-  { ai, config }: Pick<Services, "ai" | "config">,
-  spend: SpendContext,
-  model: string,
-  program?: { program: Program; own: OwnToken | null },
-): Viewer | undefined {
-  if (!program)
-    return async ({ rules, request, images, schema, signal }) => {
-      const question = { ai, spend, model, rules, request, images, schema, signal };
-      const { value } = await ask({
-        ...{ ...question, effort: "medium", maxOutputTokens: MAX_OUTPUT_TOKENS },
-      });
-      return value ?? undefined;
+export function viewerOf(ai: Ai, spend: SpendContext, chosen: string): Viewer | undefined {
+  const isClaude = chosen === CLAUDE_CODE || chosen.startsWith(`${CLAUDE_CODE}/`);
+  if (chosen.startsWith("local/") && !isClaude) return undefined;
+  const model = isClaude ? SEES_BEST : chosen;
+  return async (question) => {
+    const settings = {
+      effort: "medium" as const,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      fallbacks: [],
     };
-  if (!program.program.withPictures) return undefined;
-  const viewer = { ...program.program, model: LOOKS_BEST };
-  return async ({ rules, request, images, schema, signal }) => {
-    let answer = "";
-    await runProgram(viewer, config, {
-      ...{ own: program.own, instructions: rules, prompt: request, images, signal },
-      say: (text) => {
-        answer += text;
-      },
-    });
-    return (await read(answer, { schema })).value ?? undefined;
+    return (await ask({ ai, spend, model, ...settings, ...question })).value ?? undefined;
   };
 }

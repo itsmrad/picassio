@@ -1,6 +1,5 @@
 import type { Ai } from "../ai/ai.ts";
 import { LANGUAGE_MODELS } from "../ai/catalog.ts";
-import type { ProviderId } from "../ai/providers.ts";
 import { AppError } from "../errors.ts";
 import { estimateScenes, type StudioRequest } from "./plan.ts";
 
@@ -44,17 +43,17 @@ const FEW_SCENES = 8;
 export async function chooseSetup(
   request: StudioRequest,
   ownerId: string,
-  ai: Pick<Ai, "describe" | "hasKey">,
+  ai: Pick<Ai, "describe" | "canUse" | "standIn">,
 ): Promise<Setup> {
   const scenes = estimateScenes(request.durationMs);
-  const lead = request.models.lead ?? byTier("strong");
+  const lead = await ai.standIn(ownerId, request.models.lead ?? byTier("strong"));
   const { tier } = await ai.describe(ownerId, lead);
   const [mode, reason] = pick(request.mode, scenes, tier);
   const team = mode === "team";
   /** The usual one, or `other` when this person has no key for it. */
   const usual = async <T>(tier: "balanced" | "fast", other: T) => {
-    const id = byTier(tier);
-    return (await ai.hasKey(ownerId, id.split("/")[0] as ProviderId)) ? id : other;
+    const id = await ai.standIn(ownerId, byTier(tier));
+    return (await ai.canUse(ownerId, id)) ? id : other;
   };
   // The reviewer looks at pictures, and a model that is not in our list may not be able to.
   const canSee = LANGUAGE_MODELS.some((m) => m.id === lead);
@@ -62,7 +61,11 @@ export async function chooseSetup(
     mode,
     reason,
     lead,
-    scenes: request.models.scenes ?? (team ? await usual("fast", lead) : lead),
+    scenes: request.models.scenes
+      ? await ai.standIn(ownerId, request.models.scenes)
+      : team
+        ? await usual("fast", lead)
+        : lead,
     reviewer:
       request.models.reviewer === undefined
         ? team

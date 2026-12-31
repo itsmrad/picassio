@@ -4,7 +4,14 @@ import { madeHere } from "../access/address.ts";
 import { currentKeyId } from "../access/current.ts";
 import { requireScope } from "../access/scope.ts";
 import { isFree } from "../agent/chats.ts";
-import { findProgram, lastLimits, programs, whyUnavailable } from "../agent/programs.ts";
+import {
+  CLAUDE_CODE,
+  findProgram,
+  isMissing,
+  lastLimits,
+  programs,
+  whyUnavailable,
+} from "../agent/programs.ts";
 import { tokenCost } from "../ai/catalog.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { AppError } from "../errors.ts";
@@ -38,6 +45,23 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
     if (!id || !findProgram(config, id) || madeHere(c)) return;
     throw new AppError(403, "other_computer", `${OTHER_COMPUTER} Pick another model.`);
   };
+  /** One that can answer this person now. Claude Code first, because it is already paid for. */
+  const usualModel = async (c: Context, userId: string): Promise<string> => {
+    const own = await Promise.all(
+      (madeHere(c) ? programs(config) : []).map(async (program) => {
+        const tokenOf = (await programTokens.has(userId, program)) ? userId : null;
+        const why = await whyUnavailable(program, config, tokenOf);
+        return { id: program.id, why, isHere: !isMissing(program, why) };
+      }),
+    );
+    const claude = own.find((p) => p.id === CLAUDE_CODE);
+    if (claude?.why === null) return claude.id;
+    const withKey = (await ai.models(userId)).filter((m) => m.available).map((m) => m.id);
+    if (withKey.includes(DEFAULT_MODEL)) return DEFAULT_MODEL;
+    const able = withKey[0] ?? own.find((p) => p.why === null)?.id;
+    // With nothing ready, what Claude Code says helps more than asking for a key.
+    return able ?? (claude?.isHere ? claude.id : DEFAULT_MODEL);
+  };
   return new Hono<AppEnv>()
     .get("/models", requireScope("read", "filtered"), async (c) => {
       const userId = c.get("userId");
@@ -55,11 +79,13 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
             note: program.models ? "The usual model of your plan." : null,
             // How much somebody works is not for an API key to read.
             limits: here && !currentKeyId() ? lastLimits(program, tokenOf) : null,
+            alsoOutsideChat: false,
           };
           const { id, name, models = [] } = program;
           const choices = models.map((m) => ({
             ...usual,
             ...{ id: `${id}/${m.id}`, label: `${name}: ${m.name}`, note: m.note },
+            alsoOutsideChat: !!ai.linked?.models.some((l) => l.id === `${id}/${m.id}`),
           }));
           return [usual, ...choices];
         }),
@@ -75,8 +101,14 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
           : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
         note: null,
         limits: null,
+        alsoOutsideChat: true,
       }));
-      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local.flat()] });
+      const defaultOutsideChat = await ai.standIn(userId, DEFAULT_MODEL);
+      return c.json({
+        default: await usualModel(c, userId),
+        defaultOutsideChat,
+        models: [...models, ...local.flat()],
+      });
     })
     .get(
       "/",
@@ -110,7 +142,7 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
         z
           .strictObject({
             text: z.string().trim().min(1).max(8000),
-            model: model.default(DEFAULT_MODEL),
+            model: model.optional().describe("Left out: the default of GET /chats/models."),
             /** "propose" shows the edits for review instead of making them. */
             mode: z.enum(["apply", "propose"]).default("apply"),
             context: PointedAt.optional(),
@@ -125,8 +157,12 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
       ),
       async (c) => {
         const [userId, input] = [c.get("userId"), c.req.valid("json")];
-        requireThisComputer(c, input.model);
-        const { isNew, ...sent } = await chats.send(c.req.param("id"), userId, input);
+        const chosen = input.model ?? (await usualModel(c, userId));
+        requireThisComputer(c, chosen);
+        const { isNew, ...sent } = await chats.send(c.req.param("id"), userId, {
+          ...input,
+          model: chosen,
+        });
         return c.json(sent, isNew ? 201 : 200);
       },
     )
