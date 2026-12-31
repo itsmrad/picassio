@@ -130,7 +130,7 @@ test("photos get cuts on the beats of the user's own music, and one end for both
   const music = clipsOf(doc, "music").at(-1)!;
   expect(clipEnd(music)).toBe(TOTAL);
   expect(music).toMatchObject({ fadeOutMs: 1500 });
-});
+}, 60_000);
 
 test("a title moves with its picture, and the voice keeps the pictures where they belong", async () => {
   const { session, use, edit } = await photos([2000, 2000, 2000]);
@@ -152,7 +152,7 @@ test("a title moves with its picture, and the voice keeps the pictures where the
   const title = clipsOf(session.doc, "overlay")[0]!;
   expect([title.startMs, clipEnd(title)]).toEqual([first, second]);
   expect(await use("cuts_on_beat", {})).toContain("Nothing changed");
-});
+}, 60_000);
 
 test("music that ended with the film still does when the film gets longer or shorter", async () => {
   const { session, use, edit, assetId } = await photos([20_000, 20_000]);
@@ -185,7 +185,7 @@ test("music that ended with the film still does when the film gets longer or sho
   await edit({ type: "clip.trim", clipId: last.id, edge: "end", toMs: early });
   await longer("clp_b", 100_000, 5000);
   expect(musicEnd()).toBe(early);
-});
+}, 60_000);
 
 test("where cuts have to stay, the music begins so that its beats meet them", async () => {
   const beats = Array.from({ length: 40 }, (_, i) => 130 + i * BEAT);

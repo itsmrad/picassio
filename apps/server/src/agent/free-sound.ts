@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { StockItem } from "../stock/sources.ts";
+import { isNoisy } from "./level.ts";
 import type { EditSession } from "./session.ts";
 import { ASK_EVERY_MS, patienceMs } from "./tools/waiting.ts";
 
@@ -58,7 +59,14 @@ export async function fetchSound(
     for (;;) {
       await session.reloadFiles();
       const asset = session.library.find((a) => a.id === assetId);
-      if (asset?.status === "ready") return { asset, credit: creditOf(item!) };
+      if (asset?.status === "ready") {
+        if (kind !== "music" || !(await isNoisy(session, asset, signal))) {
+          return { asset, credit: creditOf(item!) };
+        }
+        await services.assets.remove(assetId, ownerId);
+        await session.reloadFiles();
+        break;
+      }
       if (asset?.status !== "processing") break;
       if (Date.now() > until) {
         const text = "The sound is still on its way. Wait for it with progress, then try again.";
@@ -67,7 +75,7 @@ export async function fetchSound(
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
   }
-  const text = `No free sound fits "${words}". Try fewer or other words.`;
+  const text = `No free sound fits "${words}". Try once more with fewer or other words. If nothing fits then, leave it out and tell the user in one line: silence is better than a wrong sound.`;
   throw new AppError(404, "not_found", text);
 }
 

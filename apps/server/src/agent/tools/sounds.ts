@@ -29,7 +29,7 @@ const list = (kind: "music" | "effect") =>
 export const librarySound = defineTool({
   name: "library_sound",
   title: "Adding a sound",
-  description: `Add music or a sound effect that comes with Picassio, free for any video. Use it when the user asks for music or a sound and has no file for it. You know only its name and mood, so do not say how it sounds. Music and ambience repeat until the video ends; other effects play once. Music: ${list("music")}. Effects: ${list("effect")}. When the user names another sound of the app, pass that name.`,
+  description: `Add music or a sound effect that comes with Picassio, free for any video. Use it when the user asks for music or a sound and has no file for it. You know only its name and mood, so do not say how it sounds. Music and ambience repeat until the video ends; other effects play once. Add the voice first, then music, then ambience, because each is set under the one before. When no music here fits the mood, add none, and tell the user in one line that the video has no music: silence is better than a wrong sound. Music: ${list("music")}. Effects: ${list("effect")}. When the user names another sound of the app, pass that name.`,
   input: z.object({
     sound: z.string().max(64).describe("Its name from the list, such as easy-stroll"),
     at: Time.optional().describe("When it starts. 0 if not given"),

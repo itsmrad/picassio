@@ -123,6 +123,36 @@ for (const [where, db] of [
   }, 60_000);
 }
 
+for (const beside of ["a voice", "music"] as const) {
+  test(`rain lies far under ${beside}, for however short a time, and is never cut hard`, async () => {
+    const { use, file, hear, clips } = await project();
+    await file("voice.wav", voice(0));
+    if (beside === "a voice") {
+      await use("add_media", { file: "voice.wav", how: "sound", sound: "voice" });
+    } else await use("library_sound", { sound: "easy-stroll", seconds: SECONDS });
+    const other = await hear(beside === "music" ? "music" : "voice");
+    for (const seconds of [3.8, 8]) {
+      await use("library_sound", { sound: "rain", at: 2, seconds });
+      const under = other.lufs - (await hear("sfx")).lufs;
+      expect(under).toBeGreaterThanOrEqual(18);
+      expect(under).toBeLessThanOrEqual(25);
+      const [rain] = clips("sfx");
+      expect(rain!.fadeInMs).toBeGreaterThan(500);
+      expect(rain!.fadeOutMs).toBeGreaterThan(1000);
+      await use("arrange", { action: "delete", clips: ["track:sfx"] });
+    }
+  }, 60_000);
+}
+
+test("noise that is added as music is put far down, and the answer says so", async () => {
+  const { use, file, hear } = await project();
+  await file("tune.wav", `anoisesrc=d=${SECONDS}:c=pink:a=0.3`);
+  const said = await use("add_media", { file: "tune.wav", how: "sound", sound: "music" });
+  expect(said).toContain("sounds like noise, not music");
+  expect((await hear("music")).lufs).toBeLessThan(-33);
+  expect(await use("library_sound", { sound: "easy-stroll" })).not.toContain("like noise");
+}, 60_000);
+
 test("a loud file and a quiet one are as loud as each other once they are added", async () => {
   const { use, file, hear, clips } = await project();
   await file("loud.wav", `sine=440:d=${SECONDS}`);
@@ -291,7 +321,14 @@ test("a sound or a voice that cannot be measured is called a guess", async () =>
 test("the assistant is not offered sounds that are set aside", () => {
   const { description } = agentTools(server.services).find((t) => t.name === "library_sound")!;
   expect(description).toContain("hit-deep");
-  for (const id of ["whoosh-soft", "whoosh-fast", "thud-soft", "traffic"]) {
+  for (const id of [
+    "whoosh-soft",
+    "whoosh-fast",
+    "thud-soft",
+    "traffic",
+    "open-question",
+    "on-the-move",
+  ]) {
     expect(description).not.toContain(id);
   }
 });

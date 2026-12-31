@@ -97,12 +97,22 @@ shown as plain text.
 that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
 the video needs.
 
+The assistant can also look for a sound on the internet: `find_sound` asks `services.stock` for free
+recordings, takes one of the best by chance, and copies it into the project with its licence and credit.
+Music that turns out to be noise is thrown away and another is tried. `agent/music.ts` finds the beats of
+any tune, starts it so that they meet the cuts, and ends it with the video.
+
 When the assistant adds a sound, `agent/level.ts` measures it and the voice it plays with, then sets the
-volume of the clip, with a fade at both ends. Music and ambience end up at least 16 LU under the voice.
-Music is also at least 10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU under
-while someone speaks. Short effects are at least 8 LU under. New captions switch ducking on for a person on
-camera; the answer then names the music to delete and add again, unless a person chose its volume.
-The sounds in `SET_ASIDE` are never chosen for someone, but people can add them.
+volume of the clip, with a fade at both ends. Music ends up at least 20 LU under the voice, and at least
+10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU under while someone speaks.
+Short effects are at least 8 LU under. Ambience, such as rain, is 20 LU under the voice, or under the
+music when nobody speaks. `media/noise.ts` measures whether a file is noise, so rain counts as rain
+wherever it comes from, and the answer says so when noise was added as music.
+
+New captions switch ducking on for a person on camera; the answer then names the music to delete and add
+again, unless a person chose its volume. The sounds in `SET_ASIDE` are never chosen for someone, but
+people can add them. An export brings the sound to -14 LUFS only when more than effects is heard: rain
+alone stays quiet.
 
 ## Jobs
 

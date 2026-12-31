@@ -30,7 +30,7 @@ import {
 } from "./export-settings.ts";
 import { FfmpegError, TO_JPEG } from "./ffmpeg.ts";
 import { type Chip, chipEncoder, isWorthChip } from "./hardware.ts";
-import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
+import { finishSound, hasSound, isLed, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
 import { mostThreads, NoMemory, renderParts, threadsWhenFree } from "./render-pool.ts";
 import type { Part } from "./render-worker.ts";
@@ -483,8 +483,10 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
       ...{ ...range, to: mix, signal },
       onProgress: kind === "audio" ? (done) => progress(done * 0.9, "Mixing sound") : undefined,
     });
+    const normalise =
+      settings.evenLoudness && isLed(doc, range.startMs, range.startMs + range.durationMs);
     const filters = await finishSound(ffmpeg, mix, loudness, {
-      ...{ masterDb: doc.audio.masterGainDb, normalise: settings.evenLoudness, signal },
+      ...{ masterDb: doc.audio.masterGainDb, normalise, signal },
     });
     return ["-af", filters, ...soundEncoder(settings)];
   };
