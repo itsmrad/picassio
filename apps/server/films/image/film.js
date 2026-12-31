@@ -18,7 +18,18 @@
   const drawAll = (t) => {
     for (const draw of draws) draw(t);
   };
-  window.addEventListener("hf-seek", (event) => drawAll(event.detail.time));
+  const canvases = [];
+  window.addEventListener("hf-seek", (event) => {
+    const start = performance.now();
+    drawAll(event.detail.time);
+    if (!window.__isLook) return;
+    // Reading one point waits until the picture is really drawn.
+    for (const canvas of canvases) {
+      const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+      gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    }
+    console.error(`film.js: drawn in ${Math.round(performance.now() - start)} ms`);
+  });
 
   function go(t, start, seconds, from, to, ease = "smooth") {
     if (!EASES[ease]) throw new Error(`There is no ease "${ease}". Use ${Object.keys(EASES)}.`);
@@ -41,6 +52,7 @@
     const parent = typeof place === "string" ? document.querySelector(place) : place;
     if (!parent) throw new Error(`There is no ${place} to paint in.`);
     parent.prepend(canvas);
+    canvases.push(canvas);
     return canvas;
   }
 

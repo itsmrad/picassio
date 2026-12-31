@@ -75,6 +75,15 @@ Also there: `anime` (`splitText`, `svg.createDrawable`, `svg.morphTo`, `svg.crea
 filters and masks. Fonts: Archivo Black, League Gothic, Oswald, Montserrat, Outfit, Playfair Display, EB
 Garamond, Space Mono, Inter.
 
+**Light work.** Each picture is drawn by the processor, 30 for a second of film. `film_look` says when drawing
+one takes too long. Then:
+
+- Land, rock, mountains, buildings: a `PlaneGeometry` or other shape in `film.space`, whose heights are worked out
+  once before the first picture. Never walk along a ray through `clouds`: that is 50 times slower.
+- A ray that walks takes at most 40 steps and asks `noise` once in each. Fine grain comes after the hit, once.
+- Ask `clouds` at most four times for a point, `puff` once. What stands still is SVG or CSS behind it.
+- `sharp` 0.4 instead of 0.7 is three times faster. Soft things look the same.
+
 **A figure that comes back is made once.** Before the shots, write it into `shared` of `film_write`, as a
 function on `film`, and call it in every shot: `film.hero = (place, look) => …`. Drawing it again in
 another shot makes another animal, and people see that at once. The ready octopus of page `3d` is the same

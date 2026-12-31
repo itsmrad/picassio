@@ -229,6 +229,19 @@ test("a shot that asks for a file that is not there is not filmed with a hole", 
   await expect(run("film_render")).rejects.toThrow("You have not seen these as they are now: one");
 });
 
+test("a shot that takes minutes to draw is sent back, and the wait is told from what was measured", async () => {
+  const { run } = await message(await newProject());
+  await run("film_write", { shots: [{ ...SHOTS[0], page: `${page("red")}<!-- heavy: 3000 -->` }] });
+  const { text } = await run("film_look");
+  expect(text).toContain(
+    "Shot one: It takes 12.0 s to draw one picture, so filming this shot takes",
+  );
+  expect(text).not.toContain("film.js: drawn in");
+  expect(text).toMatch(/Filming will take about \d+ min here/);
+  await run("film_write", { shots: [{ ...SHOTS[0], page: page("red") }] });
+  expect((await run("film_look")).text).not.toContain("Make it lighter");
+});
+
 test("without Docker, nobody writes a word before they are told what to do", async () => {
   const { run } = await message(await newProject());
   vi.stubEnv("FAKE_DOCKER", "no image");

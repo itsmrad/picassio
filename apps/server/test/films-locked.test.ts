@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { missingIn } from "../src/agent/tools/films.ts";
+import { drawingTime, missingIn } from "../src/agent/tools/films.ts";
 import { loadConfig } from "../src/env.ts";
 import { filesOf } from "../src/films/index-page.ts";
 import { besideEachOther, filmShot, imageFile, lookAtShot } from "../src/films/locked.ts";
@@ -78,7 +78,11 @@ film.timeline().add(".big", { opacity: [0, 1], duration: 200 }, film.at("hearts"
 film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t, [[0, 0], [1, 540, "over"]]) + film.spring(t) + film.wander(t)));
 </script>`;
     const { checked, sheet, small } = await lookAt(page);
-    expect(JSON.parse(checked).runtime.findings).toEqual([]);
+    const said = JSON.parse(checked).runtime.findings.map(
+      (one: { message: string }) => one.message,
+    );
+    expect(said.filter((text: string) => !text.startsWith("film.js: drawn in"))).toEqual([]);
+    expect(drawingTime(checked)).toBeGreaterThan(0.02);
     expect(missingIn(checked)).toEqual([]);
     expect(sheet.length).toBeGreaterThan(50_000);
     const both = folderOf({ "001.jpg": small, "002.jpg": small });

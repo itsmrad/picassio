@@ -37,6 +37,9 @@ if (args[0] === "info") {
     if (what[0] === "look") {
       const said = page.match(/wrong: ([^<]*)/)?.[1];
       const findings = said ? [{ severity: "error", message: said }] : [];
+      const ms = page.match(/heavy: (\d+)/)?.[1] ?? 100;
+      for (const drawn of [1, 1, 1, ms])
+        findings.push({ severity: "error", message: `film.js: drawn in ${drawn} ms` });
       const url = page.match(/<img src="([^"]*)"/)?.[1];
       if (url) findings.push({ code: "request_failed", severity: "error", message: "Failed", url });
       answer(

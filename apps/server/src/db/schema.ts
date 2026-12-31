@@ -591,6 +591,8 @@ export interface FilmShot {
   /** Which version of it the model has looked at, and one small picture of that, a JPEG in base64. */
   seen?: string;
   picture?: string;
+  /** Seconds for drawing one picture of that version. */
+  draws?: number;
   /** Which version of it was put on the timeline last. */
   placed?: string;
 }
