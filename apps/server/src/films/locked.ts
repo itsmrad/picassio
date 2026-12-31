@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import { AppError, PlainError } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { imageName } from "./image-name.ts";
 import { containers, MOST_CORES, MOST_GB, type Waiting } from "./line.ts";
 
 /**
@@ -31,20 +32,20 @@ const LOCKED = [
   ...["--tmpfs", "/tmp:rw,nosuid,nodev,size=3g,mode=1777", "--log-driver", "none"],
 ];
 const LOOK = { seconds: 90, maxBytes: 30_000_000 };
-const FILM = { seconds: 15 * 60, maxBytes: 2 * 1024 ** 3 };
+const FILM = { seconds: 15 * 60, maxBytes: 500_000_000 };
 const PAGE = { seconds: 30, maxBytes: 200_000 };
 const SOUNDS = { seconds: 45, maxBytes: 60_000_000 };
 /** For the container to end by itself, before it is ended from here. */
 const GRACE_SECONDS = 10;
 const KEPT_LOG = 4000;
 
-const PACKAGE = fileURLToPath(new URL("../../films/image/package.json", import.meta.url));
 const SOUND_MAKER = new URL("../../films/sound.mjs", import.meta.url);
-let image: Promise<string> | undefined;
-const imageName = () => {
-  image ??= readFile(PACKAGE, "utf8").then((text) => `picassio-films:${JSON.parse(text).version}`);
-  return image;
-};
+
+/** On every container: which server started it, so that this one can tidy up after a crash. */
+export const labelOf = ({ DATA_DIR }: Needs["config"]) =>
+  `picassio.films=${createHash("sha256").update(DATA_DIR).digest("hex").slice(0, 16)}`;
+/** Begins the names of what this run of the server starts. */
+const OURS = `picassio-film-${randomBytes(4).toString("hex")}-`;
 
 type Needs = Pick<Services, "config" | "log">;
 const NEVER = new AbortController().signal;
@@ -84,19 +85,37 @@ const collect = (chunks: Buffer[]) =>
     },
   });
 
+const noFilms = (what: string) => new AppError(503, "no_films", `${what}, then say go on.`);
 /** Says in plain words what a person has to do before films can be made here. */
 export async function needFilms({ config }: Pick<Services, "config">): Promise<{ cores: number }> {
   const docker = config.FILMS_DOCKER;
   const { code, text } = await textOf(docker, ["info", "--format", "{{.NCPU}}"]);
   const cores = Number(text.trim());
-  const refuse = (what: string) => new AppError(503, "no_films", `${what}, then say go on.`);
-  if (code === undefined) throw refuse("Films need Docker. Install it, open it");
-  if (code || !cores) throw refuse("Films need Docker, and it is not running. Open it");
+  if (code === undefined) throw noFilms("Films need Docker. Install it, open it");
+  if (code || !cores) throw noFilms("Films need Docker, and it is not running. Open it");
   const found = await textOf(docker, ["image", "inspect", "--format", "ok", await imageName()]);
   if (found.code) {
-    throw refuse("Films are not set up yet. Run scripts/install-films in Picassio's folder once");
+    throw noFilms("Films are not set up yet. Run scripts/install-films in Picassio's folder once");
   }
   return { cores };
+}
+
+/** After a crash, containers go on alone for up to 15 minutes, while their shots are filmed again. */
+export async function removeLeft({ config, log }: Needs) {
+  const docker = config.FILMS_DOCKER;
+  const filter = `label=${labelOf(config)}`;
+  const { text } = await textOf(docker, [
+    "ps",
+    "--all",
+    "--filter",
+    filter,
+    "--format",
+    "{{.Names}}",
+  ]);
+  const left = text.split("\n").filter((name) => name && !name.startsWith(OURS));
+  if (!left.length) return;
+  await textOf(docker, ["rm", "--force", ...left]);
+  log.info({ count: left.length }, "removed film containers of an earlier run");
 }
 
 interface Work {
@@ -120,7 +139,7 @@ async function alone(
   { folder, args, entrypoint, seconds, maxBytes, to, signal = NEVER, heard }: Work,
 ) {
   const { cores } = await needFilms({ config });
-  const name = `picassio-film-${randomBytes(8).toString("hex")}`;
+  const name = OURS + randomBytes(8).toString("hex");
   const late = AbortSignal.timeout((seconds + GRACE_SECONDS) * 1000);
   let size = 0;
   const limited = new Transform({
@@ -135,7 +154,17 @@ async function alone(
     const { code, log: said } = await run(
       config.FILMS_DOCKER,
       [
-        ...["run", "--rm", "--name", name, "--pull", "never", ...LOCKED],
+        ...[
+          "run",
+          "--rm",
+          "--name",
+          name,
+          "--label",
+          labelOf(config),
+          "--pull",
+          "never",
+          ...LOCKED,
+        ],
         ...["--cpus", String(Math.min(MOST_CORES, cores))],
         ...(folder ? ["--mount", `type=bind,src=${folder},dst=/in,readonly`] : []),
         ...(entrypoint ? ["--entrypoint", entrypoint] : []),
@@ -145,7 +174,12 @@ async function alone(
       { signal: AbortSignal.any([signal, late]), heard },
     );
     if (code) {
-      log.warn({ code, said }, "a film container failed");
+      log.warn({ code }, "a film container failed");
+      // Holds words of the page, which are the person's.
+      log.debug({ said }, "what a film container said");
+      // Docker's own code, before any page was opened.
+      if (code === 125)
+        throw noFilms("Docker could not start the container for films. Start Docker again");
       const why =
         code === 124
           ? "It took too long. Draw less in each picture"
@@ -194,8 +228,22 @@ export async function lookAtShot(
   const at = moments.map((moment) => moment.toFixed(2));
   const args = ["look", String(LOOK.seconds), ...at];
   await inContainer(needs, { folder, args, ...LOOK, to: collect(chunks), ...waiting });
-  const { checked, sheet, small } = JSON.parse(Buffer.concat(chunks).toString());
-  return { checked: String(checked), sheet: jpeg(String(sheet)), small: jpeg(String(small)) };
+  const { checked, sheet, small } = answerOf(Buffer.concat(chunks).toString());
+  return { checked, sheet: jpeg(sheet), small: jpeg(small) };
+}
+
+/** `small` is kept in the database, for each shot. */
+const Looked = z.object({
+  checked: z.string().max(5_000_000),
+  sheet: z.string(),
+  small: z.string().max(280_000),
+});
+function answerOf(text: string) {
+  try {
+    return Looked.parse(JSON.parse(text));
+  } catch {
+    throw new PlainError("Its page could not be looked at. Make it simpler.");
+  }
 }
 
 /** The model gets a picture as it is, and nothing here opens it. */

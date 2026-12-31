@@ -76,7 +76,7 @@ const near = (ms: number, wanted: number) => expect(Math.abs(ms - wanted)).toBeL
 
 test("a made sound is loudest on the word of its deed, and what is wrong is said while the rest is there", async () => {
   const { run, answer, effect, names, wordAt, clips, session } = await filmed();
-  expect(answer.said).toBe("Filmed 3 of 3 shots, without a voice");
+  expect(answer.text).toContain("This film has no voice yet");
   const { text } = await run("film_sound", {
     effects: [
       { name: "splash", shot: "one", word: "into", after: 0.2, code: "beep", seconds: 1 },
@@ -144,6 +144,26 @@ test("a shot that is filmed again takes its sounds along, also those after it, a
   const { text } = await last.run("film_render");
   expect(text).toContain('again: Shot two does not say "again"');
   expect(last.names()).toEqual(["fall", "home"]);
+});
+
+test("shots that change places take their sounds along, and those of a removed shot go with it", async () => {
+  const { projectId, run } = await filmed();
+  const seconds = 0.6;
+  await run("film_sound", {
+    effects: [
+      { name: "fall", shot: "one", word: "falls", code: "beep", seconds },
+      { name: "again", shot: "two", word: "again", code: "beep", seconds },
+      { name: "home", shot: "three", word: "home", code: "beep", seconds },
+    ],
+  });
+  const next = await message(projectId);
+  await next.run("film_write", { order: ["two", "three", "one"], remove: ["three"] });
+  await next.run("film_look");
+  await next.run("film_render");
+  expect(next.names()).toEqual(["again", "fall"]);
+  near(beepOf(next.effect("again"), seconds), next.wordAt("again"));
+  near(beepOf(next.effect("fall"), seconds), next.wordAt("falls"));
+  expect(next.effect("fall").startMs).toBeGreaterThan(next.effect("again").startMs);
 });
 
 test("a sound is moved, made anew, and removed by its name, and one that a person deleted stays away", async () => {

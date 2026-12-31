@@ -1,13 +1,18 @@
-import { newId, type ProjectDoc } from "@picassio/core";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { newId } from "@picassio/core";
+import { and, asc, desc, eq, getTableColumns, isNull, ne } from "drizzle-orm";
 import { may, requireRight } from "../access/project.ts";
-import { films, filmTakes } from "../db/schema.ts";
+import type { Db, Tx } from "../db/client.ts";
+import { assets as assetTable, type FilmShot, films, filmTakes } from "../db/schema.ts";
+import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { hashOf, type Made, SIZES } from "./index-page.ts";
 
 export type Film = typeof films.$inferSelect;
-export type Take = typeof filmTakes.$inferSelect;
+/** Without what it was made from, which can be long. `madeFor` reads that. */
+export type Take = Omit<typeof filmTakes.$inferSelect, "made">;
+const { made: _, ...TAKE } = getTableColumns(filmTakes);
 export const TAKE_JOB = "film.take";
+const MOST_FILMS = 20;
 
 type Needs = Pick<Services, "database">;
 interface Place {
@@ -23,43 +28,77 @@ export const listFilms = ({ database }: Needs, { ownerId, projectId }: Place): P
     .where(and(eq(films.projectId, projectId), may(ownerId, "read", films.projectId)))
     .orderBy(desc(films.updatedAt), films.name);
 
-// shortcut: two answers that write the same film at once keep the shots of the last one, until films
-// are edited by several people. Then save shot by shot.
-export const saveFilm = (
+type Draft = Pick<Film, "shape" | "shared" | "shots" | "moved">;
+
+/**
+ * Changes a film as it is at this moment, while nobody else can. Several answers and programs may
+ * write, look at, and film the same one.
+ */
+export const changeFilm = (
   { database }: Needs,
   { ownerId, projectId }: Place,
-  { name, shape, shared, shots }: Pick<Film, "name" | "shape" | "shared" | "shots">,
+  name: string,
+  change: (film: Film, tx: Tx) => Promise<Partial<Draft>>,
 ): Promise<Film> =>
   database.db.transaction(async (tx) => {
     await requireRight(tx, ownerId, projectId, "edit");
+    const empty = { id: newId("flm"), projectId, name, shape: "9:16" as const, shots: [] };
+    await tx.insert(films).values(empty).onConflictDoNothing();
+    if ((await tx.$count(films, eq(films.projectId, projectId))) > MOST_FILMS)
+      throw new AppError(422, "too_much", `A project has at most ${MOST_FILMS} films. Change one.`);
+    const isIt = and(eq(films.projectId, projectId), eq(films.name, name));
+    const [film] = await tx.select().from(films).where(isIt).for("update");
     const [saved] = await tx
-      .insert(films)
-      .values({ id: newId("flm"), projectId, name, shape, shared, shots })
-      .onConflictDoUpdate({
-        target: [films.projectId, films.name],
-        set: { shape, shared, shots, updatedAt: new Date() },
-      })
+      .update(films)
+      .set({ ...(await change(film!, tx)), updatedAt: new Date() })
+      .where(isIt)
       .returning();
     return saved!;
   });
 
+/** Notes something about one shot. All else in the film stays as others have written it meanwhile. */
+export const noteShot = (needs: Needs, place: Place, film: string, id: string, note: Note) =>
+  changeFilm(needs, place, film, async ({ shots }) => ({
+    shots: shots.map((shot) => (shot.id === id ? { ...shot, ...note } : shot)),
+  }));
+type Note = Partial<Pick<FilmShot, "seen" | "picture" | "draws" | "placed" | "effects">>;
+
 /** Every version of the shots of a film that was filmed, the oldest first. */
-export const takesOf = ({ database }: Needs, film: Film): Promise<Take[]> =>
-  database.db
-    .select()
+export const takesOf = (db: Db | Tx, film: Film): Promise<Take[]> =>
+  db
+    .select(TAKE)
     .from(filmTakes)
     .where(eq(filmTakes.filmId, film.id))
     .orderBy(asc(filmTakes.createdAt), asc(filmTakes.id));
 
-/** Begins to film a shot. Its video is among the project's files at once, and gets ready like an upload. */
+/**
+ * Begins to film a shot. Its video is among the project's files at once, and gets ready like an upload.
+ * If this version is filmed already, or somebody else is filming it, that one is the answer.
+ */
 export const startTake = (
   { assets, database, jobs }: Pick<Services, "assets" | "database" | "jobs">,
   { ownerId, projectId }: Place,
   film: Film,
-  shotId: string,
-  made: Made,
+  { shotId, made, runId }: { shotId: string; made: Made; runId?: string },
 ): Promise<Take> =>
   database.db.transaction(async (tx) => {
+    // Whoever asks for the same version at this moment waits here, and then finds ours.
+    await tx.select({ id: films.id }).from(films).where(eq(films.id, film.id)).for("update");
+    const hash = hashOf(made);
+    const isIt = and(
+      ...[eq(filmTakes.filmId, film.id), eq(filmTakes.shotId, shotId), eq(filmTakes.hash, hash)],
+      ...[isNull(assetTable.deletedAt), ne(assetTable.status, "failed")],
+    );
+    const [known] = await tx
+      .select(TAKE)
+      .from(filmTakes)
+      .innerJoin(assetTable, eq(assetTable.id, filmTakes.assetId))
+      .where(isIt)
+      .orderBy(desc(filmTakes.createdAt))
+      .limit(1);
+    if (known) return known;
+    // How large it gets is not known yet, but whoever is full hears it before the filming.
+    await assets.checkRoom(ownerId, 1, tx);
     const asset = await assets.create(
       {
         ...{ ownerId, projectId, name: `${film.name}: ${shotId}`, kind: "video" },
@@ -68,20 +107,18 @@ export const startTake = (
       },
       tx,
     );
-    const [take] = await tx
-      .insert(filmTakes)
-      .values({
-        ...{ id: newId("tak"), filmId: film.id, shotId, assetId: asset.id },
-        ...{ hash: hashOf(made), made },
-      })
-      .returning();
-    const payload = { assetId: asset.id };
+    const values = { id: newId("tak"), filmId: film.id, shotId, assetId: asset.id, hash, made };
+    const [take] = await tx.insert(filmTakes).values(values).returning(TAKE);
+    const payload = { assetId: asset.id, ...(runId && { runId }) };
     await jobs.enqueue({ type: TAKE_JOB, ownerId, projectId, payload }, tx);
     return take!;
   });
 
-export const takeOfAsset = async ({ database }: Needs, assetId: string) =>
-  (await database.db.select().from(filmTakes).where(eq(filmTakes.assetId, assetId)))[0];
+/** What the version of a shot in this file was made from. */
+export const madeFor = async (db: Db | Tx, assetId: string): Promise<Made | undefined> => {
+  const [take] = await db.select().from(filmTakes).where(eq(filmTakes.assetId, assetId));
+  return take?.made;
+};
 
 /** How far the shots are that are being filmed, by their file. */
 export async function filming({ jobs }: Pick<Services, "jobs">, { ownerId, projectId }: Place) {
@@ -91,12 +128,12 @@ export async function filming({ jobs }: Pick<Services, "jobs">, { ownerId, proje
   return new Map(working.map((job) => [job.payload.assetId as string, job]));
 }
 
-/** Where a version of a shot is on the timeline. It can be cut into several clips. */
-export function clipsOf(doc: ProjectDoc, takes: Take[], shotId: string) {
-  const files = new Set(takes.filter((t) => t.shotId === shotId).map((t) => t.assetId));
-  return doc.tracks.flatMap((track) =>
-    track.clips.flatMap((clip) =>
-      clip.type === "video" && files.has(clip.assetId) ? [{ clip, track }] : [],
-    ),
-  );
+/** Ends the filming that one answer began, because the person stopped that answer. */
+export async function stopFilming(needs: Pick<Services, "jobs">, place: Place, runId: string) {
+  const working = [...(await filming(needs, place)).values()];
+  const mine = working.filter(({ payload }) => payload.runId === runId);
+  const ends = await Promise.allSettled(mine.map(({ id }) => needs.jobs.cancel(id, place.ownerId)));
+  // One can have ended by itself at this moment.
+  for (const end of ends)
+    if (end.status === "rejected" && end.reason?.code !== "finished") throw end.reason;
 }

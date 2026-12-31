@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { type ClipOf, clipEnd, isVisual, type ProjectDoc } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
 import type { FilmEffect, FilmMoment } from "../db/schema.ts";
-import { clipsOf, type Film, saveFilm, type Take } from "../films/store.ts";
+import { type Film, madeFor, noteShot, type Take } from "../films/store.ts";
 import { Draft } from "./draft.ts";
 import type { EditSession } from "./session.ts";
 import { sec } from "./time.ts";
+import { shownOf } from "./tools/film-place.ts";
 
 type AudioClip = ClipOf<"audio">;
 
@@ -22,22 +23,24 @@ const NEARLY = 0.7;
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 
 /** The millisecond of the timeline at which something happens in a shot, or why there is none. */
-export function momentOf(
+export async function momentOf(
+  { services }: EditSession,
   doc: ProjectDoc,
   takes: Take[],
   shotId: string,
   { word, nth = 1, after = 0 }: FilmMoment,
-): number | string {
-  const clips = clipsOf(doc, takes, shotId).map(({ clip }) => clip);
-  const take = takes.find(({ assetId }) => assetId === clips[0]?.assetId);
-  if (!take) return `Shot ${shotId} is not on the timeline. Film it with film_render first.`;
-  const { words } = take.made;
+): Promise<number | string> {
+  const shown = shownOf(doc, takes, shotId);
+  const made = shown[0] && (await madeFor(services.database.db, shown[0].take.assetId));
+  if (!made) return `Shot ${shotId} is not on the timeline. Film it with film_render first.`;
+  const { words } = made;
   const said = word ? words.filter(({ text }) => plain(text) === plain(word))[nth - 1]?.from : 0;
   if (said === undefined) {
     const spoken = words.map(({ text }) => text).join(" ");
     return `Shot ${shotId} does not say "${word}"${nth > 1 ? ` ${nth} times` : ""}. Its words are: ${spoken}`;
   }
   const inMs = Math.max(0, (said + after) * 1000);
+  const clips = shown.map(({ clip }) => clip);
   const clip = clips.find((c) => inMs >= c.inMs && inMs < c.inMs + c.durationMs * c.speed);
   if (!clip) return `Shot ${shotId} does not show ${sec(inMs)}s of itself: it is shorter, or cut.`;
   return Math.round(clip.startMs + (inMs - clip.inMs) / clip.speed);
@@ -105,30 +108,32 @@ export const clipOf = (doc: ProjectDoc, { clipId }: FilmEffect) =>
  */
 export async function moveEffects(
   session: EditSession,
-  film: Film,
-  takes: Take[],
+  film: Film & { takes: Take[] },
   shotIds: string[],
 ): Promise<string[]> {
+  const { services, options } = session;
   const lost: string[] = [];
   const draft = new Draft(session.doc);
-  const shots = film.shots.filter(({ id, effects }) => shotIds.includes(id) && effects?.length);
-  if (!shots.length) return lost;
-  for (const shot of shots) {
-    shot.effects = shot.effects!.filter((effect) => {
+  const changed = new Map<string, FilmEffect[]>();
+  for (const { id, effects = [] } of film.shots.filter((shot) => shotIds.includes(shot.id))) {
+    const kept: FilmEffect[] = [];
+    for (const effect of effects) {
       const clip = clipOf(draft.doc, effect);
-      if (!clip) return false;
-      const at = momentOf(draft.doc, takes, shot.id, effect);
+      if (!clip) continue;
+      const at = await momentOf(session, draft.doc, film.takes, id, effect);
       const moved = typeof at === "number" ? putAt(draft.doc, clip, effect.hitMs, at) : null;
       if (moved) {
         if (moved.startMs !== clip.startMs) moveClip(draft, moved);
-        return true;
+        kept.push(effect);
+        continue;
       }
       draft.do({ type: "clip.remove", clipIds: [clip.id] });
       lost.push(`${effect.name}: ${typeof at === "string" ? at : "The film is over by then."}`);
-      return false;
-    });
+    }
+    if (kept.length < effects.length) changed.set(id, kept);
   }
   if (draft.ops.length) await session.edit("Sounds follow the film", draft.ops);
-  await saveFilm(session.services, session.options, film);
+  for (const [id, effects] of changed)
+    await noteShot(services, options, film.name, id, { effects });
   return lost;
 }

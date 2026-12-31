@@ -3,12 +3,12 @@ import { dirname } from "node:path";
 import { AssetRef, AudioClip, newId } from "@picassio/core";
 import { z } from "zod";
 import { type Asset, Assets } from "../../assets/service.ts";
-import type { FilmEffect } from "../../db/schema.ts";
+import type { FilmEffect, FilmShot } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
 import { inFolder } from "../../films/index-page.ts";
-import { looksOf } from "../../films/line.ts";
+import { oneAtATime } from "../../films/line.ts";
 import { makeSounds } from "../../films/locked.ts";
-import { saveFilm } from "../../films/store.ts";
+import { noteShot } from "../../films/store.ts";
 import { Draft } from "../draft.ts";
 import { clipOf, hitOf, momentOf, moveClip, putAt } from "../film-effects.ts";
 import { fetchSound, whenReady } from "../free-sound.ts";
@@ -55,7 +55,8 @@ export const filmSound = defineTool({
   does: "edit",
   async run(session, input, signal = new AbortController().signal) {
     refuseInReview(session);
-    const { film, takes } = await filmCalled(session, input.film);
+    const film = await filmCalled(session, input.film);
+    const changed = new Set<FilmShot>();
     const problems: string[] = [];
     const heard: string[] = [];
     const files = await soundsOf(session, input.effects, problems, signal);
@@ -73,7 +74,10 @@ export const filmSound = defineTool({
       const refuse = (why: string) => problems.push(`${name}: ${why}`);
       if (remove) {
         if (oldClip) draft.do({ type: "clip.remove", clipIds: [oldClip.id] });
-        if (home) home.effects = home.effects!.filter((e) => e !== old);
+        if (home) {
+          home.effects = home.effects!.filter((e) => e !== old);
+          changed.add(home);
+        }
         continue;
       }
       if (!shot) {
@@ -87,7 +91,7 @@ export const filmSound = defineTool({
       const { word, nth, after } = effect;
       const isMoved = effect.shot || word || nth !== undefined || after !== undefined;
       const moment = isMoved || !old ? { word, nth, after } : old;
-      const at = momentOf(draft.doc, takes, shot.id, moment);
+      const at = await momentOf(session, draft.doc, film.takes, shot.id, moment);
       if (typeof at === "string") {
         refuse(at);
         continue;
@@ -111,7 +115,10 @@ export const filmSound = defineTool({
         draft.do({ type: "clip.add", trackId: track.id, clip: placed });
         levels = await setLevel(session, draft, asset, [placed.id], signal);
       } else moveClip(draft, placed);
-      if (home) home.effects = home.effects!.filter((e) => e !== old);
+      if (home) {
+        home.effects = home.effects!.filter((e) => e !== old);
+        changed.add(home);
+      }
       const { word: said, nth: which, after: later } = moment;
       const made: FilmEffect = {
         name,
@@ -122,10 +129,12 @@ export const filmSound = defineTool({
         clipId: clip.id,
       };
       shot.effects = [...(shot.effects ?? []), made];
+      changed.add(shot);
       heard.push(`${name} at ${sec(at)}s${credit ?? ""}`);
     }
     const change = draft.ops.length ? await session.edit("Sounds of the film", draft.ops) : "";
-    await saveFilm(session.services, session.options, film);
+    for (const { id, effects } of changed)
+      await noteShot(session.services, session.options, film.name, id, { effects });
     return {
       text: [
         heard.length && `Loudest exactly then: ${heard.join(", ")}. ${change}${levels}`,
@@ -157,7 +166,7 @@ async function soundsOf(
   const waiting = waitingOf(session, signal);
   const sounds = JSON.stringify(written.map(({ code, seconds }) => ({ code, seconds })));
   const made = written.length
-    ? await looksOf(options.ownerId).in(
+    ? await oneAtATime(`look ${options.ownerId}`).in(
         () =>
           inFolder(services, options, { "sounds.json": sounds }, (folder) =>
             makeSounds(services, folder, waiting),
