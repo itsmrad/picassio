@@ -158,9 +158,11 @@ test("music that ended with the film still does when the film gets longer or sho
   expect(musicEnd()).toBe(100_000);
   // What a person ended earlier stays so.
   const last = clipsOf(session.doc, "music").at(-1)!;
-  await edit({ type: "clip.trim", clipId: last.id, edge: "end", toMs: 95_000 });
+  // Pieces repeat at different times, so where the last clip begins depends on the piece.
+  const early = Math.round((last.startMs + 100_000) / 2);
+  await edit({ type: "clip.trim", clipId: last.id, edge: "end", toMs: early });
   await longer("clp_b", 100_000, 5000);
-  expect(musicEnd()).toBe(95_000);
+  expect(musicEnd()).toBe(early);
 });
 
 test("the assistant names a film or a mood, and a second try brings other music", async () => {
