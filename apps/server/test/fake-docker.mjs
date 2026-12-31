@@ -7,8 +7,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
-if (process.env.FAKE_DOCKER_LOG)
-  appendFileSync(process.env.FAKE_DOCKER_LOG, `${JSON.stringify(args)}\n`);
+const note = (line) =>
+  process.env.FAKE_DOCKER_LOG && appendFileSync(process.env.FAKE_DOCKER_LOG, `${line}\n`);
+note(JSON.stringify(args));
 const installed = join(homedir(), ".cache/picassio/bin/ffmpeg");
 const ffmpeg = process.env.FFMPEG_PATH || (existsSync(installed) ? installed : "ffmpeg");
 const film = (...more) =>
@@ -22,6 +23,8 @@ if (args[0] === "info") {
   if (process.env.FAKE_DOCKER === "no image") process.exit(1);
   answer("ok\n");
 } else if (args[0] === "run") {
+  note("begins");
+  process.on("exit", () => note("ends"));
   const folder = args.find((a) => a.startsWith("type=bind"))?.match(/src=([^,]+)/)[1];
   const what = args.slice(args.findIndex((a) => a.startsWith("picassio-films:")) + 1);
   const picture = (colour, size) =>

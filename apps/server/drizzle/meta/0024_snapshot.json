@@ -1,5 +1,5 @@
 {
-  "id": "419e962e-b1b3-440b-84c1-3e05034f8ae5",
+  "id": "73022539-4e9d-44a2-ae6b-93034f10929c",
   "prevId": "7bfd9db7-c3af-4b32-8009-e4aeb96edeec",
   "version": "7",
   "dialect": "postgresql",
@@ -1597,6 +1597,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "asked_here": {
+          "name": "asked_here",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "payload": {
           "name": "payload",

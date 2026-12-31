@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Clip, clipEnd } from "@picassio/core";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { secondsLeft } from "../src/agent/tools/films.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
@@ -52,8 +53,11 @@ async function message(projectId: string) {
     ...{ ownerId, projectId, groupId: crypto.randomUUID() },
   });
   const run = (name: string, input: object = {}): Promise<ToolResult> => {
-    const tool = agentTools(server.services).find((t) => t.name === name)!;
-    return tool.run(session, tool.input.parse(input), new AbortController().signal);
+    const use = () => {
+      const tool = agentTools(server.services).find((t) => t.name === name)!;
+      return tool.run(session, tool.input.parse(input), new AbortController().signal);
+    };
+    return actAs(undefined, use, true);
   };
   const clips = <T extends Clip["type"]>(role: string, type: T) =>
     session.doc.tracks
@@ -82,6 +86,37 @@ async function filmed() {
   return { projectId, ...first };
 }
 
+/** A file of the person, made by FFmpeg from `source`. */
+async function upload(
+  projectId: string,
+  file: { name: string; mime: string; kind: "audio" | "image" },
+  to: string,
+  source: string,
+) {
+  const { assets, ffmpeg, config } = server.services;
+  const path = join(config.DATA_DIR, to);
+  const one = file.kind === "image" ? ["-frames:v", "1"] : [];
+  await ffmpeg.run(["-f", "lavfi", "-i", source, ...one, path]);
+  const { id } = await assets.create({
+    ...{ ...file, ownerId, projectId, status: "uploading", source: "upload" },
+  });
+  await assets.ingest(await assets.get(id, ownerId), path);
+  await until(async () => (await assets.get(id, ownerId)).status === "ready", 30_000);
+  return id;
+}
+
+test("whoever designs a film sees the pictures of the person first, and only those of this project", async () => {
+  const projectId = await newProject();
+  const file = { name: "My candle", mime: "image/png", kind: "image" } as const;
+  await upload(projectId, file, "candle.png", "color=red:s=320x240");
+  const { images } = await (await message(projectId)).run("film_guide");
+  expect(images).toMatchObject([
+    { mime: "image/jpeg", caption: expect.stringMatching(/file \w+ "My candle":/) },
+  ]);
+  expect(images![0]!.data.subarray(0, 2).toString("hex")).toBe("ffd8");
+  expect((await (await message(await newProject())).run("film_guide")).images).toEqual([]);
+});
+
 test("a film gets from its lines to the timeline, with its shots in order and its words as captions", async () => {
   const projectId = await newProject();
   const { run, shots, clips, session } = await message(projectId);
@@ -89,6 +124,9 @@ test("a film gets from its lines to the timeline, with its shots in order and it
   expect(guide).toContain("# How to make a film");
   // The words come first, and `script` knows how they are written.
   expect(guide).toContain("Call `script` with the kind that fits");
+  expect(guide).toContain("that guide wins");
+  // Each new film gets a direction by chance, so that two people get two films.
+  expect(guide).toMatch(/- Made of: \w.*\n- Colours and light: \w.*\n- Way of telling: \w/);
 
   const lines = SHOTS.map(({ id, line }) => ({ id, line }));
   const { text } = await run("film_write", { shots: lines });
@@ -177,15 +215,8 @@ test("a longer line makes room for itself, and a new shot goes between its neigh
 
 test("a line that is spoken decides the length of its shot, and its voice lies under it", async () => {
   const projectId = await newProject();
-  const { assets, ffmpeg, config } = server.services;
-  const path = join(config.DATA_DIR, "line.wav");
-  await ffmpeg.run(["-f", "lavfi", "-i", "sine=d=2.5", path]);
   const file = { name: "Line", mime: "audio/wav", kind: "audio" } as const;
-  const { id } = await assets.create({
-    ...{ ...file, ownerId, projectId, status: "uploading", source: "upload" },
-  });
-  await assets.ingest(await assets.get(id, ownerId), path);
-  await until(async () => (await assets.get(id, ownerId)).status === "ready", 30_000);
+  const id = await upload(projectId, file, "line.wav", "sine=d=2.5");
 
   const { run, shots, clips, session } = await message(projectId);
   await run("film_write", {
@@ -245,6 +276,26 @@ test("a shot that takes minutes to draw is sent back, and the wait is told from 
   expect((await run("film_look")).text).not.toContain("Make it lighter");
 });
 
+test("a person who looks many times at once gets one container after the other", async () => {
+  const projectId = await newProject();
+  await (await message(projectId)).run("film_write", { shots: SHOTS });
+  rmSync(log);
+  const looks = Array.from({ length: 4 }, async () =>
+    (await message(projectId)).run("film_look", { shots: ["one"] }),
+  );
+  // On a slow computer the last ones hear that they have to call again.
+  const refused = (await Promise.allSettled(looks)).filter(({ status }) => status === "rejected");
+  expect(refused.length).toBeLessThan(4);
+  for (const { reason } of refused as PromiseRejectedResult[])
+    expect(reason.message).toMatch("busy with other films");
+  let [open, most] = [0, 0];
+  for (const line of readFileSync(log, "utf8").split("\n")) {
+    if (line === "begins") most = Math.max(most, ++open);
+    if (line === "ends") open--;
+  }
+  expect(most).toBe(1);
+});
+
 test("without Docker, nobody writes a word before they are told what to do", async () => {
   const { run } = await message(await newProject());
   vi.stubEnv("FAKE_DOCKER", "no image");
@@ -259,7 +310,9 @@ test("without Docker, nobody writes a word before they are told what to do", asy
 test("films are only for people on their own computer", () => {
   const { services } = server;
   const names = (config: object) =>
-    agentTools({ ...services, config: { ...services.config, ...config } }).map(({ name }) => name);
+    actAs(undefined, () => agentTools({ config: { ...services.config, ...config } }), true).map(
+      ({ name }) => name,
+    );
   expect(names({})).toContain("film_guide");
   expect(names({ NODE_ENV: "production" })).not.toContain("film_guide");
   expect(names({ APP_URL: "https://example.com" }).filter((n) => n.startsWith("film_"))).toEqual(

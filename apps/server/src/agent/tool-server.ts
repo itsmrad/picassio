@@ -27,12 +27,14 @@ export type Call = (
 export async function serveTools(services: Services, call: Call) {
   const token = randomBytes(32).toString("base64url");
   const expected = Buffer.from(`Bearer ${token}`);
+  // Who asked is known here, and no longer when the program calls.
+  const tools = agentTools(services);
   const handler = createMcpHandler(() => {
     const server = new McpServer(
       { name: "picassio", version: "1.0.0" },
       { capabilities: { tools: { listChanged: false } } },
     );
-    for (const tool of agentTools(services)) {
+    for (const tool of tools) {
       const input = tool.does === "edit" ? tool.input.extend({ revision }) : tool.input;
       offerTool(services, server, { ...tool, input, readOnly: tool.does === "read" }, (...args) =>
         call(tool, ...args),
