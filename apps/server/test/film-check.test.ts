@@ -50,7 +50,7 @@ const NEVER = new AbortController().signal;
 let sees: (told: { line?: string; shots?: object[] }) => object[] = () => [];
 const viewer: Viewer = async ({ request, schema }) => {
   const told = JSON.parse(request.slice(0, request.indexOf("\n\nThe pictures")));
-  return schema.parse({ things: [], faults: sees(told) });
+  return schema.parse({ faults: sees(told) });
 };
 const newProject = async () => (await server.services.projects.create(ana.userId, "Film")).id;
 
@@ -348,7 +348,7 @@ test("a film has a voice where one can be made, unless the user wished for none"
   const list = await keys.list(ana.userId);
   const found = vi
     .spyOn(keys, "list")
-    .mockResolvedValue(list.map((key) => ({ ...key, saved: true })) as typeof list);
+    .mockResolvedValue(list.map((key) => ({ ...key, shared: true })));
   try {
     expect((await run("film_write", { shots: SILENT.slice(0, 1) })).text).toContain(
       "Nobody speaks yet",

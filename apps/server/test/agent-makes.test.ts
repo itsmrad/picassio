@@ -474,7 +474,7 @@ test("a clip in which something could never happen is told, and never made again
   const viewer: Viewer = async ({ request, schema }) => {
     asked.push(JSON.parse(request.split("\n\n")[0]!));
     const faults = [{ from: 3, to: 4, what: "A second fox appears.", sure: true }];
-    return schema.parse({ things: [], faults });
+    return schema.parse({ faults });
   };
   const { session, use, run } = await filmProject({ viewer, asked: "One fox, please." });
   const { database, assets } = server.services;
@@ -498,7 +498,7 @@ test("a clip in which something could never happen is told, and never made again
   await expect(use("generate_media", again)).rejects.toThrow("not agreed to pay for another one");
   await use("add_media", placed);
   expect(await stillWrong(session, new AbortController().signal)).toMatch(
-    /^These clips are not right yet\. At 0:0\d: A second fox appears\. Making one again costs money/,
+    /^These clips are not right yet\. At 0:0[\d.]+: A second fox appears\. Making one again costs money/,
   );
 
   // What a person filmed is never judged like this, also after a model changed something in it.

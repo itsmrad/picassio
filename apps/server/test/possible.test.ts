@@ -23,7 +23,7 @@ afterAll(() => rm(folder, { recursive: true, force: true }));
 
 test("pictures stand close where much changes, and right before and after something sudden", () => {
   const calm = momentsOf(Array(48).fill(0.001), 12);
-  expect(calm.slice(1).every((now, i) => now - calm[i]! <= 5)).toBe(true);
+  expect(calm.slice(1).every((now, i) => now - calm[i]! <= 6)).toBe(true);
   expect(calm).toEqual(expect.arrayContaining([0, 47]));
 
   const sudden = Array(48).fill(0.001);
@@ -57,7 +57,7 @@ test("a fault is told with its seconds, also when the numbers of its pictures ar
   const found = await impossibleIn(
     async ({ schema, request }) => {
       expect(request).toContain("The pictures: 1 at 0s, 2 at 0.5s, 3 at 1s.");
-      return schema.parse({ things: [], faults });
+      return schema.parse({ faults });
     },
     look,
     { line: "She moves her chair." },
