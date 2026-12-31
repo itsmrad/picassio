@@ -37,10 +37,10 @@ test("a draft is watched, changed, and only the changed shot is filmed again", a
   ]);
   await page.getByRole("button", { name: "Watch the draft" }).click();
   const bar = page.getByRole("toolbar", { name: "Draft" });
-  await expect(bar).toContainText("Shot 1 of 2");
+  await expect(bar).toContainText("1 of 2");
   await expect(pageOf(page).getByText("Three hearts")).toBeVisible({ timeout: 15_000 });
   // The next one follows by itself.
-  await expect(bar).toContainText("Shot 2 of 2", { timeout: 20_000 });
+  await expect(bar).toContainText("2 of 2", { timeout: 20_000 });
   await expect(pageOf(page).getByText("Blue blood")).toBeVisible();
 
   await bar.getByRole("button", { name: "Film 2 shots" }).click();

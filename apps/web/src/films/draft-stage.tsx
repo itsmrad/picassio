@@ -135,7 +135,7 @@ export function DraftBar({ film, shot }: Shown) {
       <p className="truncate text-sm">
         Draft
         <span className="ml-2 text-text-3 tabular-nums">
-          Shot {film.shots.indexOf(shot) + 1} of {film.shots.length}
+          {film.shots.indexOf(shot) + 1} of {film.shots.length}
         </span>
       </p>
       <div className="flex items-center gap-1 touch:gap-0">
