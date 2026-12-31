@@ -11,7 +11,8 @@ export async function ownServer(data: string, env: Record<string, string> = {}) 
   const url = `http://localhost:${port}`;
   let server: ChildProcess;
   const start = async () => {
-    server = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
+    const standIn = ["--import", "../web/e2e/stand-in-provider.ts"];
+    server = spawn(process.execPath, ["--import", "tsx", ...standIn, "src/main.ts"], {
       cwd: "../server",
       stdio: "inherit",
       env: { ...process.env, ...serverEnv(port, data), ...env },

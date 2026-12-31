@@ -11,7 +11,7 @@ import { FFMPEG } from "./ffmpeg.ts";
  * The models and programs that run on this machine are free, so they are really downloaded. Every
  * other address is refused, so that no test can spend money.
  * The stock sources are stood in for too, because their free searches are few.
- * A prompt with "slow" never gets its turn, and one with "forbidden" is refused the first time.
+ * A prompt with "slow" gets no turn until the server starts again, and one with "forbidden" is refused the first time.
  */
 const QUEUE = "https://queue.fal.run";
 const FILES = "https://v3.fal.media";
@@ -137,7 +137,8 @@ globalThis.fetch = async (input, init) => {
       cancel_url: `${ticket}/cancel`,
     });
   }
-  const prompt = prompts[Number.parseInt(id!, 10)]!;
+  // Not known any more after a restart. By then it is finished.
+  const prompt = prompts[Number.parseInt(id!, 10)] ?? "";
   if (what === "cancel") return Response.json({ status: "CANCELLATION_REQUESTED" });
   if (what === "status") {
     const waits = prompt.includes("slow");

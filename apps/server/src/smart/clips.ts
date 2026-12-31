@@ -97,7 +97,7 @@ export async function startClips(
 }
 
 /** The person's newest ones, also those that have ended. */
-export const newestClips = ({ jobs }: Services, ownerId: string): Promise<Job[]> =>
+export const newestClips = ({ jobs }: Pick<Services, "jobs">, ownerId: string): Promise<Job[]> =>
   jobs.newest(ownerId, CLIPS_JOB, 20);
 
 export async function makeClips(services: Services, context: JobContext) {

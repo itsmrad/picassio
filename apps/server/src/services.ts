@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import { Accounts } from "./access/accounts.ts";
 import { Access } from "./access/service.ts";
 import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { programCheck } from "./agent/program-check.ts";
 import { ProgramTokens } from "./agent/program-tokens.ts";
 import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
@@ -27,6 +28,7 @@ import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Studio } from "./studio/studio.ts";
 import { Styles } from "./style/service.ts";
+import { STUDY, studyJob } from "./style/study.ts";
 import { StyleUse } from "./style/use.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
@@ -93,16 +95,19 @@ export async function createServices(
     await webhooks.pauseAll(userId);
     // Runs first, or they would start the next step when one is cancelled.
     await runs.cancelAll(userId);
+    await services.chats.stopWaiting(userId);
     await jobs.cancelPaid(userId);
     // Its address may be a thief's, who would go on reading prompts.
     await ai.keys.remove(userId, "custom");
   });
+  const programTokens = new ProgramTokens(database, config);
   const generate = new Generate({
     ai,
     assets,
     config,
     database,
     ffmpeg,
+    freeCheck: programCheck(config, programTokens),
     jobs,
     projects,
     spending,
@@ -161,10 +166,17 @@ export async function createServices(
     studio,
     styles,
     styleUse,
-    programTokens: new ProgramTokens(database, config),
+    programTokens,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
+  jobs.handle(STUDY, (context) => studyJob(services, context), { perPerson: 1, long: true });
+  // First, because a stop has to end the wait before the chat could go on.
+  jobs.onFinish((job) => services.chats.answered(job));
+  jobs.onFinish((job) => services.chats.goOn(job.ownerId));
   // Waits for a model and for files being made. `Chats` limits how many a person has.
-  jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waitsForJobs: true });
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context), {
+    waitsForJobs: true,
+    stopped: (job) => services.chats.cancelled(job),
+  });
   return services;
 }
