@@ -18,9 +18,15 @@ export interface LanguageModelInfo {
   priceUnknown?: boolean;
   /** The whole call costs this once the prompt has `from` tokens. Shortest first. */
   longPrice?: { from: number; price: TokenPrice }[];
+  /** False when it takes no pictures. Not given: it does, or nobody knows. */
+  sees?: boolean;
+  /** False when it cannot use tools, so it is no use here. */
+  usesTools?: boolean;
+  /** The longest answer it can give, where that is known. */
+  maxOutput?: number;
 }
 
-// Prices checked 2026-12-27.
+// Prices checked 2026-12-27, those of Anthropic 2026-12-28.
 export const LANGUAGE_MODELS: LanguageModelInfo[] = [
   {
     id: "anthropic/claude-opus-5-6",
@@ -40,10 +46,9 @@ export const LANGUAGE_MODELS: LanguageModelInfo[] = [
     id: "anthropic/claude-haiku-5-5",
     label: "Claude Haiku 5.5",
     tier: "fast",
-    // Longer prompts cost more, so we stay below that point.
-    contextTokens: 100_000,
+    // Prompts from 100,000 tokens cost five times as much. The last steps of a long answer can need that.
+    contextTokens: 200_000,
     price: { input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5 },
-    // Our count of tokens is a guess, so a prompt can still turn out to be longer.
     longPrice: [
       { from: 100_000, price: { input: 0.5, cacheRead: 0.05, cacheWrite: 0.625, output: 2.5 } },
     ],

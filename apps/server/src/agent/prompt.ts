@@ -100,12 +100,14 @@ export function turnMessages(
     alreadyDone,
     clipsMade,
     exportedBefore,
+    learned,
     ready,
     work,
   }: {
     alreadyDone: string[];
     clipsMade: string[];
     exportedBefore: string[];
+    learned: string;
     ready: Record<MediaKind, Ready>;
     work?: Work;
   },
@@ -149,6 +151,7 @@ export function turnMessages(
     `<project>\n${contained(`${projectView(session)}\n\nWhat is said:\n${words}${pointed.details}`)}\n</project>`,
     canMake(ready),
     work ? planOf(work) : "",
+    learned,
     pointed.refs,
     alreadyDone.length
       ? `${material("already_done", alreadyDone)}\nYou were interrupted while working on this message. What is in <already_done> is done, so do not do it again.`
