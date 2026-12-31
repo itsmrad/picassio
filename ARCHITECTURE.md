@@ -482,6 +482,11 @@ picture by picture on the user's own computer, and the video becomes an ordinary
 - `films/locked.ts` is the only way to run a page: a container without network, rights, or a place to write,
   which can read the folder of one shot. The video comes out through stdout, with a largest size and a time
   limit. There is no other way when Docker is missing: the tools say what to do before anything is written.
+- `film_check` watches the finished film. `films/check.ts` measures it with FFmpeg and makes one sheet of all
+  shots, `films/faults.ts` and `films/sound.ts` say what is wrong, and the model answers for each shot on the
+  sheet. Bad sound (hum, noise, effects over the voice, no fade) is repaired by code at once, but only in films
+  that this answer made. The rest goes back to its shot, at most twice. `agent/turn.ts` holds back an answer
+  that comes before the check, and adds in plain words what is still wrong.
 - `film.take` jobs film, up to four at once, with the time that is left in their message.
 - Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`.
 - `scripts/install-films` builds the image. Its packages are pinned in `apps/server/films/image/`. Raise the
