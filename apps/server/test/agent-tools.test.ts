@@ -803,6 +803,10 @@ test("every clip of a very long video is found at once", async () => {
 test("words are checked against what the user wrote and what is said on the timeline", async () => {
   const { session, use } = await talkingProject();
   expect(await use("script", { kind: "ad" })).toContain("AD: one thing");
+  // A program outside the chat has to say what the user wrote.
+  const price = { kind: "ad", said: ["This rice costs eighty rupees."] };
+  expect(await use("script", price)).toContain("Pass it in given");
+  expect(await use("script", { ...price, given: "80 rupees" })).toContain("Nothing that can");
   session.options.asked = "an ad for my rice, 80 rupees";
   const ad = { kind: "ad", said: ["This rice costs eighty rupees.", "It cooks for 40 minutes."] };
   const said = await use("script", ad);

@@ -44,6 +44,9 @@ export const script = defineTool({
         faults.length
           ? `Repair this, then go on. Once is enough, unless you wrote new sentences:\n${faults.map((fault) => `- ${fault}`).join("\n")}`
           : "Nothing that can be counted is wrong.",
+        faults.length > 0 &&
+          !known.given &&
+          "Nothing that the user wrote is known here. Pass it in given, word for word, and check again.",
         unsure.length &&
           `Nobody gave you these figures: ${unsure.join(", ")}. Take out each one that you are not sure of.`,
         words.said.length > 0 && `Said at a usual speed, it takes about ${secondsOf(words.said)}s.`,
