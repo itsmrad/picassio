@@ -33,6 +33,12 @@ const stretches = (doc: ProjectDoc): Stretch[] =>
 
 export const hasSound = (doc: ProjectDoc) => soundRuns(doc).length > 0;
 
+/** Whether more than effects is heard. Rain or a hit alone stays as quiet as it was put. */
+export const isLed = (doc: ProjectDoc, startMs: number, endMs: number) =>
+  soundRuns({ ...doc, tracks: doc.tracks.filter((t) => t.role !== "sfx") }).some(
+    (run) => run.startMs < endMs && run.endMs > startMs,
+  );
+
 /**
  * Changes the speed and keeps the pitch. `rubberband` makes held notes waver by up to 5 dB. One step
  * can at most double or halve the speed without losing sound.
@@ -216,22 +222,57 @@ const PEAK_DB = -1;
 /** Quieter than this is noise. Making it louder would only make it worse. */
 const MOST_GAIN_DB = 30;
 
+/** How near the loudness has to come, and how often it may be tried. */
+const NEAR_LU = 0.1;
+const TRIES = 6;
+/** Sharp sounds with silence between them never get so loud. Past this they are only torn. */
+const MOST_PUSH_DB = 18;
+
 /**
  * Filters that bring a mix to the loudness the big platforms play at, plus the project's master
- * volume, without ever passing the peak limit.
+ * volume, without ever passing the peak limit. The limiter takes some of the loudness away again, and
+ * how much depends on the sound, so the result is measured and made louder until it is right.
  */
-export function finishSound(mix: Loudness, masterDb: number, normalise: boolean): string {
+export async function finishSound(
+  ffmpeg: Ffmpeg,
+  path: string,
+  mix: Loudness,
+  { masterDb, normalise, signal }: { masterDb: number; normalise: boolean; signal?: AbortSignal },
+): Promise<string> {
   const lift = normalise && Number.isFinite(mix.lufs) ? TARGET_LUFS - mix.lufs : 0;
-  const gain = Math.min(MOST_GAIN_DB, lift) + masterDb;
-  const volume = `volume=${gain.toFixed(3)}dB:precision=double`;
-  if (mix.truePeakDb + gain <= PEAK_DB) return volume;
-  // Limited at four times the rate, because peaks also happen between samples. Encoding adds a
-  // little on top, so it aims half a decibel lower.
-  const limit = 10 ** ((PEAK_DB - 0.5) / 20);
-  return [
-    volume,
-    `aresample=${4 * SAMPLE_RATE}`,
-    `alimiter=limit=${limit.toFixed(5)}:attack=3:release=60:level=false:latency=true`,
-    `aresample=${SAMPLE_RATE}`,
-  ].join(",");
+  const first = Math.min(MOST_GAIN_DB, lift) + masterDb;
+  const wanted = mix.lufs + first;
+  let gain = first;
+  let last = { gain, lufs: wanted };
+  // At the usual rate, which is as loud and takes a tenth of the time.
+  const heardAt = async (gain: number) => {
+    const filters = [volumeBy(gain), LIMITER, "ebur128=framelog=quiet"].join(",");
+    const { log } = await ffmpeg.run(["-i", path, "-af", filters, "-f", "null", "-"], {
+      ...{ signal, timeoutMs: 3600_000 },
+    });
+    return readMeter(log);
+  };
+  for (let i = 0; normalise && isLimited(mix, gain) && i < TRIES; i++) {
+    const { lufs } = await heardAt(gain);
+    const missing = wanted - lufs;
+    if (!(Math.abs(missing) > NEAR_LU)) break;
+    // How much of the last step was heard tells how large the next one has to be.
+    const heard = i ? (lufs - last.lufs) / (gain - last.gain) : 1;
+    last = { gain, lufs };
+    gain = Math.min(first + MOST_PUSH_DB, gain + missing / Math.min(1, Math.max(0.2, heard)));
+    if (gain === last.gain) break;
+  }
+  return filtersFor(mix, gain);
+}
+
+const isLimited = (mix: Loudness, gain: number) => mix.truePeakDb + gain > PEAK_DB;
+const volumeBy = (gain: number) => `volume=${gain.toFixed(3)}dB:precision=double`;
+/** Encoding adds a little on top, so it aims half a decibel lower. */
+const LIMITER = `alimiter=limit=${(10 ** ((PEAK_DB - 0.5) / 20)).toFixed(5)}:attack=3:release=60:level=false:latency=true`;
+
+function filtersFor(mix: Loudness, gain: number): string {
+  if (!isLimited(mix, gain)) return volumeBy(gain);
+  // Limited at four times the rate, because peaks also happen between samples.
+  const [fine, usual] = [4 * SAMPLE_RATE, SAMPLE_RATE].map((rate) => `aresample=${rate}`);
+  return [volumeBy(gain), fine, LIMITER, usual].join(",");
 }

@@ -4,6 +4,7 @@ import {
   clipEnd,
   isSourced,
   type Op,
+  Op as OpSchema,
   type ProjectDoc,
   projectDurationMs,
   type SpokenWord,
@@ -18,6 +19,7 @@ import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
+import { endsTogether, followFilm } from "./music.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
 import { isBeingMade } from "./tools/waiting.ts";
@@ -421,6 +423,10 @@ export class EditSession {
   /** Makes one edit, or adds it to the proposal. Returns how the length changed, if it did. */
   async edit(label: string, ops: Op[]): Promise<string> {
     if (!ops.length) return "Nothing changed: it was already like that.";
+    if (endsTogether(this.doc)) {
+      const follow = followFilm(this, this.doc, this.tryOut(ops));
+      ops = [...ops, ...follow.map((op) => OpSchema.parse(op))];
+    }
     const before = { durationMs: this.durationMs, unheard: this.unheard() };
     const { projects } = this.services;
     const { projectId, ownerId, groupId, actor } = this.options;

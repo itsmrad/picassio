@@ -2,6 +2,7 @@ import type { Services } from "../../services.ts";
 import { addMedia, text } from "./adding.ts";
 import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
+import { findSound } from "./find-sound.ts";
 import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
 import { graphic, graphicTemplates } from "./graphics.ts";
 import { videoFromLink } from "./links.ts";
@@ -11,7 +12,7 @@ import { showPlan } from "./plan.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { script } from "./script.ts";
 import { cleanVoice, reframe } from "./smart.ts";
-import { librarySound } from "./sounds.ts";
+import { cutsToMusic, librarySound } from "./sounds.ts";
 import { studyFile } from "./study.ts";
 import type { AgentTool } from "./tool.ts";
 
@@ -48,6 +49,8 @@ export function agentTools(_services: Services): AgentTool[] {
     progress,
     exportVideo,
     undo,
+    cutsToMusic,
+    findSound,
   ];
 }
 
