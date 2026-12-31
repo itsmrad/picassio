@@ -258,8 +258,10 @@ function withLooks(
 
 const LETTERS =
   "(?:text|subtitles?|captions?|letters|lettering|words|writing|typography|watermarks?|logos?)";
+/** "No words are spoken" says something else, and would lose its sense. */
+const NOT_IN_A_SENTENCE = `(?!\\s*(?:,|,?\\s*(?:or|and|/))\\s*(?:no\\s+)?${LETTERS}\\b|\\s+(?:is|are|was|were|can|may|should|appears?)\\b)`;
 const NO_LETTERS = new RegExp(
-  `[,;]?\\s*\\b(?:(?:and|with|but)\\s+)?(?:no|without|free of)\\s+(?:(?:any|on-?screen|burned-in|visible|other)\\s+)*${LETTERS}\\b(?:\\s*(?:,|,?\\s*(?:or|and|/))\\s*(?:no\\s+)?${LETTERS}\\b)*(?:\\s+(?:anywhere|at all|on[- ]screen|in the (?:picture|frame|image|video|shot)))?`,
+  `[,;]?\\s*\\b(?:(?:and|with|but)\\s+)?(?:no|without|free of)\\s+(?:(?:any|on-?screen|burned-in|visible|other)\\s+)*${LETTERS}\\b(?:\\s*(?:,|,?\\s*(?:or|and|/))\\s*(?:no\\s+)?${LETTERS}\\b)*${NOT_IN_A_SENTENCE}(?:\\s+(?:anywhere|at all|on[- ]screen|in the (?:picture|frame|image|video|shot)))?`,
   "gi",
 );
 /** A clip model hears "subtitles" and not the "no" before it, and paints some. */

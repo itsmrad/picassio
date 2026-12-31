@@ -10,7 +10,6 @@ import { agentTools } from "../src/agent/tools/index.ts";
 import { runTurn } from "../src/agent/turn.ts";
 import { Assets } from "../src/assets/service.ts";
 import { chatMessages, jobs, usage } from "../src/db/schema.ts";
-import { AppError } from "../src/errors.ts";
 import type { AppEvent } from "../src/events.ts";
 import type { Job } from "../src/jobs/queue.ts";
 import { fakeClaude } from "./fake-claude.ts";
@@ -925,12 +924,12 @@ test("a stop that comes too late leaves a finished answer finished", async () =>
   await until(async () => (await last()).parts.length === 1);
   const { chats, jobs: queue, database } = server.services;
   // The answer finishes between reading it and stopping it.
-  const spy = vi.spyOn(queue, "cancel").mockImplementationOnce(async () => {
-    await database.db
-      .update(chatMessages)
-      .set({ status: "done" })
-      .where(eq(chatMessages.id, answer.id));
-    throw new AppError(409, "finished", "This job has already finished.");
+  const read = chats.message.bind(chats);
+  const spy = vi.spyOn(chats, "message").mockImplementationOnce(async (...which) => {
+    const message = await read(...which);
+    const done = { status: "done" as const };
+    await database.db.update(chatMessages).set(done).where(eq(chatMessages.id, answer.id));
+    return message;
   });
   await chats.stop(chat.id, answer.id, ana.userId);
   spy.mockRestore();

@@ -48,15 +48,18 @@ export const studyFile = defineTool({
       throw new AppError(422, "no_picture", `${name} is only sound. Use transcribe to read it.`);
     }
     session.follow(asset.id, false);
-    session.seen.add(asset.id);
     const shown = asset.generation && session.options.budget ? asset.id : undefined;
     if (asset.kind === "image") {
       const data = await pictureOf(session.services, asset, LARGE, signal);
+      session.seen.add(asset.id);
       const images = [{ mime: "image/jpeg", data, caption: `${name}:` }];
       return { text: SOMEBODYS, said: `Looked at ${name}`, images, file: shown };
     }
-    const sheets = (times: number[], onEach: number, longest: number) =>
-      sheetsOf(session.services, asset, { times, onEach, longest }, signal);
+    const sheets = async (times: number[], onEach: number, longest: number) => {
+      const made = await sheetsOf(session.services, asset, { times, onEach, longest }, signal);
+      session.seen.add(asset.id);
+      return made;
+    };
     if (at.length) {
       const last = Math.max(0, (asset.durationMs ?? 0) - 100);
       const times = at.map((s) => Math.min(last, Math.round(s * 1000)));

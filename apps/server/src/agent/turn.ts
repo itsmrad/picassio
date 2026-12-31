@@ -19,7 +19,6 @@ import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession, mediaRun } from "./session.ts";
-import { stopMaking } from "./stopping.ts";
 import { clock } from "./time.ts";
 import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
@@ -87,13 +86,10 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       budget,
       looks: plan?.status === "declined" ? undefined : plan?.looks,
       looksBefore: plan?.looks,
-      earlierAnswers: await chats.groupsOf(
-        chat,
-        older.map(({ id }) => id),
-      ),
+      earlierAnswers: await chats.groupsOf(chat, { messageIds: older.map(({ id }) => id) }),
       seenBefore: older.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool" && p.file) || [])),
       isBuilding: isBuilding(services, plan, newestFirst),
-      isStopped: isStopped(newestFirst),
+      isStopped: await chats.isStopped(message, saysGoOn),
       waitsForYes: plan?.status === "open",
     });
     await answer.start();
@@ -168,9 +164,9 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       await answer.toolEnded(id, "done", result);
     }
     if (signal.aborted) {
-      const stopped = await stopMaking(services, chat, await chats.groupsOf(chat));
-      if (stopped) answer.say(stopped);
-      await answer.finish({ status: "stopped", ...(await cost()) });
+      const { text, context } = await chats.stopWhileWriting(chat, message);
+      if (text) answer.say(text);
+      await answer.finish({ status: "stopped", context, ...(await cost()) });
       throw error;
     }
     const { code, message: said } = explain(error);
@@ -193,15 +189,9 @@ function timesGoneOn(messages: ChatMessage[]) {
 export const asksToGoOn = (text: string) =>
   /^\W*(please )?(continue|go on)( please)?\W*$/i.test(text);
 
-/** Whether a stop is the last word of the person on this work. `messages` are the newest first. */
-function isStopped(messages: ChatMessage[]) {
-  for (const m of messages) {
-    if (m.role === "assistant" && (m.status === "stopped" || m.context?.stopped)) return true;
-    const isWord = m.role === "user" && !isByItself(m.context);
-    if (isWord && (m.sentId?.startsWith(YES) || asksToGoOn(textOf(m)))) return false;
-  }
-  return false;
-}
+/** Whether the person pressed a price, or said to go on. */
+const saysGoOn = (m: ChatMessage) =>
+  !isByItself(m.context) && (!!m.sentId?.startsWith(YES) || asksToGoOn(textOf(m)));
 
 /** Until the person changes something, because then the plan may no longer be what they want. */
 function isBuilding(services: Services, plan: ChatOffer | undefined, messages: ChatMessage[]) {

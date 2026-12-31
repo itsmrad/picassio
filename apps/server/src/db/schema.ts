@@ -604,6 +604,11 @@ export interface ChatContext {
   missing?: string;
   /** On an answer: the person stopped what came after it. The chat then goes on only when they say so. */
   stopped?: true;
+  /**
+   * The same, until the person has been told what became of the work: the files that were being made,
+   * and the other jobs.
+   */
+  stopping?: { files: string[]; jobs: string[] };
 }
 
 export type ChatPart =

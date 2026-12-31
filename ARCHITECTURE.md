@@ -109,7 +109,8 @@ The sounds in `SET_ASIDE` are never chosen for someone, but people can add them.
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
-`stopped` cleans up after a job that failed or was cancelled.
+`stopped` cleans up after a job that failed or was cancelled. When that fails for a cancelled job, the next
+worker does it again.
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
@@ -417,6 +418,11 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   not ordered again.
 - A stop ends the spending too (`agent/stopping.ts`): what no service has yet is cancelled and not paid, and
   the rest is kept. At most as many clips as Modal has machines are sent there at once, so the others can still be cancelled.
+  The stop and the cancelling are saved in one transaction (`cancelOrders`), so there is never one without the
+  other. An order that a worker already has is sent before the stop, or not at all: `sent` is saved under the
+  same lock. What became of the files is said after that. If that fails, `context.stopping` keeps what was found, and
+  the next press, or the next worker, finishes it. The chat stays stopped until the person says "continue", agrees
+  to a price, or tries the answer again, however many messages later.
 - Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same limit.
