@@ -1,6 +1,5 @@
 import type { TranscriptWord } from "@picassio/core";
 import type { WantedFile } from "./fetch-files.ts";
-import { isSaidOtherwise } from "./words.ts";
 
 /** wav2vec 2.0 (Apache 2.0) listens to every free voice, because few engines tell when they say a word. */
 export const EAR_FILE: WantedFile = {
@@ -40,12 +39,12 @@ export function wordsFromLetters(best: ArrayLike<number>, lengthMs: number): Tra
 const only = (text: string) => text.toLowerCase().replace(/[^a-z]/g, "");
 
 /**
- * How much of a text was said wrong, from 0 to 1, as far as another model can hear it. Words that
- * are said otherwise than written are left out: "42" is said as "forty-two".
+ * How much of a text was said wrong, from 0 to 1, as far as another model can hear it. Words with
+ * a number are left out: "B2B" is said as "B two B".
  */
 export function misheard(heard: TranscriptWord[], text: string): number {
   const words = text.split(/\s+/);
-  const spelled = words.filter((word) => !isSaidOtherwise(word));
+  const spelled = words.filter((word) => !/\d/.test(word));
   const wanted = only(spelled.join(""));
   const said = only(heard.map((word) => word.text).join(""));
   if (!wanted) return said ? 0 : 1;
