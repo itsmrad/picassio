@@ -352,7 +352,7 @@ export const filmRender = defineTool({
         failed.length &&
           `These could not be filmed. Make their pages simpler, look again, and film again:\n${failed.join("\n")}`,
         left.length
-          ? `Still being filmed: ${list(left.map(({ shot }) => shot.id))}. Call film_render again to wait for them.`
+          ? `Still being filmed: ${list(left.map(({ shot }) => shot.id))}. They get onto the timeline only by film_render: call it again now, until all are there. Do not end your answer before, and do not place them with another tool.`
           : !failed.length &&
             `All shots are there. Look at the film once with look, then add the sound as the guide says.${isSilent ? " Nobody speaks in it: tell the user that, and what they need for a voice." : ""}`,
       ]
@@ -531,7 +531,9 @@ function addCaptions(draft: Draft, { words }: Made, clip: { startMs: number; dur
   const track = draft.trackFor("captions", clip.startMs, clip.durationMs);
   const cues = captionCues(
     words.map(({ text, from, to }) => ({
-      ...{ text, startMs: clip.startMs + from * 1000, endMs: clip.startMs + to * 1000 },
+      text,
+      startMs: clip.startMs + Math.round(from * 1000),
+      endMs: clip.startMs + Math.round(to * 1000),
       ...{ clipId: track.id, clipEndMs: clip.startMs + clip.durationMs },
     })),
     newCaptionStyle(draft.doc, track).wordsPerCue,

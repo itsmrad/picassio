@@ -8,6 +8,8 @@ import { AppError } from "../errors.ts";
 
 /** Longest silence before we give up. Codex says nothing while it thinks. */
 const SILENCE_MS = 5 * 60_000;
+/** How long it waits for one of our tools, which answer within four minutes. */
+const TOOL_SECONDS = 280;
 const STOP_WITHIN_MS = 3000;
 /** For what still holds the output of a program that has ended. */
 const CLOSE_WITHIN_MS = 1000;
@@ -98,7 +100,7 @@ const PROGRAMS: Program[] = [
     signedIn: ["auth", "status"],
     tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
     // It reads files named "@/like/this" in a request, even without any tools.
-    env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
+    env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1", MCP_TOOL_TIMEOUT: `${TOOL_SECONDS}000` },
     args: (url, instructions, model) => [
       "-p",
       ...(model ? ["--model", model] : []),
@@ -146,6 +148,7 @@ const PROGRAMS: Program[] = [
         "mcp_servers.picassio.bearer_token_env_var": TOKEN,
         "mcp_servers.picassio.default_tools_approval_mode": "approve",
         "mcp_servers.picassio.required": true,
+        "mcp_servers.picassio.tool_timeout_sec": TOOL_SECONDS,
         "skills.include_instructions": false,
         "skills.bundled.enabled": false,
       }).flatMap(([key, value]) => ["-c", `${key}=${JSON.stringify(value)}`]),

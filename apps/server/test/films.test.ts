@@ -66,9 +66,10 @@ async function message(projectId: string) {
 
 const page = (colour: string) => `<div class="${colour}"></div>`;
 const SHOTS = [
-  { id: "one", line: "An octopus has three hearts.", page: page("red") },
+  // One of its words begins at 1.007 s, which is not a whole number of milliseconds for a computer.
+  { id: "one", line: "The third one stops as soon as it swims.", page: page("red") },
   { id: "two", line: "Two of them feed the gills.", page: page("green") },
-  { id: "three", line: "The third one stops when it swims.", page: page("blue") },
+  { id: "three", line: "An octopus has three hearts.", page: page("blue") },
 ];
 
 async function filmed() {
@@ -88,7 +89,7 @@ test("a film gets from its lines to the timeline, with its shots in order and it
 
   const lines = SHOTS.map(({ id, line }) => ({ id, line }));
   const { text } = await run("film_write", { shots: lines });
-  expect(text).toMatch(/1\. one: .*Words begin at: An 0\.1, octopus 0\.\d/);
+  expect(text).toMatch(/1\. one: .*Words begin at: The 0\.1, third 0\.\d/);
   await expect(run("film_look")).rejects.toThrow("Write the pages of these first: one, two, three");
   await run("film_write", { shots: SHOTS.map(({ id, page }) => ({ id, page })) });
   await expect(run("film_render")).rejects.toThrow("You have not seen these as they are now");
@@ -167,7 +168,7 @@ test("a longer line makes room for itself, and a new shot goes between its neigh
   for (const [i, clip] of after.slice(1).entries()) expect(clip.startMs).toBe(clipEnd(after[i]!));
   const captions = next.clips("captions", "caption");
   expect(captions.flatMap(({ words }) => words.map(({ text }) => text)).join(" ")).toBe(
-    "An octopus has three hearts. And its blood is blue. Two of them do nothing all day but feed the two gills, beat by beat. The third one stops when it swims.",
+    "The third one stops as soon as it swims. And its blood is blue. Two of them do nothing all day but feed the two gills, beat by beat. An octopus has three hearts.",
   );
 });
 
