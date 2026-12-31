@@ -33,6 +33,12 @@ const stretches = (doc: ProjectDoc): Stretch[] =>
 
 export const hasSound = (doc: ProjectDoc) => soundRuns(doc).length > 0;
 
+/** Whether more than effects is heard. Rain or a hit alone stays as quiet as it was put. */
+export const isLed = (doc: ProjectDoc, startMs: number, endMs: number) =>
+  soundRuns({ ...doc, tracks: doc.tracks.filter((t) => t.role !== "sfx") }).some(
+    (run) => run.startMs < endMs && run.endMs > startMs,
+  );
+
 /**
  * Changes the speed and keeps the pitch. `rubberband` makes held notes waver by up to 5 dB. One step
  * can at most double or halve the speed without losing sound.
