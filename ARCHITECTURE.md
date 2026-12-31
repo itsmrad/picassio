@@ -431,6 +431,15 @@ changed since, the edit is refused until the program reads again. Each edit is i
 history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
 only the tools and projects that its scopes allow. One request holds one call, so that limits count.
 
+- The tools come from `agentTools`, the one list that the chat has too. A tool added there is in both.
+- `hand_in_file` and `get_file` are only here. They answer with an address under `/mcp/files`
+  (`agent/file-addresses.ts`) that works without the key, once, for 15 minutes, because the program's
+  model never sees its key. We store only its hash, and logs leave it out. A file that comes in goes
+  through the upload checks of `assets/service.ts` and the import, which looks at what is really in it.
+- Nobody sees a price before a program's tool runs. So `checkLimit` first refuses with the price, and the
+  tool starts only with an `agreed_usd` that covers the most it can cost. A program can claim a yes it never got, so
+  the monthly limit of the key is the real bound.
+
 ## Programs on your own computer
 
 With `LOCAL_AGENTS=true` the chat can also be answered by Claude Code or Codex, installed and signed in

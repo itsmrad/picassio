@@ -12,6 +12,7 @@ import { Limits, limitAddress, limitCaller } from "./access/limits.ts";
 import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
 import type { Scope } from "./access/service.ts";
 import { TURN_JOB } from "./agent/chats.ts";
+import { FILES_AT } from "./agent/file-addresses.ts";
 import { mcpRoutes } from "./agent/mcp.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
 import { isAtHome } from "./env.ts";
@@ -30,6 +31,7 @@ import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { exportRoutes } from "./routes/exports.ts";
 import { generateRoutes } from "./routes/generate.ts";
+import { handedFileRoutes } from "./routes/handed-files.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { inviteRoutes, peopleRoutes } from "./routes/people.ts";
@@ -65,9 +67,12 @@ const bodyUpTo = (maxSize: number) =>
 const partBody = bodyUpTo(MAX_PART_BYTES);
 /** Everything but uploads is JSON. A project of two hours is about 2 MB. */
 const jsonBody = bodyUpTo(10 * 1024 ** 2);
-/** Whoever has the id of a public link can open it, so logs do not hold it. */
+/** Whoever has one of these links can use it, so logs do not hold it. */
 const loggedPath = (path: string) =>
-  path.replace(/^(\/s|\/shared-style|\/api\/shares|\/api\/shared-styles)\/[^/]+/, "$1/[link]");
+  path.replace(
+    /^(\/s|\/shared-style|\/mcp\/files|\/api\/shares|\/api\/shared-styles)\/[^/]+/,
+    "$1/[link]",
+  );
 
 /** Postgres refused a row that names a person who deleted their account just now. Who it was, if so. */
 function goneOwner(error: unknown) {
@@ -203,6 +208,8 @@ export function createApp(services: Services) {
   app.use("/s/*", bodyUpTo(16 * 1024));
   app.route("/s", linkComments(services, limits, addressOf));
   app.route("/s", sharePages(database.db, storage, true));
+  // Before the program's own route, which asks for a key.
+  app.route(FILES_AT, handedFileRoutes(services));
   app.use("/mcp", bodyUpTo(1024 ** 2));
   app.route("/mcp", mcpRoutes(services, limits));
 

@@ -322,10 +322,7 @@ export const progress = defineTool({
     await session.inTurn(() => session.reloadFiles());
     const files = session.library.filter((a) => ids.includes(a.id) || isBusy(a));
     const exports = (await services.jobs.list(ownerId, projectId, "export")).slice(0, MAX_EXPORTS);
-    const link = (id: string) =>
-      actor
-        ? `, download from ${services.config.APP_URL}/api/assets/${id}/download with your key`
-        : "";
+    const link = (id: string) => (actor ? `, get it with get_file and file ${id}` : "");
     const lines = [
       ...files.map(
         (a) =>
