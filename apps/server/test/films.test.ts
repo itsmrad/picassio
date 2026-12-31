@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Clip, clipEnd } from "@picassio/core";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { secondsLeft } from "../src/agent/tools/films.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
@@ -52,8 +53,11 @@ async function message(projectId: string) {
     ...{ ownerId, projectId, groupId: crypto.randomUUID() },
   });
   const run = (name: string, input: object = {}): Promise<ToolResult> => {
-    const tool = agentTools(server.services).find((t) => t.name === name)!;
-    return tool.run(session, tool.input.parse(input), new AbortController().signal);
+    const use = () => {
+      const tool = agentTools(server.services).find((t) => t.name === name)!;
+      return tool.run(session, tool.input.parse(input), new AbortController().signal);
+    };
+    return actAs(undefined, use, true);
   };
   const clips = <T extends Clip["type"]>(role: string, type: T) =>
     session.doc.tracks
@@ -303,7 +307,9 @@ test("without Docker, nobody writes a word before they are told what to do", asy
 test("films are only for people on their own computer", () => {
   const { services } = server;
   const names = (config: object) =>
-    agentTools({ ...services, config: { ...services.config, ...config } }).map(({ name }) => name);
+    actAs(undefined, () => agentTools({ config: { ...services.config, ...config } }), true).map(
+      ({ name }) => name,
+    );
   expect(names({})).toContain("film_guide");
   expect(names({ NODE_ENV: "production" })).not.toContain("film_guide");
   expect(names({ APP_URL: "https://example.com" }).filter((n) => n.startsWith("film_"))).toEqual(

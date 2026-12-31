@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { handOver, linkStopped } from "../assets/from-link.ts";
+import { makesFilms } from "../env.ts";
 import { AppError, PlainError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
@@ -26,6 +27,8 @@ async function filmTake(services: Services, { job, signal, progress }: JobContex
   const { assets } = services;
   const { ownerId } = job;
   const { assetId } = job.payload as { assetId: string };
+  if (!makesFilms(services.config) || !job.askedHere)
+    throw new PermanentError("Ask for this shot again on the computer that runs Picassio.");
   const take = await takeOfAsset(services, assetId);
   if (!take || !job.projectId) throw new PermanentError("This shot was deleted.");
   try {
