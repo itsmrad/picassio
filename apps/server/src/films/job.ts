@@ -9,7 +9,7 @@ import { filmShot } from "./locked.ts";
 import { TAKE_JOB, takeOfAsset } from "./store.ts";
 
 /** Each takes three cores, and a person goes on editing meanwhile. */
-const AT_ONCE = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 4)));
+export const AT_ONCE = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 4)));
 
 /** "about 40 s", "about 3 min". */
 export const inWords = (seconds: number) =>

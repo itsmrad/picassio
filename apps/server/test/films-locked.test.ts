@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { missingIn } from "../src/agent/tools/films.ts";
 import { loadConfig } from "../src/env.ts";
 import { filesOf } from "../src/films/index-page.ts";
 import { besideEachOther, filmShot, imageFile, lookAtShot } from "../src/films/locked.ts";
@@ -78,6 +79,7 @@ film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t
 </script>`;
     const { checked, sheet, small } = await lookAt(page);
     expect(JSON.parse(checked).runtime.findings).toEqual([]);
+    expect(missingIn(checked)).toEqual([]);
     expect(sheet.length).toBeGreaterThan(50_000);
     const both = folderOf({ "001.jpg": small, "002.jpg": small });
     const strip = await besideEachOther(needs, both, { count: 2, columns: 8 });
@@ -100,6 +102,17 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
     expect(told(checked).length).toBeGreaterThan(0);
     expect(told(checked).join("\n")).not.toContain("READ");
     expect(reached).toEqual([]);
+  });
+
+  test.concurrent("a page that asks for what is not there is caught, with the whole address", async () => {
+    const { checked } =
+      await lookAt(`<style>.a { width: 99px; height: 99px; background: url(https://example.com/ground.jpg); }</style>
+<div class="a"></div><img src="two.png"><script>fetch("https://example.com/data.json").catch(() => {});</script>`);
+    expect(missingIn(checked).sort()).toEqual([
+      "https://example.com/data.json",
+      "https://example.com/ground.jpg",
+      "two.png",
+    ]);
   });
 
   const LATE = /too long|too much memory|could not be opened|no picture/;

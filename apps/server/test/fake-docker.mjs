@@ -37,6 +37,8 @@ if (args[0] === "info") {
     if (what[0] === "look") {
       const said = page.match(/wrong: ([^<]*)/)?.[1];
       const findings = said ? [{ severity: "error", message: said }] : [];
+      const url = page.match(/<img src="([^"]*)"/)?.[1];
+      if (url) findings.push({ code: "request_failed", severity: "error", message: "Failed", url });
       answer(
         JSON.stringify({
           checked: JSON.stringify({ runtime: { findings } }),

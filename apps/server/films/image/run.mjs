@@ -37,6 +37,9 @@ if (what === "look") await appendFile(`${work}/lib/anime.js`, "\nwindow.__isLook
 
 if (what === "film") {
   const flags = [
+    // Named, because from the file name alone it guesses, and says nothing when it guesses wrong.
+    "--format",
+    "mp4",
     "-f",
     "30",
     "-w",

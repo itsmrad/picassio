@@ -94,6 +94,7 @@ test("a film gets from its lines to the timeline, with its shots in order and it
   await expect(run("film_render")).rejects.toThrow("You have not seen these as they are now");
   const seen = await run("film_look", { pages: true });
   expect(seen.text).toContain(`<page shot="two">\n${page("green")}`);
+  expect(seen.text).toMatch(/Filming will take about \d+ (s|min) here/);
   // Each shot, and all of them beside each other.
   expect(seen.images).toHaveLength(4);
   await run("film_render");
@@ -214,6 +215,17 @@ test("a mistake in one shot does not stop the others, and the answer says what t
   expect(shots().map(({ name }) => name)).toEqual(["one"]);
   const twice = { shots: [{ id: "one", change: [{ find: "d", replace: "a" }] }] };
   expect((await run("film_write", twice)).text).toContain("Nothing in it was changed");
+});
+
+test("a shot that asks for a file that is not there is not filmed with a hole", async () => {
+  const { run } = await message(await newProject());
+  const address = "https://example.com/sea.jpg";
+  const shot = { ...SHOTS[0], page: `${page("red")}<img src="${address}">` };
+  await run("film_write", { shots: [shot] });
+  expect((await run("film_look")).text).toContain(
+    `Shot one: The film would have a hole: ${address}`,
+  );
+  await expect(run("film_render")).rejects.toThrow("You have not seen these as they are now: one");
 });
 
 test("without Docker, nobody writes a word before they are told what to do", async () => {

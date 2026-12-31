@@ -56,6 +56,30 @@ float puff(vec2 p, float age){ if(age<=0.) return 0.; p/=.25+.75*(1.-exp(-age*1.
   return smoothstep(0.,.7,1.-length(p+w*1.3+v*.5))*smoothstep(.3,.72,clouds(p*2.2+v*3.4))*exp(-age*.22); }
 `;
 
+  /** Shows where the captions will stand, only when somebody looks at the shot. */
+  function captions(pen, t) {
+    const now = words.findLastIndex(({ from }) => from <= t);
+    if (now < 0) return;
+    const first = now - (now % 4);
+    pen.font = "800 65px Inter, sans-serif";
+    pen.textAlign = "center";
+    pen.lineJoin = "round";
+    pen.lineWidth = 12;
+    const lines = [words.slice(first, first + 2), words.slice(first + 2, first + 4)];
+    for (const [i, line] of lines.entries()) {
+      const at = [width / 2, (height > width ? 1138 : 850) + i * 78];
+      const text = line.map((word) => word.text).join(" ");
+      pen.strokeText(text, ...at);
+      pen.fillStyle = "#fff";
+      pen.fillText(text, ...at);
+    }
+  }
+  if (window.__isLook)
+    window.addEventListener("DOMContentLoaded", () => {
+      window.film.canvas(document.body, captions);
+      Object.assign(document.body.firstChild.style, { zIndex: 9999, pointerEvents: "none" });
+    });
+
   window.film = {
     seconds,
     width,
