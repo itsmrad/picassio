@@ -49,6 +49,12 @@ const LOOKS_AT_ONCE = 2;
 /** The pictures of the shots are there already, so nobody waits long for all beside each other. */
 const STRIP_WAITS_MS = 10_000;
 
+/** What people read while a new film is made. */
+async function newFilm({ services, options }: EditSession) {
+  const minutes = await usualMinutes(services, options.ownerId);
+  return `30 seconds of film take about ${minutes} minutes. You can close this page.`;
+}
+
 const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
 const Change = z
   .array(z.object({ find: z.string().min(1), replace: z.string() }))
@@ -73,8 +79,6 @@ export const filmGuide = defineTool({
     await mayFilm(session);
     const guide = await guidePage(services, page, waitingOf(session, signal));
     if (page) return { text: guide, said: `Read the guide: ${page}` };
-    const minutes = await usualMinutes(services, options.ownerId);
-    const text = `${guide}\n\nHere 30 seconds of film take about ${minutes} min from the request to the end, and a longer film longer. For a new film, tell the user in one short line before you begin.`;
     // What the person brought decides how the film looks, and the model sees it nowhere else.
     const own = session.library
       .filter((a) => a.projectId === options.projectId && a.source === "upload" && a.files.thumb)
@@ -84,7 +88,11 @@ export const filmGuide = defineTool({
       data: await buffer(services.storage.read(asset.files.thumb!)),
       caption: `The user's file ${session.assets.of(asset.id)} ${quoted(asset.name)}:`,
     }));
-    return { text, said: "Read how films are made", images: await Promise.all(images) };
+    const isFirst = !(await listFilms(services, options)).length;
+    return {
+      ...{ text: guide, said: "Read how films are made", images: await Promise.all(images) },
+      note: isFirst ? await newFilm(session) : undefined,
+    };
   },
 });
 
@@ -134,8 +142,10 @@ export const filmWrite = defineTool({
     refuseInReview(session);
     await needFilms(session.services);
     const problems: string[] = [];
+    let isNew = false;
     const film = kept(
       await changeFilm(session.services, session.options, input.film, async (row, tx) => {
+        isNew = !row.shots.length;
         const shown = await asShown(session, row, tx);
         return written(session, shown, await takesOf(tx, row), input, problems);
       }),
@@ -150,6 +160,7 @@ export const filmWrite = defineTool({
         .filter(Boolean)
         .join("\n\n"),
       said: `Wrote ${input.shots.length} ${input.shots.length === 1 ? "shot" : "shots"}`,
+      note: isNew ? await newFilm(session) : undefined,
     };
   },
 });
@@ -271,7 +282,7 @@ async function lookAt(
       const { shot, made } = one;
       const about = { id: shot.id, seconds: made.duration, page: shot.page };
       try {
-        const { checked, sheet, small } = await inFolder(
+        const { checked, sheet, small, share } = await inFolder(
           services,
           options,
           filesOf(made),
@@ -279,12 +290,15 @@ async function lookAt(
         );
         const missing = missingIn(checked);
         const draws = drawingTime(checked);
+        // A picture is not made poorer because others use this computer. Threads of the shot that wait for
+        // each other's place count too, so this judges mildly.
+        const alone = draws * share;
         const hole = `The film would have a hole: ${missing.join(", ")} is not there. There is no internet and there are no files, so draw it. Before that, this shot cannot be filmed.`;
         looks.push({
           ...{ ...about, sheet },
           notes: [
             ...(missing.length ? [hole] : []),
-            ...(draws > HEAVY ? [tooHeavy(made.duration, draws)] : []),
+            ...(alone > HEAVY ? [tooHeavy(made.duration, alone)] : []),
             ...problemsIn(checked),
           ],
         });
@@ -441,7 +455,7 @@ export const filmRender = defineTool({
         const { progress, startedAt } = job ?? { progress: 1 };
         return { seconds: made.duration, draws: shot.draws, progress, startedAt };
       });
-      const wait = secondsLeft(shots);
+      const wait = neverMore(session, left.length, secondsLeft(shots));
       const toGo = `Filming, ${left.length} ${left.length === 1 ? "shot" : "shots"} left`;
       await session.tell?.(wait ? `${toGo}, ${inWords(wait)}` : toGo);
       await sleep(ASK_EVERY_MS, undefined, { signal });
@@ -584,6 +598,16 @@ function howLong(shots: (FilmShot & { seconds: number })[]) {
   const isNew = shots.filter(({ seen, placed }) => !placed || seen !== placed);
   if (!isNew.length) return "Nothing is left to film.";
   return `Filming will take ${inWords(timeToFilm(isNew))} here: tell the user in one short line before you begin.`;
+}
+
+const lastTold = new WeakMap<EditSession, { shots: number; seconds: number }>();
+/** A computer that gets busy makes the guess longer. People see it only go down, unless there are more shots. */
+export function neverMore(session: EditSession, shots: number, seconds: number | undefined) {
+  const last = lastTold.get(session);
+  if (seconds === undefined) return last && last.shots >= shots ? last.seconds : undefined;
+  const least = last && last.shots >= shots ? Math.min(last.seconds, seconds) : seconds;
+  lastTold.set(session, { shots, seconds: least });
+  return least;
 }
 
 /** One picture of each shot, because a figure that comes back has to be the same figure. */

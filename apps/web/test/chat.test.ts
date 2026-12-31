@@ -4,7 +4,7 @@ import { addStep, addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts
 import { type ChatRemote, type Message, toTurns } from "../src/chat/server.ts";
 import { createChat, type Request } from "../src/chat/store.ts";
 import { suggestions } from "../src/chat/suggestions.ts";
-import { clock, dollars, readClock, tooLong, tooMany } from "../src/chat/words.ts";
+import { beingMade, clock, dollars, readClock, tooLong, tooMany } from "../src/chat/words.ts";
 import { timecode } from "../src/timeline/view.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -23,6 +23,7 @@ const message = (more: Partial<Message> & Pick<Message, "id">): Message => ({
   jobId: null,
   groupId: "run_1",
   proposal: null,
+  waitsFor: null,
   costUsd: null,
   durationMs: null,
   sentId: null,
@@ -194,6 +195,25 @@ test("messages written during an answer wait, and go one by one", async () => {
   await settled();
   expect(server.asked()).toEqual(["one", "two"]);
   expect(chat.getState().queue.map((q) => q.text)).toEqual(["three"]);
+});
+
+test("a message written just as the answer ends is sent, and does not stay behind", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const chat = createChat(server.remote, "prj_1");
+  await settled();
+  await chat.getState().send(ask("one"));
+  let ended = false;
+  const request = async (_: string, run: () => Promise<unknown>) => {
+    if (!ended) server.finish();
+    ended = true;
+    return run();
+  };
+  vi.stubGlobal("navigator", { locks: { request } });
+  await chat.getState().send(ask("two"));
+  await settled();
+  expect(server.asked()).toEqual(["one", "two"]);
+  expect(chat.getState().queue).toEqual([]);
 });
 
 test("a waiting message is kept after a stop, and survives a reload", async () => {
@@ -476,6 +496,32 @@ test("a failed step is quiet when a later one of its kind worked", () => {
   expect(shown).toEqual(["done", "corrected", "Once more.", "done", "failed", "failed"]);
 });
 
+test("a film shows people its words, pictures, filming, and sound", () => {
+  const phases = (...names: string[]) => {
+    const parts = names.map((name, at) => {
+      const status = "done" as const;
+      return { type: "tool" as const, id: `${at}`, name, title: name, status };
+    });
+    const [turn] = toTurns([message({ id: "q", role: "user" }), message({ id: "a", parts })]);
+    return turn!.parts.map((p) => (p.type === "step" ? p.phase : p.text));
+  };
+  expect(
+    phases(
+      ...["film_guide", "film_guide", "film_write", "film_write", "film_guide", "film_look"],
+      ...["film_render", "film_look", "film_render", "look", "library_sound"],
+    ),
+  ).toEqual([
+    ...["Words", "Words", "Words", "Pictures", undefined, "Pictures"],
+    ...["Filming", "Pictures", "Filming", undefined, "Sound"],
+  ]);
+  // One shot of a film that is there already has no new words.
+  expect(phases("film_guide", "film_look", "film_write", "film_render")).toEqual([
+    ...[undefined, "Pictures", "Pictures", "Filming"],
+  ]);
+  // Music for footage is no film.
+  expect(phases("look", "library_sound")).toEqual([undefined, undefined]);
+});
+
 test("a turn that did not change stays the same object, so it is not drawn again", () => {
   const messages = [
     message({ id: "q", role: "user", parts: [text("Cut it")] }),
@@ -522,4 +568,16 @@ test("an empty project gets no suggestions that need footage", () => {
   expect(suggestions(emptyProject(), false)).toEqual([]);
   // Uploaded, and not on the timeline yet.
   expect(suggestions(emptyProject(), true)).toContain("Make a first cut from my files");
+});
+
+test("what is being made is counted by its kind", () => {
+  const file = (kind: string, status = "processing") => ({ kind, status });
+  const clips = [file("video", "ready"), file("video")];
+  expect(beingMade(1, [file("image")])).toBe(
+    "1 picture is being made. I go on by myself when it is ready.",
+  );
+  expect(beingMade(2, clips)).toBe("1 of 2 clips are ready. I go on by myself when all are ready.");
+  // One kind is not known yet.
+  expect(beingMade(3, clips)).toMatch(/^1 of 3 files are ready/);
+  expect(beingMade(2, [])).toMatch(/^2 files are being made/);
 });

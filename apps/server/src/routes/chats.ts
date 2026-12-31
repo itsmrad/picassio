@@ -136,7 +136,7 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
             id: z
               .string()
               .regex(/^[A-Za-z0-9_-]{16,64}$/)
-              .refine(isFree, "must not start with yes_")
+              .refine(isFree, "must not start with yes_ or ready_")
               .optional()
               .describe("Made by you. The same id sent again is answered with the first message."),
           })

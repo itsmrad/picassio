@@ -39,14 +39,22 @@ if (refusal) {
   print({ type: "result", subtype: "success", is_error: true, api_error_status, result });
   process.exit(1);
 }
-// Asked only whether it can answer.
-if (!prompt.includes("PLAN")) {
+// Asked whether a request shows a real person.
+if (args.some((arg) => arg.startsWith("You protect real people"))) {
+  const who = /Asha Rao/.exec(prompt)?.[0] ?? "";
+  if (!prompt.includes("unclear")) say(JSON.stringify({ realPerson: !!who, who }));
+  print({ type: "result", subtype: "success", is_error: false });
+  process.exit(0);
+}
+// Asked only whether it can answer, or to go on with what was said before.
+const request = prompt.slice(prompt.lastIndexOf("</conversation>") + 1);
+if (!request.includes("PLAN")) {
   print({ type: "system", subtype: "init", tools: [] });
   if (token) usage(0.25);
   print({ type: "result", subtype: "success", is_error: false });
   process.exit(0);
 }
-const plan = JSON.parse(prompt.slice(prompt.lastIndexOf("PLAN") + 4));
+const plan = JSON.parse(request.slice(request.lastIndexOf("PLAN") + 4));
 
 function toolsAt() {
   if (!isCodex) {
@@ -91,7 +99,12 @@ function say(text) {
 }
 
 let revision = Number(/The project is at revision (\d+)/.exec(prompt)[1]);
+/** After an interruption it is told what it did, and not to do that again. */
+const alreadyDone = /<already_done>(.*?)<\/already_done>/s.exec(request)?.[1] ?? "";
 for (const step of plan) {
+  if (step.tool === "generate_media" && alreadyDone.includes(`Started making ${step.input.name}`)) {
+    continue;
+  }
   if (step.waits) await sleep(step.waits);
   if (step.say) say(step.say);
   if (step.used !== undefined) usage(step.used, step.more);

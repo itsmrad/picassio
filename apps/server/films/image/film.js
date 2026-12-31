@@ -164,7 +164,9 @@ float puff(vec2 p, float age){ if(age<=0.) return 0.; p/=.25+.75*(1.-exp(-age*1.
      * the middle and y goes up to 0.5 at the top. It can use t, noise(p), clouds(p), puff(p, age), and the
      * numbers that `values(t)` gives.
      */
-    paint(place, code, values = () => ({}), sharp = 0.4) {
+    paint(place, code, values, sharp = 0.4) {
+      // Often written as null when nothing changes.
+      values ??= () => ({});
       const canvas = canvasIn(place, sharp);
       const gl = canvas.getContext("webgl", { preserveDrawingBuffer: true });
       const program = gl.createProgram();

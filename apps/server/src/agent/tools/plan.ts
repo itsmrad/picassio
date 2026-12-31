@@ -1,7 +1,8 @@
+import { UNTITLED } from "@picassio/core";
 import { z } from "zod";
-import type { ChatOffer, OfferItem } from "../../db/schema.ts";
+import { type ChatOffer, type OfferItem, PLAN_PARTS } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
-import { MADE, type Ready, whatIsReady } from "../../generate/ready.ts";
+import { MADE, type Ready, usualFor, whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
 import { type EditSession, MEDIA_LIMIT_USD } from "../session.ts";
 import { defineTool } from "./tool.ts";
@@ -34,6 +35,13 @@ export const showPlan = defineTool({
   outside:
     "Work out what a plan costs, from what can be made now. Show the user the plan and the price, and wait for their yes before you make anything.",
   input: z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(60)
+      .optional()
+      .describe("A short name for the video. The project gets it if it has none yet"),
     lines: z
       .array(z.object({ label: z.string().min(1).max(30), text: z.string().min(1).max(600) }))
       .min(1)
@@ -45,10 +53,52 @@ export const showPlan = defineTool({
       .describe(
         "Everything that a service has to make. Empty when drawn or 3D scenes and library sounds are enough",
       ),
+    style: z
+      .string()
+      .trim()
+      .max(400)
+      .optional()
+      .describe("How every picture and clip looks: material, light, colours. One or two sentences"),
+    shared: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1).max(60),
+          looks: z
+            .string()
+            .trim()
+            .min(1)
+            .max(400)
+            .describe("All that must stay the same: shape, face, hair, clothes, colours"),
+        }),
+      )
+      .max(8)
+      .optional()
+      .describe(
+        "Each character and place that more than one clip shows. This and the style go into every request word for word, also in later answers. Without them, those of the plan before stay. Give [] when nobody of it is left",
+      ),
+    has: z
+      .array(z.enum(PLAN_PARTS))
+      .default([])
+      .describe(
+        "What the finished video has besides its pictures. The end is checked against this, and what is missing is made before it counts as finished",
+      ),
   }),
   does: "read",
-  async run(session, { lines, make }) {
+  async run(session, { name, lines, make: wanted, has, ...told }) {
+    const { looksBefore } = session.options;
+    const style = told.style || looksBefore?.style;
+    const shared = told.shared ?? looksBefore?.who ?? [];
+    const kept = [
+      ...(!told.style && style ? ["the style"] : []),
+      ...(told.shared ? [] : shared.map((who) => who.name)),
+    ];
     const ready = await whatIsReady(session.services, session.options.ownerId);
+    const hasPictures = !ready.image.problem;
+    const make = [...wanted];
+    // Without one picture to start from, they would look different in each clip.
+    if (shared.length && hasPictures && !make.some((item) => item.kind === "image")) {
+      make.unshift({ kind: "image", count: shared.length });
+    }
     const possible = make.filter(({ kind }) => !ready[kind].problem);
     const missing = [...new Set(make.map(({ kind }) => ready[kind].problem))].filter(
       (problem) => problem !== undefined,
@@ -66,13 +116,17 @@ export const showPlan = defineTool({
     const { subscription, propose } = session.options;
     const notes = [
       ...missing.map((problem) => `Not possible now. ${problem}`),
-      ...risks(items),
+      ...risks(
+        items,
+        shared.map((who) => who.name),
+      ),
       ...(propose ? ["After your yes I edit the video directly. You can undo it."] : []),
     ];
     const free = subscription
       ? `Script, scenes, captions, and library music: your ${subscription} plan`
       : undefined;
-    const about = { lines, items, free, notes };
+    const looks = style || shared.length ? { style, who: shared } : undefined;
+    const about = { lines, items, free, notes, looks, has };
     const offer: ChatOffer = { kind: "plan", ...about, usd, upToUsd, status: "open" };
     const price = items.length
       ? `about ${dollars(usd)}, never more than ${dollars(upToUsd)}`
@@ -82,8 +136,15 @@ export const showPlan = defineTool({
       return { text: [...planLines(offer), `Price: ${price}. ${each}`].join("\n") };
     }
     session.waitsForYes = true;
+    if (name) {
+      const { projectId, ownerId } = session.options;
+      await session.services.projects.rename(projectId, ownerId, name, {
+        only: UNTITLED,
+        keepPages: true,
+      });
+    }
     return {
-      text: `The user sees the plan, with its price: ${price}. ${notes.join(" ")}\nEnd your answer now, in one short sentence. Nothing can be made before they press the button.`,
+      text: `The user sees the plan, with its price: ${price}. ${notes.join(" ")}${kept.length ? `\nKept from the plan before, word for word: ${kept.join(", ")}.` : ""}\nEnd your answer now, in one short sentence. Nothing can be made before they press the button.`,
       said: "Wrote the plan",
       offer,
     };
@@ -101,7 +162,7 @@ async function priced(
     kind,
     // What it says does not change the price, except for a voice, which costs by the letter.
     prompt: "a".repeat(isVoice ? Math.ceil((seconds ?? 30) * LETTERS_A_SECOND) : 1),
-    model: found?.ready ? found.id : undefined,
+    model: found?.ready ? found.id : usualFor(ready[kind], kind),
     durationMs: isVoice || !seconds ? undefined : Math.round(seconds * 1000),
     projectId: session.options.projectId,
   });
@@ -125,16 +186,22 @@ const howMany = (kind: MediaKind, count: number) =>
   `${count} ${count === 1 ? ONE[kind] : MADE[kind]}`;
 
 /** Said before anything is paid. */
-function risks(items: OfferItem[]) {
+function risks(items: OfferItem[], shared: string[]) {
   const clips = items.filter((i) => i.kind === "video").reduce((sum, i) => sum + i.count, 0);
-  const pictures = items.some((i) => i.kind === "image");
-  return clips > 1 && !pictures
-    ? ["Each clip is made by itself, so faces and clothes can change from one to the next."]
-    : [];
+  if (clips < 2 || items.some((i) => i.kind === "image")) return [];
+  if (!shared.length) {
+    return ["Each clip is made by itself, so faces and clothes can change from one to the next."];
+  }
+  const names = new Intl.ListFormat("en").format(shared);
+  return [
+    `Nothing here can make pictures first, so the first clip decides how ${names} will look. The others start from it, but faces and clothes can still change a little.`,
+  ];
 }
 
-export const planLines = ({ lines, items, free, notes }: ChatOffer) => [
+export const planLines = ({ lines, items, free, notes, looks }: ChatOffer) => [
   ...lines.map(({ label, text }) => `${label}: ${text}`),
+  ...(looks?.style ? [`Style of every picture and clip: ${looks.style}`] : []),
+  ...(looks?.who.map(({ name, looks: how }) => `${name} looks like this: ${how}`) ?? []),
   ...items.map(({ what, usd }) => `To make: ${what}, about ${dollars(usd)}`),
   ...(free ? [free] : []),
   ...notes,

@@ -69,7 +69,11 @@ if (args[0] === "info") {
     const forged = page.match(/forged: (\S+)/)?.[1];
     if (forged) {
       const big = `/9j/${"A".repeat(400_000)}`;
-      answer(forged === "big" ? JSON.stringify({ checked: "{}", sheet: big, small: big }) : forged);
+      answer(
+        forged === "big"
+          ? JSON.stringify({ checked: "{}", sheet: big, small: big, share: 1 })
+          : forged,
+      );
     } else if (what[0] === "look") {
       const said = page.match(/wrong: ([^<]*)/)?.[1];
       const findings = said ? [{ severity: "error", message: said }] : [];
@@ -83,6 +87,7 @@ if (args[0] === "info") {
           checked: JSON.stringify({ runtime: { findings } }),
           sheet: picture(colour, "640x360").toString("base64"),
           small: picture(colour, "226x400").toString("base64"),
+          share: Number(page.match(/share: ([\d.]+)/)?.[1] ?? 1),
         }),
       );
     } else {

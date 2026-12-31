@@ -527,6 +527,12 @@ const ChatMessage = z.strictObject({
     })
     .nullable()
     .describe("Edits that wait for a yes."),
+  waitsFor: z
+    .array(z.string())
+    .nullable()
+    .describe(
+      "Files that are being made for a plan. The chat goes on by itself when they are ready.",
+    ),
   costUsd: z.number().nullable(),
   durationMs: z.int().nullable(),
   createdAt: date,

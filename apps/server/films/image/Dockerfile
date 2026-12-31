@@ -2,14 +2,15 @@
 # Whatever a step downloads and nobody films with, the same step removes: a later one cannot make it smaller.
 FROM node:24-trixie-slim
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers DO_NOT_TRACK=1 HYPERFRAMES_NO_TELEMETRY=1 PUPPETEER_SKIP_DOWNLOAD=true
-# Only the libraries that the browser loads, and one font for each script. libgbm1 brings drivers for graphics
-# chips, 200 MB. There is no chip in here: the browser draws with SwiftShader, which it has.
+# Only the libraries that the browser loads, and one font for each script. Mesa (libegl, libgl1-mesa-dri, and the
+# 200 MB of LLVM that they bring) draws 3D without a graphics chip, in a third of the work of the browser's own.
 RUN apt-get update && apt-get install --yes --no-install-recommends \
   ca-certificates curl xz-utils tini fontconfig-config \
   fonts-noto-core fonts-noto-color-emoji fonts-liberation fonts-wqy-zenhei fonts-ipafont-gothic \
-  libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libdbus-1-3 libgbm1 libglib2.0-0t64 libnss3 \
+  libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libdbus-1-3 libegl-mesa0 libegl1 libgbm1 \
+  libgl1-mesa-dri libglib2.0-0t64 libnss3 \
   libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 && \
-  rm -rf /var/lib/apt/lists/* /usr/lib/*-linux-gnu/libLLVM* /usr/lib/*-linux-gnu/libgallium* /usr/lib/*-linux-gnu/libz3*
+  rm -rf /var/lib/apt/lists/*
 COPY scripts/install-ffmpeg /install-ffmpeg
 RUN /install-ffmpeg /usr/local/bin shared
 WORKDIR /opt/films
@@ -22,6 +23,7 @@ RUN npm install --global bun@1.4.4 && bun install --frozen-lockfile --ignore-scr
   rm -rf node_modules/hyperframes/dist/vendor/npm/gsap@* node_modules/hyperframes/dist/studio \
     node_modules/playwright node_modules/playwright-core node_modules/three/examples node_modules/three/src \
     /opt/browsers/ffmpeg-* /usr/local/lib/node_modules /opt/yarn-* /root/.bun /root/.npm
+COPY apps/server/films/image/browser-with-mesa /usr/local/bin/
 COPY apps/server/films/image/film.js apps/server/films/image/run.mjs ./
 COPY apps/server/films/image/world ./world
 RUN node_modules/.bin/esbuild world/index.js --bundle --minify --format=iife --outfile=world.js
