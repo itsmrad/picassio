@@ -89,7 +89,7 @@ describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
 
   test("a page is looked at and filmed, with all that the guide promises", async () => {
     const page = `<style>.big{position:absolute;left:200px;top:400px;font:900 190px "Archivo Black";color:#fff}</style>
-<div id="ground"></div><div id="sea"></div><div id="room"></div><svg width="1080" height="1920" style="position:absolute"><circle r="99"/></svg><div id="dots"></div><div class="big">3</div>
+<div id="ground"></div><div id="room"></div><div id="sea"></div><svg width="1080" height="1920" style="position:absolute"><circle r="99"/></svg><div id="dots"></div><div class="big">3</div>
 <script>
 film.paint("#ground", "vec3 paint(vec2 p){ return vec3(.1,.2,.4)*clouds(p*3.+more); }", (t) => ({ more: t }));
 film.canvas("#dots", (pen, t) => pen.fillRect(t * 99, 9, 99, 99));

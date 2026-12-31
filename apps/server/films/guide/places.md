@@ -42,7 +42,7 @@ half as large as the thing. On houses and roofs stains 0.15, or a far street loo
 | Enamel, glaze, car paint | roughness 0.25, `clearcoat: 1`, stains 0.05, bumps 0 |
 | Steel, brass, chrome | metalness 1, roughness 0.15 to 0.4, colour "#d8d8d8" or "#d9a441", stains 0.3, bumps 0 |
 | Glass | `transparent: true, opacity: 0.18, roughness: 0.05`, colour nearly white, with a thick rim and bottom that are less clear. What is inside fills it: first a closed body of oil, juice, or syrup, a little smaller than the glass, then pieces that touch the glass from inside. Loose pieces in empty glass look broken |
-| Water, wet ground | roughness 0.05 to 0.15, dark colour; puddles are darker than the ground, `envMapIntensity: 0.4`, small, with an uneven edge, and rings where drops fall. A large pale one looks like paper |
+| Water, wet ground | roughness 0.05 to 0.15, dark colour; puddles only at night or in rain, where lamps shine in them, with rings where drops fall. By day they are pale sheets of paper: the ground is dry |
 | Leaves, cloth, wax | `side: THREE.DoubleSide`, roughness 0.7, and a little `emissive` of its own colour where light shines through |
 
 - Edges are never sharp: `box(wide, high, deep, round)` has round ones that catch the light. Turned things: `LatheGeometry`
@@ -61,6 +61,8 @@ half as large as the thing. On houses and roofs stains 0.15, or a far street loo
 - **A large place is large because the air says so.** `lens.blur = 0`, or it looks like a model. Fog in the colour of the
   horizon, three depths of houses or trees, the eye 1.6 m above the ground or looking up, and something of known size:
   a person, a bird, a lit window, a bicycle.
+- **The ground in front is a third of an upright picture.** Lay something across it: the long shadow of a house or a
+  tree that is outside, a kerb, leaves, a dog that sleeps. Or go so low and near that the subject covers it.
 - Turn boxes and houses 20 to 40 degrees, so that a light and a dark side are seen. No wall flat behind the subject.
 - The air is not empty: steam, dust, drizzle, sparks. Thin, lit from behind. And everything answers: the flame
   flickers on the pot, the rain bends the leaf, the taxi throws up the puddle.
