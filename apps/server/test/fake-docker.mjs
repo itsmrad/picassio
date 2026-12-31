@@ -25,6 +25,7 @@ if (args[0] === "info") {
 } else if (args[0] === "ps") {
   answer(process.env.FAKE_DOCKER_LEFT ?? "");
 } else if (args[0] === "run") {
+  if (process.env.FAKE_DOCKER === "cannot start") process.exit(125);
   note("begins");
   process.on("exit", () => note("ends"));
   // As long as this file is there, everything takes longer.

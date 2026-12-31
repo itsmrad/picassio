@@ -81,17 +81,17 @@ const collect = (chunks: Buffer[]) =>
     },
   });
 
+const noFilms = (what: string) => new AppError(503, "no_films", `${what}, then say go on.`);
 /** Says in plain words what a person has to do before films can be made here. */
 export async function needFilms({ config }: Pick<Services, "config">): Promise<{ cores: number }> {
   const docker = config.FILMS_DOCKER;
   const { code, text } = await textOf(docker, ["info", "--format", "{{.NCPU}}"]);
   const cores = Number(text.trim());
-  const refuse = (what: string) => new AppError(503, "no_films", `${what}, then say go on.`);
-  if (code === undefined) throw refuse("Films need Docker. Install it, open it");
-  if (code || !cores) throw refuse("Films need Docker, and it is not running. Open it");
+  if (code === undefined) throw noFilms("Films need Docker. Install it, open it");
+  if (code || !cores) throw noFilms("Films need Docker, and it is not running. Open it");
   const found = await textOf(docker, ["image", "inspect", "--format", "ok", await imageName()]);
   if (found.code) {
-    throw refuse("Films are not set up yet. Run scripts/install-films in Picassio's folder once");
+    throw noFilms("Films are not set up yet. Run scripts/install-films in Picassio's folder once");
   }
   return { cores };
 }
@@ -173,6 +173,9 @@ async function alone(
       log.warn({ code }, "a film container failed");
       // Holds words of the page, which are the person's.
       log.debug({ said }, "what a film container said");
+      // Docker's own code, before any page was opened.
+      if (code === 125)
+        throw noFilms("Docker could not start the container for films. Start Docker again");
       const why =
         code === 124
           ? "It took too long. Draw less in each picture"

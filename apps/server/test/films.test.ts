@@ -360,6 +360,9 @@ test("without Docker, nobody writes a word before they are told what to do", asy
   await expect(run("film_guide")).rejects.toThrow("Run scripts/install-films");
   vi.stubEnv("FAKE_DOCKER", "stopped");
   await expect(run("film_guide")).rejects.toThrow("it is not running. Open it, then say go on.");
+  // Docker answers, but it cannot start anything. That is no mistake of a page.
+  vi.stubEnv("FAKE_DOCKER", "cannot start");
+  await expect(run("film_guide", { page: "motion" })).rejects.toThrow("Start Docker again");
   server.services.config.FILMS_DOCKER = "no-such-program";
   await expect(run("film_guide")).rejects.toThrow("Films need Docker. Install it");
   await expect(run("film_write", { shots: SHOTS })).rejects.toThrow("Films need Docker");
