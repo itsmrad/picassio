@@ -7,7 +7,7 @@ import {
   type ToolSet,
   tool,
 } from "ai";
-import { actAs, currentKeyId } from "../access/current.ts";
+import { actAs, askedHere, currentKeyId } from "../access/current.ts";
 import type { ChatOffer, ChatPart, PlanPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { whatIsReady } from "../generate/ready.ts";
@@ -317,6 +317,7 @@ async function converseWithProgram(
   const { services } = session;
   const own = await services.programTokens.find(session.options.ownerId, program);
   const keyId = currentKeyId();
+  const here = askedHere();
   let calls = 0;
   let last = "";
   let alike = 0;
@@ -346,9 +347,8 @@ async function converseWithProgram(
         session.nextStep();
         session.refuseIfNot(revision as number);
       };
-      const result = await actAs(keyId, () =>
-        act(session, tool, tool.input.parse(input), results, id, both, planned),
-      );
+      const work = () => act(session, tool, tool.input.parse(input), results, id, both, planned);
+      const result = await actAs(keyId, work, here);
       await answer.toolEnded(id, "done", result);
       return withRevision(session, tool, result);
     } catch (error) {

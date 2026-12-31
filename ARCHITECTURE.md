@@ -492,7 +492,8 @@ sign-in of the computer.
   long videos, texts to publish with, and what a style or recipe shows (`ai/linked.ts`). `Ai.standIn` picks
   its model of the same size, and `Ai.ready` says at once what is missing. Call one of them when the person
   asks, and keep the answer in the job. It is a run without tools, two at a time, and free. Requests from
-  other computers never use it.
+  other computers never use it, also not in work that is done later: jobs and runs remember `askedHere`, whoever
+  tries a job again or continues a run sets it anew, and nobody knowing means no. `runProgram` refuses the rest.
 - It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
   an answer that was interrupted goes on.
 - Codex sends each paragraph when it is finished, so its text does not appear word by word.
@@ -508,7 +509,7 @@ people only. The second argument says where the request names its project, or an
 in it; without it, keys limited to one project are refused. A new kind of id is added to
 `access.kinds`.
 
-The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
+The key behind the work in progress travels with it (`access/current.ts`), also into jobs and runs, so
 `services.spending` applies the key's limit without being told.
 
 A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.

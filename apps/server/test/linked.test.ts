@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { CaptionClip, Op, projectDurationMs } from "@picassio/core";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, aroundEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { verdictIn } from "../src/generate/people.ts";
 import { whatIsReady } from "../src/generate/ready.ts";
 import { GenerateRequest } from "../src/generate/request.ts";
@@ -36,6 +37,8 @@ beforeAll(async () => {
 beforeEach(() => {
   calls = [];
 });
+// The tests ask as the person at this computer, unless a request says otherwise.
+aroundEach((run) => actAs(null, run, true));
 afterAll(async () => {
   vi.unstubAllGlobals();
   await server.close();

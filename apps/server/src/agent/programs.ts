@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { LinkedQuestion, Shown } from "../ai/linked.ts";
+import { askedHere } from "../access/current.ts";
+import { type LinkedQuestion, linkedElsewhere, type Shown } from "../ai/linked.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 
@@ -352,6 +353,8 @@ interface Task {
 /** Lets a program write one answer. Ends when it is done, and throws when it could not. */
 export async function runProgram(program: Program, config: Config, task: Task) {
   const { tools, own, instructions, prompt, effort, signal, say } = task;
+  // Asked before too, so that a person hears it sooner. This is the only way to a subscription.
+  if (!askedHere()) throw linkedElsewhere(program.name);
   const withPictures =
     typeof prompt !== "string" && prompt.some((part) => typeof part !== "string");
   signal.throwIfAborted();

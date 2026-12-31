@@ -14,7 +14,7 @@ import {
 } from "ai";
 import { eq } from "drizzle-orm";
 import { type Asker, lockAsker } from "../access/asker.ts";
-import { askedElsewhere } from "../access/current.ts";
+import { askedHere } from "../access/current.ts";
 import type { Database } from "../db/client.ts";
 import { aiSettings } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -35,7 +35,13 @@ import {
   wasFree,
 } from "./http.ts";
 import { type FoundKey, ProviderKeys } from "./keys.ts";
-import { inLine, type Linked, linkedElsewhere, linkedModel } from "./linked.ts";
+import {
+  inLine,
+  type Linked,
+  type LinkedQuestion,
+  linkedElsewhere,
+  linkedModel,
+} from "./linked.ts";
 import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
@@ -93,7 +99,9 @@ export class Ai {
   }
 
   async describe(ownerId: string, modelId: string): Promise<LanguageModelInfo> {
-    const known = LANGUAGE_MODELS.find((m) => m.id === modelId) ?? this.linkedInfo(modelId);
+    const linked = this.linkedInfo(modelId);
+    if (linked && !askedHere()) throw linkedElsewhere();
+    const known = linked ?? LANGUAGE_MODELS.find((m) => m.id === modelId);
     if (known) return known;
     const { provider } = split(modelId);
     const more = provider === "openrouter" ? await this.openrouterModels() : [];
@@ -137,7 +145,19 @@ export class Ai {
 
   /** As `Linked.problem`. A subscription is for one person, so it is not there for other computers. */
   async linkedProblem(ownerId: string): Promise<string | null | undefined> {
-    return askedElsewhere() ? undefined : this.linked?.problem(ownerId);
+    return askedHere() ? this.linked?.problem(ownerId) : undefined;
+  }
+
+  /**
+   * Asks the linked program, when it is this question's turn. `withinMs` counts from then on, and a
+   * question that came from another computer is refused.
+   */
+  async askLinked(ownerId: string, question: LinkedQuestion, withinMs?: number): Promise<string> {
+    if (!askedHere()) throw linkedElsewhere();
+    return this.turn(question.signal, () => {
+      const signal = withinMs ? AbortSignal.timeout(withinMs) : question.signal;
+      return this.linked!.answer(ownerId, { ...question, signal });
+    });
   }
 
   /**
@@ -266,9 +286,7 @@ export class Ai {
       throw new AppError(422, "too_long", message);
     };
     if (this.linkedInfo(modelId)) {
-      const model = linkedModel(modelId, (question) =>
-        this.turn(question.signal, () => this.linked!.answer(context.ownerId, question)),
-      );
+      const model = linkedModel(modelId, (question) => this.askLinked(context.ownerId, question));
       const transformParams = async ({ params }: { params: CallOptions }) => {
         refuseTooLong(params);
         return params;

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, aroundEach, beforeAll, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { harmless } from "../src/agent/programs.ts";
 import { Assets } from "../src/assets/service.ts";
@@ -27,6 +28,8 @@ beforeAll(async () => {
   ana = await server.signUp("ana");
   await server.services.jobs.start(3);
 });
+// The tests ask as the person at this computer, unless a request says otherwise.
+aroundEach((run) => actAs(null, run, true));
 afterAll(async () => {
   delete process.env.ANTHROPIC_API_KEY;
   await server.close();

@@ -658,13 +658,15 @@ export class Chats {
   }
 
   /** After an answer: what it could not do itself, because a stop can come until its job is over. */
-  async answered({ type, status, ownerId, payload, result, cancelRequested }: Job) {
+  async answered({ type, status, ownerId, payload, result, cancelRequested, askedHere }: Job) {
     const missing = result?.missing as string | undefined;
     if (type !== TURN_JOB || status !== "succeeded" || !(cancelRequested || missing)) return;
     const { chatId, messageId } = payload as Record<string, string>;
     const chat = await this.get(chatId!, ownerId);
     const message = await this.message(chatId!, messageId!, ownerId);
-    if (!cancelRequested) return this.goOnUnfinished(chat, message, missing!);
+    if (!cancelRequested) {
+      return actAs(null, () => this.goOnUnfinished(chat, message, missing!), askedHere);
+    }
     const { stopping } = await this.beginStop(chat, message, { isOver: true });
     await this.finishStop(chat, stopping);
   }
@@ -734,11 +736,13 @@ export class Chats {
       .where(and(eq(chats.ownerId, ownerId), isNotNull(chatMessages.waitsFor), isNewest));
     for (const { chat, message, job } of waiting) {
       // Whoever ended the last job, also an API key, does not ask for this answer.
-      await actAs(null, () => this.goOnWith(chat, message, job)).catch(async (error) => {
-        if (!(error instanceof AppError)) throw error;
-        // Asked again when one of the other answers ends.
-        if (error.code !== "too_many_answers") await this.giveUp(chat, message, error.message);
-      });
+      await actAs(null, () => this.goOnWith(chat, message, job), !!job?.askedHere).catch(
+        async (error) => {
+          if (!(error instanceof AppError)) throw error;
+          // Asked again when one of the other answers ends.
+          if (error.code !== "too_many_answers") await this.giveUp(chat, message, error.message);
+        },
+      );
     }
   }
 

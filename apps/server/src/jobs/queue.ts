@@ -3,7 +3,7 @@ import { newId } from "@picassio/core";
 import { and, desc, eq, inArray, isNull, lt, not, notLike, or, type SQL, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { lockAsker } from "../access/asker.ts";
-import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
+import { actAs, askedHere, currentAsker, currentKeyId } from "../access/current.ts";
 import { inFamily, may, requireRight } from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
@@ -65,6 +65,8 @@ export interface EnqueueInput {
   projectId?: string | null;
   /** The API key that pays. Without it, the one behind this request or job. */
   keyId?: string | null;
+  /** Without it, as this request or job. */
+  askedHere?: boolean;
   payload: Record<string, unknown>;
   priority?: number;
   maxAttempts?: number;
@@ -168,7 +170,7 @@ export class Jobs {
     if (input.projectId) await requireRight(tx, input.ownerId, input.projectId, "edit");
     const [created] = await tx
       .insert(jobs)
-      .values({ id: newId("tsk"), keyId: currentKeyId(), ...input })
+      .values({ id: newId("tsk"), keyId: currentKeyId(), askedHere: askedHere(), ...input })
       .onConflictDoNothing()
       .returning();
     if (created) {
@@ -375,6 +377,7 @@ export class Jobs {
         .set({
           status: "queued",
           keyId: currentKeyId() ?? null,
+          askedHere: askedHere(),
           attempts: 0,
           error: null,
           progress: 0,
@@ -650,15 +653,15 @@ export class Jobs {
     try {
       await this.announce(job);
       controller.signal.throwIfAborted();
-      result = await actAs(job.keyId, () =>
+      const work = () =>
         this.handlers.get(job.type)!.run({
           job,
           signal: controller.signal,
           progress: (progress, message) => {
             pending = { progress: Math.min(1, Math.max(0, progress)), ...(message && { message }) };
           },
-        }),
-      );
+        });
+      result = await actAs(job.keyId, work, job.askedHere);
     } catch (error) {
       clearInterval(beat);
       const reason = controller.signal.reason;

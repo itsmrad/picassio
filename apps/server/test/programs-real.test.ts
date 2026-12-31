@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { AssetRef, Op } from "@picassio/core";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, aroundEach, beforeAll, expect, test } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { Assets } from "../src/assets/service.ts";
 import { stream } from "./fake-claude.ts";
 import { PAINTING, testServer, until } from "./helpers.ts";
@@ -103,6 +104,8 @@ beforeAll(async () => {
   ana = await server.signUp("ana");
   await server.services.jobs.start(1);
 }, 60_000);
+// The tests ask as the person at this computer, unless a request says otherwise.
+aroundEach((run) => actAs(null, run, true));
 afterAll(async () => {
   await server.close();
   api.close();

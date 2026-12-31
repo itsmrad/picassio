@@ -130,9 +130,9 @@ export function inLine(places: number) {
   };
 }
 
-export const linkedElsewhere = () =>
+export const linkedElsewhere = (name = "Claude Code") =>
   new AppError(
     403,
     "other_computer",
-    "Claude Code answers only on the computer that runs Picassio. Pick another model.",
+    `${name} answers only on the computer that runs Picassio. Pick another model.`,
   );

@@ -181,9 +181,8 @@ async function askLinked(ai: Ai, ownerId: string, request: Words) {
 
 Put this code in the answer too, or it does not count: {"code": "${code}", "realPerson": false, "who": ""}
 Write nothing before or after it.`;
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
-  const question = { model, rules, request: [wordsOf(request)], effort: "low" as const, signal };
-  const answer = await ai.linked!.answer(ownerId, question).catch((error) => {
+  const question = { model, rules, request: [wordsOf(request)], effort: "low" as const };
+  const answer = await ai.askLinked(ownerId, question, TIMEOUT_MS).catch((error) => {
     // Such as a limit that was reached. Nothing is made then either, and the person hears why.
     if (error instanceof AppError) throw error;
     return "";
