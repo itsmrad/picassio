@@ -167,6 +167,42 @@ test("without a key for the usual model, one that can answer is picked", async (
   await expect(page.getByRole("button", { name: /^Model: .*GPT/ })).toBeVisible();
 });
 
+test("when nobody can answer, the way is to link Claude, not to buy a key", async ({ page }) => {
+  let claude = {
+    unavailable: "Claude Code is not signed in.",
+    command: "claude auth login" as string | null,
+  };
+  await page.route("**/api/chats/models", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const models = body.models.map((m: object) => ({
+      ...m,
+      unavailable: "Add a key for Anthropic in Settings.",
+    }));
+    const own = {
+      ...models[0],
+      id: "local/claude-code",
+      label: "Claude Code",
+      tier: "own",
+      ...claude,
+    };
+    await route.fulfill({ response, json: { ...body, models: [...models, own], hint: null } });
+  });
+  await page.reload();
+  const link = page.getByRole("button", { name: "Link your Claude" });
+  await expect(page.getByText("on the plan you already pay for")).toBeVisible();
+  await expect(page.getByText("Add a key")).toHaveCount(0);
+  const [settings] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  await expect(settings).toHaveURL(/\/settings\/connect$/);
+  await settings.close();
+
+  // It is linked, and only has to wait.
+  claude = { unavailable: "Your Claude Code subscription allows no more for now.", command: null };
+  await page.reload();
+  await expect(page.getByText("This model cannot answer now.")).toBeVisible();
+  await expect(link).toHaveCount(0);
+});
+
 test("a model kept from before gives way when its key is gone", async ({ page }) => {
   const [kept] = (await (await page.request.get("/api/chats/models")).json()).models.filter(
     (m: { id: string }) => m.id.startsWith("openai/"),

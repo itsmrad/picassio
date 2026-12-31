@@ -16,8 +16,8 @@ export function Connect() {
   });
   return (
     <Section
-      title="Claude Code and Codex"
-      intro="Edit your projects from an assistant in your terminal. Each program gets its own key."
+      title="Edit from your terminal"
+      intro="Let Claude Code or Codex change your projects while you work there. Each gets its own key."
     >
       <Loaded query={programs} what="programs">
         {({ programs }) => (

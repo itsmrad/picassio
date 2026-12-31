@@ -247,6 +247,9 @@ test("on a phone the offline warning can be read, and buttons fit a finger", asy
 test("on the smallest phones the bar is one line, and the time can be read", async ({ page }) => {
   await signUp(page);
   await newProject(page);
+  // An empty project has nothing to play, so a phone shows no bar for it.
+  await page.keyboard.press("t");
+  await expect(page.locator("[data-clip]")).toHaveCount(1);
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 640 });
     // Only the phone's layout has this tab. The bar of the wide one goes away with it.

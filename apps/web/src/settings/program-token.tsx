@@ -6,9 +6,10 @@ import { Button } from "../ui/button.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { LimitsBars } from "../ui/limits.tsx";
-import { Confirm, CopyText, Section } from "./parts.tsx";
+import { Confirm, CopyText, Section, TextLink } from "./parts.tsx";
 
 const { token: address } = api.connections;
+const GUIDE = "https://code.claude.com/docs/en";
 
 /** The person's own token for Claude Code. Shown only where the server runs programs. */
 export function ProgramToken() {
@@ -51,15 +52,15 @@ export function ProgramToken() {
 
   return (
     <Section
-      title="Claude Code in the chat"
-      intro="Use your own Claude subscription to answer in the chat. Add a token here, then pick Claude Code as the model."
+      title="Link your Claude"
+      intro="Your Claude answers in the chat and draws your films, on the plan you already pay for. You do this once, on a computer. A phone cannot do it."
     >
       <div className="flex items-start gap-x-4 gap-y-3 border-line border-y py-4 max-md:flex-col">
         <div className="grid flex-1 gap-0.5">
           <p>
             {saved
               ? `Your token ends in ${saved.lastFour}.`
-              : "No token yet. Claude Code uses the sign-in of the computer that runs Picassio."}
+              : "No token yet. If you are signed in to Claude Code on the computer that runs Picassio, you need none."}
           </p>
           {saved?.checkedAt && (
             <p className="text-sm text-text-2">Checked {ago(saved.checkedAt)}.</p>
@@ -156,8 +157,18 @@ function TokenForm({ onSaved, onClose }: FormProps) {
       className="grid max-w-120 gap-4 rounded-control bg-bg-0 p-4"
     >
       <div className="grid gap-2">
-        <p>On any computer with Claude Code, run this in a terminal and sign in:</p>
+        <p>
+          Open a terminal on your computer. That is a window where you type commands: the app
+          Terminal on a Mac, PowerShell on Windows.{" "}
+          <TextLink href={`${GUIDE}/terminal-guide`}>How to open it</TextLink>
+        </p>
+        <p>Paste this there, press Enter, and sign in:</p>
         <CopyText label="command" text="claude setup-token" />
+        <p>
+          Does it not know the word “claude”? Then{" "}
+          <TextLink href={`${GUIDE}/setup`}>install Claude Code</TextLink>, open a new terminal, and
+          paste it again.
+        </p>
       </div>
       <Field
         label="Token"

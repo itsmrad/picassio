@@ -25,7 +25,7 @@ interface DockState {
   /** The long video whose best moments are being chosen. */
   moments: Pick<AssetRef, "id" | "name"> | null;
 }
-const lastTab = () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library";
+const lastTab = () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "chat";
 export const useDock = create<DockState>()(() => ({
   tab: lastTab(),
   typing: null,
@@ -37,10 +37,10 @@ export const useDock = create<DockState>()(() => ({
 /** The start page opened this project to write what its video is about. */
 export const startsWithBrief = () => history.state?.brief === true;
 
-/** For a project that opens. One without clips starts where they come from. */
+/** For a project that opens. On a computer the chat is always there, and the library stands in for it. */
 export const startDock = (empty: boolean) =>
   useDock.setState({
-    tab: !empty ? lastTab() : startsWithBrief() ? "chat" : "library",
+    tab: empty ? "chat" : lastTab(),
     moments: null,
   });
 

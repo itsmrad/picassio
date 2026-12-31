@@ -2,7 +2,7 @@ import { ArrowUp, X } from "lucide-react";
 import { type RefObject, useState } from "react";
 import { useStore } from "zustand";
 import { useEditor } from "../editor/store.ts";
-import { KeyMessage } from "../settings/key-link.tsx";
+import { KeyMessage, openKeys } from "../settings/key-link.tsx";
 import { CopyText } from "../settings/parts.tsx";
 import { Button } from "../ui/button.tsx";
 import { LimitsLine } from "../ui/limits.tsx";
@@ -63,6 +63,9 @@ export function Composer(props: Props) {
   const attachments = [...selected, ...added];
   const problem = tooLong(text) ?? tooMany(attachments);
   const { unavailable, command } = engines.find((e) => e.id === model) ?? {};
+  const nobody = engines.every((e) => e.unavailable);
+  // It has a command only when it is not installed or not signed in, not when its plan is used up.
+  const unlinked = nobody && !!engines.find((e) => e.id === "local/claude-code")?.command;
   // Only Claude Code says how much is left.
   const own = engines.find((e) => e.id === model && e.note && e.tier === "own" && !e.unavailable);
 
@@ -132,13 +135,29 @@ export function Composer(props: Props) {
           {problem}
         </p>
       )}
-      {unavailable && (
-        <p role="status" className="px-0.5 text-sm text-warn">
-          This model cannot answer now. <KeyMessage>{unavailable}</KeyMessage>
-          {engines.every((e) => e.unavailable) && hint && ` ${hint}`}
-        </p>
+      {unlinked ? (
+        <div className="grid justify-items-start gap-2 px-0.5 pb-1 text-sm">
+          <p role="status">
+            Link your Claude first. It draws your film on the plan you already pay for.
+          </p>
+          <Button look="primary" onClick={() => openKeys("Claude Code")}>
+            Link your Claude
+          </Button>
+        </div>
+      ) : (
+        unavailable && (
+          <p role="status" className="px-0.5 text-sm text-warn">
+            {nobody && hint ? (
+              <KeyMessage>{hint}</KeyMessage>
+            ) : (
+              <>
+                This model cannot answer now. <KeyMessage>{unavailable}</KeyMessage>
+              </>
+            )}
+          </p>
+        )
       )}
-      {command && <CopyText label="command" text={command} />}
+      {command && !unlinked && <CopyText label="command" text={command} />}
       <div className="flex items-center gap-0.5">
         <Picker
           label="How to work"

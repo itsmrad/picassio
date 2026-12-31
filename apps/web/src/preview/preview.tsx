@@ -31,6 +31,8 @@ export function Preview({ phone = false }: { phone?: boolean }) {
   const project = useEditor((s) => s.doc.canvas);
   const isViewer = useEditor((s) => s.role === "viewer");
   const empty = useEditor((s) => projectDurationMs(s.doc) === 0);
+  /** A phone has no room for a picture of nothing. */
+  const small = phone && empty;
   const guides = useOptions((s) => s.guides);
   const picking = useOptions((s) => s.picking);
   const zoom = useOptions((s) => s.zoom);
@@ -88,7 +90,12 @@ export function Preview({ phone = false }: { phone?: boolean }) {
 
   return (
     <div ref={root} data-preview className="flex h-full flex-col bg-bg-0">
-      <div className="relative min-h-0 flex-1">
+      {small && (
+        <p className="grid flex-1 place-items-center px-4 text-sm text-text-2">
+          Your video shows here.
+        </p>
+      )}
+      <div className={small ? "hidden" : "relative min-h-0 flex-1"}>
         <div
           ref={space}
           className={`size-full ${zoom && !full ? "overflow-auto" : "overflow-hidden"}`}
@@ -122,8 +129,8 @@ export function Preview({ phone = false }: { phone?: boolean }) {
         </div>
         <Notes />
       </div>
-      {phone && !full && <PhoneBar />}
-      <Transport vertical={isTall(project)} full={full} />
+      {phone && !full && !small && <PhoneBar />}
+      {!small && <Transport vertical={isTall(project)} full={full} />}
     </div>
   );
 }
