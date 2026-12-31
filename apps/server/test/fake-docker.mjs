@@ -53,6 +53,10 @@ if (args[0] === "info") {
       const ms = page.match(/heavy: (\d+)/)?.[1] ?? 100;
       for (const drawn of [1, 1, 1, ms])
         findings.push({ severity: "error", message: `film.js: drawn in ${drawn} ms` });
+      if (ms > 100) {
+        const message = "film.js: 900,000 triangles in 2 things. The most: 300 times leaf: 890,000";
+        findings.push({ severity: "error", message });
+      }
       const url = page.match(/<img src="([^"]*)"/)?.[1];
       if (url) findings.push({ code: "request_failed", severity: "error", message: "Failed", url });
       answer(

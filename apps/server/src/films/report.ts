@@ -51,6 +51,13 @@ export function missingIn(checked: string): string[] {
 
 const DRAWN = /^film\.js: drawn in (\d{1,6}) ms/;
 
+const WEIGHT = /^film\.js: ([\d,]+ triangles.*)/;
+const isMeasured = (message: string) => DRAWN.test(message) || WEIGHT.test(message);
+
+/** What has the most triangles in a 3D shot, or nothing. */
+export const heaviestIn = (checked: string) =>
+  (findingsIn(checked) ?? []).map(({ message }) => message.match(WEIGHT)?.[1]).find(Boolean) ?? "";
+
 /** Seconds for drawing one picture of the film. A look has a quarter of its points. */
 export function drawingTime(checked: string) {
   const all = (findingsIn(checked) ?? [])
@@ -67,7 +74,7 @@ export function problemsIn(checked: string): string[] {
   const found = findingsIn(checked);
   if (!found) return ["Its page could not be checked."];
   const lines = found
-    .filter((one) => one.severity !== "info" && !isMissing(one) && !DRAWN.test(one.message))
+    .filter((one) => one.severity !== "info" && !isMissing(one) && !isMeasured(one.message))
     .filter(
       ({ part, sourceFile }) => part !== "lint" || sourceFile?.endsWith("compositions/shot.html"),
     )

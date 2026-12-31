@@ -11,7 +11,7 @@ import { FPS, filesOf, hashOf, inFolder, type Made } from "../../films/index-pag
 import { inWords, STOPPED } from "../../films/job.ts";
 import { AT_ONCE, NoPlace, oneAtATime, WAITS, type Waiting } from "../../films/line.ts";
 import { besideEachOther, lookAtShot, needFilms } from "../../films/locked.ts";
-import { drawingTime, missingIn, problemsIn } from "../../films/report.ts";
+import { drawingTime, heaviestIn, missingIn, problemsIn } from "../../films/report.ts";
 import {
   changeFilm,
   type Film,
@@ -284,7 +284,7 @@ async function lookAt(
           ...{ ...about, sheet },
           notes: [
             ...(missing.length ? [hole] : []),
-            ...(draws > HEAVY ? [tooHeavy(made.duration, draws)] : []),
+            ...(draws > HEAVY ? [tooHeavy(made.duration, draws, heaviestIn(checked))] : []),
             ...problemsIn(checked),
           ],
         });
@@ -578,8 +578,8 @@ const waitingOf = ({ options, tell }: EditSession, signal = NEVER) => ({
 const filmingTime = (seconds: number, draws: number) =>
   (seconds * FPS * (draws + PER_PICTURE)) / BROWSERS;
 
-const tooHeavy = (seconds: number, draws: number) =>
-  `It takes ${draws.toFixed(1)} s to draw one picture, so filming this shot takes ${inWords(filmingTime(seconds, draws))}. Make it lighter before you film it, to less than ${HEAVY} s, as the guide says under "Light work".`;
+const tooHeavy = (seconds: number, draws: number, heaviest: string) =>
+  `It takes ${draws.toFixed(1)} s to draw one picture, so filming this shot takes ${inWords(filmingTime(seconds, draws))}. Make it lighter before you film it, to less than ${HEAVY} s, as the guide says under "Light work". ${heaviest}`;
 
 /** So that nobody waits without knowing. While it films, there is a better guess. */
 function howLong(shots: (FilmShot & { seconds: number })[]) {

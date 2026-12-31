@@ -301,7 +301,8 @@ test("a shot that takes minutes to draw is sent back, and the wait is told from 
   expect(text).toContain(
     "Shot one: It takes 12.0 s to draw one picture, so filming this shot takes",
   );
-  expect(text).not.toContain("film.js: drawn in");
+  expect(text).toContain("The most: 300 times leaf: 890,000");
+  expect(text).not.toContain("film.js:");
   expect(text).toMatch(/Filming will take about \d+ min here/);
   await run("film_write", { shots: [{ ...SHOTS[0], page: page("red") }] });
   expect((await run("film_look")).text).not.toContain("Make it lighter");
