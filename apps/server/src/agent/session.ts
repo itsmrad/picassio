@@ -38,6 +38,8 @@ export interface SessionOptions {
   ownLibrary?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */
   versionName?: string;
+  /** What the user wrote in this chat, to know what the words of a video may claim. */
+  asked?: string;
   /** Collect the edits for review instead of making them. */
   propose?: boolean;
   /** What undo may take back, newest first. Without it, whatever is newest at that moment. */

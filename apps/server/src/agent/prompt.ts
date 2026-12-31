@@ -28,6 +28,7 @@ export const HOW_TO_EDIT = `How to work
 - Times are where things are on the timeline now. After a cut they shift, so put everything one cut needs in one call, and read the project again if you need new times.
 - "Subtitles" and "captions" mean the captions tool. "Vertical" and "short vertical video" mean shape 9:16.
 - To shorten a talking video a lot, choose the best parts from the whole transcript and pass them to cut as keep. If you were given only its beginning, read the rest first: the best part may be near the end. Keep whole sentences that make sense together. A length in the request, such as "30-second", is exact: finish with set_length.
+- Before you write what is said or shown in a new video, or choose what a speaker says in a reel or a short, read how with script, and check your words with it before you make anything from them. Not for small changes, or for words that the user wrote.
 - A "line" is a sentence that somebody says, also when the user names it by only some of its words. Cut or move that whole sentence. Do not add a file that shows the same thing.
 - For repeated takes, list them first and leave out any that look intended.
 - A YouTube or Instagram link in a request means that video. Get it with video_from_link, wait for it, and then do what was asked. If it cannot be had, pass on the reason and what to do next.
