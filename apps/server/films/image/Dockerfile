@@ -23,6 +23,7 @@ RUN npm install --global bun@1.4.4 && bun install --frozen-lockfile --ignore-scr
   rm -rf node_modules/hyperframes/dist/vendor/npm/gsap@* node_modules/hyperframes/dist/studio \
     node_modules/playwright node_modules/playwright-core node_modules/three/examples node_modules/three/src \
     /opt/browsers/ffmpeg-* /usr/local/lib/node_modules /opt/yarn-* /root/.bun /root/.npm
+COPY apps/server/films/image/browser-with-mesa /usr/local/bin/
 COPY apps/server/films/image/film.js apps/server/films/image/run.mjs ./
 COPY apps/server/films/image/world ./world
 RUN node_modules/.bin/esbuild world/index.js --bundle --minify --format=iife --outfile=world.js

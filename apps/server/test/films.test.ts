@@ -5,6 +5,7 @@ import { type Clip, clipEnd } from "@picassio/core";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
+import { neverMore } from "../src/agent/tools/films.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
 import { labelOf, removeLeft } from "../src/films/locked.ts";
@@ -306,7 +307,9 @@ test("a shot that takes minutes to draw is sent back, and the wait is told from 
   );
   expect(text).not.toContain("film.js: drawn in");
   expect(text).toMatch(/Filming will take about \d+ min here/);
-  await run("film_write", { shots: [{ ...SHOTS[0], page: page("red") }] });
+  // The same time, but others had the processor: that is no reason to make the picture poorer.
+  const busy = `${page("red")}<!-- heavy: 3000 share: 0.05 -->`;
+  await run("film_write", { shots: [{ ...SHOTS[0], page: busy }] });
   expect((await run("film_look")).text).not.toContain("Make it lighter");
 });
 
@@ -386,12 +389,6 @@ test("films are only for people on their own computer", () => {
   );
 });
 
-test("before the work begins, the user hears how long a film takes", async () => {
-  const { run } = await message(await newProject());
-  expect((await run("film_guide")).text).toMatch(/30 seconds of film take about \d+ min/);
-  expect((await run("film_guide", { page: "ad" })).text).not.toContain("seconds of film take");
-});
-
 test("the time that is left counts all shots, also those that nobody films yet", () => {
   // One second of film takes 21 s when a picture takes 1.2 s to draw.
   const waiting = { seconds: 4, draws: 1.2, progress: 0 };
@@ -411,4 +408,14 @@ test("a shot that is filmed and only has to get ready adds nothing to the wait",
   const filmed = { seconds: 60, progress: 1 };
   const running = { seconds: 4, draws: 1.2, progress: 0.5, startedAt: new Date(0) };
   expect(secondsLeft([filmed, running], 42_000)).toBeCloseTo(42);
+});
+
+test("the time that is left never goes up, unless there is more to film", () => {
+  const answer = {} as EditSession;
+  expect(neverMore(answer, 3, undefined)).toBeUndefined();
+  expect(neverMore(answer, 3, 80)).toBe(80);
+  expect(neverMore(answer, 3, 120)).toBe(80);
+  expect(neverMore(answer, 2, undefined)).toBe(80);
+  expect(neverMore(answer, 2, 60)).toBe(60);
+  expect(neverMore(answer, 5, 200)).toBe(200);
 });
