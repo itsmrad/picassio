@@ -20,11 +20,11 @@ const GB = 1024 ** 3;
 /** For the videos of one film while it is made. */
 const FILM_GB = 1;
 /** For the image, and for all that is unpacked while it is built. */
-const IMAGE_GB = 5;
+const IMAGE_GB = 3;
 /** Docker Desktop can stay silent while it starts. */
 const ANSWER_WITHIN_MS = 10_000;
 const KEPT_LOG = 8000;
-const TAKES = "It takes about 5 minutes and 3 GB";
+const TAKES = "It takes about 5 minutes and 1.5 GB";
 
 const PACKAGE = fileURLToPath(new URL("../../films/image/package.json", import.meta.url));
 const INSTALL = fileURLToPath(new URL("../../../../scripts/install-films", import.meta.url));

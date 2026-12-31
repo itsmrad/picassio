@@ -67,7 +67,7 @@ test("a full disk is said before anything is downloaded or filmed", async () => 
   vi.stubEnv("FAKE_DOCKER", "no image");
   // There is room for films, but not where Docker keeps its images.
   disk(100, 2);
-  expect((await setup()).missing.text).toBe("The disk is full. Free at least 5 GB");
+  expect((await setup()).missing.text).toBe("The disk is full. Free at least 3 GB");
   disk(100, 0);
   expect((await setup()).missing.text).toContain("The disk is full");
   // Docker Desktop keeps them in a machine of its own.
@@ -96,7 +96,7 @@ test("when setting up fails, the reason is shown beside the button", async () =>
     return now.failed && now;
   });
   expect(state).toMatchObject({
-    failed: "The disk is full. Free at least 5 GB, then try again.",
+    failed: "The disk is full. Free at least 3 GB, then try again.",
     missing: { button: "Set up films" },
   });
 });

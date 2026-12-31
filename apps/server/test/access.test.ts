@@ -229,9 +229,9 @@ test("each route takes only the scope it was given, and none without one", async
   expect(closed.filter((name) => !people.test(name))).toEqual([
     // Only a person can agree to a price.
     "POST /api/chats/:id/messages/:messageId/offer",
-    "POST /api/live/jobs",
     // Only whoever is at this computer.
     "POST /api/films/setup",
+    "POST /api/live/jobs",
     "GET /api/account",
     "POST /api/account/delete",
     "GET /api/connections",

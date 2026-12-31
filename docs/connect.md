@@ -65,7 +65,9 @@ computer, for free. This too works only with `APP_URL` on localhost. Once, befor
 
 1. Install [Docker](https://docs.docker.com/get-docker/) and open it. The films are made in a container that
    has no internet and cannot see your files.
-2. Run `scripts/install-films` in Picassio's folder. It takes a few minutes and about 2 GB.
+2. Open a new project and press **Set up films** in the chat, or run `scripts/install-films` in Picassio's
+   folder. It takes about 5 minutes and 1.5 GB.
 
-A film of 30 seconds takes a while: the chat says how long is left. To change a part, say for example "shot 3
+When something is missing, the chat says what to do. It also says how many minutes a film takes on your
+computer before it begins, and how many are left. To change a part, say for example "shot 3
 again, but darker". Only that shot is filmed again, and undo brings the old one back.
