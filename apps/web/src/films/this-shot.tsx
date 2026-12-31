@@ -11,7 +11,7 @@ import { ColorField } from "../ui/color-field.tsx";
 import { cx } from "../ui/cx.ts";
 import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { closeDraft, showShot } from "./draft.ts";
+import { closeDraft, showShot, useDraft } from "./draft.ts";
 import { useOpenDraft } from "./draft-stage.tsx";
 import {
   type Change,
@@ -63,8 +63,13 @@ function OneShot({ film, shot, clip }: { film: Film; shot: Shot; clip?: Clip }) 
   const change = (json: Change) =>
     attempt("change", async () => {
       await changeShot(queries, at, json);
-      const open = { filmId: film.id, shotId: shot.id, isAlone: true };
-      showShot(open, { atS: momentOf(shot, clip) });
+      // Who watches the whole draft goes on from here.
+      if (useDraft.getState().open?.shotId === shot.id) useDraft.setState({ isPlaying: false });
+      else
+        showShot(
+          { filmId: film.id, shotId: shot.id, isAlone: true },
+          { atS: momentOf(shot, clip) },
+        );
     });
   const use = (assetId: string, label: string) =>
     attempt("version", async () => {
@@ -126,7 +131,8 @@ function OneShot({ film, shot, clip }: { film: Film; shot: Shot; clip?: Clip }) 
                     <div className="grid grid-cols-3 gap-1.5">
                       {colours.map(({ value }, i) => (
                         <ColorField
-                          key={value}
+                          // By place, so that the field keeps the focus when its colour changes.
+                          key={i}
                           label={`${label}, ${i + 1}`}
                           value={value}
                           onChange={(to) =>

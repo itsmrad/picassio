@@ -152,11 +152,11 @@ app.post("/test/project", async (c) => {
   });
   return c.json({ id: project.id });
 });
-/** A film that the chat wrote and looked at. */
+/** A film that the chat wrote and looked at, in a project of its own if none is named. */
 app.post("/test/film", async (c) => {
   const session = await services.auth.api.getSession({ headers: c.req.raw.headers });
   const ownerId = session!.user.id;
-  const { id: projectId } = await services.projects.create(ownerId, "Sea");
+  const projectId = c.req.query("projectId") ?? (await services.projects.create(ownerId, "Sea")).id;
   const run = async (name: string, input: object) => {
     const place = { ownerId, projectId, groupId: crypto.randomUUID() };
     const tool = agentTools(services).find((one) => one.name === name)!;

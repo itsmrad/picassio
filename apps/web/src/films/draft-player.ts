@@ -5,6 +5,7 @@ import type { Shot } from "./use-films.ts";
 const LONGEST_LOAD_MS = 25_000;
 /** A frame in another process shows a moment that was asked for a little later. */
 const SEEK_SHOWS_MS = 120;
+const TOO_OLD = "Update your browser to watch a draft.";
 const CANNOT = "This shot could not be shown. Close the draft and open it again.";
 
 interface Loaded {
@@ -38,7 +39,8 @@ export class DraftPlayer {
     const before = this.shown;
     if (before) this.pause();
     const page = this.load(shot, open);
-    const problem = await page.problem;
+    // The guard of the page needs it, and the page stays empty without.
+    const problem = "trustedTypes" in window ? await page.problem : TOO_OLD;
     if (turn !== this.turn) return null;
     if (problem) {
       this.drop(keyOf(shot));

@@ -170,7 +170,7 @@ export function DraftBar({ film, shot }: Shown) {
             Change
           </Button>
         )}
-        {!isViewer && <FilmAll film={film} />}
+        {!isViewer && !open?.isAlone && <FilmAll film={film} />}
         <IconButton label="Close the draft" shortcut="escape" onClick={closeDraft}>
           <X />
         </IconButton>

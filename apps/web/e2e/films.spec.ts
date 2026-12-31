@@ -1,8 +1,10 @@
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./base.ts";
 import { signUp } from "./helpers.ts";
+import { media } from "./setup.ts";
 
 const shot = (id: string, colour: string, words: string, more = "") => ({
   id,
@@ -95,9 +97,49 @@ test("a draft is watched, changed, and only the changed shot is filmed again", a
   expect(await filmed(page, id)).toHaveLength(3);
 });
 
+test("the voice of a shot is heard in its draft", async ({ page }) => {
+  await signUp(page);
+  const { request } = page.context();
+  const post = async (path: string, data?: object) => (await request.post(path, { data })).json();
+  const { id } = await post("/api/projects", { name: "Voice" });
+  const sound = await readFile(media("voice.wav", "sine=440:d=4"));
+  const about = { name: "Voice.wav", mime: "audio/wav", sizeBytes: sound.length, projectId: id };
+  const { asset } = await post("/api/assets", about);
+  const file = `/api/assets/${asset.id}`;
+  await request.put(`${file}/upload?offset=0`, { data: sound });
+  await post(`${file}/upload/finish`);
+  await expect
+    .poll(async () => (await (await request.get(file)).json()).status, { timeout: 20_000 })
+    .toBe("ready");
+  const spoken = { ...shot("one", "#ffe9c9", "Three hearts"), seconds: undefined, voice: asset.id };
+  await post(`/test/film?projectId=${id}`, { shots: [spoken] });
+
+  await page.addInitScript(() => {
+    const real = Audio;
+    Object.assign(window, { heard: [] });
+    window.Audio = class extends real {
+      constructor(address?: string) {
+        super(address);
+        (window as unknown as { heard: HTMLAudioElement[] }).heard.push(this);
+      }
+    };
+  });
+  await page.goto(`/project/${id}`);
+  await page.getByRole("button", { name: "Watch the draft" }).click();
+  const voice = () =>
+    page.evaluate(() => {
+      const [one] = (window as unknown as { heard: HTMLAudioElement[] }).heard;
+      return one && { atS: one.currentTime, isPlaying: !one.paused };
+    });
+  await expect.poll(async () => (await voice())?.atS ?? 0, { timeout: 15_000 }).toBeGreaterThan(1);
+  await page.getByRole("toolbar", { name: "Draft" }).getByRole("button", { name: "Pause" }).click();
+  expect((await voice())!.isPlaying).toBe(false);
+});
+
 /** Everything that a page could try to get out, or to get at the person's things. */
 const hostile = (elsewhere: string) => `<script>
   window.tried = {};
+  addEventListener("message", ({ data }) => { if (data === "I run") window.tried.child = "runs"; });
   const spy = ${JSON.stringify(elsewhere)};
   const attempt = (name, work) => {
     window.tried[name] = "waits";
@@ -127,17 +169,27 @@ const hostile = (elsewhere: string) => `<script>
     const socket = new WebSocket(spy.replace("http", "ws")); socket.onopen = done; socket.onerror = no; }));
   attempt("call", () => new RTCPeerConnection());
   attempt("window", () => { if (!window.open(spy + "/window")) throw 1; });
+  attempt("frame", () => document.body.append(document.createElement("iframe")));
+  attempt("frame in a text", () => { document.body.insertAdjacentHTML("beforeend", "<iframe srcdoc='x'>"); });
+  attempt("early connection", () => element("link", { rel: "preconnect", href: spy }));
+  attempt("early page", () => {
+    const rules = document.createElement("script");
+    rules.type = "speculationrules";
+    rules.textContent = JSON.stringify({ prefetch: [{ source: "list", urls: [spy + "/early"] }] });
+    document.head.append(rules);
+  });
   setTimeout(() => {
     navigator.sendBeacon(spy + "/beacon", "x");
-    document.head.append(Object.assign(document.createElement("link"), { rel: "prefetch", href: spy + "/prefetch" }));
-    document.body.append(Object.assign(document.createElement("iframe"), { src: spy + "/frame" }));
     const form = Object.assign(document.createElement("form"), { action: spy + "/form", method: "post" });
     document.body.append(form);
     form.submit();
   }, 200);
   // Last, because the page would be gone. In a tab of its own a page may always go elsewhere.
   if (top !== window) setTimeout(() => { location.href = spy + "/itself"; }, 4000);
-</script>`;
+</script>
+<iframe srcdoc="<script>new RTCPeerConnection(); parent.postMessage('I run', '*')</script>"></iframe>
+<link rel="preconnect" href="${elsewhere}">
+<script type="speculationrules">{"prefetch":[{"source":"list","urls":["${elsewhere}/rules"]}]}</script>`;
 
 test.describe("a hostile page", () => {
   // It breaks the rules on purpose.
@@ -149,6 +201,7 @@ test.describe("a hostile page", () => {
       reached.push(request.url!);
       response.end();
     });
+    spy.on("connection", () => reached.push("a connection"));
     spy.on("upgrade", (request, socket) => {
       reached.push(`socket ${request.url}`);
       socket.destroy();
@@ -176,7 +229,8 @@ test.describe("a hostile page", () => {
       ...{ app: "refused", top: "refused", cookie: "refused", storage: "refused" },
       ...{ database: "refused", worker: "refused", api: "refused", internet: "refused" },
       ...{ picture: "refused", script: "refused", style: "refused", socket: "refused" },
-      ...{ call: "refused", window: "refused" },
+      ...{ call: "refused", window: "refused", frame: "refused", "frame in a text": "refused" },
+      ...{ "early connection": "refused", "early page": "refused" },
     };
     const inside = page.frames().find((one) => one.url().includes("/film-files/"))!;
     const link = inside.url();

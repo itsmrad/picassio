@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { tamed } from "../src/films/guard.ts";
 import { changedPage, partsOf } from "../src/films/parts.ts";
 
 const PAGE = `<style>.price{color:#ffe9c9;text-shadow:0 0 50px rgba(255, 140,50,.5);background:url(#abc)} #fade{opacity:0}</style>
@@ -45,4 +46,14 @@ test("words that a person types stay words", () => {
   const next = changedPage(PAGE, { words: [{ at: 1, text }], colours: [] });
   expect(next).toContain(`<p>&lt;script&gt;alert("1")&lt;/script&gt; &amp; &lt;b&gt;</p>`);
   expect(partsOf(next).words[1]!.text).toBe(text);
+});
+
+test("a sealed page begins without frames, links, and rules to load early", () => {
+  expect(tamed(`<IFRAME srcdoc="x"></iframe><b>Links</b><link rel="preconnect">`)).toBe(
+    `<x-IFRAME srcdoc="x"></iframe><b>Links</b><x-link rel="preconnect">`,
+  );
+  const kept = `<script type="x-shader/x-vertex" id="sea">a < b</script><script>c</script>`;
+  expect(tamed(kept)).toBe(kept);
+  expect(tamed(`<script type="speculationrules">{}</script>`)).toBe("<script>{}</script>");
+  expect(tamed(`<script type="&#115;peculationrules">{}</script>`)).toBe("<script>{}</script>");
 });

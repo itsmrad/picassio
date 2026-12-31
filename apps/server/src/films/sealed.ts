@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import type { Services } from "../services.ts";
+import { GUARD, GUARD_POLICY, tamed } from "./guard.ts";
 import { filesOf, type Made } from "./index-page.ts";
 import { filmLibrary } from "./locked.ts";
 
@@ -68,6 +69,7 @@ export class SealedFilms {
             "form-action 'none'",
             "base-uri 'none'",
             `frame-ancestors ${origin}`,
+            ...GUARD_POLICY,
           ].join("; "),
           // The frame has no origin, so to the browser even its own files come from elsewhere.
           "cross-origin-resource-policy": "cross-origin",
@@ -78,9 +80,10 @@ export class SealedFilms {
         };
         for (const [name, value] of Object.entries(rules)) c.header(name, value);
       })
-      .get("/:token/index.html", (c) => {
+      .get("/:token/index.html", async (c) => {
         const shot = this.shotOf(c.req.param("token"));
-        return shot ? c.html(pageOf(shot)) : c.text("This page is over.", 404);
+        if (!shot) return c.text("This page is over.", 404);
+        return c.html(pageOf(shot, (await this.files())["fonts.css"]!));
       })
       .get("/:token/lib/:name", async (c) => {
         const name = c.req.param("name");
@@ -100,12 +103,10 @@ export class SealedFilms {
 }
 
 /** The page that is filmed, with the shot in it and not beside it, because it may load nothing. */
-function pageOf(made: Made) {
-  const files = filesOf(made);
+function pageOf(made: Made, fonts: string) {
+  const files = filesOf({ ...made, shared: tamed(made.shared), page: tamed(made.page) });
   const shot = files["compositions/shot.html"]!.replace(/^<template>|<\/template>$/g, "");
-  // No rule of a page stops calls between browsers, so the page does not get what makes them.
-  const first = `<script>delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection;</script>
-<link rel="stylesheet" href="lib/fonts.css"><script src="lib/runtime.js"></script>`;
+  const first = `<script>${GUARD}</script><style>${fonts}</style><script src="lib/runtime.js"></script>`;
   return files["index.html"]!.replace(/<div id="shot"[^>]*><\/div>/, () => shot).replace(
     "<style>",
     () => `${first}<style>`,
