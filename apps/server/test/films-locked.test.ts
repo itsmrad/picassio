@@ -25,7 +25,7 @@ test("the film image gets only what was chosen, and no GSAP", () => {
 
 /** With the real container: scripts/install-films, then FILMS=1. */
 describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
-  vi.setConfig({ testTimeout: 150_000 });
+  vi.setConfig({ testTimeout: 200_000 });
   const folder = mkdtempSync(join(tmpdir(), "picassio-test-films-"));
   const config = loadConfig({ NODE_ENV: "test", DATA_DIR: folder });
   const needs = { config, log: pino({ level: "silent" }) };
@@ -93,7 +93,7 @@ film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t
     expect(shares.at(-1)).toBe(1);
   });
 
-  test.concurrent("a page reaches no network and no file of this computer", async () => {
+  test("a page reaches no network and no file of this computer", async () => {
     const { checked } =
       await lookAt(`<img src="http://${bridge}:${port}/picture"><iframe src="file:///etc/passwd"></iframe>
 <script>for (const url of ["http://${bridge}:${port}/bridge", "http://127.0.0.1:${port}/here", "http://169.254.169.254/latest/",
@@ -104,37 +104,60 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
     expect(reached).toEqual([]);
   });
 
-  test.concurrent("a page that asks for what is not there is caught, with the whole address", async () => {
+  test("a page that asks for what is not there is caught, with the whole address", async () => {
     const { checked } =
       await lookAt(`<style>.a { width: 99px; height: 99px; background: url(https://example.com/ground.jpg); }</style>
-<div class="a"></div><img src="two.png"><script>fetch("https://example.com/data.json").catch(() => {});</script>`);
+<div class="a"></div><img src="two.png"><script src="https://example.com/three.js"></script><script>fetch("https://example.com/data.json").catch(() => {});</script>`);
     expect(missingIn(checked).sort()).toEqual([
       "https://example.com/data.json",
       "https://example.com/ground.jpg",
+      "https://example.com/three.js",
       "two.png",
     ]);
   });
 
-  const LATE = /too long|too much memory|could not be opened|no picture/;
+  const STOPPED = /too long|too much memory|could not be opened|no picture/;
+  // For the others a picture may still be made. What counts is that they end, and show nothing of ours.
+  const ANY = /^$|too long|too much memory|could not be opened|no picture/;
   test.concurrent.each([
-    ["never ends", "while (true) {}", LATE],
+    ["never ends", "<script>while (true) {}</script>", STOPPED],
+    [
+      "never ends later",
+      '<script>addEventListener("hf-seek", (e) => { while (e.detail.time > 0.4); });</script>',
+      STOPPED,
+    ],
     [
       "takes all memory",
-      "const keep = []; for (;;) keep.push(new Uint8Array(2 ** 28).fill(7));",
-      LATE,
+      "<script>const keep = []; for (;;) keep.push(new Uint8Array(2 ** 28).fill(7));</script>",
+      STOPPED,
     ],
-    // The picture may still be made. What counts is that it ends.
+    [
+      "has hundreds of giant canvases",
+      "<script>for (let i = 0; i < 400; i++) { const c = document.createElement('canvas'); c.width = c.height = 16000; c.getContext('2d')?.fillRect(0, 0, 16000, 16000); document.body.append(c); }</script>",
+      ANY,
+    ],
     [
       "starts thousands of workers",
-      'const u = URL.createObjectURL(new Blob(["for(;;){}"])); for (let i = 0; i < 3000; i++) new Worker(u);',
-      /^$|too long|too much memory|could not be opened|no picture/,
+      '<script>const u = URL.createObjectURL(new Blob(["for(;;){}"])); for (let i = 0; i < 3000; i++) new Worker(u);</script>',
+      ANY,
     ],
-  ])("a page that %s is stopped", async (_, script, why) => {
-    const ended = await lookAt(`<script>${script}</script>`).then(
-      () => "",
-      (error: Error) => error.message,
+    [
+      "wants to be endless and huge",
+      '<div data-composition-id="x" data-start="0" data-duration="100000000" data-width="60000" data-height="60000" style="width:60000px;height:60000px">Hi</div>',
+      ANY,
+    ],
+    [
+      "brings in a file from outside",
+      '<div data-composition-id="x" data-composition-src="../../../etc/passwd" data-start="0" data-duration="1"></div><video muted src="file:///etc/passwd" data-start="0" data-duration="1"></video>',
+      ANY,
+    ],
+  ])("a page that %s is stopped or does no harm", async (_, page, why) => {
+    const { said, ended } = await lookAt(page).then(
+      ({ checked }) => ({ said: checked, ended: "" }),
+      (error: Error) => ({ said: "", ended: error.message }),
     );
     expect(ended).toMatch(why);
+    expect(said).not.toContain("root:x:");
   });
 
   test("whoever gets out of the browser has no rights, and can write nowhere that stays", async () => {

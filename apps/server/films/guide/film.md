@@ -7,12 +7,15 @@ clip on the timeline. You write what is seen at each second; nothing has to run 
 
 1. **All words first.** 5 to 8 lines, 75 to 85 words for 30 seconds. The first line is the most surprising
    one, in at most 9 words, without a greeting. The last line answers it or leads back to the first
-   picture. Only facts you are sure of. One line is one shot, and the shot is as long as its line.
+   picture. One line is one shot, and the shot is as long as its line. **Only facts you are sure of**, in the
+   lines and in the pictures: leave out a number, a name, or a cause that you would have to guess. No picture
+   says more than the line does.
 2. **One deed for each line.** Write it down before any page: "the middle heart goes dark as the octopus
    shoots away", not "an octopus". What is told happens in the picture, on the word that tells it.
 3. **Voices**, if `can_make` says that a voice can be made: one file for each line with `generate_media`,
    all in the same voice. Otherwise nobody speaks, and `film_render` puts the lines there as captions.
-4. **`film_write`**: the lines first, without looking, then the pages. It answers with the second of every word.
+4. **`film_write`**: the lines first, without pages. It answers with the second of every word. Then the pages,
+   two shots in one call: the user watches, and sees nothing while you write.
 5. **`film_look`** at every shot. Be hard, repair, look again. Nobody gets the first try right.
 6. **`film_render`** when each shot has passed the questions at the end. Then `look` at the film once.
 
@@ -102,6 +105,9 @@ figure everywhere: use only that one in all shots, never a second drawn one.
   three puffs, born one after the other, thin enough to see what is behind them:
   `vec4 paint(vec2 p){ float d = puff((p-vec2(0.,.1))*4., t-1.2); return vec4(mix(vec3(.3),vec3(.95),clouds(p*9.+t*.2)), d); }`
 - **Change the world from shot to shot**: size, place, colour, 2D and 3D, outside and inside.
+- **The end is no rest**: the last shot has a deed as large as the first, which goes on until the last picture.
+- **An ad ends on the product**, whole and near, with its price as the user wrote it, such as ₹499, large and
+  beside it. The price is there for at least 2 seconds, so it comes with the first words of the last line.
 - **Few words in the picture**: one number or name, 125 to 210 pixels, never the sentence that is said.
 
 ## Where things may be
@@ -128,7 +134,8 @@ between 780 and 950. Nothing to read under 45 pixels.
 For each shot, answer yes or repair it:
 
 1. Cover the words. Would a stranger know the sentence from the picture?
-2. Is each thing whole, joined to what holds it, and away from captions and edges?
+2. Is each thing whole, joined to what holds it, and away from the edges? Do the captions lie on an eye, a face,
+   the product, or its label? Then move it up, or the camera back.
 3. Does the deed happen on its word, and does something act in each second?
 4. Is it the real thing, and is each number right?
 5. Is the subject large, in the free space, and is no half of the picture empty?

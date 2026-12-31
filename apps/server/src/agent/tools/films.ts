@@ -345,6 +345,7 @@ export const filmRender = defineTool({
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
     const list = (ids: string[]) => ids.join(", ");
+    const isSilent = film.shots.every(({ voice }) => !voice);
     return {
       text: [
         placed.length && `On the timeline now: ${list(placed)}. ${changes}`,
@@ -353,7 +354,7 @@ export const filmRender = defineTool({
         left.length
           ? `Still being filmed: ${list(left.map(({ shot }) => shot.id))}. Call film_render again to wait for them.`
           : !failed.length &&
-            "All shots are there. Look at the film once with look, then tell the user.",
+            `All shots are there. Look at the film once with look, then tell the user.${isSilent ? " Nobody speaks in it, and it has no sound: say so, and what they need for a voice." : ""}`,
       ]
         .filter(Boolean)
         .join("\n\n"),

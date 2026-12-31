@@ -63,7 +63,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: scripts/install-films
       # Hostile pages, and the licences of all that is in the image.
-      - run: npx vitest run apps/server/test/films-locked.test.ts
+      - run: npx vitest run apps/server/test/films-locked.test.ts --maxConcurrency=3
         env: { FILMS: "1" }
   browser:
     strategy:

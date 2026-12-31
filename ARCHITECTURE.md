@@ -485,7 +485,7 @@ picture by picture on the user's own computer, and the video becomes an ordinary
 - `film.take` jobs film, up to four at once, with the time that is left in their message.
 - Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`.
 - `scripts/install-films` builds the image. Its packages are pinned in `apps/server/films/image/`. Raise the
-  version there when anything in that folder changes. `FILMS=1 npx vitest run apps/server/test/films-locked.test.ts`
+  version there when anything in that folder changes. `FILMS=1 npx vitest run apps/server/test/films-locked.test.ts --maxConcurrency=3`
   tests hostile pages and licences in the real container.
 
 ## API keys
