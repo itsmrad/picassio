@@ -1,6 +1,7 @@
 import type { Role } from "./access/project.ts";
 import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
+import { canRetry } from "./jobs/queue.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
 import { copyOf } from "./smart/stored.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
@@ -64,6 +65,7 @@ export function shownJob(job: typeof jobs.$inferSelect) {
   return {
     ...{ id, type, projectId, status, progress, message, result, error },
     assetId: typeof assetId === "string" ? assetId : null,
+    canRetry: canRetry(job),
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
   };

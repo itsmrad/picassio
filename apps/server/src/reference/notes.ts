@@ -283,6 +283,7 @@ const Job = z.strictObject({
   message: nullableText,
   result: z.record(z.string(), z.unknown()).nullable(),
   error: nullableText,
+  canRetry: z.boolean().describe("It failed, and trying again may help."),
   createdAt: date,
   finishedAt: date.nullable(),
 });
