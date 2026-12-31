@@ -528,6 +528,17 @@ picture by picture on the user's own computer, and the video becomes an ordinary
 - `film.take` jobs film, with the time that is left in their message. All containers, also those for a look,
   wait in one line (`films/line.ts`), as long as the cores and the memory of the computer make it.
 - After a crash containers go on alone. They carry the name of their server, which removes them when it starts.
+- A draft plays in the app before it is filmed. `films/sealed.ts` serves the page of a shot at `/film-files/`,
+  with the runtime, helpers and fonts from the image, so the draft is drawn by the code that films. A model
+  wrote the page, so the player has `sandbox-origin="opaque"` and the answer has a policy that allows no
+  origin, no connection and no other address. The address is made for one shot and one person, and ends after ten
+  minutes. The rules of a page cannot stop calls from a frame inside it, so `films/guard.ts` lets it make none.
+  Only pages that `film_look` passed are played. `apps/web/e2e/films.spec.ts` has a hostile page.
+- A person changes words and colours without a model: `films/parts.ts` finds both in the page and puts others in
+  their place. `routes/film-files.ts` plays, changes and films one shot, and answers with the `Op`s that place it.
+  The browser saves them as the person's own edit, so undo works as for any other. What is seen in several shots,
+  in `shared`, is changed in the chat only.
+- The page is in `apps/web/src/films/`: the draft over the preview, and "This shot" in the inspector.
 - Only for whoever asks on the computer that runs the server (`askedHere`), also over `/mcp` and in jobs.
 - Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`. It has to stay
   off there: the browser in the container runs without a sandbox of its own, so the container is the only wall,

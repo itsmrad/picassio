@@ -1,5 +1,5 @@
 import { newId } from "@picassio/core";
-import { and, asc, desc, eq, getTableColumns, isNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, isNull, ne, sql } from "drizzle-orm";
 import { may, requireRight } from "../access/project.ts";
 import type { Db, Tx } from "../db/client.ts";
 import { assets as assetTable, type FilmShot, films, filmTakes } from "../db/schema.ts";
@@ -15,6 +15,7 @@ export const TAKE_JOB = "film.take";
 const MOST_FILMS = 20;
 
 type Needs = Pick<Services, "database">;
+type Changes = Pick<Services, "database" | "events">;
 interface Place {
   ownerId: string;
   projectId: string;
@@ -35,7 +36,7 @@ type Draft = Pick<Film, "shape" | "shared" | "shots" | "moved">;
  * write, look at, and film the same one.
  */
 export const changeFilm = (
-  { database }: Needs,
+  { database, events }: Changes,
   { ownerId, projectId }: Place,
   name: string,
   change: (film: Film, tx: Tx) => Promise<Partial<Draft>>,
@@ -53,11 +54,12 @@ export const changeFilm = (
       .set({ ...(await change(film!, tx)), updatedAt: new Date() })
       .where(isIt)
       .returning();
+    await events.publish({ ownerId, projectId, type: "films", data: {} }, tx);
     return saved!;
   });
 
 /** Notes something about one shot. All else in the film stays as others have written it meanwhile. */
-export const noteShot = (needs: Needs, place: Place, film: string, id: string, note: Note) =>
+export const noteShot = (needs: Changes, place: Place, film: string, id: string, note: Note) =>
   changeFilm(needs, place, film, async ({ shots }) => ({
     shots: shots.map((shot) => (shot.id === id ? { ...shot, ...note } : shot)),
   }));
@@ -70,6 +72,17 @@ export const takesOf = (db: Db | Tx, film: Film): Promise<Take[]> =>
     .from(filmTakes)
     .where(eq(filmTakes.filmId, film.id))
     .orderBy(asc(filmTakes.createdAt), asc(filmTakes.id));
+
+/** The files of those that have the figures and the shape that the film has now. */
+export const fittingTakes = async (db: Db, { id, shared, shape }: Film): Promise<Set<string>> => {
+  const { made, filmId, assetId } = filmTakes;
+  const fits = [eq(sql`${made}->>'shared'`, shared), eq(sql`${made}->>'shape'`, shape)];
+  const takes = await db
+    .select({ assetId })
+    .from(filmTakes)
+    .where(and(eq(filmId, id), ...fits));
+  return new Set(takes.map((take) => take.assetId));
+};
 
 /**
  * Begins to film a shot. Its video is among the project's files at once, and gets ready like an upload.

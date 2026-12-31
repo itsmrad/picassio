@@ -8,6 +8,7 @@ import {
 } from "@picassio/core";
 import { useEffect, useMemo } from "react";
 import { useEditor } from "../editor/store.ts";
+import { ThisShot } from "../films/this-shot.tsx";
 import { clipName } from "../timeline/clip.tsx";
 import { Input } from "../ui/input.tsx";
 import { CaptionSections } from "./caption-sections.tsx";
@@ -56,6 +57,7 @@ export function Inspector() {
   if (!found.length) {
     return (
       <div ref={toTop}>
+        <ThisShot />
         <ProjectSettings />
         <SmartEdits found={found} locked={false} />
       </div>
@@ -92,6 +94,7 @@ export function Inspector() {
       <MissingLetters doc={doc} clipIds={selection} className="px-4 pb-3" />
       <LostGraphics doc={doc} clipIds={selection} className="px-4 pb-3" />
       <fieldset {...settings}>
+        {clips.length === 1 && <ThisShot clip={clips[0]} />}
         {texts && <TextSections clips={texts} />}
         {captions && <CaptionSections clips={captions} track={found[0]!.track} />}
         {graphics && <GraphicSections clips={graphics} />}

@@ -19,7 +19,7 @@ export interface AppEvent {
 type Listener = (event: AppEvent) => void;
 const CHANNEL = "picassio_events";
 /** What everyone in a project hears of. The rest, such as chats and jobs, is for whoever started it. */
-const FOR_ALL = ["project.revision", "project.renamed", "asset", "comments"];
+const FOR_ALL = ["project.revision", "project.renamed", "asset", "comments", "films"];
 /** Postgres refuses notifications of 8000 bytes or more. */
 const MAX_NOTIFY = 7500;
 const PAGE = 1000;

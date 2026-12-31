@@ -14,8 +14,9 @@ import type { Scope } from "./access/service.ts";
 import { TURN_JOB } from "./agent/chats.ts";
 import { mcpRoutes } from "./agent/mcp.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
-import { isAtHome } from "./env.ts";
+import { isAtHome, makesFilms } from "./env.ts";
 import { AppError, notFound } from "./errors.ts";
+import { SealedFilms } from "./films/sealed.ts";
 import { createHealth } from "./health.ts";
 import { inlineScripts, pagePolicy } from "./page-policy.ts";
 import { referencePage } from "./reference/page.ts";
@@ -29,6 +30,7 @@ import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { exportRoutes } from "./routes/exports.ts";
+import { filmRoutes } from "./routes/film-files.ts";
 import { generateRoutes } from "./routes/generate.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
@@ -112,6 +114,10 @@ export function createApp(services: Services) {
   const getPath = (request: Request) =>
     new URL(request.url).pathname.replace(/^\/api\/v1\//, "/api/");
   const app = new Hono<AppEnv>({ getPath });
+  const sealedFilms = new SealedFilms(services);
+  // Before all else: these pages have rules of their own, and whoever has the address can open one, so
+  // logs do not hold it.
+  if (makesFilms(config)) app.route("/film-files", sealedFilms.routes());
   app.use(requestId());
   app.use(secureHeaders());
   const web = new URL("../../web/dist/index.html", import.meta.url);
@@ -264,6 +270,7 @@ export function createApp(services: Services) {
     .route("/projects", projectFileRoutes(services))
     .route("/projects", peopleRoutes(services))
     .route("/projects", projectSeriesRoutes(services))
+    .route("/projects", filmRoutes(services, sealedFilms))
     .route("/series", seriesRoutes(services))
     .route("/invites", inviteRoutes(services))
     .route("/assets", assetRoutes(services))

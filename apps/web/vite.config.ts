@@ -14,7 +14,9 @@ export default defineConfig({
   build: { manifest: true },
   server: {
     port: Number(process.env.WEB_PORT ?? 5173),
-    proxy: { "/api": api, "/s/": api, "/mcp": api, "/docs": api },
+    proxy: { "/api": api, "/s/": api, "/mcp": api, "/docs": api, "/film-files/": api },
+    // As in the built app: a film that is played before it is filmed must not leave for another address.
+    headers: { "content-security-policy": "frame-src 'self'" },
   },
 });
 

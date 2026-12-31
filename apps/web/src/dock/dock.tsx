@@ -1,5 +1,6 @@
 import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
 import { useEditor } from "../editor/store.ts";
+import { usePlacingShots } from "../films/use-films.ts";
 import { Loading } from "../ui/loading.tsx";
 import { loadEarly } from "../ui/part.tsx";
 import { useActions } from "../ui/shortcuts.ts";
@@ -46,6 +47,7 @@ export function Dock(props: { chat?: ReactNode; timeline?: ReactNode; onShow(): 
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);
   usePlacing(projectId);
+  usePlacingShots(projectId);
   useSmartNews(projectId);
   const tidying = useTidy((s) => s.asked?.projectId === projectId && s.asked.clipIds);
   const picker = useRef<HTMLInputElement>(null);

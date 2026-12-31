@@ -33,6 +33,8 @@ const LOCKED = [
 const LOOK = { seconds: 90, maxBytes: 30_000_000 };
 const FILM = { seconds: 15 * 60, maxBytes: 500_000_000 };
 const PAGE = { seconds: 30, maxBytes: 200_000 };
+const LIBRARY_WAITS_MS = 20_000;
+const LIBRARY = { seconds: 30, maxBytes: 20_000_000 };
 /** For the container to end by itself, before it is ended from here. */
 const GRACE_SECONDS = 10;
 const KEPT_LOG = 4000;
@@ -274,4 +276,26 @@ export async function imageFile(needs: Needs, name: string, waiting: Waiting = {
   const args = [`/opt/films/${name}`];
   await inContainer(needs, { entrypoint: "cat", args, ...PAGE, to: collect(chunks), ...waiting });
   return Buffer.concat(chunks).toString();
+}
+
+const READ_LIBRARY = `const fs = require("fs"), films = "/opt/films/", hyperframes = films + "node_modules/hyperframes/dist/";
+const names = { "film.js": films + "film.js", "world.js": films + "world.js", "runtime.js": hyperframes + "hyperframe.runtime.iife.js",
+  "anime.js": films + "node_modules/animejs/dist/bundles/anime.umd.min.js" };
+const fonts = hyperframes + fs.readdirSync(hyperframes).find((name) => name.startsWith("fontData.generated"));
+import(fonts).then(({ EMBEDDED_FONT_DATA }) => {
+  const files = Object.fromEntries(Object.entries(names).map(([name, path]) => [name, fs.readFileSync(path, "utf8")]));
+  files["fonts.css"] = [...EMBEDDED_FONT_DATA].map(([name, data]) => {
+    const [family, weight, style] = name.split("/")[1].split(":");
+    return '@font-face{font-family:"' + family.replaceAll("-", " ") + '";font-weight:' + weight + ";font-style:" + style + ";src:url(" + data + ")}";
+  }).join("\\n");
+  process.stdout.write(JSON.stringify(files));
+});`;
+
+/** What the page of a shot loads when it is filmed: our helpers, anime.js, HyperFrames, and the fonts. */
+export async function filmLibrary(needs: Needs): Promise<Record<string, string>> {
+  const chunks: Buffer[] = [];
+  const args = ["-e", READ_LIBRARY];
+  const patience = AbortSignal.timeout(LIBRARY_WAITS_MS);
+  await inContainer(needs, { entrypoint: "node", args, ...LIBRARY, to: collect(chunks), patience });
+  return JSON.parse(Buffer.concat(chunks).toString());
 }

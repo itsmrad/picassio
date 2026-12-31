@@ -23,4 +23,5 @@ Parts of Picassio made by others, where the licence asks us to say more than the
   **Mesa**, MIT, from Debian, draws what is in 3D there.
   Sources: https://github.com/heygen-com/hyperframes, https://github.com/juliangarnier/anime and
   https://github.com/mrdoob/three.js
+  The player of HyperFrames (`@hyperframes/player`), Apache 2.0, is in the app and plays a draft.
 - **Fonts**: their licences are in `packages/render/fonts/licenses/`.

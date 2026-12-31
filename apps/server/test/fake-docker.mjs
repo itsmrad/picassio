@@ -38,7 +38,8 @@ if (args[0] === "info") {
       ...["-f", "lavfi", "-i", `color=${colour}:s=${size}`, "-frames:v", "1"],
       ...["-f", "mjpeg", "-"],
     );
-  if (args.includes("ffmpeg")) answer(picture("gray", "320x180"));
+  if (args.includes("node")) answer(readFileSync(process.env.FAKE_FILM_LIBRARY));
+  else if (args.includes("ffmpeg")) answer(picture("gray", "320x180"));
   else if (args.includes("cat")) answer(`The file ${what[0]}`);
   else {
     const page = readFileSync(join(folder, "compositions/shot.html"), "utf8");

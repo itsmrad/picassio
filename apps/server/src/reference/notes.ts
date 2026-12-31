@@ -615,6 +615,37 @@ export const ANSWERS = {
   Chat,
   ChatMessage,
 };
+const Film = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  shape: z.enum(["9:16", "16:9"]),
+  shots: z.array(
+    z.strictObject({
+      id: z.string(),
+      line: z.string().describe("What is said in it."),
+      voice: nullableText.describe("The media that says the line."),
+      voiceAtMs: z.int().describe("When the voice starts, from the start of the shot."),
+      durationMs: z.int().nullable(),
+      hash: nullableText.describe("Another one after every change."),
+      problem: nullableText.describe("Why it cannot be played or filmed."),
+      canPlay: z.boolean(),
+      isDraft: z.boolean().describe("It is new or changed, and that is not on the timeline."),
+      words: z.array(z.strictObject({ at: z.int(), text: z.string() })),
+      colours: z.array(z.strictObject({ value: z.string(), isOfWords: z.boolean() })),
+      takes: z
+        .array(
+          z.strictObject({
+            assetId: z.string(),
+            createdAt: z.string(),
+            isNow: z.boolean().describe("Filmed from the shot as it is now."),
+            isOnTimeline: z.boolean(),
+          }),
+        )
+        .describe("Its filmed versions, the newest first."),
+    }),
+  ),
+});
+
 export const REQUESTS = { Op };
 
 export interface Note {
@@ -748,6 +779,32 @@ export const NOTES: Record<string, Note> = {
     about:
       "Makes a file from the project as it is now. When the job has succeeded, result.assetId is the finished file.",
     answer: Job,
+  },
+  "GET /projects/:id/films": {
+    title: "List a project's films",
+    about: "Films that the chat makes as moving pictures. Only on your own computer.",
+    answer: z.array(Film),
+  },
+  "POST /projects/:id/films/:filmId/shots/:shotId/play": {
+    title: "Play a shot before it is filmed",
+    about: "url is a page for one frame of the app. It stops working after ten minutes.",
+    answer: z.strictObject({ url: z.string() }),
+  },
+  "POST /projects/:id/films/:filmId/shots/:shotId/change": {
+    title: "Change words and colours of a shot",
+    about:
+      "Send the hash of the shot you saw. The timeline stays as it is until the shot is filmed.",
+    answer: z.strictObject({ hash: z.string() }),
+  },
+  "POST /projects/:id/films/:filmId/shots/:shotId/film": {
+    title: "Film a shot",
+    about: "When the media with this assetId is ready, ask for its place.",
+    answer: z.strictObject({ assetId: z.string() }),
+  },
+  "POST /projects/:id/films/:filmId/shots/:shotId/place": {
+    title: "Find the place of a filmed shot",
+    about: "Send the ops to the project's commits. Nothing is changed before that.",
+    answer: z.strictObject({ ops: z.array(Op) }),
   },
   "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
   "GET /projects/:id/package": {

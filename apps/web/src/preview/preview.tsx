@@ -5,6 +5,9 @@ import { useAssets } from "../dock/assets.ts";
 import { useStuckFiles } from "../dock/import.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { draftsOf } from "../films/draft.ts";
+import { DraftBar, DraftOffer, DraftStage, useOpenDraft } from "../films/draft-stage.tsx";
+import { useFilmNews, useFilms } from "../films/use-films.ts";
 import { inkOn } from "../lib/ink.ts";
 import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
@@ -34,6 +37,9 @@ export function Preview({ phone = false }: { phone?: boolean }) {
   const guides = useOptions((s) => s.guides);
   const picking = useOptions((s) => s.picking);
   const zoom = useOptions((s) => s.zoom);
+  useFilmNews();
+  const films = useFilms();
+  const draft = useOpenDraft();
   const root = useRef<HTMLDivElement>(null);
   const space = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -107,9 +113,10 @@ export function Preview({ phone = false }: { phone?: boolean }) {
               {picking ? (
                 <PickColor clipId={picking} />
               ) : (
-                !full && <Handles scale={scale} guides={guides} />
+                !full && !draft && <Handles scale={scale} guides={guides} />
               )}
-              {empty && (
+              {draft && <DraftStage {...draft} />}
+              {empty && !films.some((film) => draftsOf(film).length) && (
                 <p
                   style={{ color: inkOn(project.background) }}
                   className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm"
@@ -121,9 +128,10 @@ export function Preview({ phone = false }: { phone?: boolean }) {
           </div>
         </div>
         <Notes />
+        {!draft && <DraftOffer films={films} isEmpty={empty} />}
       </div>
       {phone && !full && <PhoneBar />}
-      <Transport vertical={isTall(project)} full={full} />
+      {draft ? <DraftBar {...draft} /> : <Transport vertical={isTall(project)} full={full} />}
     </div>
   );
 }

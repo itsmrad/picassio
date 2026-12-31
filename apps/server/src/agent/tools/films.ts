@@ -672,7 +672,7 @@ function replaced(
 }
 
 /** All that decides how a shot looks. It is as long as its line, in whole pictures. */
-function madeOf(session: EditSession, film: Film, shot: FilmShot): Made {
+export function madeOf(session: EditSession, film: Film, shot: FilmShot): Made {
   const { id, page, line, seconds, voice, closes } = shot;
   const file = voice ? session.library.find((asset) => asset.id === voice) : undefined;
   if (voice && (file?.status !== "ready" || !file.durationMs)) {
@@ -737,7 +737,7 @@ function told(session: EditSession, film: Film, shot: FilmShot, i: number) {
  * goes on from that one, and the order is that of the timeline. A shot that was written and is not
  * filmed yet is newer than what is on the timeline.
  */
-async function asShown(session: EditSession, film: Film, db: Db | Tx): Promise<Film> {
+export async function asShown(session: EditSession, film: Film, db: Db | Tx): Promise<Film> {
   const takes = await takesOf(db, film);
   let { shared } = film;
   const shots: { shot: FilmShot; at: number }[] = [];
@@ -767,7 +767,7 @@ async function asShown(session: EditSession, film: Film, db: Db | Tx): Promise<F
 }
 
 /** A film without the shots that were taken out of it. */
-const kept = (film: Film): Film => ({ ...film, shots: film.shots.filter(isThere) });
+export const kept = (film: Film): Film => ({ ...film, shots: film.shots.filter(isThere) });
 
 /** Nothing where a shot cannot be made yet, such as while its voice is being made. */
 function madeNow(session: EditSession, film: Film, shot: FilmShot) {
