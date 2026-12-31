@@ -20,11 +20,13 @@ colours, the light, and the way of telling for this request.
 
 ## In this order
 
-1. **All words first.** 5 to 8 lines, 75 to 85 words for 30 seconds. The first line is the most surprising
-   one, in at most 9 words, without a greeting. The last line answers it or leads back to the first
-   picture. One line is one shot, and the shot is as long as its line. **Only facts you are sure of**, in the
-   lines and in the pictures: leave out a number, a name, or a cause that you would have to guess. No picture
-   says more than the line does.
+1. **All words first.** Call `script` with the kind that fits, such as `explainer`, `facts`, `ad`, or `story`: it
+   says how such words are built. **Where that guide says something else than this step, that guide wins**, for
+   example about the first line and the last one. Write 5 to 8 lines, 75 to 85 words for 30 seconds. The first
+   line is the most surprising one, in at most 9 words, without a greeting. The last line answers it or leads back
+   to the first picture. Then call `script` with the lines as `said`, and repair what it finds. One line is one
+   shot, and the shot is as long as its line. **Only facts you are sure of**, in the lines and in the pictures:
+   leave out a number, a name, or a cause that you would have to guess. No picture says more than the line does.
 2. **One deed for each line.** Write it down before any page: "the seed splits and its root
    grabs a stone", not "a seed". What is told happens in the picture, on the word that tells it.
 3. **Voices**, if `can_make` says that a voice can be made: one file for each line with `generate_media`,
@@ -33,10 +35,13 @@ colours, the light, and the way of telling for this request.
    two shots in one call: the user watches, and sees nothing while you write.
 5. **`film_look`** at every shot. Be hard, repair, look again. Nobody gets the first try right.
 6. **`film_render`** when each shot has passed the questions at the end.
-7. **Sound**, unless the user wants none or it is there already: `library_sound` for one piece of music with a tune
-   that fits the mood, never `open-question`, which only hums, and for 2 to 5 effects, each at the second at
-   which something hits, opens, or rushes by. Rain, wind, sea, and other sounds that go on are noise: only under music,
-   and then with `change_clips` at `volume_db` -26. No sound is better than one that does not fit.
+7. **Sound**, unless the user wants none or it is there already, with `library_sound`. Add the voice first, then
+   music, then rain or wind, then hits: each one is set under the one before. Music has to fit the mood of this film;
+   if none fits, add none, and never `open-question` or `on-the-move`, which hum and hiss. Rain, wind, or sea only where
+   the picture shows it, only for that shot, and with `change_clips` at `volume_db` -26. A hit or a chime belongs to one
+   thing that is seen to happen, on its second; three in a film are plenty. If a tool answers that a sound is noise,
+   delete it. A film without music or without a voice is fine: say so in one line at the end. Silence is better than
+   noise.
 8. **`film_check`** watches the whole film and shows it to you on one sheet. Answer for each shot, repair only what
    is wrong, and call it again. Never call a film ready before it says so.
 

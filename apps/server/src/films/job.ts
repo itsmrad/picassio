@@ -49,6 +49,7 @@ async function filmTake(services: Services, { job, signal, progress }: JobContex
       async (folder, dir) => {
         const path = join(dir, "film.mp4");
         let begin: { at: number; share: number } | undefined;
+        let least = Number.POSITIVE_INFINITY;
         progress(0.02, "Filming");
         await filmShot(services, folder, path, {
           signal,
@@ -58,8 +59,10 @@ async function filmTake(services: Services, { job, signal, progress }: JobContex
             begin ??= { at: Date.now(), share };
             const done = share - begin.share;
             const seconds = (Date.now() - begin.at) / 1000;
-            const left = done * pictures >= 5 && inWords((seconds / done) * (1 - share));
-            progress(0.05 + share * 0.9, left ? `Filming, ${left} left` : "Filming");
+            // It never goes up: a person who waits would lose trust in it.
+            if (done * pictures >= 5) least = Math.min(least, (seconds / done) * (1 - share));
+            const left = Number.isFinite(least) && `Filming, ${inWords(least)} left`;
+            progress(0.05 + share * 0.9, left || "Filming");
           },
         });
         await handOver(services, asset, path);

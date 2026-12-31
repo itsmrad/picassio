@@ -297,6 +297,7 @@ test("P2-7: Stop in the chat ends the filming, and people do not read what is me
   claude.will(
     [{ tool: "film_look", input: {} }],
     [{ tool: "film_write", input: { shots } }],
+    [{ tool: "film_render", input: {} }],
     [{ tool: "film_look", input: {} }],
     // From here on nothing in a container gets done.
     { blocks: [{ tool: "film_render", input: {} }], before: async () => writeFileSync(hold, "") },
@@ -308,6 +309,10 @@ test("P2-7: Stop in the chat ends the filming, and people do not read what is me
   const { id, parts } = await answer();
   expect(parts[0]).toMatchObject({ name: "film_look", status: "failed" });
   expect(parts[0].why).toBeUndefined();
+  expect(parts[1].note).toBe("A new film takes about 10 to 20 minutes. You can close this page.");
+  // Not looked at yet: the model reads what to do, and nobody is told that something failed.
+  expect(parts[2]).toMatchObject({ name: "film_render", status: "done" });
+  expect(parts[2].summary).toContain("You have not seen these");
   await ana("POST", `/api/chats/${chat.id}/messages/${id}/stop`);
   await until(async () => (await answer()).status === "stopped", 60_000);
   await until(async () => (await jobs()).every(({ status }) => status === "cancelled"), 60_000);
