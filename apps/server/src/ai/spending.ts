@@ -282,8 +282,8 @@ async function checkLimit(tx: Tx, which: SQL, maxUsd: number, limitUsd: number) 
   throw new AppError(402, "run_limit", `Stopped at the budget of $${limitUsd.toFixed(2)}.${why}`);
 }
 
-/** Written so that a sum that is not a number never fits. */
-const fits = (spent: number, maxUsd: number, limitUsd: number) => spent + maxUsd <= limitUsd;
+/** Written so that a sum that is not a number never fits. 0.3 and 0.1 are a hair more than 0.4 here. */
+const fits = (spent: number, maxUsd: number, limitUsd: number) => spent + maxUsd <= limitUsd + 1e-9;
 
 const onServerKey = (provider: string) =>
   and(eq(usage.provider, provider), eq(usage.paidBy, "platform"));

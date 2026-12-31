@@ -50,7 +50,7 @@ async function chatOf(who: Person, model = PROGRAM) {
       return !["queued", "running"].includes(answer.status) && answer;
     }, 50_000);
   const ask = async (plan: object[]) => {
-    expect((await send(plan)).status).toBe(200);
+    expect((await send(plan)).status).toBe(201);
     return ended();
   };
   return { project, send, ended, ask };
@@ -127,7 +127,7 @@ test("answers, exports, work, and requests a minute follow the choice too", asyn
   await choose(eve, programs({}));
   const many = await Promise.all([1, 2, 3, 4].map(() => chatOf(eve)));
   const sent = await Promise.all(many.map((chat) => chat.send([{ say: "Hello." }])));
-  expect(sent.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+  expect(sent.map((r) => r.status)).toEqual([201, 201, 201, 201]);
   await Promise.all([one, ...many].map((chat) => chat.ended()));
 
   const { jobs } = server.services;
