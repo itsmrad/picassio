@@ -204,7 +204,7 @@ function serverFor(services: Services, limits: Limits, grant: Grant, actor: stri
         ...tool,
         description: tool.outside ?? tool.description,
         input: tool.input.extend(more) as z.ZodObject,
-        needs: tool.does,
+        needs: tool.needs ?? tool.does,
       },
       async ({ project, revision, ...rest }, signal) => {
         // Anything else it names would be ignored, and the edit would land in the key's own project.
