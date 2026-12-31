@@ -520,6 +520,10 @@ file must have the checksum in `speech/whisper.ts`. It runs in its own process, 
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
 
+How a line is said is one set of words for every service: feelings, slow and fast, and a pause, in brackets
+such as `[sad, pause 0.5]`. `speech/directions.ts` turns them into what each service takes and drops the rest.
+`speech/pauses.ts` cuts the pauses into the finished sound and moves the times of the words.
+
 Without a key for a voice, the server speaks English itself (provider `server-voice`). Each engine in
 `speech/engines.ts` only speaks. Another one is one file such as `speech/phonon.ts` and one entry there.
 Everything else is the same for all: few engines tell when they say a word, so a second model writes down the

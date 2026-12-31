@@ -1,6 +1,7 @@
 import type { TranscriptWord } from "@picassio/core";
 import { callProvider, ProviderError } from "../ai/http.ts";
 import { AppError } from "../errors.ts";
+import { forSarvam } from "./directions.ts";
 import { guessLanguage, shortCode } from "./elevenlabs.ts";
 import { findParts, fromBytes, join, lengthMs, type Pcm, readPart, toWav } from "./pcm.ts";
 import { USD_PER_RUPEE } from "./rupees.ts";
@@ -26,7 +27,10 @@ export const sarvamVoice: Voicer = {
     if (!SARVAM_LANGUAGES.includes(spoken)) {
       throw new AppError(422, "language", "Sarvam does not speak this language.");
     }
-    const parts = await inOrder(splitText(text, LONGEST_TEXT), async (part, charged) => {
+    const wanted = forSarvam(text, speed).flatMap(({ text: line, ...how }) =>
+      splitText(line, LONGEST_TEXT).map((part) => ({ part, how })),
+    );
+    const parts = await inOrder(wanted, async ({ part, how }, charged) => {
       const response = await callProvider("sarvam", `${BASE}/text-to-speech`, {
         method: "POST",
         headers: { "api-subscription-key": key, "content-type": "application/json" },
@@ -35,7 +39,7 @@ export const sarvamVoice: Voicer = {
           language_code: longCode(spoken),
           model: "bulbul:v4-flash",
           speaker: voice,
-          pace: speed ?? 1,
+          ...how,
           speech_sample_rate: RATE,
           output_audio_codec: "linear16",
         }),

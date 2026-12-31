@@ -59,6 +59,14 @@ const Params = z.strictObject({
     .optional()
     .describe('Voice: "hi", "en". Only needed when the voice speaks several languages.'),
   speed: z.number().min(0.7).max(1.2).optional().describe("Voice: 1 is normal."),
+  before: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe(
+      "Voice: what the same voice says before this. It is not said, and keeps the tone even.",
+    ),
+  after: z.string().max(2000).optional().describe("Voice: what the same voice says after this."),
 });
 
 export const GenerateRequest = z.strictObject({

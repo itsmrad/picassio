@@ -955,12 +955,65 @@ test("say returns the asset with the time of every word", async () => {
   expect((await settled(asset.id)).transcript.words).toEqual(words);
 });
 
+test("a pause is cut into the sound, and no direction is in its words or its name", async () => {
+  const { ffmpeg, speech } = server.services;
+  const tone = ["-f", "lavfi", "-i", "sine=frequency=300:duration=1.5:sample_rate=44100"];
+  const mp3 = (await ffmpeg.run([...tone, "-f", "mp3", "pipe:1"])).stdout;
+  const sent = "[sad] He left. [happy] Rain.";
+  answers["POST https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps"] =
+    () =>
+      json({
+        audio_base64: mp3.toString("base64"),
+        alignment: {
+          characters: [...sent],
+          character_start_times_seconds: [...sent].map((_, i) => i / 20),
+          character_end_times_seconds: [...sent].map((_, i) => (i + 1) / 20),
+        },
+      });
+  const context = { ownerId: ana.userId, purpose: "voice" };
+  const text = "[sad] He left. [happy, pause 0.8] Rain.";
+  const { asset, words } = await speech.say(context, { text });
+  expect(JSON.parse(calls[0]!.body).text).toBe(sent);
+  // It was quiet for 450 ms already.
+  expect(words).toEqual([
+    { text: "He", startMs: 300, endMs: 400 },
+    { text: "left.", startMs: 450, endMs: 700 },
+    { text: "Rain.", startMs: 1500, endMs: 1750 },
+  ]);
+  const { name, transcript } = await settled(asset.id);
+  expect(name).toBe("He left. Rain.");
+  expect(transcript.words).toEqual(words);
+  const path = join(server.services.config.DATA_DIR, "paused.wav");
+  await writeFile(path, stored[asset.id]!);
+  const { durationMs } = await ffmpeg.probe(path);
+  expect(durationMs).toBeGreaterThan(1840);
+  expect(durationMs).toBeLessThan(1920);
+});
+
+test("a voice whose sound cannot be opened is kept as it came", async () => {
+  const sent = "Rain.";
+  answers["POST https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps"] =
+    () =>
+      json({
+        audio_base64: Buffer.from("sound").toString("base64"),
+        alignment: {
+          characters: [...sent],
+          character_start_times_seconds: [...sent].map((_, i) => i / 20),
+          character_end_times_seconds: [...sent].map((_, i) => (i + 1) / 20),
+        },
+      });
+  const context = { ownerId: ana.userId, purpose: "voice" };
+  const { asset } = await server.services.speech.say(context, { text: "[pause 0.8] Rain." });
+  expect(stored[asset.id]!.toString()).toBe("sound");
+});
+
 test("refuses what a model cannot do, with its limits", async () => {
   const cases: [object, string][] = [
     [{ kind: "video", prompt: "x", durationMs: 60_000 }, "1 to 15 seconds"],
     [{ kind: "image", prompt: "x", aspect: "7:1" }, "Choose one of"],
     [{ kind: "video", model: "fal/flux-schnell", prompt: "x" }, "does not make this"],
     [{ kind: "image", model: "fal/nothing", prompt: "x" }, "no model called"],
+    [{ kind: "voice", prompt: "[sad, pause 1]" }, "no words to say"],
     [{ kind: "video", model: "fal/wan-2.7-edit", prompt: "x" }, "needs a video"],
   ];
   for (const [request, message] of cases) {

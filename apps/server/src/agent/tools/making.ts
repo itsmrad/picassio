@@ -10,6 +10,7 @@ import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
 import { ExportSettings, FORMATS } from "../../media/export-settings.ts";
 import { stretchOf } from "../../smart/stored.ts";
+import { VOICE_FEELINGS } from "../../speech/directions.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
@@ -131,7 +132,9 @@ export const generateMedia = defineTool({
       .string()
       .min(1)
       .max(10_000)
-      .describe("What to see or hear, in detail. For a voice: exactly the words to say"),
+      .describe(
+        `What to see or hear, in detail. For a voice: exactly the words to say. How to say them goes in front, such as "[sad, slow, pause 0.5] He is gone. [happy] Until today." A feeling is one of ${VOICE_FEELINGS.join(", ")}. A free voice of this server keeps only the pause`,
+      ),
     name: z.string().min(1).max(80).describe("A short name for the file"),
     seconds: z.number().min(0.5).max(600).optional().describe("For video, music, and effects"),
     shape: z.string().max(10).optional().describe('Such as "9:16". The video\'s if not given'),
