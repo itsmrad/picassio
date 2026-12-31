@@ -66,5 +66,5 @@ film.space("#room", ({ THREE, scene, camera, body, eye, mouth }) => { // …grou
 3. Everything loose is late: ears, tail, hair, skirt, belly at `t - 0.1` to `t - 0.3`. Chest and belly breathe always.
 4. Nothing runs in one rhythm. A dance has a beat (bounce on it), but each arm has its own way, and one pose is held.
 5. The look goes first, then the head, then the body. Something always has a target: the ball, the water, us.
-6. **Stop at the pose that tells it**: seen as a black shape, one must know what it does. One curve runs from head to foot; who swims or flies lies along it, nearly flat. Three quarters from the side says more than straight from the front.
+6. **Stop at the pose that tells it**: seen as a black shape, one must know what it does. One curve runs from head to foot; who flies lies along it, nearly flat. Three quarters from the side says more than straight from the front.
 Look at each picture and ask: does it stand on the ground, or hang? Is a joint bent the wrong way, a limb too short, a hand a mitten? Do both eyes look at one thing? Does hair look like a helmet? Would I know its mood without the face, and from the face alone?

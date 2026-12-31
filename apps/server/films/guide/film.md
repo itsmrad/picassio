@@ -132,7 +132,8 @@ another shot makes another animal, and people see that at once. No figure is rea
   A subject on one colour looks like a slide. Light comes from one side, and what is far is paler.
 - **Begin in the middle.** At second 0 the subject is large and already moving. No title, no black.
 - **A person, an animal, a hand, a creature: read page `living` before you write it.** It has a body whose skin grows
-  around bones, and the numbers that make it look right.
+  around bones, and the numbers that make it look right. Not for a person who swims: that body stands at rest, and hangs in
+  the water. Draw that one yourself, seen from the side, flat at the surface, one long line from hand to foot.
 - **The subject is drawn, not an icon.** Shaded with gradients, a rim of light, a shadow, marks on its skin.
   At least 30 shapes for a hero, or 3D. What lives has eyes with a white spot, which look at what happens.
 - **Soft things have folds**: ink, smoke, steam, clouds, dust. A blurred shape of one colour is a stain. Two or
