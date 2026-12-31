@@ -1,13 +1,8 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import {
-  type Clip,
-  isSourced,
-  type ProjectDoc,
-  projectDurationMs,
-  type SpokenWord,
-} from "@picassio/core";
+import { isSourced, type ProjectDoc, projectDurationMs } from "@picassio/core";
+import { soundRuns } from "@picassio/render";
 import { registerFonts } from "@picassio/render/node";
 import { fetchFiles } from "../media/export.ts";
 import { mixSound, type SourceFile } from "../media/mix.ts";
@@ -15,18 +10,8 @@ import type { Size } from "../media/picture.ts";
 import { renderParts } from "../media/render-pool.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
-import {
-  captionFaults,
-  endFaults,
-  type Fault,
-  framesIn,
-  heardFaults,
-  loudIn,
-  pictureFaults,
-  type Shot,
-  soundFaults,
-  voiceFaults,
-} from "./faults.ts";
+import { type Fault, framesIn, heardFaults, pictureFaults, type Shot } from "./faults.ts";
+import { MEASURE, type Recording, recordingIn } from "./sound.ts";
 
 /** Watches and listens to a whole film as it lies on the timeline, and puts its shots on sheets. */
 
@@ -34,7 +19,6 @@ import {
 const SWEEP = { fps: 30, long: 128, back: 8 };
 /** The sides of the pictures that the model sees. */
 const LOOK_LONG = 480;
-const SOUND_RATE = 12_000;
 /** shortcut: only the first ten minutes are watched, check the rest in parts once films are longer. */
 const MOST_MS = 10 * 60_000;
 /** Of each shot, soon after it begins and when its deed is done. */
@@ -47,7 +31,6 @@ export interface FilmOnTimeline {
   ownerId: string;
   projectId: string;
   shots: Shot[];
-  words: SpokenWord[];
 }
 interface Context {
   services: Services;
@@ -56,29 +39,34 @@ interface Context {
   signal: AbortSignal;
 }
 
+export interface Watched {
+  /** What only pictures and listening tell. The rest follows from the timeline and `recordings`. */
+  faults: Fault[];
+  sheets: { data: Buffer; pictures: string[] }[];
+  /** How each file sounds, whatever the timeline does with it. */
+  recordings: Map<string, Recording>;
+}
+
 export async function watchFilm(
   services: Services,
-  { doc, ownerId, projectId, shots, words }: FilmOnTimeline,
+  { doc, ownerId, projectId, shots }: FilmOnTimeline,
   signal: AbortSignal,
-): Promise<{ faults: Fault[]; sheets: { data: Buffer; pictures: string[] }[] }> {
+): Promise<Watched> {
   const work = await newWork(services, "check", { ownerId, projectId });
   try {
     const files = await fetchFiles(services, doc, ownerId, work, signal, true);
     const context: Context = { services, files, work, signal };
-    const [frames, sheets, sound] = await Promise.all([
+    const [frames, sheets, heard, recordings] = await Promise.all([
       sweep(context, doc),
       sheetsOf(context, doc, shots),
-      listen(context, doc, shots),
+      wordsHeard(context, doc, shots),
+      recordingsOf(context, doc),
     ]);
     const faults = [
       ...pictureFaults(frames, SWEEP.fps, SWEEP.back, shots),
-      ...endFaults(doc, words),
-      ...voiceFaults(doc, shots),
-      ...captionFaults(doc, shots, words),
-      ...soundFaults(sound, shots),
-      ...(sound.heard ? heardFaults(shots, sound.heard) : []),
+      ...(heard ? heardFaults(shots, heard) : []),
     ];
-    return { faults, sheets };
+    return { faults, sheets, recordings };
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -174,42 +162,48 @@ async function sheetsOf(
   return sheets;
 }
 
-/** How loud the voices are, and all else, and which words a model hears in the voices. */
-async function listen({ services, files, work, signal }: Context, doc: ProjectDoc, shots: Shot[]) {
+/** Which words a model hears in the voices. Without that model, the rest of the check is still worth having. */
+async function wordsHeard(
+  { services, files, work, signal }: Context,
+  doc: ProjectDoc,
+  shots: Shot[],
+) {
   const { ffmpeg, speech, log } = services;
-  const durationMs = Math.min(MOST_MS, projectDurationMs(doc));
   const isVoice = new Set(shots.flatMap(({ made }) => made.voice ?? []));
-  const partOf = async (name: string, wanted: (clip: Clip) => boolean) => {
-    const ids = new Set(
-      doc.tracks.flatMap((t) =>
-        t.clips.flatMap((c) => (isSourced(c) && wanted(c) ? [c.assetId] : [])),
-      ),
-    );
-    // Clips stay where they are, because music goes down under them. Only their sound is left out.
-    const some = Object.fromEntries(
-      Object.entries(files).map(([id, file]) => [
-        id,
-        ids.has(id) ? file : { ...file, info: { ...file.info, audio: null } },
-      ]),
-    );
-    const path = join(work, `${name}.wav`);
-    await mixSound(ffmpeg, doc, some, { startMs: 0, durationMs, to: path, signal });
-    const plain = ["-ac", "1", "-ar", String(SOUND_RATE), "-f", "s16le", "pipe:1"];
-    const { stdout } = await ffmpeg.run(["-i", path, ...plain], { signal });
-    return { path, loud: loudIn(stdout, SOUND_RATE) };
+  if (!isVoice.size || !speech.local) return undefined;
+  const alone = {
+    ...doc,
+    tracks: doc.tracks.map((track) => ({
+      ...track,
+      clips: track.clips.filter((clip) => isSourced(clip) && isVoice.has(clip.assetId)),
+    })),
   };
-  const [voice, rest] = await Promise.all([
-    partOf("voice", (clip) => isSourced(clip) && isVoice.has(clip.assetId)),
-    partOf("rest", (clip) => isSourced(clip) && !isVoice.has(clip.assetId)),
-  ]);
-  // Without the model that listens, the rest of the check is still worth having.
-  const heard =
-    isVoice.size && speech.local
-      ? await speech.hearHere(voice.path, signal).catch((err) => {
-          signal.throwIfAborted();
-          log.warn({ err }, "the voices of a film could not be listened to");
-          return undefined;
-        })
-      : undefined;
-  return { voice: voice.loud, rest: rest.loud, heard: heard?.words };
+  const path = join(work, "voices.wav");
+  const durationMs = Math.min(MOST_MS, projectDurationMs(doc));
+  try {
+    await mixSound(ffmpeg, alone, files, { startMs: 0, durationMs, to: path, signal });
+    return (await speech.hearHere(path, signal)).words;
+  } catch (err) {
+    signal.throwIfAborted();
+    log.warn({ err }, "the voices of a film could not be listened to");
+    return undefined;
+  }
+}
+
+/** Measures each file that is heard, once. */
+async function recordingsOf({ services, files, signal }: Context, doc: ProjectDoc) {
+  const heard = new Set(soundRuns(doc).map(({ clips }) => clips[0]!.assetId));
+  const measured = [...heard].map(async (id) => {
+    const { path, info } = files[id]!;
+    if (!info.audio) return [];
+    const { stdout, log } = await services.ffmpeg.run(
+      // shortcut: hears the first ten minutes of a file, seek to the clip once films use longer ones.
+      ["-t", String(MOST_MS / 1000), "-i", path, "-map", `0:${info.audio.index}`].concat(
+        ...[["-af", MEASURE, "-f", "null", "-"]],
+      ),
+      { signal },
+    );
+    return [[id, recordingIn(stdout.toString(), log)] as const];
+  });
+  return new Map((await Promise.all(measured)).flat());
 }

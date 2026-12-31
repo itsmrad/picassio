@@ -14,6 +14,16 @@ export interface Fault {
   fix: string;
   /** Wrong for every viewer. The others can be meant, so the model decides. */
   isSure: boolean;
+  /** What code can do about it alone. */
+  repair?: Repair;
+}
+
+export interface Repair {
+  clipIds: string[];
+  remove?: true;
+  changeDb?: number;
+  fadeInMs?: number;
+  fadeOutMs?: number;
 }
 
 /** A shot as it lies on the timeline. */
@@ -33,7 +43,8 @@ const quote = (text: string) => JSON.stringify(text.length > 60 ? `${text.slice(
 const wordsOf = (text: string) => plain(text).split(" ").filter(Boolean);
 const shotAt = (shots: Shot[], ms: number) =>
   shots.find(({ startMs, endMs }) => startMs <= ms && endMs > ms);
-const middle = (numbers: number[]) => numbers.toSorted((a, b) => a - b)[numbers.length >> 1] ?? 0;
+export const middle = (numbers: number[]) =>
+  numbers.toSorted((a, b) => a - b)[numbers.length >> 1] ?? 0;
 
 // The picture ----------------------------------------------------------------------------------
 
@@ -411,93 +422,4 @@ export function heardFaults(
         ? "If the voice does not speak English, this means nothing."
         : "Make its voice again, with exactly this line.",
     }));
-}
-
-// The sound ------------------------------------------------------------------------------------
-
-/** Decibels of each stretch of sound of `STEP_MS`. */
-export const STEP_MS = 50;
-export function loudIn(sound: Buffer, rate: number): number[] {
-  const each = (rate * STEP_MS) / 1000;
-  return Array.from({ length: Math.floor(sound.length / 2 / each) }, (_, step) => {
-    let sum = 0;
-    for (let i = step * each; i < (step + 1) * each; i++)
-      sum += (sound.readInt16LE(i * 2) / 32768) ** 2;
-    return 10 * Math.log10(sum / each + 1e-12);
-  });
-}
-
-const SILENT_DB = -55;
-const HOLE_MS = 1500;
-/** Voice over all else: what is asked for, and what is still let through. */
-const [WANTED_DB, LEAST_DB] = [12, 7];
-/** A line this much quieter than the others is a mistake. */
-const QUIETER_DB = 8;
-
-/** `voice` and `rest` are the two parts of the mix, before it gets its final loudness. */
-export function soundFaults(
-  { voice, rest }: { voice: number[]; rest: number[] },
-  shots: Shot[],
-): Fault[] {
-  const both = voice.map((db, i) => Math.max(db, rest[i] ?? -120));
-  if (both.every((db) => db < SILENT_DB))
-    return [
-      {
-        ...{ atMs: 0, what: "The film has no sound at all.", isSure: false },
-        fix: "Unless the user wants it silent, add music and effects as the guide says.",
-      },
-    ];
-  const holes = runs(both.map((db) => db < SILENT_DB)).flatMap(([from, to]): Fault[] =>
-    (to - from) * STEP_MS < HOLE_MS
-      ? []
-      : [
-          {
-            atMs: from * STEP_MS,
-            what: `Nothing is heard from ${span(from * STEP_MS, to * STEP_MS)}s.`,
-            fix: "Put music or an effect there, unless the quiet is meant.",
-            isSure: false,
-          },
-        ],
-  );
-  const mean = (all: number[]) =>
-    10 *
-    Math.log10(all.reduce((sum, db) => sum + 10 ** (db / 10), 1e-12) / Math.max(1, all.length));
-  // Only where somebody really speaks, not the quiet around it.
-  const spoken = shots
-    .filter(({ made }) => made.voice)
-    .map((shot) => {
-      const steps = voice
-        .map((db, i) => ({ db, under: rest[i] ?? -120 }))
-        .slice(Math.round(shot.startMs / STEP_MS), Math.round(shot.endMs / STEP_MS))
-        .filter(({ db }) => db > -45);
-      return {
-        shot,
-        isHeard: steps.length > 0,
-        voice: mean(steps.map(({ db }) => db)),
-        under: mean(steps.map(({ under }) => under)),
-      };
-    })
-    .filter(({ isHeard }) => isHeard);
-  const usual = middle(spoken.map((s) => s.voice));
-  return [
-    ...holes,
-    ...spoken.flatMap(({ shot: { id, startMs }, voice, under }): Fault[] => {
-      const faults: Fault[] = [];
-      if (voice < usual - QUIETER_DB)
-        faults.push({
-          atMs: startMs,
-          what: `The voice in shot ${id} is ${Math.round(usual - voice)} dB quieter than in the others.`,
-          fix: `Raise the volume of that voice clip by ${Math.round(usual - voice)} dB with change_clips.`,
-          isSure: true,
-        });
-      else if (under > SILENT_DB && voice - under < LEAST_DB)
-        faults.push({
-          atMs: startMs,
-          what: `Music or effects are ${voice > under ? `only ${Math.round(voice - under)} dB under` : "louder than"} the voice in shot ${id}, so its words are hard to hear.`,
-          fix: `Make them ${Math.round(WANTED_DB - (voice - under))} dB quieter with sound or change_clips.`,
-          isSure: true,
-        });
-      return faults;
-    }),
-  ];
 }
