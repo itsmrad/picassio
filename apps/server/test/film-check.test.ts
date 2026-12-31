@@ -9,6 +9,7 @@ import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { Assets } from "../src/assets/service.ts";
 import { heardAs, textIn } from "../src/films/faults.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
+import type { Viewer } from "../src/films/possible.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -45,12 +46,19 @@ beforeAll(async () => {
 afterAll(() => server.close());
 
 const NEVER = new AbortController().signal;
+/** What somebody who did not make the film sees in it. The request begins with what they are told. */
+let sees: (told: { line?: string; shots?: object[] }) => object[] = () => [];
+const viewer: Viewer = async ({ request, schema }) => {
+  const told = JSON.parse(request.slice(0, request.indexOf("\n\nThe pictures")));
+  return schema.parse({ things: [], faults: sees(told) });
+};
 const newProject = async () => (await server.services.projects.create(ana.userId, "Film")).id;
 
-async function message(projectId: string, asked = "") {
+async function message(projectId: string, asked = "", others: Viewer | undefined = viewer) {
   const jobId = crypto.randomUUID();
   const session = await EditSession.open(server.services, {
     ...{ ownerId: ana.userId, projectId, groupId: crypto.randomUUID(), jobId, asked },
+    viewer: others,
   });
   const run = (name: string, input: object = {}): Promise<ToolResult> => {
     const use = () => {
@@ -86,7 +94,7 @@ async function sound(projectId: string, name: string, seconds = 2) {
 const GOOD = "<!-- video:  -->";
 const video = (filters: string) => `<!-- video: ,${filters} -->`;
 const right = (shot: string, more = {}) => ({
-  ...{ shot, reads: "", wrong: "", whole: true },
+  ...{ shot, reads: "", wrong: "", whole: true, possible: true },
   ...{ shows_line: true, captions_clear: true, same_figures: true, ...more },
 });
 /** The lines of one list in an answer of film_check. */
@@ -220,22 +228,27 @@ test("what fails goes back to its shot twice, and then the user is told", async 
   const first = await run("film_check", { shots: all });
   expect(first.text).toContain("In shot two, the captions lie on something that has to be seen");
   expect(first.said).toBe("Watched the film: 1 thing to repair");
-  expect(await stillWrong(session, NEVER)).toMatch(/^This film is not right yet\. At 0:0\d/);
-  for (const round of [1, 2]) {
+  expect(await stillWrong(session, NEVER)).toMatch(/This film is not right yet\. At 0:0\d/);
+  for (const round of [1, 2, 3]) {
     await film([{ ...SILENT[1]!, page: `${GOOD}<b>${"!".repeat(round)}</b>` }]);
     const again = await run("film_check");
     // Only what is new needs an answer.
     expect(again.text).toContain("with your answer for: two.");
     const { text } = await run("film_check", { shots: [bad] });
-    expect(text).toContain(round === 1 ? "there is no more repair" : "This was the last look");
+    // What did not work twice is told another way.
+    expect(text.includes("Do not repair two once more")).toBe(round === 2);
+    expect(text.includes("there is no more repair")).toBe(round === 2);
+    expect(text.includes("This was the last look")).toBe(round === 3);
   }
   await film([{ ...SILENT[1]!, page: `${GOOD}<b>?</b>` }]);
-  await expect(run("film_check")).rejects.toThrow("watched 3 times, which is enough");
+  await expect(run("film_check")).rejects.toThrow("watched 4 times, which is enough");
   expect(await stillWrong(session, NEVER)).toMatch(
     /lie on its eye\. To try once more, say: shot two again\.$/,
   );
 });
 
+/** Here nothing can make one, and the user hears that, with what to do. */
+const NO_VOICE = /^This film has no voice\. Nothing here can make voices yet\. .* Settings/;
 const NOISY = ["rain", "night", "traffic"];
 test("a film that only hums and rains is repaired without asking, and good music stays", async () => {
   const { film, run, on, session } = await message(await newProject());
@@ -265,7 +278,7 @@ test("a film that only hums and rains is repaired without asking, and good music
   expect(rain).toMatchObject({ fadeInMs: 800, fadeOutMs: 800 });
   expect(again.text).not.toMatch(/Easy stroll|louder than|Wrong:/);
   expect(on("music")).not.toEqual([]);
-  expect(await stillWrong(session, NEVER)).toBe("");
+  expect(await stillWrong(session, NEVER)).toMatch(NO_VOICE);
 });
 
 test("a film that is right passes, and the user hears nothing more", async () => {
@@ -275,7 +288,81 @@ test("a film that is right passes, and the user hears nothing more", async () =>
   const { text } = await run("film_check", { shots: SILENT.map(({ id }) => right(id)) });
   expect(text).not.toContain("Wrong:");
   expect(text).toContain("you may say that the film is ready");
-  expect(await stillWrong(session, NEVER)).toBe("");
+  expect(await stillWrong(session, NEVER)).toMatch(NO_VOICE);
+});
+
+test("what could never happen goes back to its shot, with its second and in the words of who saw it", async () => {
+  const { film, run, session } = await message(await newProject(), "A film about an octopus.");
+  const chair = { what: "chair", count: 1, begins: "left", moves: "she pushes it", ends: "right" };
+  const plan = { place: "her room", things: [chair] };
+  const told: object[] = [];
+  sees = (about) => {
+    told.push(about);
+    if (about.shots) return [{ shot: "three", what: "Her shirt is blue here.", sure: true }];
+    if (about.line !== SILENT[1]!.line) return [];
+    return [
+      { from: 2, to: 3, what: "A second chair\n stands there.", sure: true },
+      { from: 1, to: 1, what: "Her hand looks odd.", sure: false },
+    ];
+  };
+  try {
+    const written = SILENT.map((shot) => ({ ...shot, plan }));
+    written[2]!.plan = { ...plan, things: [{ ...chair, count: 2 }] };
+    const { text: noted } = await run("film_write", { shots: written });
+    expect(noted).toContain("chair: 1 in two, 2 in three. chair: 2 in three, 1 in four.");
+    await film(written);
+    const { images } = await run("film_check");
+    expect(images).toHaveLength(1);
+    const { text } = await run("film_check", { shots: SILENT.map(({ id }) => right(id)) });
+    const wrong = shotsIn(listIn(text, "Wrong:"));
+    expect(wrong).toHaveLength(2);
+    expect(wrong[0]).toMatch(/s: Shot two: A second chair stands there\. Repair its page/);
+    expect(wrong[1]).toContain("Shot three beside the others: Her shirt is blue here.");
+    expect(listIn(text, "Perhaps meant")).toContain("Her hand looks odd.");
+    expect(told).toContainEqual({ line: SILENT[1]!.line, plan, asked: "A film about an octopus." });
+    // Each shot is looked at once, however often somebody asks.
+    const looks = told.length;
+    expect(await stillWrong(session, NEVER)).toContain("A second chair stands there.");
+    expect(told).toHaveLength(looks);
+  } finally {
+    sees = () => [];
+  }
+});
+
+test("where nobody else can look, the model that made the film gets the close pictures itself", async () => {
+  const { film, run } = await message(await newProject(), "", async () => undefined);
+  await film(SILENT.slice(0, 2));
+  const { images } = await run("film_check");
+  expect(images!.map(({ caption }) => caption.slice(0, 14))).toEqual([
+    ...["The pictures b", "Shot one again", "Shot two again"],
+  ]);
+});
+
+test("a film has a voice where one can be made, unless the user wished for none", async () => {
+  const { film, run, session } = await message(
+    await newProject(),
+    "A quiet film, without a voice.",
+  );
+  await film(SILENT.slice(0, 2));
+  const { keys } = server.services.ai;
+  const list = await keys.list(ana.userId);
+  const found = vi
+    .spyOn(keys, "list")
+    .mockResolvedValue(list.map((key) => ({ ...key, saved: true })) as typeof list);
+  try {
+    expect((await run("film_write", { shots: SILENT.slice(0, 1) })).text).toContain(
+      "Nobody speaks yet",
+    );
+    await film(SILENT.slice(0, 2));
+    await run("film_check");
+    const answers = { shots: SILENT.slice(0, 2).map(({ id }) => right(id)) };
+    expect((await run("film_check", answers)).text).toContain("a voice can be made.");
+    await expect(run("film_check", { silent: "no voice please" })).rejects.toThrow("did not write");
+    expect((await run("film_check", { silent: "without a voice" })).text).not.toContain("Wrong:");
+    expect(await stillWrong(session, NEVER)).toBe("");
+  } finally {
+    found.mockRestore();
+  }
 });
 
 test("an answer that calls a film ready before anybody watched it is not shown", async () => {

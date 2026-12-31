@@ -520,8 +520,13 @@ picture by picture on the user's own computer, and the video becomes an ordinary
 - `film_check` watches the finished film. `films/check.ts` measures it with FFmpeg and makes one sheet of all
   shots, `films/faults.ts` and `films/sound.ts` say what is wrong, and the model answers for each shot on the
   sheet. Bad sound (hum, noise, effects over the voice, no fade) is repaired by code at once, but only in films
-  that this answer made. The rest goes back to its shot, at most twice. `agent/turn.ts` holds back an answer
-  that comes before the check, and adds in plain words what is still wrong.
+  that this answer made. The rest goes back to its shot, at most twice, and then its line is told another way.
+  `agent/turn.ts` holds back an answer that comes before the check, and adds in plain words what is still wrong.
+- `films/possible.ts` says what could never happen in a video that AI made: a second chair, a cup in the air, a
+  third arm. It picks pictures that are close in time, more where much changes. Somebody who did not make the video
+  (`agent/viewer.ts`: a run of its own that knows nothing of the chat) counts what is there, against the `plan` that
+  `film_write` keeps for the shot. `film_check` uses it for drawn shots, and `study_file` for clips of a video model,
+  never for what a person filmed. Where nobody else can look, the model gets those pictures itself.
 - `film.take` jobs film, with the time that is left in their message. All containers, also those for a look,
   wait in one line (`films/line.ts`), as long as the cores and the memory of the computer make it.
 - After a crash containers go on alone. They carry the name of their server, which removes them when it starts.

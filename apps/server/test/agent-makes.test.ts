@@ -8,6 +8,7 @@ import type { Scope } from "../src/access/service.ts";
 import { MOST_BY_ITSELF, TURN_JOB } from "../src/agent/chats.ts";
 import { EditSession, mediaRun, type SessionOptions } from "../src/agent/session.ts";
 import { stopMaking } from "../src/agent/stopping.ts";
+import { stillWrong } from "../src/agent/tools/film-check.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { withoutLetters } from "../src/agent/tools/making.ts";
 import { asksToGoOn } from "../src/agent/turn.ts";
@@ -22,6 +23,7 @@ import {
   jobs as jobTable,
   usage,
 } from "../src/db/schema.ts";
+import type { Viewer } from "../src/films/possible.ts";
 import { GenerateRequest } from "../src/generate/request.ts";
 import type { Job } from "../src/jobs/queue.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
@@ -465,6 +467,44 @@ test("who and what the plan describes looks the same in every clip", {
   const slow = { clips: [session.clips.of(last.id)], speed: 0.8, in_place: true };
   await expect(use("change_clips", slow)).rejects.toThrow("Do not slow it down");
   expect(await spending.budgetTotal(budget.id)).toBeGreaterThan(0);
+});
+
+test("a clip in which something could never happen is told, and never made again without a yes to its price", async () => {
+  const asked: { prompt?: string; asked?: string }[] = [];
+  const viewer: Viewer = async ({ request, schema }) => {
+    asked.push(JSON.parse(request.split("\n\n")[0]!));
+    const faults = [{ from: 3, to: 4, what: "A second fox appears.", sure: true }];
+    return schema.parse({ things: [], faults });
+  };
+  const { session, use, run } = await filmProject({ viewer, asked: "One fox, please." });
+  const { database, assets } = server.services;
+  const colour = ["-f", "lavfi", "-i", "color=red:s=360x640:d=4:r=30", "-pix_fmt", "yuv420p"];
+  const clip = async (name: string, request: object) => {
+    const made = await importFile(name, "video/mp4", colour);
+    await assets.update(made.id, { projectId: session.options.projectId });
+    const generation = { request: { kind: "video", prompt: "A fox walks.", ...request } };
+    await database.db.update(assetTable).set({ generation }).where(eq(assetTable.id, made.id));
+    await session.reload();
+  };
+  await clip("fox.mp4", {});
+  const placed = { file: "fox.mp4", how: "end" };
+  await expect(use("add_media", placed)).rejects.toThrow("Look at");
+  const { text, said } = await run("study_file", { file: "fox.mp4" });
+  expect(text).toMatch(/s to [\d.]+s: A second fox appears\./);
+  expect(text).toContain("the user has not agreed to pay for another one");
+  expect(said).toContain("something is wrong");
+  expect(asked).toEqual([{ prompt: "A fox walks.", asked: "One fox, please." }]);
+  const again = { kind: "video", prompt: "One fox walks.", name: "Fox again" };
+  await expect(use("generate_media", again)).rejects.toThrow("not agreed to pay for another one");
+  await use("add_media", placed);
+  expect(await stillWrong(session, new AbortController().signal)).toMatch(
+    /^These clips are not right yet\. At 0:0\d: A second fox appears\. Making one again costs money/,
+  );
+
+  // What a person filmed is never judged like this, also after a model changed something in it.
+  await clip("own.mp4", { referenceAssetIds: [film.id] });
+  expect(await use("study_file", { file: "own.mp4" })).not.toMatch(/second fox|Count each/);
+  expect(asked).toHaveLength(1);
 });
 
 test("a file cannot end the part of a text that says what is missing", () => {

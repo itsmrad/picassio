@@ -16,6 +16,8 @@ export interface Fault {
   isSure: boolean;
   /** What code can do about it alone. */
   repair?: Repair;
+  /** Nobody speaks, which the user can have wished for. */
+  isVoice?: true;
 }
 
 export interface Repair {

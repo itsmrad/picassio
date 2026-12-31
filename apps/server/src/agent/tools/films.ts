@@ -23,6 +23,8 @@ import {
   type Take,
   takesOf,
 } from "../../films/store.ts";
+import { whatIsReady } from "../../generate/ready.ts";
+import { plain } from "../../studio/facts.ts";
 import { holdsZero } from "../../text.ts";
 import { Draft } from "../draft.ts";
 import { type EditSession, mediaRun } from "../session.ts";
@@ -94,6 +96,34 @@ export const filmGuide = defineTool({
   },
 });
 
+const Short = z.string().trim().max(160);
+const Plan = z.object({
+  place: z
+    .string()
+    .trim()
+    .max(80)
+    .describe("Where it is. The same words for each shot in the same place"),
+  things: z
+    .array(
+      z.object({
+        what: Short.describe('Such as "brown chair"'),
+        count: z.number().int().min(1).max(10_000),
+        begins: Short.describe("Where it is at the beginning, and how large beside the others"),
+        moves: Short.optional().describe("What moves it, and how. Leave out if it stands still"),
+        ends: Short.optional().describe("Where and how it is at the end"),
+      }),
+    )
+    .max(12),
+  wished: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .describe(
+      "Only what the user asked for, or what explains something true, that cannot happen in this world",
+    ),
+});
+
 const Written = z.object({
   film: FilmName,
   shape: z.enum(["9:16", "16:9"]).optional().describe("9:16 if you leave it out"),
@@ -120,6 +150,9 @@ const Written = z.object({
           .max(MAX_PAGE)
           .optional()
           .describe("What is inside the picture: <style>, elements, <script>"),
+        plan: Plan.optional().describe(
+          "What is in the shot, said before you draw it: each person and thing, how many, and what moves it. Somebody else counts it after the filming",
+        ),
         change: Change,
       }),
     )
@@ -153,6 +186,8 @@ export const filmWrite = defineTool({
       text: [
         problems.length && `These were not saved. Repair them:\n${problems.join("\n")}`,
         `The film ${quoted(film.name)} is ${film.shape} and has these shots:\n${list}`,
+        ...planNotes(film.shots),
+        await voiceNote(session, film),
         "See the new ones with film_look before you film them. film_render also moves and removes what changed its place.",
       ]
         .filter(Boolean)
@@ -228,6 +263,36 @@ function written(
   };
 }
 const isThere = ({ removed }: FilmShot) => !removed;
+
+/** What is not planned yet, and things that are more or fewer in the next shot of the same place. */
+export function planNotes(shots: FilmShot[]): string[] {
+  const missing = shots.filter(({ page, plan }) => page && !plan).map(({ id }) => id);
+  const others = shots.slice(1).flatMap((shot, i) => {
+    const before = shots[i]!;
+    if (!shot.plan || !before.plan || plain(shot.plan.place) !== plain(before.plan.place))
+      return [];
+    return shot.plan.things.flatMap(({ what, count }) => {
+      const same = before.plan!.things.find((thing) => plain(thing.what) === plain(what));
+      const isOther = same && same.count !== count;
+      return isOther ? [`${what}: ${same.count} in ${before.id}, ${count} in ${shot.id}`] : [];
+    });
+  });
+  return [
+    ...(missing.length ? [`These have no plan. Send plan for each: ${missing.join(", ")}.`] : []),
+    ...(others.length
+      ? [`The same place has other things in the next shot. Is that meant? ${others.join(". ")}.`]
+      : []),
+  ];
+}
+
+/** Said while there are only lines, because a voice decides how long each shot is. */
+async function voiceNote({ services, options }: EditSession, { shots }: Film) {
+  if (shots.some(({ voice }) => voice)) return "";
+  const { voice } = await whatIsReady(services, options.ownerId);
+  return voice.problem
+    ? ""
+    : "Nobody speaks yet, and a voice can be made. Unless the user wants none, make it now with generate_media, one file for each line, before you draw.";
+}
 
 export const filmLook = defineTool({
   name: "film_look",
@@ -471,7 +536,6 @@ export const filmRender = defineTool({
       states.filter(({ id, state }) => which.includes(state) && !waits.includes(id));
     const list = (shots: { id: string }[]) => shots.map(({ id }) => id).join(", ");
     const [off, missing] = [named("off"), named("new", "old")];
-    const isSilent = film.shots.every(({ voice }) => !voice);
     const isDone = !waits.length && !failed.length && !off.length && !missing.length;
     return {
       text: [
@@ -490,7 +554,7 @@ export const filmRender = defineTool({
             `These are not on the timeline as they are now: ${list(missing)}. Look at them if you have not, then call film_render without shots.`,
         isDone &&
           (placed.length
-            ? `All shots are there. Add the sound as the guide says, then watch the film with film_check.${isSilent ? ' Tell the user "This film has no voice yet", and what they need for one.' : ""}`
+            ? `All shots are there. Add the sound as the guide says, then watch the film with film_check.`
             : "All shots are on the timeline as they are now."),
       ]
         .filter(Boolean)
@@ -679,7 +743,7 @@ function replaced(
 
 /** All that decides how a shot looks. It is as long as its line, in whole pictures. */
 function madeOf(session: EditSession, film: Film, shot: FilmShot): Made {
-  const { id, page, line, seconds, voice, closes } = shot;
+  const { id, page, plan, line, seconds, voice, closes } = shot;
   const file = voice ? session.library.find((asset) => asset.id === voice) : undefined;
   if (voice && (file?.status !== "ready" || !file.durationMs)) {
     const why = !file || file.status === "failed" ? "is not there" : "is still being made";
@@ -706,7 +770,7 @@ function madeOf(session: EditSession, film: Film, shot: FilmShot): Made {
   }));
   const duration = round(Math.ceil(wanted * FPS) / FPS);
   const { shape, shared } = film;
-  return { shape, shared, page, line, seconds, voice, closes, duration, words };
+  return { shape, shared, page, plan, line, seconds, voice, closes, duration, words };
 }
 const round = (seconds: number) => Math.round(seconds * 1000) / 1000;
 
@@ -759,12 +823,12 @@ async function asShown(session: EditSession, film: Film, db: Db | Tx): Promise<F
       shots.push({ shot, at });
       continue;
     }
-    const { line, voice, seconds, page, closes } = made;
+    const { line, voice, seconds, page, plan, closes } = made;
     const { hash } = shown[0]!.take;
     // Undo brings back all shots that a change of the figures filmed again.
     shared = made.shared;
     shots.push({
-      shot: { id: shot.id, line, voice, seconds, page, closes, seen: hash, placed: hash },
+      shot: { id: shot.id, line, voice, seconds, page, plan, closes, seen: hash, placed: hash },
       at,
     });
   }

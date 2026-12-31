@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { clipEnd, isSourced, type Op, projectDurationMs } from "@picassio/core";
 import { z } from "zod";
+import type { ShotPlan } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
 import { type Watched, watchFilm } from "../../films/check.ts";
 import {
@@ -13,8 +14,11 @@ import {
   voiceFaults,
 } from "../../films/faults.ts";
 import { hashOf } from "../../films/index-page.ts";
+import { type CloseLook, differentIn, judge, orNobody } from "../../films/possible.ts";
 import { soundFaults } from "../../films/sound.ts";
 import { madeFor } from "../../films/store.ts";
+import { whatIsReady } from "../../generate/ready.ts";
+import { plain } from "../../studio/facts.ts";
 import type { EditSession } from "../session.ts";
 import { clock, sec } from "../time.ts";
 import { contained } from "../view.ts";
@@ -23,8 +27,10 @@ import { FilmName, filmCalled, madeNow, stateOf } from "./films.ts";
 import { defineTool } from "./tool.ts";
 import { patienceMs } from "./waiting.ts";
 
-/** Watched, repaired, watched, repaired, and watched. Then the user hears of the rest. */
-export const REPAIRS = 2;
+/** A shot is repaired twice, and then told another way. After that, the user hears of what is still wrong. */
+export const REPAIRS = 3;
+/** Shots that somebody else looks at beside each other. Each takes a process of its own. */
+const LOOKED_AT_ONCE = 3;
 const MOST_TOLD = 12;
 const FORGET_MS = 3 * 3600_000;
 
@@ -42,6 +48,11 @@ const Answer = z.object({
     .boolean()
     .describe("Each figure looks as in the other shots: shape, colours, clothes. true if no other"),
   whole: z.boolean().describe("Nothing is broken, empty, cut off, doubled, or in the wrong place"),
+  possible: z
+    .boolean()
+    .describe(
+      "Nothing appears, vanishes, doubles, jumps, melts, floats, goes through another thing, or moves by itself, unless the user asked for that or it explains something true",
+    ),
   wrong: z.string().max(200).describe("If one of these is false: what, in one short sentence"),
 });
 type Answer = z.output<typeof Answer>;
@@ -50,6 +61,7 @@ const QUESTIONS = {
   captions_clear: "the captions lie on something that has to be seen",
   same_figures: "a figure looks different than in the other shots",
   whole: "something in it is broken",
+  possible: "something happens that cannot happen",
 };
 
 /** What is known of a film from watching it. */
@@ -63,6 +75,13 @@ interface FilmCheck {
   repaired: string[];
   /** This answer made the film, so nobody has set the volumes of it by hand. */
   isOurs: boolean;
+  /** The user's own words for a film without a voice. */
+  silent?: string;
+  /** Why nobody speaks, when no voice can be made. */
+  noVoice?: string;
+  /** How often each shot was sent back, and after which watching that was counted last. */
+  sent: Map<string, number>;
+  toldRound?: number;
   /** What the model saw in a shot, and in which video of it. */
   seen: Map<string, { assetId: string; answer: Answer }>;
   /** Shots that it was shown and has not answered for. */
@@ -89,13 +108,26 @@ export const filmCheck = defineTool({
       .max(40)
       .optional()
       .describe("Your answer for each shot that the last call showed, and only then"),
+    silent: z
+      .string()
+      .max(300)
+      .optional()
+      .describe(
+        "Only if the user asked for a film without a voice: their own words for that, exactly",
+      ),
   }),
   does: "edit",
-  async run(session, { film: name, shots: answers }, signal = new AbortController().signal) {
+  async run(
+    session,
+    { film: name, shots: answers, silent },
+    signal = new AbortController().signal,
+  ) {
     const { revision, options } = session;
     const key = keyOf(session, name);
     for (const [old, { at }] of checks) if (Date.now() - at > FORGET_MS) checks.delete(old);
     const before = checks.get(key);
+    if (silent) refuseUnlessSaid(options.asked, silent);
+    if (before && silent) before.silent = silent;
     if (before?.waiting.length && !before.going) {
       const given = new Map((answers ?? []).map((answer) => [answer.shot, answer]));
       const missing = before.waiting.filter((id) => !given.has(id));
@@ -115,7 +147,7 @@ export const filmCheck = defineTool({
     }
     const check: FilmCheck = before ?? {
       ...{ rounds: 0, revision: -1, shots: [], measured: [], repaired: [], isOurs: false },
-      ...{ seen: new Map(), waiting: [], at: Date.now() },
+      ...{ seen: new Map(), sent: new Map(), waiting: [], at: Date.now(), silent },
     };
     if (check.going?.revision !== revision) {
       check.going?.stop.abort();
@@ -139,12 +171,12 @@ export const filmCheck = defineTool({
       const text = "Still watching it. Call film_check again now, without shots.";
       return { text, said: "Still watching the film" };
     }
-    const { shots, watched } = done;
+    const { shots, watched, unseen, noVoice } = done;
     const { faults, repaired } = await withGoodSound(session, done, check.isOurs);
     const isNew = ({ id, assetId }: Shot) => check.seen.get(id)?.assetId !== assetId;
     Object.assign(check, {
       ...{ rounds: check.rounds + 1, revision: session.revision, at: Date.now() },
-      ...{ shots, measured: faults, repaired },
+      ...{ shots, measured: faults, repaired, noVoice },
       ...{ waiting: shots.filter(isNew).map(({ id }) => id), going: undefined },
     });
     if (!check.waiting.length) return verdict(session, name, check);
@@ -165,11 +197,21 @@ export const filmCheck = defineTool({
         .filter(Boolean)
         .join("\n\n"),
       said: "Watched the film",
-      images: watched.sheets.map(({ data, pictures }) => ({
-        mime: "image/jpeg",
-        data,
-        caption: `The pictures by their number, each with its shot: ${pictures.join(", ")}.`,
-      })),
+      images: [
+        ...watched.sheets.map(({ data, pictures }) => ({
+          mime: "image/jpeg",
+          data,
+          caption: `The pictures by their number, each with its shot: ${pictures.join(", ")}.`,
+        })),
+        ...unseen
+          .filter(({ id }) => check.waiting.includes(id))
+          .flatMap(({ id, look }) =>
+            look.sheets.map((data) => ({
+              ...{ mime: "image/jpeg", data },
+              caption: `Shot ${id} again, close in time. Count each thing in each picture, and ask what moved it:`,
+            })),
+          ),
+      ],
     };
   },
 });
@@ -192,12 +234,18 @@ function verdict(session: EditSession, name: string, check: FilmCheck) {
   session.filmed.delete(name);
   const faults = faultsOf(session, check);
   const sure = faults.filter(({ isSure }) => isSure);
+  const wrong = new Set(sure.flatMap(({ shot }) => shot ?? []));
+  const stuck = [...wrong].filter((id) => (check.sent.get(id) ?? 0) >= REPAIRS - 1);
+  // The same watching can be asked for again.
+  if (check.toldRound !== check.rounds)
+    for (const id of wrong) check.sent.set(id, (check.sent.get(id) ?? 0) + 1);
+  check.toldRound = check.rounds;
   const isLast = check.rounds > REPAIRS;
   const todo = !sure.length
     ? "Nothing is surely wrong. If one of the others is a real mistake, repair it and call film_check once more. Otherwise you may say that the film is ready."
     : isLast
       ? "This was the last look, so repair nothing more, and do not call the film ready. The user is told what is still wrong. Say in one sentence what you made."
-      : `Repair only this, and leave every other shot as it is: a shot with film_write and change, film_look, and film_render, the rest as it says there. Then call film_check again. ${REPAIRS + 1 - check.rounds === 1 ? "After this, there is no more repair." : ""}`;
+      : `Repair only this, and leave every other shot as it is: a shot with film_write and change, film_look, and film_render, the rest as it says there. ${stuck.length ? `Do not repair ${stuck.join(" and ")} once more, because that did not work twice: tell its line another way, with a new plan and a new page, fewer things, and a simpler deed. ` : ""}Then call film_check again. ${REPAIRS + 1 - check.rounds === 1 ? "After this, there is no more repair." : ""}`;
   const count = sure.length;
   return {
     text: [
@@ -214,7 +262,16 @@ function verdict(session: EditSession, name: string, check: FilmCheck) {
   };
 }
 
-function faultsOf({ options }: EditSession, { shots, measured, seen }: FilmCheck): Fault[] {
+/** So that nobody but the user leaves out the voice. */
+function refuseUnlessSaid(asked: string | undefined, silent: string) {
+  if (asked === undefined || (plain(silent) && plain(asked).includes(plain(silent)))) return;
+  const text = `The user did not write ${JSON.stringify(silent)}. Without their wish, a film has a voice.`;
+  throw new AppError(422, "not_said", text);
+}
+
+function faultsOf({ options }: EditSession, check: FilmCheck): Fault[] {
+  const { shots, seen, silent } = check;
+  const measured = check.measured.filter(({ isVoice }) => !isVoice || !silent);
   const reads = new Map([...seen].map(([id, { answer }]) => [id, answer.reads]));
   const judged = shots.flatMap(({ id, startMs }): Fault[] => {
     const answer = seen.get(id)?.answer;
@@ -234,11 +291,12 @@ function faultsOf({ options }: EditSession, { shots, measured, seen }: FilmCheck
 }
 
 /** What follows from the timeline alone, once the film was watched. */
-function faultsNow(session: EditSession, { shots, undone, watched }: Measured): Fault[] {
+function faultsNow(session: EditSession, { shots, undone, watched, strange }: Measured): Fault[] {
   const { doc } = session;
   const words = session.words();
   return [
     ...undone,
+    ...strange,
     ...watched.faults,
     ...endFaults(doc, words),
     ...voiceFaults(doc, shots),
@@ -306,6 +364,10 @@ interface Measured {
   shots: Shot[];
   undone: Fault[];
   watched: Watched;
+  /** What somebody else saw in the shots, and those that nobody else could look at. */
+  strange: Fault[];
+  unseen: { id: string; look: CloseLook }[];
+  noVoice?: string;
 }
 /** Looks at a film and listens to it, which takes a while. */
 async function measure(session: EditSession, name: string, signal: AbortSignal): Promise<Measured> {
@@ -341,8 +403,74 @@ async function measure(session: EditSession, name: string, signal: AbortSignal):
     throw new AppError(422, "empty", "No shot of this film is on the timeline. Call film_render.");
   shots.sort((a, b) => a.startMs - b.startMs);
   const { ownerId, projectId } = options;
-  const watched = await watchFilm(services, { doc, ownerId, projectId, shots }, signal);
-  return { shots, undone, watched };
+  const plans = new Map(film.shots.map(({ id, plan }) => [id, plan]));
+  const [{ voice }, watched, close] = await Promise.all([
+    whatIsReady(services, ownerId),
+    watchFilm(services, { doc, ownerId, projectId, shots }, signal),
+    closely(session, shots, plans, signal),
+  ]);
+  const { viewer, asked } = options;
+  const all = { asked, shots: shots.map(({ id, line }) => ({ id, line, plan: plans.get(id) })) };
+  const others =
+    shots.length > 1 && viewer
+      ? await orNobody(services, signal, (until) => differentIn(viewer, watched.sheets, all, until))
+      : [];
+  const isSpoken = shots.some(({ made }) => made.voice) || hasVoice(session);
+  if (!isSpoken && !voice.problem)
+    undone.push({
+      ...{ atMs: 0, isSure: true, isVoice: true },
+      what: "Nobody speaks in this film, and a voice can be made.",
+      fix: "Make one file for each line with generate_media, all in the same voice, send them as voice with film_write, and look and film again. If the user asked for no voice, send their words for that in silent instead.",
+    });
+  const different = (others ?? []).map(({ shot, what, isSure }) => ({
+    ...{ shot, isSure, atMs: shots.find(({ id }) => id === shot)!.startMs },
+    what: `Shot ${shot} beside the others: ${what}`,
+    fix: "Draw what comes back once in shared, and begin the shot as the one before it ends.",
+  }));
+  return {
+    ...{ shots, undone, watched, unseen: close.unseen },
+    strange: [...close.faults, ...different],
+    noVoice: isSpoken ? undefined : voice.problem,
+  };
+}
+
+/** A person can have put a voice there without the film knowing. */
+const hasVoice = ({ doc }: EditSession) =>
+  doc.tracks.some(({ role, clips }) => role === "voice" && clips.length > 0);
+
+/** Somebody who did not make the shots looks at pictures that are close in time. */
+async function closely(
+  { services, options }: EditSession,
+  shots: Shot[],
+  plans: Map<string, ShotPlan | undefined>,
+  signal: AbortSignal,
+) {
+  const { viewer, asked, ownerId } = options;
+  const files = await services.assets.getMany(
+    shots.map(({ assetId }) => assetId),
+    ownerId,
+  );
+  const faults: Fault[] = [];
+  const unseen: Measured["unseen"] = [];
+  const left = [...shots];
+  const look = async () => {
+    for (let shot = left.shift(); shot; shot = left.shift()) {
+      const { id, line, assetId, startMs, isWhole } = shot;
+      const file = files.find((one) => one.id === assetId);
+      if (!file) continue;
+      const meant = { line, plan: plans.get(id), asked };
+      const { look, found } = await judge(services, viewer, file, meant, signal);
+      if (!found) unseen.push({ id, look });
+      for (const { from, what, isSure } of found ?? [])
+        faults.push({
+          ...{ shot: id, isSure, atMs: startMs + (isWhole ? Math.round(from * 1000) : 0) },
+          what: `Shot ${id}: ${what}`,
+          fix: "Repair its page: each thing is drawn once, goes its way without a jump, and what moves it touches it.",
+        });
+    }
+  };
+  await Promise.all(Array.from({ length: LOOKED_AT_ONCE }, look));
+  return { faults, unseen };
 }
 
 /** Undefined when it takes longer. Then the work goes on, for the next call. */
@@ -386,6 +514,8 @@ export async function stillWrong(session: EditSession, signal: AbortSignal): Pro
       const measured = now ? (await withGoodSound(session, now, isOurs)).faults : check!.measured;
       const shots = now?.shots ?? check!.shots;
       const faults = faultsOf(session, { ...check!, shots, measured, seen });
+      const noVoice = now ? now.noVoice : check!.noVoice;
+      if (noVoice && !check?.silent) told.push(`This film has no voice. ${noVoice}`);
       const sure = faults.filter(({ isSure }) => isSure);
       const unseen = shots.filter(({ id, assetId }) => seen.get(id)?.assetId !== assetId);
       if (sure.length) {
@@ -406,5 +536,22 @@ export async function stillWrong(session: EditSession, signal: AbortSignal): Pro
       told.push("I could not check this film, so watch it before you post it.");
     }
   }
-  return told.join("\n\n");
+  return [...told, ...clipsStillWrong(session)].join("\n\n");
+}
+
+/** What a video model got wrong in clips that this answer looked at and left on the timeline. */
+function clipsStillWrong({ doc, flawed }: EditSession): string[] {
+  const clips = doc.tracks.flatMap(({ clips }) => clips.filter(isSourced));
+  const wrong = clips.flatMap(({ assetId, inMs = 0, durationMs, startMs, speed = 1 }) =>
+    (flawed.get(assetId) ?? [])
+      .filter(({ from, to }) => to * 1000 > inMs && from * 1000 < inMs + durationMs * speed)
+      .map(({ from, what }) => {
+        const atMs = startMs + Math.max(0, (from * 1000 - inMs) / speed);
+        return `At ${clock(atMs)}: ${what}`;
+      }),
+  );
+  if (!wrong.length) return [];
+  return [
+    `These clips are not right yet. ${wrong.slice(0, 3).join(" ")} Making one again costs money, so say so if you want that.`,
+  ];
 }

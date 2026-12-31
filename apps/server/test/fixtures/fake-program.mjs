@@ -46,6 +46,20 @@ if (args.some((arg) => arg.startsWith("You protect real people"))) {
   print({ type: "result", subtype: "success", is_error: false });
   process.exit(0);
 }
+// Shown pictures, without our tools: it says how many there were.
+if (args.includes("--input-format")) {
+  const { content } = JSON.parse(prompt).message;
+  const pictures = content.filter(({ source }) => source?.media_type === "image/jpeg").length;
+  say(
+    JSON.stringify({
+      pictures,
+      asked: content.at(-1).text,
+      model: args[args.indexOf("--model") + 1],
+    }),
+  );
+  print({ type: "result", subtype: "success", is_error: false });
+  process.exit(0);
+}
 // Asked only whether it can answer, or to go on with what was said before.
 const request = prompt.slice(prompt.lastIndexOf("</conversation>") + 1);
 const isToWatch = request.includes("Nobody has watched the film");

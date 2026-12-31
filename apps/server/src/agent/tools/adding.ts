@@ -73,9 +73,13 @@ export const addMedia = defineTool({
       );
     }
     const name = quoted(asset.name);
-    // Only in work that a person agreed to, where nobody else looks at each clip.
+    // In the chat, where somebody who did not make it can look at each clip.
     const isNew = asset.kind === "video" && asset.generation && !session.doc.assets[asset.id];
-    if (isNew && session.options.budget && !session.seen.has(asset.id)) {
+    if (
+      isNew &&
+      (session.options.budget || session.options.viewer) &&
+      !session.seen.has(asset.id)
+    ) {
       const text = `Look at ${name} with study_file before you place it.`;
       throw new AppError(409, "not_seen", text);
     }

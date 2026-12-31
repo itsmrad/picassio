@@ -67,7 +67,7 @@ export async function startStudy(services: Services, ownerId: string, assetId: s
   return known ?? startOnce(services, { type: STUDY, ownerId, payload: { assetId } });
 }
 
-async function withOriginal<T>(
+export async function withOriginal<T>(
   services: Services,
   asset: Asset,
   place: { ownerId: string; projectId?: string | null },

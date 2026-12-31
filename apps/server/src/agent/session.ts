@@ -15,6 +15,7 @@ import {
 import type { Asset } from "../assets/service.ts";
 import type { Looks, OfferItem } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
+import type { Impossible, Viewer } from "../films/possible.ts";
 import type { Services } from "../services.ts";
 import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
@@ -42,6 +43,8 @@ export interface SessionOptions {
   versionName?: string;
   /** What the user wrote in this chat, to know what the words of a video may claim. */
   asked?: string;
+  /** Looks at what was made, and knows nothing of this chat. */
+  viewer?: Viewer;
   /** Collect the edits for review instead of making them. */
   propose?: boolean;
   /** What undo may take back, newest first. Without it, whatever is newest at that moment. */
@@ -104,6 +107,8 @@ export class EditSession {
   readonly translated = new Map<CaptionLanguage, Translated>();
   /** Films with shots that nobody has watched since they were filmed. */
   readonly filmed = new Set<string>();
+  /** Clips of a video model in which something could never happen, with what that is. */
+  readonly flawed = new Map<string, Impossible[]>();
   /** Every edit so far, in words for people. */
   readonly made: string[] = [];
   /** Tells the person how far a tool is while it works. */

@@ -29,6 +29,9 @@ colours, the light, and the way of telling for this request.
    leave out a number, a name, or a cause that you would have to guess. No picture says more than the line does.
 2. **One deed for each line.** Write it down before any page: "the seed splits and its root
    grabs a stone", not "a seed". What is told happens in the picture, on the word that tells it.
+   Then say in `plan` what is in the shot: each person and thing, how many, where, how large, what moves it, and how it
+   stands at the end. The next shot in the same place begins like that. Somebody who does not know your page counts it
+   after the filming.
 3. **Voices**, if `can_make` says that a voice can be made: one file for each line with `generate_media`,
    all in the same voice. Otherwise nobody speaks, and `film_render` puts the lines there as captions.
 4. **`film_write`**: the lines first, without pages. It answers with the second of every word. Then the pages,
@@ -150,6 +153,21 @@ Upright: the deed between 250 and 1030 from the top, and 110 from each side. Cap
 1250, and phones cover what is below 1250 and right of 890, so there only the world goes on. Lying: captions
 between 780 and 950. Nothing to read under 45 pixels.
 
+## It could happen
+
+Unless the user asked for something else, the world of a film works like ours. When somebody pushes a chair, that chair
+moves, and no other one is there.
+
+- **Draw each thing once**, and move that one. Two drawings of it that take turns are seen as two things, or as a jump.
+- Nothing comes out of nothing or is gone. It comes in at the edge, out of a door or a hand, or from behind something.
+  In a cut to another place all may change.
+- What moves is moved: a hand touches it, wind bends it, it falls. It gets faster and slower, and what is heavy does so
+  slowly. What is let go falls until something holds it.
+- Hard things stay hard, nothing goes through another thing, and water flows down.
+- True sizes beside each other. Two arms, two legs, joined where they belong. The same face and clothes in each shot.
+- Magic, a whale that flies, and a view into a heart are right when the user asked for them or when they explain
+  something true. Say so in `wished`. All else in that shot still follows the rules.
+
 ## What went wrong before
 
 - A face, an eye, or a deed at the edge or under the captions, most of all when the camera is close. The
@@ -175,7 +193,8 @@ For each shot, answer yes or repair it:
 5. Is the subject large, in the free space, and is no half of the picture empty?
 6. Does anything look like a flat stain, a sticker, or a toy? Give it folds, light, and an edge that is not even.
 7. Beside the other shots: is each figure the same one, and does each neighbour look different?
-8. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
+8. Count each thing in each picture. Is it as in your plan, does nothing jump or hang in the air, and what moved it?
+9. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
 
 More pages, when they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
 `explainer`, `character`, `data`,

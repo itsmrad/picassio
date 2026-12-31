@@ -191,6 +191,7 @@ export const generateMedia = defineTool({
       await refuseWithoutPicture(session);
     }
     if (input.kind === "video" && input.shows?.length) refuseUnseen(session, input.from);
+    if (input.kind === "video") refuseAnother(session);
     // One by one, so that the same moment is taken only once.
     const startsFrom = async (files: string[]) => {
       const ids: string[] = [];
@@ -301,6 +302,14 @@ function refuseUnseen({ assets, library, options, seen }: EditSession, from: str
   if (!unseen) return;
   const text = `Look at ${quoted(unseen.name)} with study_file first. The user sees it too, before the clips are made from it.`;
   throw new AppError(409, "not_seen", text);
+}
+
+/** Outside a plan, the user agreed to one clip, and not to pay for another because that one went wrong. */
+function refuseAnother({ flawed, options }: EditSession) {
+  if (!flawed.size || options.budget) return;
+  const text =
+    "A clip that this answer made is not right, and the user has not agreed to pay for another one. Tell them what is wrong and ask.";
+  throw new AppError(402, "ask_first", text);
 }
 
 /** Only what works now has a price. The rest is one line, so that nobody plans with it. */

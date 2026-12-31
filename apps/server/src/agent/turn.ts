@@ -34,6 +34,7 @@ import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
 import { LimitReached } from "./tools/plan.ts";
 import { endsWithCard, isUsed, withoutPicture } from "./view.ts";
+import { viewerOf } from "./viewer.ts";
 
 const MAX_STEPS = 16;
 /**
@@ -79,9 +80,19 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     const [request, ...older] = newestFirst;
     // A worker that died left this answer half done. What it did is in the project's history.
     const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
+    const context = {
+      ownerId: job.ownerId,
+      projectId: chat.projectId,
+      jobId: job.id,
+      purpose: "chat",
+      runId: message.groupId!,
+      runLimitUsd: TURN_LIMIT_USD,
+    };
+    const own = program ? await services.programTokens.find(job.ownerId, program) : null;
     session = await EditSession.open(services, {
       ownerId: job.ownerId,
       projectId: chat.projectId,
+      viewer: viewerOf(services, context, message.model!, program && { program, own }),
       groupId: message.groupId!,
       jobId: job.id,
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,
@@ -118,14 +129,6 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       ready: await whatIsReady(services, job.ownerId),
       work: { plan, limitUsd: budget?.limitUsd, spentUsd: await session.mediaSpent() },
     });
-    const context = {
-      ownerId: job.ownerId,
-      projectId: chat.projectId,
-      jobId: job.id,
-      purpose: "chat",
-      runId: message.groupId!,
-      runLimitUsd: TURN_LIMIT_USD,
-    };
     const talk = async (said: ModelMessage[]) => {
       if (program) return converseWithProgram(program, session!, answer, said, results, signal);
       const model = await services.ai.model(context, message.model!);
