@@ -41,14 +41,15 @@ web_image = modal.Image.debian_slim(python_version="3.13").uv_pip_install("fasta
 app = modal.App("picassio-video")
 
 
-# One machine, so that waiting clips share one start. It stops 30 seconds after the last clip.
+# Three machines at most, so that a film is ready sooner. Each has its own start, and stops 30 seconds
+# after its last clip. MODAL_AT_ONCE in apps/server/src/generate/catalog.ts says the same number.
 @app.cls(
     image=maker_image,
     gpu="A100-80GB",
     memory=100_000,
     timeout=900,
     startup_timeout=600,
-    max_containers=1,
+    max_containers=3,
     scaledown_window=30,
 )
 class Maker:

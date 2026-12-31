@@ -34,7 +34,7 @@ import type { Made, Maker, Making, Reference } from "./maker.ts";
 import { modalMaker } from "./modal.ts";
 import { serverMaker } from "./on-server.ts";
 import { tryFor } from "./once.ts";
-import { priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
+import { type FreeChecker, priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
 import { recordRefusal, recordResult, recordSending } from "./records.ts";
 import {
@@ -94,6 +94,8 @@ export class Generate {
     config: Config;
     database: Database;
     ffmpeg: Ffmpeg;
+    /** Checks for people without a key for it. */
+    freeCheck?: FreeChecker;
     jobs: Jobs;
     projects: Projects;
     spending: Spending;
@@ -145,9 +147,19 @@ export class Generate {
     const { model, request } = await this.check(input, ownerId);
     await this.checkVoice(model, request, ownerId);
     const from = ownerId ? await this.startsFrom(request, ownerId) : undefined;
-    const check = await priceOfCheck(this.deps.ai, { ...request, from }, ownerId);
+    const check = await this.priceOfCheck({ ...request, from }, ownerId);
     const { usd, mostUsd } = await this.costs(model, request, ownerId);
     return { model: model.id, usd, mostUsd, seconds: model.seconds, check };
+  }
+
+  /** What reading a request for real people costs. */
+  priceOfCheck(request: Parameters<typeof priceOfCheck>[1], ownerId?: string) {
+    return priceOfCheck(this.deps.ai, request, ownerId, this.deps.freeCheck);
+  }
+
+  /** Whether requests can be read for real people without any key. */
+  async checksForFree(ownerId: string): Promise<boolean> {
+    return !!(await this.deps.freeCheck?.isReady(ownerId));
   }
 
   /** What a request costs, and the most it can cost, with the shapes of the pictures that are there. */
@@ -171,12 +183,13 @@ export class Generate {
     voice: Pick<GenerateRequest, "model" | "voice">,
     prompt: string,
   ) {
-    const { ai, database } = this.deps;
+    const { ai, database, freeCheck } = this.deps;
     const { ownerId } = context;
     // A whole script may be longer than one voice call, so only the choice of the voice is checked.
     const { request } = await this.check({ ...voice, kind: "voice", prompt: "a" }, ownerId);
     const script = { ...request, prompt };
-    await recordRefusal(database.db, ownerId, script, refuseRealPeople(ai, context, script));
+    const check = refuseRealPeople(ai, context, script, freeCheck);
+    await recordRefusal(database.db, ownerId, script, check);
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
@@ -412,7 +425,7 @@ export class Generate {
     tryId: string,
     checked = false,
   ): Promise<Generation> {
-    const { ai, assets, config, database, spending } = this.deps;
+    const { ai, assets, config, database, freeCheck, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
     // The size is not known yet. Refused only when nothing fits, because a paid file is always kept.
     await assets.checkRoom(ownerId, 1);
@@ -425,7 +438,7 @@ export class Generate {
       await this.checkVoice(model, request, ownerId);
       if (checked) return;
       const from = await this.startsFrom(request, ownerId);
-      await refuseRealPeople(ai, context, { ...request, from });
+      await refuseRealPeople(ai, context, { ...request, from }, freeCheck);
     };
     await recordRefusal(database.db, ownerId, request, check());
     const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
@@ -514,7 +527,7 @@ export class Generate {
     // Another try has taken over, or this one had already finished.
     if (!asset || !this.isMaking(asset, tryId)) return { assetId };
     try {
-      await this.make(asset, signal, progress);
+      await this.make(asset, signal, progress, job.id);
       return { assetId };
     } catch (error) {
       // Waiting and repeating has already been done where it is safe.
@@ -527,6 +540,7 @@ export class Generate {
     asset: Asset,
     signal: AbortSignal,
     progress: JobContext["progress"],
+    jobId?: string,
   ): Promise<Asset> {
     const { ai, assets, database, spending } = this.deps;
     const generation = generationOf(asset);
@@ -545,20 +559,29 @@ export class Generate {
     const { usageId } = generation;
     const reservation = spending.resume(usageId);
     const save = async (sent: Generation["sent"]) => {
-      if (sent && !generation.sent) await reservation.sent();
+      const isFirst = !!sent && !generation.sent;
+      if (isFirst) await reservation.sent();
       if (!sent) {
         await reservation.release();
         // Counted after an earlier try, when nobody knew. Now it is known to be free.
         await reservation.settle(0, unitsOf(request));
       }
-      generation.sent = sent;
       const sameTry = sql`${assetTable.generation}->>'tryId' = ${generation.tryId}`;
-      const rows = await database.db
-        .update(assetTable)
-        .set({ generation: { ...generation } })
-        .where(and(eq(assetTable.id, asset.id), sameTry))
-        .returning();
-      if (!rows.length) throw new Error("Another try has taken over.");
+      const isIt = and(eq(assetTable.id, asset.id), sameTry);
+      const isStopped = await database.db.transaction(async (tx) => {
+        // A stop holds the file too. So it is sent before the stop, or not at all.
+        await tx.select({ id: assetTable.id }).from(assetTable).where(isIt).for("update");
+        if (isFirst && jobId && (await this.deps.jobs.isCancelled(jobId, tx))) return true;
+        const now = { ...generation, sent };
+        const rows = await tx.update(assetTable).set({ generation: now }).where(isIt).returning();
+        if (!rows.length) throw new Error("Another try has taken over.");
+        return false;
+      });
+      if (isStopped) {
+        await reservation.release();
+        throw new AppError(409, "stopped", "This was stopped before it was sent.");
+      }
+      generation.sent = sent;
       if (sent?.id) await recordResult(database.db, usageId, { requestId: sent.id });
     };
 
@@ -988,6 +1011,9 @@ function problemWithRoles(
   return undefined;
 }
 
+/** Their makers have something to do or to wait for first, and save `sent` right before they send. */
+const MARKS_ITSELF: MediaModel["provider"][] = ["fal", "modal"];
+
 async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promise<Made> {
   // It is free, so there is nothing to remember: after a stop it is simply made again.
   if (model.provider === "server") return maker!.make(making);
@@ -996,7 +1022,7 @@ async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promi
     const message = "The server stopped while making this. Try again.";
     throw new ProviderError("unavailable", message, true);
   }
-  if (!making.sent && model.provider !== "fal") {
+  if (!making.sent && !MARKS_ITSELF.includes(model.provider)) {
     // Made ready first, so that a picture we cannot read is not taken for one that was sent.
     const ready = await making.references();
     making.references = async () => ready;

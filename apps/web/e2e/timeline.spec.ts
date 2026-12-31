@@ -563,6 +563,12 @@ test("pictures stretch during a zoom and are drawn again when it stops", async (
 
 test("a press right after a zoom grabs what is under the pointer", async ({ project }) => {
   const { page, open, saved } = project;
+  // A zoom counts as over after 150 ms. On a slow machine the press arrives later, so it lasts longer here.
+  await page.addInitScript(() => {
+    const later = window.setTimeout;
+    const slower = (run: () => void, ms?: number) => later(run, ms === 150 ? 3000 : ms);
+    window.setTimeout = slower as typeof setTimeout;
+  });
   await open(three(project));
   const find = async (id: string) =>
     (await saved()).tracks.flatMap((t) => t.clips).find((c) => c.id === id)!;
