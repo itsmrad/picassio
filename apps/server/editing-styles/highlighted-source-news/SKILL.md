@@ -7,7 +7,7 @@ description: One piece of news, research, a launch, or a link explained in a tal
 
 **The idea:** do not *say* that something happened, *show where it is written*. Each claim has its source on the screen while it is spoken.
 
-**The user brings** the link or the text of the source, and 5 to 15 s of themselves talking, or none.
+**The user brings** the text of the source (you cannot open a link to a page: ask them to paste it), and 5 to 15 s of themselves talking, or none.
 **Never invent a source.** Its words exactly, and who wrote them. No text to show? Ask for it, in one sentence, before you draw. If the user has none, draw the idea and claim nothing.
 
 ## Order
