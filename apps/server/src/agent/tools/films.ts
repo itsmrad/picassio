@@ -20,6 +20,7 @@ import { GUIDES, guidePage } from "../../films/guide.ts";
 import { FPS, filesOf, hashOf, inFolder, type Made, SIZES } from "../../films/index-page.ts";
 import { AT_ONCE, inWords } from "../../films/job.ts";
 import { besideEachOther, lookAtShot, needFilms } from "../../films/locked.ts";
+import { drawingTime, missingIn, problemsIn } from "../../films/report.ts";
 import {
   type Film,
   filming,
@@ -52,7 +53,6 @@ const PICTURES = 6;
 const MOST_OWN = 6;
 /** Shots that are looked at beside each other. */
 const LOOKS_AT_ONCE = 2;
-const MOST_PROBLEMS = 12;
 
 const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
 const Change = z
@@ -643,71 +643,6 @@ function evenly(line: string, seconds: number) {
 /** Near the beginning and the end too, where shots go wrong most. */
 const momentsOf = (duration: number) =>
   Array.from({ length: PICTURES }, (_, i) => 0.05 + ((duration - 0.1) * i) / (PICTURES - 1));
-
-const Finding = z.object({
-  code: z.string().optional(),
-  url: z.string().optional(),
-  severity: z.string(),
-  message: z.string(),
-  fixHint: z.string().optional(),
-  selector: z.string().optional(),
-  sourceFile: z.string().optional(),
-  time: z.number().optional(),
-});
-const Findings = z.object({ findings: z.array(z.unknown()) });
-
-const isMissing = ({ code }: { code?: string }) =>
-  code === "request_failed" || code === "http_error";
-
-/** What the page asked for and did not get. HyperFrames films such a page all the same, with a hole. */
-export function missingIn(checked: string): string[] {
-  try {
-    const { runtime } = z.object({ runtime: Findings }).parse(JSON.parse(checked));
-    const found = runtime.findings.flatMap((one) => Finding.safeParse(one).data ?? []);
-    const names = found
-      .filter(isMissing)
-      .map(({ url, message }) =>
-        (url ?? message).replace(/^http:\/\/(127\.0\.0\.1|localhost):\d+\//, ""),
-      );
-    return [...new Set(names)].slice(0, MOST_PROBLEMS).map((name) => name.slice(0, 200));
-  } catch {
-    return [];
-  }
-}
-
-const DRAWN = /film\.js: drawn in (\d+) ms/;
-
-/** Seconds for drawing one picture of the film. A look has a quarter of its points. */
-export function drawingTime(checked: string) {
-  const all = [...checked.matchAll(new RegExp(DRAWN, "g"))].map(([, ms]) => Number(ms));
-  // Most of the times are of pictures that were there already.
-  const real = all.filter((ms) => ms > Math.max(...all) / 10).sort((a, b) => a - b);
-  return ((real[real.length >> 1] ?? 0) * 4) / 1000;
-}
-
-/** What HyperFrames says about the page itself. Its remarks about our own files are left out. */
-function problemsIn(checked: string): string[] {
-  let report: unknown;
-  try {
-    report = JSON.parse(checked);
-  } catch {
-    return ["Its page could not be checked."];
-  }
-  const parts = ["runtime", "layout", "motion", "contrast", "craft", "lint"];
-  const lines = parts.flatMap((part) => {
-    const found = Findings.safeParse((report as Record<string, unknown>)?.[part]);
-    return (found.data?.findings ?? []).flatMap((one) => {
-      const { data } = Finding.safeParse(one);
-      if (!data || data.severity === "info" || isMissing(data)) return [];
-      if (DRAWN.test(data.message)) return [];
-      if (part === "lint" && !data.sourceFile?.endsWith("compositions/shot.html")) return [];
-      const at = data.time ? ` (at ${data.time.toFixed(1)}s)` : "";
-      const text = `${data.severity}: ${data.message} ${data.fixHint ?? ""}`;
-      return [`${text.replace(/\s+/g, " ").trim().slice(0, 400)}${at}`];
-    });
-  });
-  return [...new Set(lines)].slice(0, MOST_PROBLEMS);
-}
 
 function told(session: EditSession, film: Film, shot: FilmShot, i: number) {
   const name = `${i + 1}. ${shot.id}`;

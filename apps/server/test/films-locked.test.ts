@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { drawingTime, missingIn } from "../src/agent/tools/films.ts";
 import { loadConfig } from "../src/env.ts";
 import { filesOf } from "../src/films/index-page.ts";
 import { besideEachOther, filmShot, imageFile, lookAtShot } from "../src/films/locked.ts";
+import { drawingTime, missingIn, problemsIn } from "../src/films/report.ts";
 import { until } from "./helpers.ts";
 
 const IMAGE = join(import.meta.dirname, "../films/image");
@@ -21,6 +21,26 @@ test("the film image gets only what was chosen, and no GSAP", () => {
     Object.keys(JSON.parse(readFileSync(join(IMAGE, "package.json"), "utf8")).dependencies),
   ).toEqual(["animejs", "hyperframes", "playwright", "three"]);
   expect(lock).not.toMatch(/^ {4}"(@gsap\/.*|gsap|remotion|@remotion\/.*)":/m);
+});
+
+test("a report without end is read in no time, also when it is not cut in the container", () => {
+  const finding = (message: string) => ({ severity: "error", message });
+  const drawn = "film.js: drawn in 100 ms ";
+  for (const findings of [
+    [finding(drawn.repeat(70_000))],
+    Array.from({ length: 200_000 }, (_, i) => finding(drawn + i)),
+  ]) {
+    const checked = JSON.stringify({ runtime: { findings } });
+    const from = performance.now();
+    expect(drawingTime(checked)).toBe(0.4);
+    expect(missingIn(checked)).toEqual([]);
+    expect(problemsIn(checked)).toEqual([]);
+    expect(performance.now() - from).toBeLessThan(5000);
+  }
+  for (const checked of ["", "null", "[]", '{"runtime":7}']) {
+    expect(drawingTime(checked)).toBe(0);
+    expect(missingIn(checked)).toEqual([]);
+  }
 });
 
 /** With the real container: scripts/install-films, then FILMS=1. */
@@ -122,6 +142,22 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
       "https://example.com/three.js",
       "two.png",
     ]);
+  });
+
+  test("a page that writes errors without end does not keep the server busy", async () => {
+    const often = (write: string) => `<div style="color:#fff">Hi</div><script>${write}</script>`;
+    for (const page of [
+      often('console.error("film.js: drawn in 100 ms ".repeat(200000))'),
+      often('for (let i = 0; i < 30000; i++) console.error("film.js: drawn in 100 ms " + i)'),
+    ]) {
+      const { checked } = await lookAt(page);
+      expect(checked.length).toBeLessThan(1_000_000);
+      const from = performance.now();
+      drawingTime(checked);
+      missingIn(checked);
+      problemsIn(checked);
+      expect(performance.now() - from).toBeLessThan(1000);
+    }
   });
 
   const STOPPED = /too long|too much memory|could not be opened|no picture/;

@@ -162,7 +162,9 @@ export const filmShot = (
     ...{ folder, signal, ...FILM },
     ...{ args: ["film", String(FILM.seconds)], to: createWriteStream(path) },
     heard(log) {
-      const last = [...log.matchAll(/"code":"capture","done":(\d+),"total":(\d+)/g)].at(-1);
+      const last = [
+        ...log.matchAll(/"code":"capture","done":(\d{1,6}),"total":([1-9]\d{0,5})/g),
+      ].at(-1);
       if (last) progress(Math.min(1, Number(last[1]) / Number(last[2])));
     },
   });
