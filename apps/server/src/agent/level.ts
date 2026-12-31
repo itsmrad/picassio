@@ -31,6 +31,8 @@ const TURNED_DOWN = 10;
 const SHORT_UNDER = 8;
 const SHORT_PEAK_UNDER = 6;
 const LONG_UNDER = 16;
+/** Music while somebody speaks. */
+const MUSIC_UNDER = 20;
 /** Music and ambience while nobody speaks. */
 const ALONE_UNDER = 10;
 
@@ -78,9 +80,10 @@ export async function setLevel(
   let gainDb = isLong ? -6 : -12;
   if (isHeard(sound) && isLong) {
     // Music that already gets quieter while someone speaks needs less.
-    const ducked =
-      track.role === "music" ? Math.max(...times.map((t) => duckingDb(draft.doc, t))) : 0;
-    const under = times.length ? Math.max(ALONE_UNDER, LONG_UNDER + ducked) : ALONE_UNDER;
+    const isMusic = track.role === "music";
+    const ducked = isMusic ? Math.max(...times.map((t) => duckingDb(draft.doc, t))) : 0;
+    const wanted = isMusic ? MUSIC_UNDER : LONG_UNDER;
+    const under = times.length ? Math.max(ALONE_UNDER, wanted + ducked) : ALONE_UNDER;
     gainDb = voice.lufs - under - sound.lufs;
   } else if (isHeard(sound)) {
     gainDb = Math.min(

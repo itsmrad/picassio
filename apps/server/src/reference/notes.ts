@@ -305,6 +305,14 @@ const Sound = z.strictObject({
     .strictObject({ startMs: z.int(), endMs: z.int() })
     .nullable()
     .describe("Playing on from endMs at startMs cannot be heard as a cut."),
+  firstBeatMs: z
+    .int()
+    .optional()
+    .describe("The first beat of a bar. Beats follow at the tempo. Missing without a steady beat."),
+  risesMs: z
+    .array(z.int())
+    .optional()
+    .describe("When the music clearly gets fuller, the strongest first."),
 });
 const data = z.record(z.string(), z.unknown());
 const SmartEdit = z.strictObject({
