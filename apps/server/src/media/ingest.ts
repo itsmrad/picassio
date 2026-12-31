@@ -237,12 +237,13 @@ async function together<const Work extends readonly unknown[]>(work: Work) {
   return Promise.all(work);
 }
 
-/** The next try can wait for its turn, and until then the file has not failed. */
+/** The next try can wait for its turn, and until then neither the file nor its preview has failed. */
 export async function ingestAgain({ assets }: Services, job: Job, tx: Tx) {
   const { assetId } = job.payload as { assetId: string };
   const asset = await assets.forCleanUp(assetId, tx);
-  if (asset?.status !== "failed" || asset.deletedAt) return;
-  await assets.update(assetId, { status: "processing", error: null }, tx);
+  if (!asset || asset.deletedAt) return;
+  const status = asset.status === "ready" ? "ready" : "processing";
+  await assets.update(assetId, { status, error: null }, tx);
 }
 
 /** Tidies up after an import that will not run again, whether or not it ever started. */

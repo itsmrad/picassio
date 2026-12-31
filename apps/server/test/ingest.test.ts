@@ -552,6 +552,26 @@ test("a failed file that is tried again has not failed while it waits for its tu
   expect(await asset()).toMatchObject({ status: "ready", error: null });
 }, 60_000);
 
+test("a preview that is made again says no old error while it waits for its turn", async () => {
+  const { db } = server.services.database;
+  const { assets, jobs } = server.services;
+  const { userId } = await server.signUp("dee");
+  const previews = "asset.ingest.previews";
+  const free = await fillPlaces(server, userId, previews, previews);
+  const { job, asset } = await add(await make("copy.mp4", "V"), userId);
+  const { id } = await until(async () => {
+    const now = await job();
+    return now.type === previews && now;
+  }, 20_000);
+  await assets.update((await asset()).id, { error: "Please try again." });
+  await db.update(jobTable).set({ status: "failed", attempts: 3 }).where(eq(jobTable.id, id));
+  await jobs.retry(id, userId);
+  expect(await job()).toMatchObject({ status: "queued" });
+  expect(await asset()).toMatchObject({ status: "ready", error: null });
+  await free();
+  await until(async () => (await job()).status === "succeeded", 40_000);
+}, 60_000);
+
 /** Keeps the preview copies that `which` picks from getting made, until the test is done with them. */
 function holdCopies(which: (options: { timeoutMs?: number }) => boolean = () => true) {
   const { ffmpeg } = server.services;
