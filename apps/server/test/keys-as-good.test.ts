@@ -86,7 +86,7 @@ async function newChat() {
   return { ask, markers };
 }
 const marks = { tool: "markers", input: { markers: [{ at: 0, name: "Turn" }] } };
-const reads = { tool: "graphic_templates", input: {} };
+const reads = { tool: "graphic_templates", input: { templates: ["list"] } };
 
 test("go on begins where the limit stopped the answer", async () => {
   const { ask, markers } = await newChat();
