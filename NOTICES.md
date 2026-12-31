@@ -20,6 +20,7 @@ Parts of Picassio made by others, where the licence asks us to say more than the
 - **HyperFrames**, Apache 2.0, **anime.js**, MIT, and **three.js**, MIT, are in the container image that
   `scripts/install-films` builds on the user's own computer. We leave out the editor of HyperFrames and the
   copies of GSAP inside it, because the licence of GSAP does not let us hand it on in a program like this one.
+  **Mesa**, MIT, from Debian, draws what is in 3D there.
   Sources: https://github.com/heygen-com/hyperframes, https://github.com/juliangarnier/anime and
   https://github.com/mrdoob/three.js
   The player of HyperFrames (`@hyperframes/player`), Apache 2.0, is in the app and plays a draft.

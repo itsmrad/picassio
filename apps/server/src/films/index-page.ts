@@ -37,7 +37,7 @@ export function filesOf({ shape, duration, words, shared, page }: Made): Record<
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=${width}, height=${height}">
 <style>*{box-sizing:border-box;margin:0}body{background:#000}
 [data-composition-id]{position:relative;width:${width}px;height:${height}px;overflow:hidden}</style>
-<script>window.__shot=${shot}</script><script src="lib/anime.js"></script><script src="lib/film.js"></script><script src="lib/world.js"></script>
+<script>window.__shot=${shot}</script><script src="lib/anime.min.js"></script><script src="lib/film.min.js"></script><script src="lib/world.min.js"></script>
 </head><body><div data-composition-id="main" ${time} ${size}>
 <div id="shot" data-composition-id="shot" data-composition-src="compositions/shot.html" data-track-index="1" ${time} ${size}></div>
 </div></body></html>`,

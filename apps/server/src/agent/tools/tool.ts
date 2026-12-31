@@ -9,6 +9,8 @@ export interface ToolResult {
   text: string;
   /** One line for people. Without it, they see the names of the edits that were made. */
   said?: string;
+  /** For people, to be seen until the answer ends: how long it takes. */
+  note?: string;
   images?: { mime: string; data: Buffer; caption: string }[];
   /** A price for the person to agree to. */
   offer?: ChatOffer;

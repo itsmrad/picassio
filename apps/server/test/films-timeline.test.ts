@@ -9,12 +9,14 @@ import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
 import { stopFilming, TAKE_JOB } from "../src/films/store.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
+import { fakeClaude } from "./fake-claude.ts";
 import { testServer, until } from "./helpers.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
 /** What happens to a film that is on the timeline already, by several people and answers. */
 let server: Awaited<ReturnType<typeof testServer>>;
+let ana: Awaited<ReturnType<typeof server.signUp>>;
 let ownerId: string;
 const folder = mkdtempSync(join(tmpdir(), "picassio-test-timeline-"));
 const log = join(folder, "log");
@@ -22,7 +24,8 @@ const log = join(folder, "log");
 const hold = join(folder, "hold");
 beforeAll(async () => {
   server = await testServer({ FILMS_DOCKER: join(import.meta.dirname, "fake-docker.mjs") });
-  ownerId = (await server.signUp("ana")).userId;
+  ana = await server.signUp("ana");
+  ownerId = ana.userId;
   registerMediaJobs(server.services);
   registerFilmJobs(server.services);
   await server.services.jobs.start(3);
@@ -282,6 +285,37 @@ test("P2-7: a stopped answer ends the filming that it began, and nobody films wh
   expect((await next.run("film_render", { shots: ["one", "two", "three"] })).text).toContain(
     "All shots are there",
   );
+});
+
+test("P2-7: Stop in the chat ends the filming, and people do not read what is meant for the model", async () => {
+  server.services.config.ANTHROPIC_API_KEY = "test";
+  server.services.config.PLATFORM_LIMIT_USD = 1000;
+  const claude = fakeClaude();
+  const projectId = await newProject();
+  const chat = (await ana("POST", "/api/chats", { projectId })).body;
+  const shots = SHOTS.slice(0, 2);
+  claude.will(
+    [{ tool: "film_look", input: {} }],
+    [{ tool: "film_write", input: { shots } }],
+    [{ tool: "film_render", input: {} }],
+    [{ tool: "film_look", input: {} }],
+    // From here on nothing in a container gets done.
+    { blocks: [{ tool: "film_render", input: {} }], before: async () => writeFileSync(hold, "") },
+  );
+  await ana("POST", `/api/chats/${chat.id}/messages`, { text: "A film" });
+  const answer = async () => (await ana("GET", `/api/chats/${chat.id}`)).body.messages.at(-1);
+  const jobs = () => server.services.jobs.list(ownerId, projectId, TAKE_JOB);
+  await until(async () => (await jobs()).length === 2, 60_000);
+  const { id, parts } = await answer();
+  expect(parts[0]).toMatchObject({ name: "film_look", status: "failed" });
+  expect(parts[0].why).toBeUndefined();
+  expect(parts[1].note).toBe("A new film takes about 10 to 20 minutes. You can close this page.");
+  // Not looked at yet: the model reads what to do, and nobody is told that something failed.
+  expect(parts[2]).toMatchObject({ name: "film_render", status: "done" });
+  expect(parts[2].summary).toContain("You have not seen these");
+  await ana("POST", `/api/chats/${chat.id}/messages/${id}/stop`);
+  await until(async () => (await answer()).status === "stopped", 60_000);
+  await until(async () => (await jobs()).every(({ status }) => status === "cancelled"), 60_000);
 });
 
 test("P3-1 and P3-2: a voice that is written down later, or not there yet, keeps nobody waiting", async () => {

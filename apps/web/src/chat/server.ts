@@ -3,7 +3,7 @@ import type { InferResponseType } from "hono/client";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import type { Step, Typing } from "./live.ts";
-import type { Attachment, NewTurn, Part, Turn } from "./types.ts";
+import type { Attachment, NewTurn, Part, Phase, Turn } from "./types.ts";
 
 /** The only file that knows how the server spells the chat. */
 
@@ -139,22 +139,55 @@ const toTurn = (question: Message, answer: Message): Turn => ({
   durationMs: answer.durationMs,
 });
 
+const FILMS: Record<string, Phase> = {
+  film_guide: "Words",
+  film_write: "Pictures",
+  film_look: "Pictures",
+  film_render: "Filming",
+};
+/** A new film begins with its guide and its lines. After that, whatever is written is its pictures. */
+function phasesOf(parts: Message["parts"]) {
+  const phases = new Map<string, Phase>();
+  let now: Phase | undefined;
+  let hasLines = false;
+  for (const part of parts) {
+    if (part.type === "text") continue;
+    const { id, name, status } = part;
+    let phase = name === "library_sound" && now ? "Sound" : FILMS[name];
+    if (name === "film_write" && now === "Words" && !hasLines) {
+      phase = "Words";
+      hasLines = status === "done";
+    } else if (name === "film_guide" && (hasLines || (now && now !== "Words"))) phase = undefined;
+    if (!phase) continue;
+    phases.set(id, phase);
+    now = phase;
+  }
+  // The guide was only read to change a shot.
+  if (!hasLines && now !== "Words")
+    for (const [id, phase] of phases) if (phase === "Words") phases.delete(id);
+  return phases;
+}
+
 /**
  * shortcut: a later success with the same tool counts as the correction, also when it was for
  * something else, until the server says which step a step repeats.
  */
 function toParts(parts: Message["parts"]): Part[] {
   const worked = new Set<string>();
+  const phases = phasesOf(parts);
   // From the end, so that what worked later is known.
   return parts
     .toReversed()
     .map((part): Part => {
       if (part.type === "text") return part;
-      const { id, name, status, title, said, why, offer } = part;
+      const { id, name, status, title, said, note, why, offer } = part;
       if (status === "done") worked.add(name);
       const corrected = status === "failed" && worked.has(name);
+      const phase = phases.get(id);
       return {
         ...{ type: "step", id, status: corrected ? "corrected" : status, text: said ?? title },
+        ...(phase && { phase }),
+        ...(note && { note }),
         ...(why && !corrected && { why }),
         ...(offer && { offer }),
       };

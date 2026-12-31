@@ -75,6 +75,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       groupId: message.groupId!,
       jobId: job.id,
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,
+      asked: [...older, request!].flatMap((m) => (m.role === "user" ? [textOf(m)] : [])).join("\n"),
       propose: message.mode === "propose",
       isProgram: !!program,
       subscription: program?.name,
@@ -489,11 +490,11 @@ class Answer {
     await this.saveStep(at);
   }
 
-  async toolEnded(id: string, status: "done" | "failed", { text, said, offer }: ToolResult) {
+  async toolEnded(id: string, status: "done" | "failed", { text, said, note, offer }: ToolResult) {
     const at = this.parts.findIndex((p) => p.type === "tool" && p.id === id);
     const part = this.parts[at];
     if (part?.type !== "tool" || part.status !== "running") return;
-    const more = { ...(said && { said }), ...(offer && { offer }) };
+    const more = { ...(said && { said }), ...(note && { note }), ...(offer && { offer }) };
     const title = this.titles.get(id) ?? part.title;
     Object.assign(part, { status, title, summary: text.slice(0, 4000), ...more });
     await this.saveStep(at);
@@ -501,6 +502,12 @@ class Answer {
 
   async toolFailed(id: string, error: unknown) {
     const { code, message } = explain(error);
+    // Nothing went wrong: the model only has to look once more before it films.
+    if (code === "not_seen")
+      return this.toolEnded(id, "done", {
+        text: message,
+        said: "Looking once more before filming",
+      });
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
     // Making something fails for reasons that only the person can put right. All else that a film
     // tool refuses is for the model.
