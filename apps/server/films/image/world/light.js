@@ -1,19 +1,21 @@
 import * as THREE from "three";
 
+const SHINE = THREE.ShaderChunk.envmap_physical_pars_fragment;
 const glsl = (colour) => `vec3(${colour.toArray().map((part) => part.toFixed(4))})`;
 
-/** What is rough sees no picture in its shine. The sum of sky and ground is enough for it, and much faster. */
+/**
+ * What is rough sees no picture in its shine. The sum of sky and ground is enough for it, and much faster.
+ * shortcut: two scenes on one page share the tones of the last one, make them uniforms when that is seen.
+ */
 function makeRoughFast({ sky, horizon, ground, sun, from }) {
   const up = sky.clone().lerp(horizon, 0.4);
   const down = ground.clone().lerp(horizon, 0.25);
-  const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment;
   const lookUp = "vec4 envMapColor = textureLod( envMap, envMapRotation * ";
   const around = `
   vec3 roughLight(vec3 d){ return mix(${glsl(down)},${glsl(up)},d.y*.5+.5)
     +${glsl(sun)}*.27*max(0.,dot(d,vec3(${from.toArray().map((part) => part.toFixed(4))}))); }
   vec3 getIBLIrradiance(`;
-  THREE.ShaderChunk.envmap_physical_pars_fragment = chunk
-    .replace("vec3 getIBLIrradiance(", around)
+  THREE.ShaderChunk.envmap_physical_pars_fragment = SHINE.replace("vec3 getIBLIrradiance(", around)
     .replace(
       `${lookUp}worldNormal, ENVMAP_MAX_LOD );`,
       "vec4 envMapColor = vec4(roughLight(worldNormal),1.);",

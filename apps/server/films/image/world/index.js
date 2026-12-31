@@ -26,10 +26,10 @@ function weightOf(scene) {
     parts.push([(corners / 3) * count, about]);
   });
   parts.sort((a, b) => b[0] - a[0]);
-  const thousands = (n) => `${Math.round(n / 1000)},000`;
+  const inWords = (n) => Math.round(n).toLocaleString("en");
   const all = parts.reduce((sum, [n]) => sum + n, 0);
-  const most = parts.slice(0, 4).map(([n, about]) => `${about}: ${thousands(n)}`);
-  return `film.js: ${thousands(all)} triangles in ${parts.length} things. The most: ${most.join("; ")}`;
+  const most = parts.slice(0, 4).map(([n, about]) => `${about}: ${inWords(n)}`);
+  return `film.js: ${inWords(all)} triangles in ${parts.length} things. The most: ${most.join("; ")}`;
 }
 
 /**
