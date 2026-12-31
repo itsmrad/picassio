@@ -738,7 +738,7 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
   const loud = await exported(id, { format: "mp3" });
   expect(loud.info.audio?.codec).toBe("mp3");
   const { lufs, truePeakDb } = await ffmpeg.loudness(loud.path);
-  expect(Math.abs(lufs + 14)).toBeLessThan(1);
+  expect(Math.abs(lufs + 14)).toBeLessThan(0.5);
   expect(truePeakDb).toBeLessThanOrEqual(-0.9);
 }, 60_000);
 
