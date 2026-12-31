@@ -738,8 +738,26 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
   const loud = await exported(id, { format: "mp3" });
   expect(loud.info.audio?.codec).toBe("mp3");
   const { lufs, truePeakDb } = await ffmpeg.loudness(loud.path);
-  expect(Math.abs(lufs + 14)).toBeLessThan(1);
+  expect(Math.abs(lufs + 14)).toBeLessThan(0.5);
   expect(truePeakDb).toBeLessThanOrEqual(-0.9);
+}, 60_000);
+
+test("noise alone is not made as loud as a voice or music", async () => {
+  const noise = await importFile("rain.wav", "audio/wav", [
+    ...["-f", "lavfi", "-i", "anoisesrc=c=pink:d=6:a=0.02:seed=1"],
+  ]);
+  const clip = { type: "audio", startMs: 0, durationMs: 6000, inMs: 0 } as const;
+  const rain = { role: "sfx", kind: "audio", clips: [{ ...clip, assetId: noise }] };
+  const music = { role: "music", kind: "audio", clips: [{ ...clip, assetId: song }] };
+  const { ffmpeg } = server.services;
+  const lufs = async (tracks: NewTrack[], settings = {}) => {
+    const { path } = await exported(await project(tracks), { format: "wav", ...settings });
+    return (await ffmpeg.loudness(path)).lufs;
+  };
+  const asItIs = await lufs([rain], { evenLoudness: false });
+  expect(asItIs).toBeLessThan(-30);
+  expect(await lufs([rain])).toBeCloseTo(asItIs, 0);
+  expect(await lufs([rain, music])).toBeCloseTo(-14, 0);
 }, 60_000);
 
 test("a picture is the frame that the preview shows, and no size is refused too late", async () => {

@@ -13,6 +13,7 @@ import { Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import { Draft } from "../draft.ts";
 import { setLevel } from "../level.ts";
+import { beatsOf, cutsOnBeat, sayOnBeat } from "../music.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
@@ -28,7 +29,7 @@ const list = (kind: "music" | "effect") =>
 export const librarySound = defineTool({
   name: "library_sound",
   title: "Adding a sound",
-  description: `Add music or a sound effect that comes with Picassio, free for any video. Use it when the user asks for music or a sound and has no file for it. You know only its name and mood, so do not say how it sounds. Music and ambience repeat until the video ends; other effects play once. Music: ${list("music")}. Effects: ${list("effect")}. When the user names another sound of the app, pass that name.`,
+  description: `Add music or a sound effect that comes with Picassio, free for any video. Use it when the user asks for music or a sound and has no file for it. You know only its name and mood, so do not say how it sounds. Music and ambience repeat until the video ends; other effects play once. Add the voice first, then music, then ambience, because each is set under the one before. When no music here fits the mood, add none, and tell the user in one line that the video has no music: silence is better than a wrong sound. Music: ${list("music")}. Effects: ${list("effect")}. When the user names another sound of the app, pass that name.`,
   input: z.object({
     sound: z.string().max(64).describe("Its name from the list, such as easy-stroll"),
     at: Time.optional().describe("When it starts. 0 if not given"),
@@ -95,5 +96,30 @@ export const librarySound = defineTool({
     return {
       text: `Added ${quoted(sound.name)}, ${sound.group} ${isMusic ? "music" : "sound"}, at ${span(at, end)}${pieces.length > 1 ? `, repeated to fill ${sec(lengthMs)}s` : ""}. ${change}${level}${both}`,
     };
+  },
+});
+
+export const cutsToMusic = defineTool({
+  name: "cuts_on_beat",
+  title: "Putting cuts on the beat",
+  description:
+    "Move the cuts onto the beats of the music that is on the timeline, also the user's own. Each cut moves by less than half a second, and the video stays as long as it is. Cuts where somebody speaks stay. Use it after the order and length of the clips are final.",
+  input: z.object({}),
+  does: "edit",
+  async run(session, _input, signal = new AbortController().signal) {
+    const beats = await beatsOf(session, session.doc, signal);
+    if (!beats.length) {
+      throw new AppError(
+        422,
+        "no_beat",
+        "There is no music with a clear beat on the timeline. Add some first.",
+      );
+    }
+    const draft = new Draft(session.doc);
+    const fits = cutsOnBeat(session, draft, beats);
+    if (!fits.cuts) return { text: "There are no cuts between main clips." };
+    if (!fits.moved) return { text: `Nothing changed. ${sayOnBeat(fits)}` };
+    const change = await session.edit("Put cuts on the beat", draft.ops);
+    return { text: `${sayOnBeat(fits)} ${change}` };
   },
 });

@@ -20,6 +20,7 @@ import { FPS, filesOf, hashOf, inFolder, type Made, SIZES } from "../../films/in
 import { AT_ONCE, inWords } from "../../films/job.ts";
 import { besideEachOther, lookAtShot, needFilms } from "../../films/locked.ts";
 import {
+  clipsOf,
   type Film,
   filming,
   listFilms,
@@ -29,6 +30,7 @@ import {
   takesOf,
 } from "../../films/store.ts";
 import { Draft } from "../draft.ts";
+import { moveEffects } from "../film-effects.ts";
 import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
 import { LETTERS_A_SECOND } from "./plan.ts";
@@ -50,13 +52,13 @@ const PICTURES = 6;
 const LOOKS_AT_ONCE = 2;
 const MOST_PROBLEMS = 12;
 
-const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
+export const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
 const Change = z
   .array(z.object({ find: z.string().min(1), replace: z.string() }))
   .max(30)
   .optional()
   .describe("Text that is there once, and what to put there");
-const ShotId = z
+export const ShotId = z
   .string()
   .regex(/^[a-z0-9-]{1,40}$/, "Small letters, numbers, and - only")
   .describe('Short, such as "snap"');
@@ -353,9 +355,13 @@ export const filmRender = defineTool({
     }
     const list = (ids: string[]) => ids.join(", ");
     const isSilent = film.shots.every(({ voice }) => !voice);
+    // A new version of a shot may say its words at other times.
+    const lost = await moveEffects(session, film, takes, placed);
     return {
       text: [
         placed.length && `On the timeline now: ${list(placed)}. ${changes}`,
+        lost.length &&
+          `These sounds are gone. Make them again with film_sound:\n${lost.join("\n")}`,
         failed.length &&
           `These could not be filmed. Make their pages simpler, look again, and film again:\n${failed.join("\n")}`,
         left.length
@@ -367,7 +373,7 @@ export const filmRender = defineTool({
         .join("\n\n"),
       said: left.length
         ? "Still filming"
-        : `Filmed ${placed.length} of ${toPlace.length} ${toPlace.length === 1 ? "shot" : "shots"}`,
+        : `Filmed ${placed.length} of ${toPlace.length} ${toPlace.length === 1 ? "shot" : "shots"}${isSilent ? ", without a voice" : ""}`,
     };
   },
 });
@@ -415,16 +421,6 @@ async function stripOf(session: EditSession, film: Film, shots: FilmShot[], sign
   const names = drawn.map(({ id }) => id).join(", ");
   const caption = `Beside each other: ${names}. Whoever is in several shots must be the same figure in all, and no two neighbours may look alike:`;
   return { mime: "image/jpeg", data, caption };
-}
-
-/** Where a version of a shot is on the timeline. It can be cut into several clips. */
-function clipsOf(doc: ProjectDoc, takes: Take[], shotId: string) {
-  const files = new Set(takes.filter((t) => t.shotId === shotId).map((t) => t.assetId));
-  return doc.tracks.flatMap((track) =>
-    track.clips.flatMap((clip) =>
-      clip.type === "video" && files.has(clip.assetId) ? [{ clip, track }] : [],
-    ),
-  );
 }
 
 /** Puts a shot on the timeline: in the place of its last version, or between its neighbours. */
@@ -725,7 +721,8 @@ async function findFilm(session: EditSession, name: string) {
     const { line, voice, seconds, page } = made;
     // Undo brings back all shots that a change of the figures filmed again.
     shared = made.shared;
-    return { id: shot.id, line, voice, seconds, page, seen: hash, placed: hash };
+    const { id, effects } = shot;
+    return { id, line, voice, seconds, page, seen: hash, placed: hash, effects };
   });
   return { film: { ...found, shared, shots }, takes };
 }
@@ -739,7 +736,7 @@ function hashNow(session: EditSession, film: Film, shot: FilmShot) {
   }
 }
 
-async function filmCalled(session: EditSession, name: string) {
+export async function filmCalled(session: EditSession, name: string) {
   const found = await findFilm(session, name);
   if (found) return found;
   const names = (await listFilms(session.services, session.options)).map((f) => `"${f.name}"`);

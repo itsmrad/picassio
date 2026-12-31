@@ -16,7 +16,12 @@ const PAGES = {
 };
 /** Skills of others that lie here as they are, see NOTICES.md. */
 const COPIED = ["short-form", "ad", "text", "chart"] as const;
-export const GUIDES = ["3d", ...COPIED, ...(Object.keys(PAGES) as (keyof typeof PAGES)[])] as const;
+export const GUIDES = [
+  "3d",
+  "sound",
+  ...COPIED,
+  ...(Object.keys(PAGES) as (keyof typeof PAGES)[]),
+] as const;
 
 const isCopied = (page: string): page is (typeof COPIED)[number] =>
   (COPIED as readonly string[]).includes(page);
@@ -37,7 +42,7 @@ export async function guidePage(
 ): Promise<string> {
   const ours = (name: string) =>
     readFile(new URL(`../../films/guide/${name}.md`, import.meta.url), "utf8");
-  if (!page || page === "3d") return ours(page ?? "film");
+  if (!page || page === "3d" || page === "sound") return ours(page ?? "film");
   if (isCopied(page)) return inOurWords(withoutCode(await ours(`copied/${page}`)));
   const text = await imageFile(services, PAGES[page]);
   return page === "octopus" ? text : inOurWords(text);

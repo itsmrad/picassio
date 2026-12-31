@@ -1,4 +1,4 @@
-import { newId } from "@picassio/core";
+import { newId, type ProjectDoc } from "@picassio/core";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { may, requireRight } from "../access/project.ts";
 import { films, filmTakes } from "../db/schema.ts";
@@ -89,4 +89,14 @@ export async function filming({ jobs }: Pick<Services, "jobs">, { ownerId, proje
     ["queued", "running"].includes(status),
   );
   return new Map(working.map((job) => [job.payload.assetId as string, job]));
+}
+
+/** Where a version of a shot is on the timeline. It can be cut into several clips. */
+export function clipsOf(doc: ProjectDoc, takes: Take[], shotId: string) {
+  const files = new Set(takes.filter((t) => t.shotId === shotId).map((t) => t.assetId));
+  return doc.tracks.flatMap((track) =>
+    track.clips.flatMap((clip) =>
+      clip.type === "video" && files.has(clip.assetId) ? [{ clip, track }] : [],
+    ),
+  );
 }
