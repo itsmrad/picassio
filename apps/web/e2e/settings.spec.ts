@@ -222,6 +222,65 @@ test("in the chat, a model of Claude Code is chosen, and what is left of the pla
   await page.screenshot({ path: info.outputPath("left.png") });
 });
 
+test("a chat stays with its AI when that cannot answer, and changes only by hand", async ({
+  page,
+}, info) => {
+  await signUp(page);
+  const made = await page.request.post("/api/projects", { data: { name: "Talk" } });
+  await page.goto(`/project/${(await made.json()).id}`);
+  await expect(page.getByText("Claude Code answers in this chat.")).toBeVisible();
+  const model = page.getByRole("button", { name: /^Model:/ });
+  const message = page.getByRole("textbox", { name: "Message" });
+  const ask = async () => {
+    const sent = page.waitForRequest(/\/messages$/);
+    await message.fill("PLAN[]");
+    await message.press("Enter");
+    return (await sent).postDataJSON().model;
+  };
+  const answers = page.locator("article:not([data-status=queued]):not([data-status=running])");
+  expect(await ask()).toBe("local/claude-code");
+  await expect(answers).toHaveCount(1);
+
+  const why = "Claude Code is not signed in. Open it in a terminal and sign in.";
+  await page.route("**/api/chats/models", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const models = body.models.map((m: { id: string }) =>
+      m.id.startsWith("local/claude-code") ? { ...m, unavailable: why } : m,
+    );
+    await route.fulfill({ response, json: { ...body, default: "local/codex", models } });
+  });
+  await page.reload();
+  await expect(model).toHaveAccessibleName("Model: Claude Code");
+  const note = page.getByRole("status").filter({ hasText: "This model cannot answer now." });
+  await expect(note).toContainText(`${why} Or pick another one below.`);
+  await page.screenshot({ path: info.outputPath("stays.png") });
+  expect(await ask()).toBe("local/claude-code");
+  await expect(answers).toHaveCount(2);
+
+  // "Try again" is there after an answer that failed.
+  await message.fill('PLAN[{"fails":"It broke."}]');
+  await message.press("Enter");
+  const again = page.waitForResponse(/\/retry$/);
+  await page.getByRole("button", { name: "Try again" }).click();
+  expect((await again).request().postDataJSON().model).toBe("local/claude-code");
+  // Loaded again, the page knows for sure when that answer has ended.
+  await page.reload();
+  await expect(answers).toHaveCount(3);
+
+  await model.click();
+  await page.getByRole("menuitemradio", { name: /^Codex/ }).click();
+  await expect(note).toHaveCount(0);
+  expect(await ask()).toBe("local/codex");
+  await expect(answers).toHaveCount(4);
+  await page.reload();
+  await expect(model).toHaveAccessibleName("Model: Codex");
+
+  // A new chat begins with what the person chose last, and says so.
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.getByText("Codex answers in this chat.")).toBeVisible();
+});
+
 test("inside a plan the chat says what it waits for, and goes on by itself", async ({ page }) => {
   await signUp(page);
   const made = await page.request.post("/api/projects", { data: { name: "Talk" } });

@@ -142,7 +142,11 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
         z
           .strictObject({
             text: z.string().trim().min(1).max(8000),
-            model: model.optional().describe("Left out: the default of GET /chats/models."),
+            model: model
+              .optional()
+              .describe(
+                "Left out: the one that answered last in this chat, or the default of GET /chats/models.",
+              ),
             /** "propose" shows the edits for review instead of making them. */
             mode: z.enum(["apply", "propose"]).default("apply"),
             context: PointedAt.optional(),
@@ -157,9 +161,12 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
       ),
       async (c) => {
         const [userId, input] = [c.get("userId"), c.req.valid("json")];
-        const chosen = input.model ?? (await usualModel(c, userId));
+        const id = c.req.param("id");
+        // It only changes when the person changes it, also when it cannot answer now.
+        const stays = input.model ?? (await chats.lastModel(id, userId));
+        const chosen = stays ?? (await usualModel(c, userId));
         requireThisComputer(c, chosen);
-        const { isNew, ...sent } = await chats.send(c.req.param("id"), userId, {
+        const { isNew, ...sent } = await chats.send(id, userId, {
           ...input,
           model: chosen,
         });

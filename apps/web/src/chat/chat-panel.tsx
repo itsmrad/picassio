@@ -112,13 +112,15 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const editor = useEditorStore();
   const engines = useEngines();
   const [chosen, setModel] = useKept<string>("picassio.chat.model", "");
-  const [picked, setPicked] = useState("");
+  const [picked, setPicked] = useState<{ chatId: string | null; id: string }>();
   const [mode, setMode] = useKept<Mode>("picassio.chat.mode", "edit");
   const field = useRef<HTMLTextAreaElement>(null);
-  const kept = engines.models.find((e) => e.id === chosen);
-  // A choice from an earlier visit whose key is gone. Picked just now, it says what it needs.
-  const lostKey = kept?.paidBy === "key" && kept.unavailable && picked !== chosen;
-  const model = kept && !lostKey ? chosen : usualModel(engines);
+  const isKept = engines.models.some((e) => e.id === chosen);
+  // It only changes when the person changes it, also when it cannot answer now.
+  const stays = picked?.chatId === chatId ? picked.id : messages.findLast((m) => m.model)?.model;
+  const usual = isKept ? chosen : usualModel(engines);
+  // Until the messages are here, only the server knows who answers in this chat.
+  const model = stays ?? (loading ? undefined : usual);
   const busy = turns.some(isActive);
   const priced = turns.findLastIndex(offerIn);
   const queries = useQueryClient();
@@ -194,6 +196,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
         ))}
         {!turns.length && !loading && !error && (
           <Suggestions
+            answers={engines.models.find((e) => e.id === model && !e.unavailable)?.label}
             onVideo={onVideo}
             onPick={(idea) => {
               write({ text: idea });
@@ -224,7 +227,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
         engines={engines.models}
         model={model}
         onModel={(id) => {
-          setPicked(id);
+          setPicked({ chatId, id });
           setModel(id);
         }}
         mode={mode}
@@ -338,7 +341,13 @@ function Log({ count, children }: { count: number; children: React.ReactNode }) 
   );
 }
 
-function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(): void }) {
+interface SuggestionsProps {
+  /** The name of the AI that will answer. */
+  answers: string | undefined;
+  onPick(idea: string): void;
+  onVideo(): void;
+}
+function Suggestions({ answers, onPick, onVideo }: SuggestionsProps) {
   const doc = useEditor((s) => s.doc);
   // The project itself only knows the files on its timeline.
   const { data: files } = useAssets(useEditor((s) => s.projectId));
@@ -376,6 +385,11 @@ function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(
           </li>
         )}
       </ul>
+      {answers && (
+        <p className="text-sm text-text-2">
+          {answers} answers in this chat. You can pick another one below.
+        </p>
+      )}
     </section>
   );
 }

@@ -59,7 +59,9 @@ export function Composer(props: Props) {
     selection.length && selection !== ignored ? [{ type: "clips", clipIds: selection }] : [];
   const attachments = [...selected, ...added];
   const problem = tooLong(text) ?? tooMany(attachments);
-  const unavailable = engines.find((e) => e.id === model)?.unavailable;
+  const current = engines.find((e) => e.id === model);
+  const isGone = !!model && engines.length > 0 && !current;
+  const unavailable = isGone ? "It is not in the list any more." : current?.unavailable;
   // Only Claude Code says how much is left.
   const own = engines.find((e) => e.id === model && e.note && e.tier === "own" && !e.unavailable);
 
@@ -131,7 +133,8 @@ export function Composer(props: Props) {
       )}
       {unavailable && (
         <p role="status" className="px-0.5 text-sm text-warn">
-          This model cannot answer now. <KeyMessage>{unavailable}</KeyMessage>
+          This model cannot answer now. <KeyMessage>{unavailable}</KeyMessage> Or pick another one
+          below.
         </p>
       )}
       <div className="flex items-center gap-0.5">

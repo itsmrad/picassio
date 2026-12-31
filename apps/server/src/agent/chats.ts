@@ -192,6 +192,18 @@ export class Chats {
       );
   }
 
+  /** Whoever wrote the newest answer of this chat, or is asked to. */
+  async lastModel(chatId: string, ownerId: string): Promise<string | null> {
+    await this.get(chatId, ownerId);
+    const [last] = await this.db
+      .select({ model: chatMessages.model })
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, chatId), eq(chatMessages.role, "assistant")))
+      .orderBy(desc(chatMessages.seq))
+      .limit(1);
+    return last?.model ?? null;
+  }
+
   /** Refuses a model that this person does not have, or a program that is not offered here. */
   private async checkModel(ownerId: string, id: string) {
     const { ai, config } = this.services;
