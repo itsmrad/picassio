@@ -102,6 +102,8 @@ export class EditSession {
   proposedLabels: string[] = [];
   /** Translated captions that are paid for, also when the edit with them clashed. */
   readonly translated = new Map<CaptionLanguage, Translated>();
+  /** Films with shots that nobody has watched since they were filmed. */
+  readonly filmed = new Set<string>();
   /** Every edit so far, in words for people. */
   readonly made: string[] = [];
   /** Tells the person how far a tool is while it works. */

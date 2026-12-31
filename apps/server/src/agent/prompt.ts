@@ -78,6 +78,10 @@ const ofOneSpeaker = (text: string) =>
     .replace(/<(?=\s*\/?\s*conversation)/gi, "(")
     .replace(/^([^\S\n]*)(user|you)(?=\s*:)/gim, "$1($2)");
 
+/** For an answer that would call a film ready before anybody has watched it. */
+export const watchFirst = (session: EditSession) =>
+  `<project>\n${contained(projectView(session))}\n</project>\n\nThe user did not write this message. Nobody has watched the film that you just made, so your last answer was not shown. Call film_check now for ${[...session.filmed].map((name) => JSON.stringify(name)).join(" and ")}, answer for each shot, repair what is wrong, and then write your answer to the user's message again.`;
+
 /** All of it as one text, for programs that take no conversation. */
 export function asOneText(messages: ModelMessage[], revision: number) {
   const texts = messages.map(({ role, content }) => ({

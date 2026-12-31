@@ -34,7 +34,7 @@ colours, the light, and the way of telling for this request.
 4. **`film_write`**: the lines first, without pages. It answers with the second of every word. Then the pages,
    two shots in one call: the user watches, and sees nothing while you write.
 5. **`film_look`** at every shot. Be hard, repair, look again. Nobody gets the first try right.
-6. **`film_render`** when each shot has passed the questions at the end. Then `look` at the film once.
+6. **`film_render`** when each shot has passed the questions at the end.
 7. **Sound**, unless the user wants none or it is there already, with `library_sound`. Add the voice first, then
    music, then rain or wind, then hits: each one is set under the one before. Music has to fit the mood of this film;
    if none fits, add none, and never `open-question` or `on-the-move`, which hum and hiss. Rain, wind, or sea only where
@@ -42,6 +42,8 @@ colours, the light, and the way of telling for this request.
    thing that is seen to happen, on its second; three in a film are plenty. If a tool answers that a sound is noise,
    delete it. A film without music or without a voice is fine: say so in one line at the end. Silence is better than
    noise.
+8. **`film_check`** watches the whole film and shows it to you on one sheet. Answer for each shot, repair only what
+   is wrong, and call it again. Never call a film ready before it says so.
 
 This is free, so do not call `show_plan` and do not ask first. "Shot 3 again, but darker": `film_look` with
 that shot and `pages`, then `film_write` with `change`, `film_look`, `film_render`. Change nothing else.

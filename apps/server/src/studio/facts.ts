@@ -307,7 +307,7 @@ export function misspelledNames(
 }
 
 /** One letter changed, added, or left out, or two neighbours swapped. */
-function oneLetterApart(a: string, b: string): boolean {
+export function oneLetterApart(a: string, b: string): boolean {
   if (Math.abs(a.length - b.length) > 1) return false;
   let start = 0;
   while (start < a.length && a[start] === b[start]) start++;

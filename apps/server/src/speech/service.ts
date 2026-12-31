@@ -180,12 +180,7 @@ export class Speech {
       if (error instanceof AppError && error.code === "choose_language") return { provider: null };
       throw error;
     });
-    const folder = await mkdtemp(join(tmpdir(), "picassio-listen-"));
-    try {
-      const plain = join(folder, "sound");
-      const format = ["-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", plain];
-      await convert(this.deps.ffmpeg, ["-i", path, ...format], signal);
-      const sound = await openRecording(plain, RATE);
+    return this.withSound(path, signal, async (sound) => {
       if (provider === null)
         return { ...(await this.listenHere(sound, { signal })), languageGuessed: !language };
       const listener = LISTENERS[provider]!;
@@ -203,6 +198,25 @@ export class Speech {
         await (wasFree(error) ? reservation.release() : reservation.close());
         throw error;
       }
+    });
+  }
+
+  /** Writes down what is said, only with the free model on this machine, which knows English. */
+  hearHere(path: string, signal: AbortSignal): Promise<Transcript> {
+    return this.withSound(path, signal, (sound) => this.listenHere(sound, { signal }));
+  }
+
+  private async withSound<T>(
+    path: string,
+    signal: AbortSignal,
+    work: (sound: Recording) => Promise<T>,
+  ): Promise<T> {
+    const folder = await mkdtemp(join(tmpdir(), "picassio-listen-"));
+    try {
+      const plain = join(folder, "sound");
+      const format = ["-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", plain];
+      await convert(this.deps.ffmpeg, ["-i", path, ...format], signal);
+      return await work(await openRecording(plain, RATE));
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

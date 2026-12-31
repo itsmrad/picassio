@@ -64,7 +64,7 @@ const UNITS: [string, string][] = [
   ["degree", "° degree degrees"],
 ];
 const UNIT_OF = new Map(UNITS.flatMap(([unit, names]) => names.split(" ").map((n) => [n, unit])));
-const MONEY = ["$", "€", "£", "₹", "¥"];
+export const MONEY = ["$", "€", "£", "₹", "¥"];
 
 /** Two figures that differ only by how a computer keeps them: 8.2 * 1e9 is not quite 8200000000. */
 const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));

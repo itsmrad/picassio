@@ -53,7 +53,7 @@ const LOOKS_AT_ONCE = 2;
 /** The pictures of the shots are there already, so nobody waits long for all beside each other. */
 const STRIP_WAITS_MS = 10_000;
 
-const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
+export const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
 const Change = z
   .array(z.object({ find: z.string().min(1), replace: z.string() }))
   .max(30)
@@ -444,6 +444,7 @@ export const filmRender = defineTool({
       if (ready.length) {
         changes.push(await putOnTimeline(session, film, ready, takeOf));
         placed.push(...ready.map(({ shot }) => shot.id));
+        session.filmed.add(film.name);
       }
       left = left.filter((one) => fileOf(one)?.status === "processing");
       if (!left.length || Date.now() > until) break;
@@ -489,7 +490,7 @@ export const filmRender = defineTool({
             `These are not on the timeline as they are now: ${list(missing)}. Look at them if you have not, then call film_render without shots.`,
         isDone &&
           (placed.length
-            ? `All shots are there. Look at the film once with look, then add the sound as the guide says.${isSilent ? ' Tell the user "This film has no voice yet", and what they need for one.' : ""}`
+            ? `All shots are there. Add the sound as the guide says, then watch the film with film_check.${isSilent ? ' Tell the user "This film has no voice yet", and what they need for one.' : ""}`
             : "All shots are on the timeline as they are now."),
       ]
         .filter(Boolean)
@@ -506,7 +507,12 @@ export const filmRender = defineTool({
 type Wanted = { shot: FilmShot; made: Made; hash: string };
 
 /** `off`: it was on the timeline, and a person took it away or undid it. */
-function stateOf(session: EditSession, takes: Take[], shot: FilmShot, hash: string | undefined) {
+export function stateOf(
+  session: EditSession,
+  takes: Take[],
+  shot: FilmShot,
+  hash: string | undefined,
+) {
   const shown = shownOf(session.doc, takes, shot.id);
   if (shown.length) return shown.every(({ take }) => take.hash === hash) ? "there" : "old";
   return shot.placed ? "off" : "new";
@@ -770,7 +776,7 @@ async function asShown(session: EditSession, film: Film, db: Db | Tx): Promise<F
 const kept = (film: Film): Film => ({ ...film, shots: film.shots.filter(isThere) });
 
 /** Nothing where a shot cannot be made yet, such as while its voice is being made. */
-function madeNow(session: EditSession, film: Film, shot: FilmShot) {
+export function madeNow(session: EditSession, film: Film, shot: FilmShot) {
   try {
     return madeOf(session, film, shot);
   } catch (error) {
@@ -779,7 +785,7 @@ function madeNow(session: EditSession, film: Film, shot: FilmShot) {
   }
 }
 
-async function filmCalled(session: EditSession, name: string, { withRemoved = false } = {}) {
+export async function filmCalled(session: EditSession, name: string, { withRemoved = false } = {}) {
   const { database } = session.services;
   const all = await listFilms(session.services, session.options);
   const found = all.find((film) => film.name === name);

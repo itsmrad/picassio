@@ -79,7 +79,13 @@ async function newFilm() {
 test("only whoever asks on this computer gets the tools for films", async () => {
   const scopes = ["read", "edit"];
   const here = await connect(bob, scopes, HERE);
-  expect(await here.filmTools()).toEqual(["film_guide", "film_write", "film_look", "film_render"]);
+  expect(await here.filmTools()).toEqual([
+    "film_guide",
+    "film_write",
+    "film_look",
+    "film_render",
+    "film_check",
+  ]);
   for (const from of [
     { address: "192.168.1.50" },
     // Through a tunnel or a proxy on this computer.
