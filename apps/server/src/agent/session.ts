@@ -236,9 +236,10 @@ export class EditSession {
       ...this.mediaOfEarlierTries.filter(isBeingMade).map((a) => a.id),
       ...this.followed.keys(),
     ]);
-    const left = this.library.filter(({ id }) => {
+    const left = this.library.filter(({ id, status }) => {
       const isKnown = this.followed.get(id) === false || !!this.doc.assets[id];
-      return mine.has(id) && !isKnown;
+      // An upload can be left unfinished for ever.
+      return mine.has(id) && !isKnown && status !== "uploading";
     });
     return left.map((a) => a.id);
   }

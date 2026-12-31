@@ -527,7 +527,7 @@ export class Generate {
     // Another try has taken over, or this one had already finished.
     if (!asset || !this.isMaking(asset, tryId)) return { assetId };
     try {
-      await this.make(asset, signal, progress);
+      await this.make(asset, signal, progress, job.id);
       return { assetId };
     } catch (error) {
       // Waiting and repeating has already been done where it is safe.
@@ -540,6 +540,7 @@ export class Generate {
     asset: Asset,
     signal: AbortSignal,
     progress: JobContext["progress"],
+    jobId?: string,
   ): Promise<Asset> {
     const { ai, assets, database, spending } = this.deps;
     const generation = generationOf(asset);
@@ -558,20 +559,29 @@ export class Generate {
     const { usageId } = generation;
     const reservation = spending.resume(usageId);
     const save = async (sent: Generation["sent"]) => {
-      if (sent && !generation.sent) await reservation.sent();
+      const isFirst = !!sent && !generation.sent;
+      if (isFirst) await reservation.sent();
       if (!sent) {
         await reservation.release();
         // Counted after an earlier try, when nobody knew. Now it is known to be free.
         await reservation.settle(0, unitsOf(request));
       }
-      generation.sent = sent;
       const sameTry = sql`${assetTable.generation}->>'tryId' = ${generation.tryId}`;
-      const rows = await database.db
-        .update(assetTable)
-        .set({ generation: { ...generation } })
-        .where(and(eq(assetTable.id, asset.id), sameTry))
-        .returning();
-      if (!rows.length) throw new Error("Another try has taken over.");
+      const isIt = and(eq(assetTable.id, asset.id), sameTry);
+      const isStopped = await database.db.transaction(async (tx) => {
+        // A stop holds the file too. So it is sent before the stop, or not at all.
+        await tx.select({ id: assetTable.id }).from(assetTable).where(isIt).for("update");
+        if (isFirst && jobId && (await this.deps.jobs.isCancelled(jobId, tx))) return true;
+        const now = { ...generation, sent };
+        const rows = await tx.update(assetTable).set({ generation: now }).where(isIt).returning();
+        if (!rows.length) throw new Error("Another try has taken over.");
+        return false;
+      });
+      if (isStopped) {
+        await reservation.release();
+        throw new AppError(409, "stopped", "This was stopped before it was sent.");
+      }
+      generation.sent = sent;
       if (sent?.id) await recordResult(database.db, usageId, { requestId: sent.id });
     };
 

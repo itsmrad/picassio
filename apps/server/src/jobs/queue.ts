@@ -336,6 +336,26 @@ export class Jobs {
       .where(and(eq(jobs.ownerId, ownerId), UNFINISHED, workIn(projectId)));
   }
 
+  /**
+   * Cancels this work of a person together with whatever else the transaction saves. From then on no
+   * worker begins it, and the one that has it is told.
+   */
+  async cancelWith(tx: Tx, ownerId: string, which: SQL | undefined): Promise<Job[]> {
+    const rows = await tx
+      .update(jobs)
+      .set({ cancelRequested: true, runAt: sql`now()` })
+      .where(and(eq(jobs.ownerId, ownerId), UNFINISHED, which))
+      .returning();
+    for (const { id } of rows)
+      await tx.execute(sql`select pg_notify(${CHANNEL}, ${`cancel:${id}`})`);
+    return rows;
+  }
+
+  async isCancelled(jobId: string, tx: Tx): Promise<boolean> {
+    const isIt = and(eq(jobs.id, jobId), eq(jobs.cancelRequested, true));
+    return (await tx.$count(jobs, isIt)) > 0;
+  }
+
   /** Cancels all of a person's work, or what of it is `which`. */
   async cancelAll(ownerId: string, ...which: (SQL | undefined)[]) {
     const rows = await this.db
@@ -691,7 +711,11 @@ export class Jobs {
         .where(this.held(job))
         .returning();
       if (!mine) return;
-      await this.stopped({ ...mine, ...change });
+      const isClean = await this.stopped({ ...mine, ...change });
+      // The next worker does it when the lease has ended, as if this one had died. A job that failed
+      // is not left like this, because that worker would run it again.
+      const canWait = change.status === "cancelled" && mine.attempts < mine.maxAttempts;
+      if (!isClean && canWait) return;
     }
     const save = async (tx: Db | Tx) => {
       const [saved] = await tx
@@ -735,11 +759,14 @@ export class Jobs {
     return save(this.db);
   }
 
-  private async stopped(job: Job) {
+  /** False when it may work another time. */
+  private async stopped(job: Job): Promise<boolean> {
     try {
       await this.handlers.get(job.type)?.stopped?.(job);
+      return true;
     } catch (error) {
       this.log.error({ err: error, job: job.id }, "could not clean up after job");
+      return error instanceof AppError;
     }
   }
 }
