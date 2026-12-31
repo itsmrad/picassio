@@ -1,4 +1,5 @@
 import type { WantedFile } from "./fetch-files.ts";
+import { EAR_FILE } from "./letters.ts";
 import { PHONON } from "./phonon.ts";
 import type { Voice } from "./voices.ts";
 
@@ -21,7 +22,7 @@ export interface VoiceEngine {
   voices: Voice[];
   /** shortcut: English only, because the model that listens knows no other language. */
   languages: string[];
-  /** What it needs for this voice. Downloaded once. Every engine has the same folder, so choose names of its own. */
+  /** What it needs for this voice. Downloaded once, to a folder of its own. */
   files(voice: string): WantedFile[];
   /**
    * Gets it ready, with that folder. Runs in a process of its own, so load what speaks in here, with
@@ -38,3 +39,9 @@ export interface VoiceEngine {
 
 /** Another engine is one file such as `phonon.ts`, and one entry here. The first is the usual one. */
 export const ENGINES: Record<string, VoiceEngine> = { phonon: PHONON };
+
+/** What is needed to speak in this voice: the model that listens is the same for all. */
+export const filesFor = (engine: string, voice: string): WantedFile[] => [
+  EAR_FILE,
+  ...ENGINES[engine]!.files(voice).map((file) => ({ ...file, path: `${engine}/${file.path}` })),
+];

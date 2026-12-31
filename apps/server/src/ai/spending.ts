@@ -81,6 +81,8 @@ export class Spending {
       maxUsd: number;
       /** For what is free, and still takes much of this server. */
       mostPerDay?: number;
+      /** Then `mostPerDay` counts letters and not calls. */
+      letters?: number;
     },
   ): Promise<Reservation> {
     const id = newId("tsk");
@@ -113,8 +115,17 @@ export class Spending {
       if (call.mostPerDay !== undefined) {
         const mine = and(eq(usage.ownerId, context.ownerId), eq(usage.provider, call.provider));
         const lately = gte(usage.createdAt, sql`now() - interval '1 day'`);
-        if ((await tx.$count(usage, and(mine, lately))) >= call.mostPerDay) {
-          const message = `You can make ${call.mostPerDay} free ${call.provider === "server" ? "pictures" : "voices"} in 24 hours. Try again later, or choose another model.`;
+        const letters = sql<number>`coalesce(sum((${usage.units} ->> 'characters')::int), 0)`;
+        const [had] = await tx
+          .select({ count: call.letters ? letters.mapWith(Number) : count() })
+          .from(usage)
+          .where(and(mine, lately));
+        if (had!.count + (call.letters ?? 1) > call.mostPerDay) {
+          const most = call.mostPerDay.toLocaleString("en");
+          const what = call.letters
+            ? `The free voices say ${most} letters in 24 hours for each person.`
+            : `You can make ${most} free pictures in 24 hours.`;
+          const message = `${what} Try again later, or choose another model.`;
           throw new AppError(429, "daily_limit", message);
         }
       }
@@ -146,6 +157,7 @@ export class Spending {
         paidBy: call.paidBy,
         status: "reserved",
         costUsd: call.maxUsd,
+        ...(call.letters && { units: { characters: call.letters } }),
       });
     });
     return this.resume(id);

@@ -24,7 +24,7 @@ import { PermanentError } from "../jobs/queue.ts";
 import { convert, isSeeThrough } from "../media/convert.ts";
 import { type Ffmpeg, FfmpegError } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
-import { directedLines, forEleven, wordsHeard } from "../speech/directions.ts";
+import { directedLines, forEleven, withoutDirections, wordsHeard } from "../speech/directions.ts";
 import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
 import { isNotEnglish } from "../speech/english.ts";
 import { voiceMaker } from "../speech/free-voice.ts";
@@ -444,7 +444,7 @@ export class Generate {
     const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
     const aDay: Partial<Record<string, number>> = {
       server: config.LOCAL_PICTURES_A_DAY,
-      "server-voice": config.LOCAL_VOICES_A_DAY,
+      "server-voice": config.LOCAL_VOICE_LETTERS_A_DAY,
     };
     const { id: usageId } = await spending.reserve(context, {
       provider: model.provider,
@@ -452,6 +452,7 @@ export class Generate {
       paidBy,
       maxUsd: mostUsd,
       mostPerDay: aDay[model.provider],
+      ...(model.provider === "server-voice" && { letters: unitsOf(request).characters }),
     });
     const about = { request, ...(checked && { checked }), context: rest };
     return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
@@ -774,7 +775,7 @@ export class Generate {
     if (sent.length > model.maxPrompt) {
       refuse(`${label} takes up to ${model.maxPrompt.toLocaleString("en")} characters.`);
     }
-    if (model.kind === "voice" && !directedLines(input.prompt).length) {
+    if (model.kind === "voice" && !/[\p{L}\p{N}]/u.test(withoutDirections(said))) {
       refuse("There are no words to say.");
     }
     const problem = problemWithRoles(model, input);

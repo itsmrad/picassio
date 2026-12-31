@@ -98,9 +98,10 @@ and costs less than a cent. This does not work in the Docker image yet.
 
 The server speaks English itself, for free and without a key. It is used when a person has no key for a voice
 service. The first voice downloads 160 MB, once. One line is spoken at a time, on 1 to 2 processor cores,
-with about 1 GB of memory, and people take turns. Each person can make 500 lines in 24 hours: change that with
-`LOCAL_VOICES_A_DAY`, or turn the voices off with `LOCAL_VOICES=false`. The check for real people still
-needs a key for Anthropic, OpenAI, or Google Gemini. Other languages need a voice service.
+with about 1 GB of memory, and people take turns. Each person has 50,000 letters in 24 hours, about an hour
+of speech: change that with `LOCAL_VOICE_LETTERS_A_DAY`, or turn the voices off with `LOCAL_VOICES=false`.
+The check for real people still needs a key for Anthropic, OpenAI, or Google Gemini. Other languages need a
+voice service.
 
 ## More workers
 

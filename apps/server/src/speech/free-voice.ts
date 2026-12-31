@@ -7,10 +7,10 @@ import type { Maker } from "../generate/maker.ts";
 import { line, withMemory } from "../generate/on-server.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import { withoutDirections } from "./directions.ts";
-import { ENGINES, type VoiceEngine } from "./engines.ts";
+import { ENGINES, filesFor, type VoiceEngine } from "./engines.ts";
 import { fetchFiles } from "./fetch-files.ts";
 import { finishVoice } from "./finish.ts";
-import { EAR_FILE, misheard, wordsFromLetters } from "./letters.ts";
+import { misheard, wordsFromLetters } from "./letters.ts";
 import { join as joinSounds, lengthMs, type Pcm } from "./pcm.ts";
 import type { Said, Wish } from "./voice-child.ts";
 import { saidBy } from "./voices.ts";
@@ -59,8 +59,11 @@ export function voiceMaker(folder: string, ffmpeg: Ffmpeg, speaker?: Speaker): M
       const getReady = async () => {
         if (speaker) return;
         const tell = (message: string, done = 0) => progress(done * 0.5, message);
-        const files = [EAR_FILE, ...engine.files(request.voice!)];
-        await fetchFiles(folder, files, { what: "voice", signal, say: tell });
+        await fetchFiles(folder, filesFor(id, request.voice!), {
+          what: "voice",
+          signal,
+          say: tell,
+        });
       };
       // Its voices speak English, whatever the text looks like.
       const { language = "en" } = request.params;

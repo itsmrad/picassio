@@ -28,7 +28,7 @@ export interface Said {
 }
 
 const models = Promise.all([
-  ENGINES[engine]!.load(folder),
+  ENGINES[engine]!.load(join(folder, engine)),
   InferenceSession.create(join(folder, "ear.onnx"), {
     intraOpNumThreads: EAR_THREADS,
     logSeverityLevel: 3,
