@@ -35,6 +35,7 @@ import { type AssetFiles, assets, jobs, projects, shares, styleExamples } from "
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
+import { TAKE_JOB } from "../films/store.ts";
 import { type Jobs, ofKind } from "../jobs/queue.ts";
 import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
 import { shownAsset } from "../shown.ts";
@@ -504,7 +505,7 @@ export class Assets {
       await this.update(assetId, { deletedAt: new Date() });
       // Or its download or previews would go on to their end, and keep one of the person's places.
       const isItsOwn = sql`${jobs.payload} ->> 'assetId' = ${assetId}`;
-      const kinds = or(eq(jobs.type, LINK_JOB), ofKind("asset.ingest"));
+      const kinds = or(inArray(jobs.type, [LINK_JOB, TAKE_JOB]), ofKind("asset.ingest"));
       await this.jobs.cancelAll(asset.ownerId, kinds, isItsOwn);
       return;
     }

@@ -574,6 +574,82 @@ export const comments = pgTable(
   ],
 );
 
+// Films ---------------------------------------------------------------------------------------
+
+/** One shot of a film as it is being written. */
+export interface FilmShot {
+  /** A short name, the same for every version of it. */
+  id: string;
+  /** What is said while it is seen. */
+  line?: string;
+  /** The file that says it. */
+  voice?: string;
+  /** How long it is, when nobody speaks and reading its line does not decide. */
+  seconds?: number;
+  /** What is in the picture: styles, elements, and a script. */
+  page: string;
+  /** Which version of it the model has looked at, and one small picture of that, a JPEG in base64. */
+  seen?: string;
+  picture?: string;
+  /** Which version of it was put on the timeline last. */
+  placed?: string;
+}
+
+/** Films whose shots are pages that a model writes. Here is the draft, and on the timeline the videos. */
+export const films = pgTable(
+  "films",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    shape: text("shape").$type<"9:16" | "16:9">().notNull(),
+    /** What every shot begins with: the figures that come back, so that they look the same each time. */
+    shared: text("shared").notNull().default(""),
+    shots: jsonb("shots").$type<FilmShot[]>().notNull(),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [uniqueIndex("films_name").on(t.projectId, t.name)],
+);
+
+/**
+ * One shot as it was filmed. Rows never change, so that undo, which brings back the video, also
+ * brings back what it was made from.
+ */
+export const filmTakes = pgTable(
+  "film_takes",
+  {
+    id: text("id").primaryKey(),
+    filmId: text("film_id")
+      .notNull()
+      .references(() => films.id, { onDelete: "cascade" }),
+    shotId: text("shot_id").notNull(),
+    /** The video. It is there from the start, and gets ready like an upload. */
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+    hash: text("hash").notNull(),
+    made: jsonb("made")
+      .$type<
+        Pick<FilmShot, "line" | "voice" | "seconds" | "page"> & {
+          shape: "9:16" | "16:9";
+          shared: string;
+          /** In seconds, as the times of the words are. */
+          duration: number;
+          words: { text: string; from: number; to: number }[];
+        }
+      >()
+      .notNull(),
+    createdAt,
+  },
+  (t) => [
+    index("film_takes_film").on(t.filmId, t.createdAt),
+    index("film_takes_asset").on(t.assetId),
+  ],
+);
+
 // Chat ----------------------------------------------------------------------------------------
 
 export const chats = pgTable(

@@ -462,6 +462,32 @@ sign-in of the computer.
   an answer that was interrupted goes on.
 - Codex sends each paragraph when it is finished, so its text does not appear word by word.
 
+## Films
+
+A film is moving pictures from nothing. The model writes each shot as a small web page, HyperFrames films it
+picture by picture on the user's own computer, and the video becomes an ordinary clip. It is free.
+
+- `films` holds the draft: the lines and pages of all shots, and `shared`, with the figures that are seen in
+  several shots. `film_takes` holds each version that was filmed, with all it was made from. A take never
+  changes. The timeline says which one is shown, so undo needs nothing of its own: `findFilm` goes on from the
+  take that is on the timeline.
+- The tools are in `agent/tools/films.ts`. `film_guide` gives the pages of `apps/server/films/guide/`, some
+  copied (NOTICES.md) and some from the image, in our words (`films/guide.ts`). `film_write` saves lines and
+  pages. `film_look` shows six pictures of each shot, what the renderer found, and all shots beside each other.
+  `film_render` films only what is new, refuses what the model has not seen, and swaps the file of a clip in its
+  place, so cuts and effects stay.
+- A shot is as long as its voice, or as its line takes to read. The page asks `film.at("word")` for the second
+  of a word. `films/image/film.js` is all that a page has ready. Pictures are made out of order, so each may
+  depend on its second only.
+- `films/locked.ts` is the only way to run a page: a container without network, rights, or a place to write,
+  which can read the folder of one shot. The video comes out through stdout, with a largest size and a time
+  limit. There is no other way when Docker is missing: the tools say what to do before anything is written.
+- `film.take` jobs film, up to four at once, with the time that is left in their message.
+- Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`.
+- `scripts/install-films` builds the image. Its packages are pinned in `apps/server/films/image/`. Raise the
+  version there when anything in that folder changes. `FILMS=1 npx vitest run apps/server/test/films-locked.test.ts`
+  tests hostile pages and licences in the real container.
+
 ## API keys
 
 A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
@@ -560,7 +586,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
+| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports`, `films`, `film_takes` | With the `user` row, or its projects |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
@@ -618,4 +644,5 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
-- The server does not run code written by a model. Anything that must goes to an outside sandbox.
+- Code written by a model runs in one place only: the locked container of films (see Films). Never in the
+  server's own process, and never in our web app.

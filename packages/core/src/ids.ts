@@ -23,7 +23,9 @@ export const newId = (
     | "bdg"
     | "cht"
     | "msg"
-    | "rec",
+    | "rec"
+    | "flm"
+    | "tak",
 ) => `${prefix}_${make()}`;
 
 /** The name of a project until a person or a finished video gives it one. */

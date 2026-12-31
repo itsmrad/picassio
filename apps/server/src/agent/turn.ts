@@ -83,6 +83,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       budget,
       waitsForYes: plan?.status === "open",
     });
+    session.tell = (text) => answer.toolTells(text);
     await answer.start();
     const exportsOf = (exports: Job[]) =>
       exports.map((e) => exportOf(session!, e.payload.settings as ExportSettings));
@@ -402,6 +403,8 @@ class Answer {
   private sending: Promise<unknown> = Promise.resolve();
   private saving: NodeJS.Timeout | undefined;
   private inText = false;
+  /** Of tools that are saying how far they are. */
+  private readonly titles = new Map<string, string>();
 
   constructor(services: Services, chat: Chat, message: ChatMessage) {
     this.services = services;
@@ -473,12 +476,23 @@ class Answer {
     await this.saveStep(this.parts.length - 1);
   }
 
+  /** What the tool that is at work is doing now. Its own title comes back when it ends. */
+  async toolTells(title: string) {
+    const at = this.parts.findLastIndex((p) => p.type === "tool" && p.status === "running");
+    const part = this.parts[at];
+    if (part?.type !== "tool" || part.title === title) return;
+    this.titles.set(part.id, this.titles.get(part.id) ?? part.title);
+    part.title = title;
+    await this.saveStep(at);
+  }
+
   async toolEnded(id: string, status: "done" | "failed", { text, said, offer }: ToolResult) {
     const at = this.parts.findIndex((p) => p.type === "tool" && p.id === id);
     const part = this.parts[at];
     if (part?.type !== "tool" || part.status !== "running") return;
     const more = { ...(said && { said }), ...(offer && { offer }) };
-    Object.assign(part, { status, summary: text.slice(0, 4000), ...more });
+    const title = this.titles.get(id) ?? part.title;
+    Object.assign(part, { status, title, summary: text.slice(0, 4000), ...more });
     await this.saveStep(at);
   }
 
@@ -486,7 +500,8 @@ class Answer {
     const { code, message } = explain(error);
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
     // Making something fails for reasons that only the person can put right.
-    if (part?.type === "tool" && part.name === "generate_media" && code !== "review_first") {
+    const makes = part?.type === "tool" && /^(generate_media|film_)/.test(part.name);
+    if (makes && code !== "review_first" && code !== "not_seen") {
       part.why = message.split("\n")[0]!;
     }
     const cause = causeOf(error);

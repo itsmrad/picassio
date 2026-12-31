@@ -1,0 +1,55 @@
+// 3D for a shot, as `film.space`. Loaded after film.js.
+import * as THREE from "three";
+import { bubbles } from "./bubbles.js";
+import { makeOctopus } from "./octopus.js";
+import { makePost } from "./post.js";
+import { noiseTexture, seeded, smooth } from "./seeded.js";
+import { snow, WATER, waterBackground } from "./water.js";
+
+const { film } = window;
+window.THREE = THREE;
+
+/**
+ * `start` builds the scene once, and gives back what moves it: a function of the second. One last pass
+ * adds glow, softens edges, and grades. With `sea`, there is deep water around, with light from above.
+ */
+film.space = (place, start, { sea = false, glow = 1, sharp = 1 } = {}) => {
+  const canvas = film.canvasIn(place, sharp);
+  const { width, height } = canvas;
+  const renderer = new THREE.WebGLRenderer({ canvas, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height, false);
+  // The last pass turns light into colours.
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.autoClear = false;
+  const uniforms = {
+    uT: { value: 0 },
+    uNoise: { value: noiseTexture() },
+    uFog: { value: 6 },
+    uRush: { value: 0 },
+    uPx: { value: height / 1920 },
+  };
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(33, width / height, 0.1, 100);
+  camera.position.set(0, 0, 9.4);
+  if (sea) scene.add(waterBackground(uniforms), snow(uniforms));
+  const add = (made, object = made) => {
+    scene.add(object);
+    return made;
+  };
+  const move = start({
+    ...{ THREE, scene, camera, uniforms, WATER, seeded, smooth },
+    octopus: (jets) => {
+      const made = makeOctopus(uniforms, jets);
+      return add(made, made.group);
+    },
+    bubbles: (jets, each) => add(bubbles(uniforms, jets, each)),
+  });
+  const post = makePost(renderer, width, height, uniforms, { sea, bloom: glow });
+  film.draw((t) => {
+    uniforms.uT.value = t;
+    move?.(t);
+    camera.updateMatrixWorld();
+    post.render(scene, camera, Math.round(t * 30));
+  });
+};

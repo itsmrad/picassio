@@ -1,0 +1,176 @@
+import { execFile } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { pino } from "pino";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { loadConfig } from "../src/env.ts";
+import { filesOf } from "../src/films/index-page.ts";
+import { besideEachOther, filmShot, imageFile, lookAtShot } from "../src/films/locked.ts";
+import { until } from "./helpers.ts";
+
+const IMAGE = join(import.meta.dirname, "../films/image");
+const NAME = `picassio-films:${JSON.parse(readFileSync(join(IMAGE, "package.json"), "utf8")).version}`;
+
+test("the film image gets only what was chosen, and no GSAP", () => {
+  const lock = readFileSync(join(IMAGE, "bun.lock"), "utf8");
+  expect(
+    Object.keys(JSON.parse(readFileSync(join(IMAGE, "package.json"), "utf8")).dependencies),
+  ).toEqual(["animejs", "hyperframes", "playwright", "three"]);
+  expect(lock).not.toMatch(/^ {4}"(@gsap\/.*|gsap|remotion|@remotion\/.*)":/m);
+});
+
+/** With the real container: scripts/install-films, then FILMS=1. */
+describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
+  vi.setConfig({ testTimeout: 150_000 });
+  const folder = mkdtempSync(join(tmpdir(), "picassio-test-films-"));
+  const config = loadConfig({ NODE_ENV: "test", DATA_DIR: folder });
+  const needs = { config, log: pino({ level: "silent" }) };
+  const docker = async (...args: string[]) =>
+    (await promisify(execFile)(config.FILMS_DOCKER, args, { maxBuffer: 1e8 })).stdout;
+  /** What reached this computer from inside. */
+  const reached: string[] = [];
+  const listener = createServer(({ url }, response) => {
+    reached.push(url!);
+    response.end("hello");
+  });
+  let port: number;
+  let bridge: string;
+  beforeAll(async () => {
+    await new Promise<void>((done) => listener.listen(0, "0.0.0.0", done));
+    port = (listener.address() as { port: number }).port;
+    const gateway = "{{(index .IPAM.Config 0).Gateway}}";
+    bridge = (await docker("network", "inspect", "bridge", "--format", gateway)).trim();
+  });
+  afterAll(() => {
+    listener.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  let count = 0;
+  function folderOf(files: Record<string, string | Buffer>) {
+    const path = join(folder, `shot-${count++}`);
+    mkdirSync(join(path, "compositions"), { recursive: true });
+    for (const [name, data] of Object.entries(files)) writeFileSync(join(path, name), data);
+    for (const part of [folder, path, join(path, "compositions")]) chmodSync(part, 0o755);
+    return path;
+  }
+  const words = [{ text: "Hearts", from: 0.2, to: 0.6 }];
+  const shotOf = (page: string) =>
+    folderOf(filesOf({ shape: "9:16", duration: 1, words, shared: "", page }));
+  const lookAt = (page: string, signal?: AbortSignal) =>
+    lookAtShot(needs, shotOf(page), [0.1, 0.3, 0.5, 0.7], signal);
+  /** What a page could find out, which it says as errors, because those are reported. */
+  const told = (checked: string) =>
+    [...checked.matchAll(/PROBE ([^"\\]*)/g)].map(([, text]) => text);
+
+  test("a page is looked at and filmed, with all that the guide promises", async () => {
+    const page = `<style>.big{position:absolute;left:200px;top:400px;font:900 190px "Archivo Black";color:#fff}</style>
+<div id="ground"></div><div id="sea"></div><svg width="1080" height="1920" style="position:absolute"><circle r="99"/></svg><div id="dots"></div><div class="big">3</div>
+<script>
+film.paint("#ground", "vec3 paint(vec2 p){ return vec3(.1,.2,.4)*clouds(p*3.+more); }", (t) => ({ more: t }));
+film.canvas("#dots", (pen, t) => pen.fillRect(t * 99, 9, 99, 99));
+film.space("#sea", ({ octopus, bubbles }) => { const octo = octopus([0]); bubbles([0]); return (t) => octo.pose(t); }, { sea: true });
+film.timeline().add(".big", { opacity: [0, 1], duration: 200 }, film.at("hearts") * 1000);
+film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t, [[0, 0], [1, 540, "over"]]) + film.spring(t) + film.wander(t)));
+</script>`;
+    const { checked, sheet, small } = await lookAt(page);
+    expect(JSON.parse(checked).runtime.findings).toEqual([]);
+    expect(sheet.length).toBeGreaterThan(50_000);
+    const both = folderOf({ "001.jpg": small, "002.jpg": small });
+    const strip = await besideEachOther(needs, both, { count: 2, columns: 8 });
+    expect(strip.length).toBeGreaterThan(10_000);
+    const shares: number[] = [];
+    const path = join(folder, "film.mp4");
+    const still = page.replace(/film\.space.*\n/, "");
+    const signal = new AbortController().signal;
+    await filmShot(needs, shotOf(still), path, { signal, progress: (s) => shares.push(s) });
+    expect(readFileSync(path).subarray(4, 8).toString()).toBe("ftyp");
+    expect(shares.at(-1)).toBe(1);
+  });
+
+  test.concurrent("a page reaches no network and no file of this computer", async () => {
+    const { checked } =
+      await lookAt(`<img src="http://${bridge}:${port}/picture"><iframe src="file:///etc/passwd"></iframe>
+<script>for (const url of ["http://${bridge}:${port}/bridge", "http://127.0.0.1:${port}/here", "http://169.254.169.254/latest/",
+"https://example.com/", "file:///etc/passwd", "/..%2f..%2f..%2fetc%2fpasswd", "/%2e%2e/%2e%2e/etc/passwd", "/proc/self/environ"])
+fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HOME=/.test(x) ? "READ " : "nothing ") + url), () => console.error("PROBE blocked " + url));</script>`);
+    expect(told(checked).length).toBeGreaterThan(0);
+    expect(told(checked).join("\n")).not.toContain("READ");
+    expect(reached).toEqual([]);
+  });
+
+  test.concurrent("a page that never ends, or takes all memory, is stopped", async () => {
+    const pages = [
+      ["<script>while (true) {}</script>", "too long|could not be opened|no picture"],
+      [
+        "<script>const keep = []; for (;;) keep.push(new Uint8Array(2 ** 28).fill(7));</script>",
+        "too much memory|too long|could not be opened|no picture",
+      ],
+      [
+        `<script>const u = URL.createObjectURL(new Blob(["for(;;){}"])); for (let i = 0; i < 3000; i++) new Worker(u);</script>`,
+        "",
+      ],
+    ] as const;
+    for (const [page, why] of pages) {
+      const ended = await lookAt(page).then(
+        () => "",
+        (error: Error) => error.message,
+      );
+      if (why) expect(ended).toMatch(new RegExp(why));
+    }
+  });
+
+  test("whoever gets out of the browser has no rights, and can write nowhere that stays", async () => {
+    const status = await imageFile(needs, "../../proc/self/status");
+    expect(status).toMatch(/^Uid:\s+10001\s/m);
+    expect(status).toMatch(/^CapEff:\s+0+$/m);
+    expect(status).toMatch(/^NoNewPrivs:\s+1$/m);
+    expect(status).toMatch(/^Seccomp:\s+2$/m);
+    const mounts = await imageFile(needs, "../../proc/self/mountinfo");
+    expect(mounts).toMatch(/ \/ \/ ro[, ]/);
+    expect(await imageFile(needs, "../../proc/net/dev")).not.toMatch(/eth|ens/);
+  });
+
+  test("everything in the image may be handed on, and GSAP is not there", async () => {
+    const list = `const fs = require("fs"), all = [];
+const walk = (dir) => { for (const name of fs.readdirSync(dir)) {
+  const at = dir + "/" + name;
+  if (name.startsWith("@")) walk(at);
+  else if (fs.existsSync(at + "/package.json")) {
+    const { name, license } = JSON.parse(fs.readFileSync(at + "/package.json"));
+    all.push([name, license]);
+    if (fs.existsSync(at + "/node_modules")) walk(at + "/node_modules");
+  } } };
+walk("/opt/films/node_modules"); console.log(JSON.stringify(all));`;
+    const inImage = (program: string, ...args: string[]) =>
+      docker("run", "--rm", "--network", "none", "--entrypoint", program, NAME, ...args);
+    const packages: [string, string][] = JSON.parse(await inImage("node", "-e", list));
+    expect(packages.length).toBeGreaterThan(50);
+    const free = ["MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "CC0-1.0"];
+    // Read as it is, as a library of its own.
+    const known = ["@img/sharp-libvips-linux-x64", "@img/sharp-libvips-linux-arm64"];
+    const others = packages.filter(([n, l]) => !free.includes(l) && !known.includes(n));
+    expect(others).toEqual([]);
+    const find = `find / -xdev \\( -iname 'gsap*.min.js' -o -iname 'gsap@*' -o -iname 'gsap' -o -iname 'MotionPathPlugin*' -o -iname 'CustomEase*' -o -path '*hyperframes/dist/studio' \\) 2>/dev/null
+grep -rlE 'Copyright.{0,40}GreenSock' /opt/films 2>/dev/null; true`;
+    expect(await inImage("sh", "-c", find)).toBe("");
+  });
+
+  test("a shot that nobody waits for any more is stopped", async () => {
+    const names = async () =>
+      (await docker("ps", "--all", "--filter", "name=picassio-film-", "--format", "{{.Names}}"))
+        .split("\n")
+        .filter(Boolean);
+    const others = await names();
+    const stop = new AbortController();
+    const looking = lookAt("<script>while (true) {}</script>", stop.signal);
+    looking.catch(() => {});
+    const mine = await until(async () => (await names()).find((n) => !others.includes(n)));
+    stop.abort();
+    await expect(looking).rejects.toThrow();
+    expect(await names()).not.toContain(mine);
+  });
+});

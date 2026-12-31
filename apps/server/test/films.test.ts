@@ -1,0 +1,235 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Clip, clipEnd } from "@picassio/core";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { EditSession } from "../src/agent/session.ts";
+import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
+import { registerFilmJobs } from "../src/films/job.ts";
+import { registerMediaJobs } from "../src/media/index.ts";
+import { testServer, until } from "./helpers.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+/** Films from the first word to the timeline, with a Docker that we stand in for. */
+const DOCKER = join(import.meta.dirname, "fake-docker.mjs");
+let server: Awaited<ReturnType<typeof testServer>>;
+let ownerId: string;
+const folder = mkdtempSync(join(tmpdir(), "picassio-test-docker-"));
+const log = join(folder, "log");
+
+beforeAll(async () => {
+  server = await testServer({ FILMS_DOCKER: DOCKER });
+  ownerId = (await server.signUp("ana")).userId;
+  registerMediaJobs(server.services);
+  registerFilmJobs(server.services);
+  await server.services.jobs.start(3);
+}, 60_000);
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  vi.stubEnv("FAKE_DOCKER_LOG", log);
+  rmSync(log, { force: true });
+  server.services.config.FILMS_DOCKER = DOCKER;
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await server.close();
+  rmSync(folder, { recursive: true });
+});
+
+/** How many shots were filmed since the test began. */
+const timesFilmed = () =>
+  readFileSync(log, "utf8")
+    .split("\n")
+    .filter((line) => line.includes('"film"')).length;
+
+const newProject = async () => (await server.services.projects.create(ownerId, "Sea")).id;
+
+/** One message of a chat: its edits are undone together. */
+async function message(projectId: string) {
+  const session = await EditSession.open(server.services, {
+    ...{ ownerId, projectId, groupId: crypto.randomUUID() },
+  });
+  const run = (name: string, input: object = {}): Promise<ToolResult> => {
+    const tool = agentTools(server.services).find((t) => t.name === name)!;
+    return tool.run(session, tool.input.parse(input), new AbortController().signal);
+  };
+  const clips = <T extends Clip["type"]>(role: string, type: T) =>
+    session.doc.tracks
+      .filter((track) => track.role === role)
+      .flatMap((track) => track.clips)
+      .filter((clip): clip is Extract<Clip, { type: T }> => clip.type === type);
+  const shots = () => clips("main", "video");
+  return { session, run, clips, shots };
+}
+
+const page = (colour: string) => `<div class="${colour}"></div>`;
+const SHOTS = [
+  { id: "one", line: "An octopus has three hearts.", page: page("red") },
+  { id: "two", line: "Two of them feed the gills.", page: page("green") },
+  { id: "three", line: "The third one stops when it swims.", page: page("blue") },
+];
+
+async function filmed() {
+  const projectId = await newProject();
+  const first = await message(projectId);
+  await first.run("film_write", { shots: SHOTS });
+  await first.run("film_look");
+  const { text } = await first.run("film_render");
+  expect(text).toContain("All shots are there");
+  return { projectId, ...first };
+}
+
+test("a film gets from its lines to the timeline, with its shots in order and its words as captions", async () => {
+  const projectId = await newProject();
+  const { run, shots, clips, session } = await message(projectId);
+  expect((await run("film_guide")).text).toContain("# How to make a film");
+
+  const { text } = await run("film_write", { shots: SHOTS });
+  expect(text).toMatch(/1\. one: .*Words begin at: An 0\.1, octopus 0\.\d/);
+  await expect(run("film_render")).rejects.toThrow("You have not seen these as they are now");
+  const seen = await run("film_look", { pages: true });
+  expect(seen.text).toContain(`<page shot="two">\n${page("green")}`);
+  // Each shot, and all of them beside each other.
+  expect(seen.images).toHaveLength(4);
+  await run("film_render");
+
+  expect(shots().map(({ name }) => name)).toEqual(["one", "two", "three"]);
+  expect(shots().map(({ startMs }) => startMs)).toEqual([0, ...shots().slice(0, 2).map(clipEnd)]);
+  expect(session.doc.canvas).toMatchObject({ width: 1080, height: 1920, fps: 30 });
+  const words = clips("captions", "caption").flatMap(({ words }) => words.map(({ text }) => text));
+  expect(words.join(" ")).toBe(SHOTS.map(({ line }) => line).join(" "));
+  expect(timesFilmed()).toBe(3);
+  expect((await run("film_render")).text).toContain("on the timeline as they are now");
+});
+
+test("a changed shot is filmed alone, and keeps its place, cuts, and effects; undo brings the old one back", async () => {
+  const { projectId } = await filmed();
+  const user = await message(projectId);
+  const [, two] = user.shots();
+  const cut = {
+    ...({ type: "clip.trim", clipId: two!.id, edge: "start", ripple: "all" } as const),
+    toMs: two!.startMs + 400,
+  };
+  const look = {
+    type: "clip.update",
+    clipId: two!.id,
+    patch: { color: { contrast: 0.3 } },
+  } as const;
+  await user.session.edit("Cut and look", [cut, look]);
+  const before = user.shots();
+
+  rmSync(log);
+  const darker = await message(projectId);
+  await darker.run("film_write", {
+    shots: [{ id: "two", change: [{ find: "green", replace: "black" }] }],
+  });
+  await darker.run("film_look");
+  await darker.run("film_render");
+  expect(timesFilmed()).toBe(1);
+  const after = darker.shots();
+  expect(after[1]!.assetId).not.toBe(before[1]!.assetId);
+  expect(after).toEqual(before.map((clip, i) => ({ ...clip, assetId: after[i]!.assetId })));
+  expect([after[0]!.assetId, after[2]!.assetId]).toEqual([before[0]!.assetId, before[2]!.assetId]);
+
+  const back = await message(projectId);
+  await back.session.undo();
+  expect(back.shots()).toEqual(before);
+  // The page is the old one again too, and it needs no new filming.
+  const { text } = await back.run("film_look", { shots: ["two"], pages: true });
+  expect(text).toContain(page("green"));
+  rmSync(log);
+  await back.run("film_render");
+  expect(() => timesFilmed()).toThrow();
+});
+
+test("a longer line makes room for itself, and a new shot goes between its neighbours", async () => {
+  const { projectId, shots } = await filmed();
+  const before = shots();
+  const next = await message(projectId);
+  await next.run("film_write", {
+    shots: [
+      { id: "two", line: "Two of them do nothing all day but feed the two gills, beat by beat." },
+      { id: "extra", line: "And its blood is blue.", page: page("navy") },
+    ],
+    order: ["one", "extra", "two", "three"],
+  });
+  await next.run("film_look");
+  await next.run("film_render");
+  const after = next.shots();
+  expect(after.map(({ name }) => name)).toEqual(["one", "extra", "two", "three"]);
+  expect(after[2]!.durationMs).toBeGreaterThan(before[1]!.durationMs + 500);
+  for (const [i, clip] of after.slice(1).entries()) expect(clip.startMs).toBe(clipEnd(after[i]!));
+  const captions = next.clips("captions", "caption");
+  expect(captions.flatMap(({ words }) => words.map(({ text }) => text)).join(" ")).toBe(
+    "An octopus has three hearts. And its blood is blue. Two of them do nothing all day but feed the two gills, beat by beat. The third one stops when it swims.",
+  );
+});
+
+test("a line that is spoken decides the length of its shot, and its voice lies under it", async () => {
+  const projectId = await newProject();
+  const { assets, ffmpeg, config } = server.services;
+  const path = join(config.DATA_DIR, "line.wav");
+  await ffmpeg.run(["-f", "lavfi", "-i", "sine=d=2.5", path]);
+  const file = { name: "Line", mime: "audio/wav", kind: "audio" } as const;
+  const { id } = await assets.create({
+    ...{ ...file, ownerId, projectId, status: "uploading", source: "upload" },
+  });
+  await assets.ingest(await assets.get(id, ownerId), path);
+  await until(async () => (await assets.get(id, ownerId)).status === "ready", 30_000);
+
+  const { run, shots, clips, session } = await message(projectId);
+  await run("film_write", {
+    shots: [{ ...SHOTS[0]!, voice: session.assets.of(id) }, SHOTS[1]!],
+  });
+  await run("film_look");
+  await run("film_render");
+  const [voice] = clips("voice", "audio");
+  expect(voice).toMatchObject({ assetId: id, startMs: 100, durationMs: 2500 });
+  expect(shots()[0]!.durationMs).toBeGreaterThanOrEqual(2600);
+  expect(shots()[1]!.startMs).toBe(clipEnd(shots()[0]!));
+  // It is heard, so only the other line is read.
+  expect(clips("captions", "caption").every(({ startMs }) => startMs >= shots()[1]!.startMs)).toBe(
+    true,
+  );
+});
+
+test("a mistake in one shot does not stop the others, and the answer says what to do", async () => {
+  const { run, shots } = await message(await newProject());
+  const { text } = await run("film_write", {
+    shots: [
+      SHOTS[0],
+      { ...SHOTS[1], page: "<html></html>" },
+      { ...SHOTS[2], page: `${page("blue")}<!-- too much --><!-- wrong: x is not defined -->` },
+    ],
+  });
+  expect(text).toContain("Shot two: write only what is inside the picture");
+  expect((await run("film_look")).text).toContain("Shot three: error: x is not defined");
+  const answer = await run("film_render");
+  expect(answer.text).toContain("three: It needed too much memory. Draw less in each picture.");
+  expect(shots().map(({ name }) => name)).toEqual(["one"]);
+  const twice = { shots: [{ id: "one", change: [{ find: "d", replace: "a" }] }] };
+  expect((await run("film_write", twice)).text).toContain("Nothing in it was changed");
+});
+
+test("without Docker, nobody writes a word before they are told what to do", async () => {
+  const { run } = await message(await newProject());
+  vi.stubEnv("FAKE_DOCKER", "no image");
+  await expect(run("film_guide")).rejects.toThrow("Run scripts/install-films");
+  vi.stubEnv("FAKE_DOCKER", "stopped");
+  await expect(run("film_guide")).rejects.toThrow("it is not running. Open it, then say go on.");
+  server.services.config.FILMS_DOCKER = "no-such-program";
+  await expect(run("film_guide")).rejects.toThrow("Films need Docker. Install it");
+  await expect(run("film_write", { shots: SHOTS })).rejects.toThrow("Films need Docker");
+});
+
+test("films are only for people on their own computer", () => {
+  const { services } = server;
+  const names = (config: object) =>
+    agentTools({ ...services, config: { ...services.config, ...config } }).map(({ name }) => name);
+  expect(names({})).toContain("film_guide");
+  expect(names({ NODE_ENV: "production" })).not.toContain("film_guide");
+  expect(names({ APP_URL: "https://example.com" }).filter((n) => n.startsWith("film_"))).toEqual(
+    [],
+  );
+});

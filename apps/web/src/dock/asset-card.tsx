@@ -334,29 +334,31 @@ export const SoundPicture = ({ asset }: { asset: Asset }) => (
   </>
 );
 
-/** How far a video from a link is. Only whoever asked for it sees that. */
-const useFetching = ({ id }: Asset, enabled: boolean) =>
+/** How far a video from a link is, or a shot that is being filmed. Only whoever asked for it sees that. */
+const useMaking = ({ id }: Asset, type: "asset.link" | "film.take", enabled: boolean) =>
   useQuery({
     queryKey: ["fetching", id],
-    queryFn: () =>
-      read(api.assets[":id"].jobs.$get({ param: { id }, query: { type: "asset.link" } })),
+    queryFn: () => read(api.assets[":id"].jobs.$get({ param: { id }, query: { type } })),
     enabled,
     refetchInterval: 1000,
   }).data?.[0];
 
-/** Being uploaded, fetched from a link, or prepared. */
+/** Being uploaded, fetched from a link, filmed, or prepared. */
 function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const { remove } = useAssetActions(asset);
   const { isMine } = useRights(asset);
   const Icon = KIND_ICON[asset.kind];
   const projectId = useEditor((s) => s.projectId);
   const fetching = isBeingFetched(asset);
-  const job = useFetching(asset, fetching && isMine);
+  const making = asset.status === "processing" && asset.source === "generated" && !asset.sizeBytes;
+  const job = useMaking(asset, making ? "film.take" : "asset.link", (fetching || making) && isMine);
   const share = upload ? upload.sentBytes / upload.totalBytes : (job?.progress ?? 0);
   const status = fetching
     ? `Getting the video${job ? `, ${Math.floor(share * 100)}%` : ""}`
     : asset.status === "processing"
-      ? "Preparing"
+      ? job?.status === "queued"
+        ? "Waiting to be filmed"
+        : job?.message || "Preparing"
       : upload?.state === "queued"
         ? "Waiting"
         : upload?.state === "offline"
@@ -372,17 +374,26 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
     <li className="min-w-0">
       <Frame>
         <Icon className="absolute inset-0 m-auto size-5 text-text-3" />
-        {(upload || (fetching && job)) && (
+        {(upload || job) && (
           <div className="absolute inset-x-2 bottom-2">
-            <Progress value={share} label={`${fetching ? "Getting" : "Uploading"} ${asset.name}`} />
+            <Progress
+              value={share}
+              label={`${upload ? "Uploading" : making ? "Filming" : "Getting"} ${asset.name}`}
+            />
           </div>
         )}
       </Frame>
       <Caption name={asset.name} detail={<span title={status}>{status}</span>}>
-        {(asset.status === "uploading" || fetching) && isMine && (
+        {(asset.status === "uploading" || fetching || (making && job)) && isMine && (
           <IconButton
             size="sm"
-            label={fetching ? `Stop getting ${asset.name}` : `Cancel upload of ${asset.name}`}
+            label={
+              making
+                ? `Stop filming ${asset.name}`
+                : fetching
+                  ? `Stop getting ${asset.name}`
+                  : `Cancel upload of ${asset.name}`
+            }
             onClick={remove}
           >
             <X />
