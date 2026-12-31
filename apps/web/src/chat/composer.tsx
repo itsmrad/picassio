@@ -3,6 +3,7 @@ import { type RefObject, useState } from "react";
 import { useStore } from "zustand";
 import { useEditor } from "../editor/store.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
+import { CopyText } from "../settings/parts.tsx";
 import { Button } from "../ui/button.tsx";
 import { LimitsLine } from "../ui/limits.tsx";
 import { matches } from "../ui/shortcuts.ts";
@@ -19,6 +20,8 @@ interface Props {
   busy: boolean;
   onStop(): void;
   engines: Engine[];
+  /** Another way to get answers, when none of them can answer. */
+  hint: string | null;
   model: string | undefined;
   onModel(id: string): void;
   mode: Mode;
@@ -47,7 +50,7 @@ function usualCost({ tier, typicalUsd: usd }: Engine) {
 
 /** Where a request is written. The clips selected on the timeline go with it unless removed. */
 export function Composer(props: Props) {
-  const { chat, field, busy, engines, model, mode } = props;
+  const { chat, field, busy, engines, hint, model, mode } = props;
   const { text, added } = useStore(chat, (s) => s.draft);
   const { write, sendDraft } = chat.getState();
   const nameOf = useAttachmentName();
@@ -59,7 +62,7 @@ export function Composer(props: Props) {
     selection.length && selection !== ignored ? [{ type: "clips", clipIds: selection }] : [];
   const attachments = [...selected, ...added];
   const problem = tooLong(text) ?? tooMany(attachments);
-  const unavailable = engines.find((e) => e.id === model)?.unavailable;
+  const { unavailable, command } = engines.find((e) => e.id === model) ?? {};
   // Only Claude Code says how much is left.
   const own = engines.find((e) => e.id === model && e.note && e.tier === "own" && !e.unavailable);
 
@@ -132,8 +135,10 @@ export function Composer(props: Props) {
       {unavailable && (
         <p role="status" className="px-0.5 text-sm text-warn">
           This model cannot answer now. <KeyMessage>{unavailable}</KeyMessage>
+          {engines.every((e) => e.unavailable) && hint && ` ${hint}`}
         </p>
       )}
+      {command && <CopyText label="command" text={command} />}
       <div className="flex items-center gap-0.5">
         <Picker
           label="How to work"

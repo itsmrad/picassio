@@ -15,6 +15,7 @@ import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { menuSurface } from "../ui/menu-items.tsx";
+import { part } from "../ui/part.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { Composer } from "./composer.tsx";
 import { useEdits } from "./edits.ts";
@@ -24,11 +25,13 @@ import { type ChatStore, createChat } from "./store.ts";
 import { suggestions } from "./suggestions.ts";
 import { offerIn, type TurnActions, TurnView } from "./turn.tsx";
 import { type Chat, type Edit, isActive, type Mode, type Turn } from "./types.ts";
+import { type Films, useFilms, waitsForFilms } from "./use-films.ts";
 
 /** Loaded when it is first opened. Most visits only need the conversation. */
 const MakeVideo = lazy(async () => ({
   default: (await import("../runs/make-video.tsx")).MakeVideo,
 }));
+const FilmSetup = part(async () => (await import("./films.tsx")).FilmSetup, null);
 const NO_EDITS: Edit[] = [];
 
 /** The conversation about the open project. */
@@ -121,6 +124,11 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const model = kept && !lostKey ? chosen : usualModel(engines);
   const busy = turns.some(isActive);
   const priced = turns.findLastIndex(offerIn);
+  const isEmpty = useEditor((s) => s.doc.tracks.every((track) => !track.clips.length));
+  const waits = waitsForFilms(turns.at(-1));
+  // Whoever edits footage is not asked about films.
+  const films = useFilms(waits || (isEmpty && !busy));
+  const showFilms = !films?.ready || waits;
   const queries = useQueryClient();
   useEffect(() => {
     // An answer can use up a subscription, or show that it works again.
@@ -194,6 +202,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
         ))}
         {!turns.length && !loading && !error && (
           <Suggestions
+            films={films}
             onVideo={onVideo}
             onPick={(idea) => {
               write({ text: idea });
@@ -203,6 +212,12 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
         )}
       </Log>
       {line}
+      {films && showFilms && (
+        <FilmSetup
+          films={films}
+          onGoOn={() => void chat.getState().send({ text: "Go on", attachments: [], mode, model })}
+        />
+      )}
       <Finished turn={turns.at(-1)} />
       <Waiting chat={chat} busy={busy} />
       {error && (
@@ -222,6 +237,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
         busy={busy}
         onStop={stopAnswer}
         engines={engines.models}
+        hint={engines.hint}
         model={model}
         onModel={(id) => {
           setPicked(id);
@@ -237,7 +253,9 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
 /** The first that can answer, when the usual one has no key. */
 function usualModel({ default: usual, models }: ReturnType<typeof useEngines>) {
   const able = models.filter((m) => !m.unavailable);
-  return able.some((m) => m.id === usual) ? usual : (able[0]?.id ?? usual);
+  // A program on this computer needs no key, so it is the shortest way to a first answer.
+  const next = able[0] ?? models.find((m) => m.tier === "own");
+  return able.some((m) => m.id === usual) ? usual : (next?.id ?? usual);
 }
 
 /** Tells people who cannot see it that the answer they waited for is complete. */
@@ -338,30 +356,45 @@ function Log({ count, children }: { count: number; children: React.ReactNode }) 
   );
 }
 
-function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(): void }) {
+interface SuggestionsProps {
+  films: Films | undefined;
+  onPick(idea: string): void;
+  onVideo(): void;
+}
+function Suggestions({ films, onPick, onVideo }: SuggestionsProps) {
   const doc = useEditor((s) => s.doc);
   // The project itself only knows the files on its timeline.
   const { data: files } = useAssets(useEditor((s) => s.projectId));
   const ideas = suggestions(doc, !!files?.some((file) => file.status === "ready"));
   const empty = doc.tracks.every((t) => !t.clips.length);
+  const idea = (text: string) => (
+    <button
+      type="button"
+      className="w-full rounded-control bg-bg-2 px-3 py-1.5 touch:min-h-11 text-left hover:bg-bg-3"
+      onClick={() => onPick(text)}
+    >
+      {text}
+    </button>
+  );
   return (
     <section aria-label="Suggestions" className="flex flex-col gap-2">
+      {empty && films?.ready && (
+        <>
+          <p className="text-text-2">
+            Ask for a film from nothing. It is free, and 30 seconds of film take about{" "}
+            {films.minutes} minutes here. For example:
+          </p>
+          {idea("30 seconds about why an octopus has three hearts")}
+        </>
+      )}
       <p className="text-text-2">
         {ideas.length
           ? "Ask for a cut, captions, music, or a new look. For example:"
           : "Upload footage, then ask for a cut here. Or start from words:"}
       </p>
       <ul className="flex flex-col gap-1.5">
-        {ideas.map((idea) => (
-          <li key={idea}>
-            <button
-              type="button"
-              className="w-full rounded-control bg-bg-2 px-3 py-1.5 touch:min-h-11 text-left hover:bg-bg-3"
-              onClick={() => onPick(idea)}
-            >
-              {idea}
-            </button>
-          </li>
+        {ideas.map((text) => (
+          <li key={text}>{idea(text)}</li>
         ))}
         {empty && (
           <li>

@@ -9,9 +9,10 @@ import { AppError, PlainError } from "../../errors.ts";
 import { GUIDES, guidePage } from "../../films/guide.ts";
 import { FPS, filesOf, hashOf, inFolder, type Made } from "../../films/index-page.ts";
 import { inWords, STOPPED } from "../../films/job.ts";
-import { AT_ONCE, NoPlace, oneAtATime, WAITS, type Waiting } from "../../films/line.ts";
-import { besideEachOther, lookAtShot, needFilms } from "../../films/locked.ts";
+import { NoPlace, oneAtATime, WAITS, type Waiting } from "../../films/line.ts";
+import { besideEachOther, lookAtShot } from "../../films/locked.ts";
 import { drawingTime, missingIn, problemsIn } from "../../films/report.ts";
+import { needFilms } from "../../films/setup.ts";
 import {
   changeFilm,
   type Film,
@@ -23,6 +24,7 @@ import {
   type Take,
   takesOf,
 } from "../../films/store.ts";
+import { filmingTime, HEAVY, secondsLeft, timeToFilm, usualMinutes } from "../../films/time.ts";
 import { holdsZero } from "../../text.ts";
 import { Draft } from "../draft.ts";
 import { type EditSession, mediaRun } from "../session.ts";
@@ -33,18 +35,12 @@ import { LETTERS_A_SECOND } from "./plan.ts";
 import { defineTool, refuseInReview, type ToolResult } from "./tool.ts";
 import { ASK_EVERY_MS, patienceMs } from "./waiting.ts";
 
-/** Seconds that one picture takes besides its drawing, and the browsers that draw a shot. */
-const [PER_PICTURE, BROWSERS] = [0.2, 2];
-/** Seconds for drawing one picture. More makes a person wait for many minutes. */
-const HEAVY = 1.2;
 const NEVER = new AbortController().signal;
 const MAX_PAGE = 60_000;
 const MOST_SHOTS = 40;
 /** Quiet after a line, and at the end of the film. In seconds. */
 const [AFTER, END] = [0.18, 0.8];
 const LONGEST_SHOT = 30;
-/** From the request to the film. Measured with seven films of 15 to 30 seconds. */
-const NEW_FILM = "A new film takes about 10 to 20 minutes. You can close this page.";
 const PICTURES = 6;
 /** Files of the person that are shown before a film is designed. */
 const MOST_OWN = 6;
@@ -52,6 +48,12 @@ const MOST_OWN = 6;
 const LOOKS_AT_ONCE = 2;
 /** The pictures of the shots are there already, so nobody waits long for all beside each other. */
 const STRIP_WAITS_MS = 10_000;
+
+/** What people read while a new film is made. */
+async function newFilm({ services, options }: EditSession) {
+  const minutes = await usualMinutes(services, options.ownerId);
+  return `30 seconds of film take about ${minutes} minutes. You can close this page.`;
+}
 
 const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
 const Change = z
@@ -75,8 +77,8 @@ export const filmGuide = defineTool({
   async run(session, { page }, signal) {
     const { services, options } = session;
     await mayFilm(session);
-    const text = await guidePage(services, page, waitingOf(session, signal));
-    if (page) return { text, said: `Read the guide: ${page}` };
+    const guide = await guidePage(services, page, waitingOf(session, signal));
+    if (page) return { text: guide, said: `Read the guide: ${page}` };
     // What the person brought decides how the film looks, and the model sees it nowhere else.
     const own = session.library
       .filter((a) => a.projectId === options.projectId && a.source === "upload" && a.files.thumb)
@@ -88,8 +90,8 @@ export const filmGuide = defineTool({
     }));
     const isFirst = !(await listFilms(services, options)).length;
     return {
-      ...{ text, said: "Read how films are made", images: await Promise.all(images) },
-      note: isFirst ? NEW_FILM : undefined,
+      ...{ text: guide, said: "Read how films are made", images: await Promise.all(images) },
+      note: isFirst ? await newFilm(session) : undefined,
     };
   },
 });
@@ -158,7 +160,7 @@ export const filmWrite = defineTool({
         .filter(Boolean)
         .join("\n\n"),
       said: `Wrote ${input.shots.length} ${input.shots.length === 1 ? "shot" : "shots"}`,
-      note: isNew ? NEW_FILM : undefined,
+      note: isNew ? await newFilm(session) : undefined,
     };
   },
 });
@@ -449,8 +451,9 @@ export const filmRender = defineTool({
       if (!left.length || Date.now() > until) break;
       const jobs = await filming(services, options);
       const shots = left.map(({ shot, made }) => {
-        const { progress = 0, startedAt } = jobs.get(takeOf.get(shot.id)!.assetId) ?? {};
-        return { seconds: made.duration, progress, startedAt };
+        const job = jobs.get(takeOf.get(shot.id)!.assetId);
+        const { progress, startedAt } = job ?? { progress: 1 };
+        return { seconds: made.duration, draws: shot.draws, progress, startedAt };
       });
       const wait = neverMore(session, left.length, secondsLeft(shots));
       const toGo = `Filming, ${left.length} ${left.length === 1 ? "shot" : "shots"} left`;
@@ -587,9 +590,6 @@ const waitingOf = ({ options, tell }: EditSession, signal = NEVER) => ({
   waits: () => tell?.(WAITS),
 });
 
-const filmingTime = (seconds: number, draws: number) =>
-  (seconds * FPS * (draws + PER_PICTURE)) / BROWSERS;
-
 const tooHeavy = (seconds: number, draws: number) =>
   `It takes ${draws.toFixed(1)} s to draw one picture, so filming this shot takes ${inWords(filmingTime(seconds, draws))}. Make it lighter before you film it, to less than ${HEAVY} s, as the guide says under "Light work".`;
 
@@ -597,9 +597,7 @@ const tooHeavy = (seconds: number, draws: number) =>
 function howLong(shots: (FilmShot & { seconds: number })[]) {
   const isNew = shots.filter(({ seen, placed }) => !placed || seen !== placed);
   if (!isNew.length) return "Nothing is left to film.";
-  const work = isNew.reduce((sum, s) => sum + filmingTime(s.seconds, s.draws ?? HEAVY), 0);
-  const wait = inWords(work / Math.max(1, Math.min(AT_ONCE, isNew.length)));
-  return `Filming will take ${wait} here: tell the user in one short line before you begin.`;
+  return `Filming will take ${inWords(timeToFilm(isNew))} here: tell the user in one short line before you begin.`;
 }
 
 const lastTold = new WeakMap<EditSession, { shots: number; seconds: number }>();
@@ -610,19 +608,6 @@ export function neverMore(session: EditSession, shots: number, seconds: number |
   const least = last && last.shots >= shots ? Math.min(last.seconds, seconds) : seconds;
   lastTold.set(session, { shots, seconds: least });
   return least;
-}
-
-/** How long all shots still take, as those that are being filmed now show it. */
-export function secondsLeft(
-  shots: { seconds: number; progress: number; startedAt?: Date | null }[],
-  now = Date.now(),
-) {
-  const begun = shots.filter(({ progress, startedAt }) => startedAt && progress > 0.1);
-  if (!begun.length) return undefined;
-  const worked = begun.reduce((sum, { startedAt }) => sum + now - startedAt!.getTime(), 0) / 1000;
-  const filmed = begun.reduce((sum, { seconds, progress }) => sum + seconds * progress, 0);
-  const toFilm = shots.reduce((sum, { seconds, progress }) => sum + seconds * (1 - progress), 0);
-  return (toFilm * (worked / filmed)) / begun.length;
 }
 
 /** One picture of each shot, because a figure that comes back has to be the same figure. */

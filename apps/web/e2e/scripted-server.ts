@@ -50,6 +50,11 @@ echo picassio-progress:20; sleep 2
 `,
   { mode: 0o755 },
 );
+/** Films are not set up here, until somebody presses the button. */
+Object.assign(process.env, {
+  FAKE_DOCKER: "no image",
+  FAKE_DOCKER_BUILT: join(dataDir, "film-image"),
+});
 const services = await createServices(
   loadConfig({
     NODE_ENV: "test",
@@ -59,6 +64,7 @@ const services = await createServices(
     ANTHROPIC_API_KEY: liveKey ?? "scripted",
     PLATFORM_LIMIT_USD: "100",
     YTDLP_PATH: fetchLinks,
+    FILMS_DOCKER: fileURLToPath(new URL("../../server/test/fake-docker.mjs", import.meta.url)),
     ...(process.env.FFMPEG_PATH && { FFMPEG_PATH: process.env.FFMPEG_PATH }),
     ...(process.env.FFPROBE_PATH && { FFPROBE_PATH: process.env.FFPROBE_PATH }),
   }),

@@ -8,6 +8,7 @@ import { AppError, PlainError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { imageName } from "./image-name.ts";
 import { containers, MOST_CORES, MOST_GB, type Waiting } from "./line.ts";
+import { needFilms } from "./setup.ts";
 
 /**
  * Pages that a model wrote run only in here: a container without a network, without rights, and with
@@ -73,6 +74,7 @@ async function textOf(program: string, args: string[]) {
   const { code } = await run(program, args, collect(chunks));
   return { code, text: Buffer.concat(chunks).toString() };
 }
+
 const collect = (chunks: Buffer[]) =>
   new Writable({
     write(chunk, _encoding, done) {
@@ -80,21 +82,6 @@ const collect = (chunks: Buffer[]) =>
       done();
     },
   });
-
-const noFilms = (what: string) => new AppError(503, "no_films", `${what}, then say go on.`);
-/** Says in plain words what a person has to do before films can be made here. */
-export async function needFilms({ config }: Pick<Services, "config">): Promise<{ cores: number }> {
-  const docker = config.FILMS_DOCKER;
-  const { code, text } = await textOf(docker, ["info", "--format", "{{.NCPU}}"]);
-  const cores = Number(text.trim());
-  if (code === undefined) throw noFilms("Films need Docker. Install it, open it");
-  if (code || !cores) throw noFilms("Films need Docker, and it is not running. Open it");
-  const found = await textOf(docker, ["image", "inspect", "--format", "ok", await imageName()]);
-  if (found.code) {
-    throw noFilms("Films are not set up yet. Run scripts/install-films in Picassio's folder once");
-  }
-  return { cores };
-}
 
 /** After a crash, containers go on alone for up to 15 minutes, while their shots are filmed again. */
 export async function removeLeft({ config, log }: Needs) {
@@ -175,7 +162,11 @@ async function alone(
       log.debug({ said }, "what a film container said");
       // Docker's own code, before any page was opened.
       if (code === 125)
-        throw noFilms("Docker could not start the container for films. Start Docker again");
+        throw new AppError(
+          503,
+          "no_films",
+          "Docker could not start the container for films. Start Docker again, then say go on.",
+        );
       const why =
         code === 124
           ? "It took too long. Draw less in each picture"

@@ -5,11 +5,12 @@ import { type Clip, clipEnd } from "@picassio/core";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
-import { neverMore, secondsLeft } from "../src/agent/tools/films.ts";
+import { neverMore } from "../src/agent/tools/films.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
 import { labelOf, removeLeft } from "../src/films/locked.ts";
 import { listFilms } from "../src/films/store.ts";
+import { secondsLeft, timeToFilm } from "../src/films/time.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -362,14 +363,16 @@ test("the server removes the containers that an earlier run left, and only those
 test("without Docker, nobody writes a word before they are told what to do", async () => {
   const { run } = await message(await newProject());
   vi.stubEnv("FAKE_DOCKER", "no image");
-  await expect(run("film_guide")).rejects.toThrow("Run scripts/install-films");
+  await expect(run("film_guide")).rejects.toThrow(
+    'Press "Set up films" in the chat, or run scripts/install-films in Picassio\'s folder. Then say go on.',
+  );
   vi.stubEnv("FAKE_DOCKER", "stopped");
-  await expect(run("film_guide")).rejects.toThrow("it is not running. Open it, then say go on.");
+  await expect(run("film_guide")).rejects.toThrow("it is not running. Open it");
   // Docker answers, but it cannot start anything. That is no mistake of a page.
   vi.stubEnv("FAKE_DOCKER", "cannot start");
   await expect(run("film_guide", { page: "motion" })).rejects.toThrow("Start Docker again");
   server.services.config.FILMS_DOCKER = "no-such-program";
-  await expect(run("film_guide")).rejects.toThrow("Films need Docker. Install it");
+  await expect(run("film_guide")).rejects.toThrow("Films need Docker, which is free. Install it");
   await expect(run("film_write", { shots: SHOTS })).rejects.toThrow("Films need Docker");
 });
 
@@ -387,12 +390,24 @@ test("films are only for people on their own computer", () => {
 });
 
 test("the time that is left counts all shots, also those that nobody films yet", () => {
-  const waiting = { seconds: 4, progress: 0 };
-  expect(secondsLeft([waiting, waiting])).toBeUndefined();
-  // Two seconds of film took 40, so six more take 120, or half of that when two are filmed at once.
-  const begun = { seconds: 4, progress: 0.5, startedAt: new Date(0) };
-  expect(secondsLeft([begun, waiting], 40_000)).toBe(120);
-  expect(secondsLeft([begun, begun, waiting], 40_000)).toBe(80);
+  // One second of film takes 21 s when a picture takes 1.2 s to draw.
+  const waiting = { seconds: 4, draws: 1.2, progress: 0 };
+  expect(timeToFilm([waiting])).toBeCloseTo(84);
+  expect(secondsLeft([waiting])).toBeCloseTo(84);
+  const begun = { ...waiting, progress: 0.5, startedAt: new Date(0) };
+  // As fast as was thought.
+  expect(secondsLeft([begun], 42_000)).toBeCloseTo(42);
+  // Today it is twice as slow, for those that wait too.
+  expect(secondsLeft([begun, waiting], 84_000)).toBeCloseTo(84 + 168);
+  // Two at once take half as long, but never less than the longest shot.
+  expect(secondsLeft([begun, begun, waiting], 42_000)).toBeCloseTo((42 + 42 + 84) / 2);
+  expect(secondsLeft([begun, { ...begun, progress: 0.9 }], 42_000)).toBeGreaterThanOrEqual(42);
+});
+
+test("a shot that is filmed and only has to get ready adds nothing to the wait", () => {
+  const filmed = { seconds: 60, progress: 1 };
+  const running = { seconds: 4, draws: 1.2, progress: 0.5, startedAt: new Date(0) };
+  expect(secondsLeft([filmed, running], 42_000)).toBeCloseTo(42);
 });
 
 test("the time that is left never goes up, unless there is more to film", () => {

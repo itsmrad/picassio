@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the locked container that films are made in: scripts/install-films
 #
-# It takes about three minutes and 2 GB, again when apps/server/films/image changes. Everything in it
+# It takes about 5 minutes and 2 GB, again when apps/server/films/image changes. Everything in it
 # is downloaded here, so nobody hands out FFmpeg or the browser. Needs Docker, or FILMS_DOCKER.
 set -euo pipefail
 cd "$(dirname "$0")/.."

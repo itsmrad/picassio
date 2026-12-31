@@ -6,6 +6,7 @@ import { requireScope } from "../access/scope.ts";
 import { isFree } from "../agent/chats.ts";
 import {
   CLAUDE_CODE,
+  commandFor,
   findProgram,
   isMissing,
   lastLimits,
@@ -14,6 +15,7 @@ import {
 } from "../agent/programs.ts";
 import { tokenCost } from "../ai/catalog.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
+import { makesFilms } from "../env.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
@@ -24,6 +26,8 @@ import { valid } from "./valid.ts";
 const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
 const OTHER_COMPUTER =
   "This uses a subscription on the computer that runs Picassio, so it works only there.";
+const OWN_SUBSCRIPTION =
+  "Or use your own Claude subscription: set LOCAL_AGENTS=true in .env.local, then start Picassio again.";
 const inChat = { param: "id" };
 /** What an ordinary request used in that measurement. */
 const TYPICAL = { input: 0, cacheRead: 14_000, cacheWrite: 2000, output: 500 };
@@ -69,13 +73,17 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
         programs(config).map(async (program) => {
           const here = madeHere(c);
           const tokenOf = (await programTokens.has(userId, program)) ? userId : null;
+          const unavailable = here
+            ? await whyUnavailable(program, config, tokenOf)
+            : OTHER_COMPUTER;
           const usual = {
             id: program.id,
             label: program.name,
             tier: "own" as const,
             typicalUsd: null,
             paidBy: "subscription",
-            unavailable: here ? await whyUnavailable(program, config, tokenOf) : OTHER_COMPUTER,
+            unavailable,
+            command: commandFor(program, config, unavailable),
             note: program.models ? "The usual model of your plan." : null,
             // How much somebody works is not for an API key to read.
             limits: here && !currentKeyId() ? lastLimits(program, tokenOf) : null,
@@ -99,15 +107,18 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
         unavailable: m.available
           ? null
           : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
+        command: null,
         note: null,
         limits: null,
         alsoOutsideChat: true,
       }));
+      const offer = !config.LOCAL_AGENTS && makesFilms(config) && madeHere(c);
       const defaultOutsideChat = await ai.standIn(userId, DEFAULT_MODEL);
       return c.json({
         default: await usualModel(c, userId),
         defaultOutsideChat,
         models: [...models, ...local.flat()],
+        hint: offer ? OWN_SUBSCRIPTION : null,
       });
     })
     .get(

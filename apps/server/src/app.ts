@@ -29,6 +29,7 @@ import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { exportRoutes } from "./routes/exports.ts";
+import { filmRoutes } from "./routes/films.ts";
 import { generateRoutes } from "./routes/generate.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
@@ -268,6 +269,7 @@ export function createApp(services: Services) {
     .route("/invites", inviteRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))
+    .route("/films", filmRoutes(services))
     .route("/generate", generateRoutes(services))
     .route("/providers", providerRoutes(services))
     .route("/stock", stockRoutes(services))

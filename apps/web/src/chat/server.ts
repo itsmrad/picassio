@@ -209,8 +209,10 @@ export function useEngines() {
     queryFn: () => read(api.chats.models.$get()),
     // A key added in another tab brings models.
     refetchOnWindowFocus: "always",
+    // Somebody new installs a program or signs in, and then it works here without a reload.
+    refetchInterval: ({ state: { data } }) => !!data?.models.every((m) => m.unavailable) && 5000,
   });
-  return data ?? { default: undefined, defaultOutsideChat: undefined, models: [] };
+  return data ?? { default: undefined, defaultOutsideChat: undefined, models: [], hint: null };
 }
 
 /** Models that write texts, scripts, and translations, and which of them to start with. */

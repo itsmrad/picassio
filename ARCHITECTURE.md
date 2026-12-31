@@ -524,17 +524,24 @@ picture by picture on the user's own computer, and the video becomes an ordinary
   depend on its second only.
 - `films/locked.ts` is the only way to run a page: a container without network, rights, or a place to write,
   which can read the folder of one shot. The video comes out through stdout, with a largest size and a time
-  limit. There is no other way when Docker is missing: the tools say what to do before anything is written.
-- `film.take` jobs film, with the time that is left in their message. All containers, also those for a look,
+  limit. There is no other way when Docker is missing.
+- `films/setup.ts` says in one line what is missing before a film can be made: Docker, rights, space, the image.
+  The tools ask it before a word is written, and the chat shows the same line with a button or a command
+  (`GET /films/setup`). `POST /films/setup` runs `scripts/install-films`, only for whoever is at this computer.
+  In the web app the card and its question load when somebody makes a film, not before.
+- `film.take` jobs film. `films/time.ts` counts the minutes: before a film from the last takes of its owner, and
+  during it from how fast this film goes. All containers, also those for a look,
   wait in one line (`films/line.ts`), as long as the cores and the memory of the computer make it.
 - After a crash containers go on alone. They carry the name of their server, which removes them when it starts.
 - Only for whoever asks on the computer that runs the server (`askedHere`), also over `/mcp` and in jobs.
 - Off when hosted: `makesFilms` wants `APP_URL` on this computer and no `NODE_ENV=production`. It has to stay
   off there: the browser in the container runs without a sandbox of its own, so the container is the only wall,
   and it shares the kernel. Pages of strangers need a virtual machine for each film.
-- `scripts/install-films` builds the image. Its packages are pinned in `apps/server/films/image/`, and its name
+- `scripts/install-films` builds the image. A step of its Dockerfile also removes what it downloaded and nobody
+  films with. Its packages are pinned in `apps/server/films/image/`, and its name
   is a hash of that folder, so after a change there it has to be built again. `FILMS=1 npx vitest run apps/server/test/films-locked.test.ts --maxConcurrency=3`
-  tests hostile pages and licences in the real container.
+  tests hostile pages in the real container, and reads every package in it: one that is not in
+  `test/fixtures/film-packages.json` with its licence fails.
 
 ## API keys
 
