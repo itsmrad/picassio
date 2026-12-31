@@ -33,10 +33,13 @@ colours, the light, and the way of telling for this request.
    two shots in one call: the user watches, and sees nothing while you write.
 5. **`film_look`** at every shot. Be hard, repair, look again. Nobody gets the first try right.
 6. **`film_render`** when each shot has passed the questions at the end. Then `look` at the film once.
-7. **Sound**, unless the user wants none or it is there already: `library_sound` for one piece of music with a tune
-   that fits the mood, never `open-question`, which only hums, and for 2 to 5 effects, each at the second at
-   which something hits, opens, or rushes by. Rain, wind, sea, and other sounds that go on are noise: only under music,
-   and then with `change_clips` at `volume_db` -26. No sound is better than one that does not fit.
+7. **Sound**, unless the user wants none or it is there already, with `library_sound`. Add the voice first, then
+   music, then rain or wind, then hits: each one is set under the one before. Music has to fit the mood of this film;
+   if none fits, add none, and never `open-question` or `on-the-move`, which hum and hiss. Rain, wind, or sea only where
+   the picture shows it, only for that shot, and with `change_clips` at `volume_db` -26. A hit or a chime belongs to one
+   thing that is seen to happen, on its second; three in a film are plenty. If a tool answers that a sound is noise,
+   delete it. A film without music or without a voice is fine: say so in one line at the end. Silence is better than
+   noise.
 
 This is free, so do not call `show_plan` and do not ask first. "Shot 3 again, but darker": `film_look` with
 that shot and `pages`, then `film_write` with `change`, `film_look`, `film_render`. Change nothing else.
