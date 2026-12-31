@@ -598,6 +598,17 @@ export interface ChatContext {
   range?: { startMs: number; endMs: number };
   /** Where the playhead was, so that "here" means something. */
   playheadMs?: number;
+  /** Files that the last answer waited for. The chat went on by itself, and no person wrote this. */
+  finished?: string[];
+  /** What the last answer left out of the plan. The chat went on by itself here too. */
+  missing?: string;
+  /** On an answer: the person stopped what came after it. The chat then goes on only when they say so. */
+  stopped?: true;
+  /**
+   * The same, until the person has been told what became of the work: the files that were being made,
+   * and the other jobs.
+   */
+  stopping?: { files: string[]; jobs: string[] };
 }
 
 export type ChatPart =
@@ -615,6 +626,8 @@ export type ChatPart =
       /** Why it failed, for people. */
       why?: string;
       offer?: ChatOffer;
+      /** A picture or a clip that was made, for the person to see too. */
+      file?: string;
     };
 
 /** One line of what has to be made, and its usual price. */
@@ -626,6 +639,13 @@ export interface OfferItem {
   usd: number;
   model: string;
 }
+/** Put word for word into every request for a picture or a clip, so that all look like one film. */
+export interface Looks {
+  style?: string;
+  who: { name: string; looks: string }[];
+}
+export const PLAN_PARTS = ["voice", "captions", "music", "end card"] as const;
+export type PlanPart = (typeof PLAN_PARTS)[number];
 /** Work that waits for the user's yes to its price. */
 export interface ChatOffer {
   /** `more`: work that stopped at its limit. */
@@ -636,6 +656,11 @@ export interface ChatOffer {
   free?: string;
   /** What cannot be made now, and what may go wrong. */
   notes: string[];
+  looks?: Looks;
+  /** What the finished video must have, besides pictures as long as the voice. */
+  has?: PlanPart[];
+  /** It had all of it once. What the person changes after that is not a fault. */
+  complete?: boolean;
   usd: number;
   /** The number on the button. A yes makes it the limit. */
   upToUsd: number;
@@ -679,6 +704,8 @@ export const chatMessages = pgTable(
     /** All edits of this answer carry this group, so they can be undone together. */
     groupId: text("group_id"),
     proposal: jsonb("proposal").$type<ChatProposal>(),
+    /** Files for a plan that are still being made. When all are finished, the chat goes on by itself. */
+    waitsFor: jsonb("waits_for").$type<string[]>(),
     costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }),
     durationMs: integer("duration_ms"),
     createdAt,
@@ -688,6 +715,7 @@ export const chatMessages = pgTable(
     uniqueIndex("chat_messages_sent").on(t.chatId, t.sentId),
     // One answer at a time, whatever the browser does.
     uniqueIndex("chat_messages_busy").on(t.chatId).where(sql`${t.status} in ('queued', 'running')`),
+    index("chat_messages_waiting").on(t.chatId).where(sql`${t.waitsFor} is not null`),
   ],
 );
 

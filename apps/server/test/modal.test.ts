@@ -56,7 +56,8 @@ test("a clip with voice is asked for once, waited for, and costs what its second
   expect(calls[0]!.headers.get("modal-key")).toBe("wk-1");
   expect(calls[0]!.headers.get("modal-secret")).toBe("ws-very-secret");
   expect(calls.map((call) => call.method)).toEqual(["POST", "GET", "GET"]);
-  expect(saved).toEqual([{ at: expect.any(String), id: "fc-1", status: "fc-1" }]);
+  const at = expect.any(String);
+  expect(saved).toEqual([{ at }, { at, id: "fc-1", status: "fc-1" }]);
 });
 
 test("a picture to start from goes along", async () => {
@@ -95,6 +96,24 @@ test("cancelling stops the machine", async () => {
   stop.abort("cancelled");
   await expect(made).rejects.toBeDefined();
   expect(calls.at(-1)).toMatchObject({ method: "DELETE", url: `${DOOR}/clips/fc-1` });
+});
+
+test("more clips than machines wait here, and one that is stopped there was never sent", async () => {
+  answers[`GET ${DOOR}/clips/fc-1`] = [working];
+  const stops = Array.from({ length: 5 }, () => new AbortController());
+  const made = stops.map(({ signal }) => modalMaker.make(making({ signal }).given));
+  const ended = Promise.allSettled(made);
+  const sent = () => calls.filter((call) => call.method === "POST").length;
+  await vi.waitFor(() => expect(sent()).toBe(3));
+  stops[3]!.abort("cancelled");
+  await expect(made[3]).rejects.toBeDefined();
+  expect(sent()).toBe(3);
+  // The last one gets the place of one that is finished.
+  stops[0]!.abort("cancelled");
+  await vi.waitFor(() => expect(sent()).toBe(4));
+  for (const stop of stops) stop.abort("cancelled");
+  await ended;
+  expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(4);
 });
 
 test("the token is sent to Modal only, and is not in an error", async () => {
