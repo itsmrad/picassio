@@ -60,7 +60,7 @@ week. Claude Code says this with every answer, so it costs nothing extra.
 
 ## Films from nothing
 
-Ask the chat for "30 seconds about why an octopus has three hearts", and it draws and films every shot on your
+Ask the chat for "30 seconds about why the sea is salty", and it draws and films every shot on your
 computer, for free. This too works only with `APP_URL` on localhost. Once, before the first film:
 
 1. Install [Docker](https://docs.docker.com/get-docker/) and open it. The films are made in a container that

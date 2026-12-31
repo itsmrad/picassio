@@ -2,7 +2,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { filmTakes, jobs } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { FPS } from "./index-page.ts";
-import { AT_ONCE } from "./job.ts";
+import { AT_ONCE } from "./line.ts";
 import { TAKE_JOB } from "./store.ts";
 
 /** Seconds that one picture takes besides its drawing, and the browsers that draw a shot. */

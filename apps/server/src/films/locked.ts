@@ -5,6 +5,7 @@ import { Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { PlainError } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { containers, MOST_CORES, MOST_GB, type Waiting } from "./line.ts";
 import { imageName, needFilms } from "./setup.ts";
 
 /**
@@ -15,11 +16,19 @@ import { imageName, needFilms } from "./setup.ts";
 const LOCKED = [
   ...["--network", "none", "--read-only", "--user", "10001:10001", "--cap-drop", "ALL"],
   ...["--security-opt", "no-new-privileges", "--pids-limit", "1024"],
-  ...["--memory", "6g", "--memory-swap", "6g", "--shm-size", "1g", "--oom-score-adj", "500"],
+  ...[
+    "--memory",
+    `${MOST_GB}g`,
+    "--memory-swap",
+    `${MOST_GB}g`,
+    "--shm-size",
+    "1g",
+    "--oom-score-adj",
+    "500",
+  ],
   ...["--ulimit", "core=0", "--ulimit", "nofile=8192"],
   ...["--tmpfs", "/tmp:rw,nosuid,nodev,size=3g,mode=1777", "--log-driver", "none"],
 ];
-const MOST_CORES = 3;
 const LOOK = { seconds: 90, maxBytes: 30_000_000 };
 const FILM = { seconds: 15 * 60, maxBytes: 2 * 1024 ** 3 };
 const PAGE = { seconds: 30, maxBytes: 200_000 };
@@ -71,7 +80,10 @@ interface Work {
   heard?: (text: string) => void;
 }
 
-async function inContainer(
+const inContainer = (needs: Needs, { patience, waits, ...work }: Work & Waiting) =>
+  containers.in(() => alone(needs, work), { signal: work.signal, patience, waits });
+
+async function alone(
   { config, log }: Needs,
   { folder, args, entrypoint, seconds, maxBytes, to, signal = NEVER, heard }: Work,
 ) {
@@ -126,13 +138,15 @@ export const filmShot = (
   needs: Needs,
   folder: string,
   path: string,
-  { signal, progress }: { signal: AbortSignal; progress: (share: number) => void },
+  { progress, ...waiting }: Waiting & { progress: (share: number) => void },
 ) =>
   inContainer(needs, {
-    ...{ folder, signal, ...FILM },
+    ...{ folder, ...waiting, ...FILM },
     ...{ args: ["film", String(FILM.seconds)], to: createWriteStream(path) },
     heard(log) {
-      const last = [...log.matchAll(/"code":"capture","done":(\d+),"total":(\d+)/g)].at(-1);
+      const last = [
+        ...log.matchAll(/"code":"capture","done":(\d{1,6}),"total":([1-9]\d{0,5})/g),
+      ].at(-1);
       if (last) progress(Math.min(1, Number(last[1]) / Number(last[2])));
     },
   });
@@ -142,12 +156,12 @@ export async function lookAtShot(
   needs: Needs,
   folder: string,
   moments: number[],
-  signal?: AbortSignal,
+  waiting: Waiting = {},
 ): Promise<{ checked: string; sheet: Buffer; small: Buffer }> {
   const chunks: Buffer[] = [];
   const at = moments.map((moment) => moment.toFixed(2));
   const args = ["look", String(LOOK.seconds), ...at];
-  await inContainer(needs, { folder, args, ...LOOK, to: collect(chunks), signal });
+  await inContainer(needs, { folder, args, ...LOOK, to: collect(chunks), ...waiting });
   const { checked, sheet, small } = JSON.parse(Buffer.concat(chunks).toString());
   return { checked: String(checked), sheet: jpeg(String(sheet)), small: jpeg(String(small)) };
 }
@@ -165,22 +179,22 @@ export async function besideEachOther(
   needs: Needs,
   folder: string,
   { count, columns }: { count: number; columns: number },
-  signal?: AbortSignal,
+  waiting: Waiting = {},
 ): Promise<Buffer> {
   const chunks: Buffer[] = [];
   const tile = `tile=${Math.min(count, columns)}x${Math.ceil(count / columns)}:padding=8`;
   const args = ["-v", "error", "-framerate", "1", "-i", "/in/%03d.jpg", "-vf", tile];
   await inContainer(needs, {
-    ...{ folder, signal, ...PAGE, maxBytes: LOOK.maxBytes, entrypoint: "ffmpeg" },
+    ...{ folder, ...waiting, ...PAGE, maxBytes: LOOK.maxBytes, entrypoint: "ffmpeg" },
     ...{ args: [...args, "-frames:v", "1", "-f", "mjpeg", "-"], to: collect(chunks) },
   });
   return jpeg(Buffer.concat(chunks).toString("base64"));
 }
 
 /** A file of the image, such as a page of the skills that come with HyperFrames. */
-export async function imageFile(needs: Needs, name: string): Promise<string> {
+export async function imageFile(needs: Needs, name: string, waiting: Waiting = {}) {
   const chunks: Buffer[] = [];
   const args = [`/opt/films/${name}`];
-  await inContainer(needs, { entrypoint: "cat", args, ...PAGE, to: collect(chunks) });
+  await inContainer(needs, { entrypoint: "cat", args, ...PAGE, to: collect(chunks), ...waiting });
   return Buffer.concat(chunks).toString();
 }

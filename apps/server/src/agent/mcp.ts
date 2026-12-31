@@ -2,7 +2,8 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { AssetKind, newId } from "@picassio/core";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { actAs } from "../access/current.ts";
+import { madeHere } from "../access/address.ts";
+import { actAs, askedBy } from "../access/current.ts";
 import { type Limits, limitCaller, takeWork, tooMany } from "../access/limits.ts";
 import type { Grant, Scope } from "../access/service.ts";
 import { notFound } from "../errors.ts";
@@ -71,7 +72,9 @@ export function mcpRoutes(services: Services, limits: Limits) {
         scopes: [...grant.scopes],
         extra: { grant },
       };
-      return actAs(grant.keyId, () => handler.fetch(c.req.raw, { authInfo }));
+      return askedBy(grant, madeHere(c), () =>
+        actAs(grant.keyId, () => handler.fetch(c.req.raw, { authInfo })),
+      );
     });
 }
 
