@@ -10,6 +10,7 @@ import {
 import { actAs, askedHere, currentKeyId } from "../access/current.ts";
 import type { ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
+import { stopFilming } from "../films/store.ts";
 import { whatIsReady } from "../generate/ready.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
@@ -160,6 +161,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     }
     if (signal.aborted) {
       await answer.finish({ status: "stopped", ...(await cost()) });
+      const place = { ownerId: job.ownerId, projectId: chat.projectId };
+      await stopFilming(services, place, mediaRun(message.groupId!));
       throw error;
     }
     const { code, message: said } = explain(error);
@@ -529,11 +532,13 @@ class Answer {
   async toolFailed(id: string, error: unknown) {
     const { code, message } = explain(error);
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
-    // Making something fails for reasons that only the person can put right.
-    const makes = part?.type === "tool" && /^(generate_media|film_)/.test(part.name);
-    if (makes && code !== "review_first" && code !== "not_seen") {
-      part.why = message.split("\n")[0]!;
-    }
+    // Making something fails for reasons that only the person can put right. All else that a film
+    // tool refuses is for the model.
+    const name = part?.type === "tool" ? part.name : "";
+    const isForPerson = name.startsWith("film_")
+      ? ["no_films", "storage_full"].includes(code)
+      : name.startsWith("generate_media") && code !== "review_first";
+    if (part?.type === "tool" && isForPerson) part.why = message.split("\n")[0]!;
     const cause = causeOf(error);
     const offer = cause instanceof LimitReached ? cause.offer : undefined;
     await this.toolEnded(id, "failed", { text: message, offer });

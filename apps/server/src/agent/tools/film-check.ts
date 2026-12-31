@@ -12,11 +12,14 @@ import {
   textFaults,
   voiceFaults,
 } from "../../films/faults.ts";
+import { hashOf } from "../../films/index-page.ts";
 import { soundFaults } from "../../films/sound.ts";
+import { madeFor } from "../../films/store.ts";
 import type { EditSession } from "../session.ts";
 import { clock, sec } from "../time.ts";
 import { contained } from "../view.ts";
-import { clipsOf, FilmName, filmCalled, hashNow } from "./films.ts";
+import { shownOf } from "./film-place.ts";
+import { FilmName, filmCalled, madeNow, stateOf } from "./films.ts";
 import { defineTool } from "./tool.ts";
 import { patienceMs } from "./waiting.ts";
 
@@ -307,30 +310,33 @@ interface Measured {
 /** Looks at a film and listens to it, which takes a while. */
 async function measure(session: EditSession, name: string, signal: AbortSignal): Promise<Measured> {
   const { services, doc, options } = session;
-  const { film, takes } = await filmCalled(session, name);
+  const film = await filmCalled(session, name);
   const undone: Fault[] = [];
-  const shots = film.shots.flatMap((shot): Shot[] => {
-    const clips = clipsOf(doc, takes, shot.id).map(({ clip }) => clip);
-    const take = takes.find((t) => clips.some((c) => c.assetId === t.assetId));
-    // One that was placed before and is gone was taken out by the user.
-    const isMissing = !take && !shot.placed;
-    if (isMissing || (take && shot.placed !== hashNow(session, film, shot)))
+  const found = film.shots.map(async (shot): Promise<Shot[]> => {
+    const shown = shownOf(doc, film.takes, shot.id);
+    const wanted = madeNow(session, film, shot);
+    // One that is "off" was taken out by the user.
+    const state = stateOf(session, film.takes, shot, wanted && hashOf(wanted));
+    if (state === "new" || state === "old")
       undone.push({
-        ...{ shot: shot.id, atMs: clips[0]?.startMs ?? 0, isSure: true },
-        what: `Shot ${shot.id} ${isMissing ? "is not in the film" : "was changed, and the film still has the old one"}.`,
+        ...{ shot: shot.id, atMs: shown[0]?.clip.startMs ?? 0, isSure: true },
+        what: `Shot ${shot.id} ${state === "new" ? "is not in the film" : "was changed, and the film still has the old one"}.`,
         fix: "Look at it with film_look, then call film_render.",
       });
-    if (!take) return [];
-    const [first] = clips;
+    const [first] = shown;
+    const made = first && (await madeFor(services.database.db, first.take.assetId));
+    if (!made) return [];
+    const { clip, take } = first;
     return [
       {
-        ...{ id: shot.id, line: take.made.line ?? "", made: take.made, assetId: take.assetId },
-        startMs: Math.min(...clips.map((c) => c.startMs)),
-        endMs: Math.max(...clips.map(clipEnd)),
-        isWhole: clips.length === 1 && first!.inMs === 0 && first!.speed === 1,
+        ...{ id: shot.id, line: made.line ?? "", made, assetId: take.assetId },
+        startMs: clip.startMs,
+        endMs: Math.max(...shown.map((one) => clipEnd(one.clip))),
+        isWhole: shown.length === 1 && clip.inMs === 0 && clip.speed === 1,
       },
     ];
   });
+  const shots = (await Promise.all(found)).flat();
   if (!shots.length)
     throw new AppError(422, "empty", "No shot of this film is on the timeline. Call film_render.");
   shots.sort((a, b) => a.startMs - b.startMs);
