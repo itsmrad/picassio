@@ -40,6 +40,24 @@ function gains(extra: OpInput[] = []) {
   return (id: string, timeMs: number) => clipGain(doc, findClip(doc, id)!.clip, timeMs);
 }
 
+/** A person on camera, for 20 seconds. */
+const talker = (hasAudio = true): OpInput[] => [
+  { type: "asset.add", asset: { ...sound("t").asset, kind: "video", hasAudio } },
+  {
+    type: "clip.add",
+    trackId: "trk_main",
+    clip: { type: "video", id: "talker", assetId: "t", startMs: 0, durationMs: 20_000 },
+  },
+];
+const said = (id: string, startMs: number): OpInput => ({
+  type: "clip.add",
+  trackId: "trk_captions",
+  clip: {
+    ...{ type: "caption", id, startMs, durationMs: 1000 },
+    words: [{ text: "hello", startMs: 0, endMs: 900 }],
+  },
+});
+
 it("lowers music while someone speaks, and has it down when they start", () => {
   const gain = gains();
   const ducked = 10 ** (-14 / 20);
@@ -53,20 +71,16 @@ it("lowers music while someone speaks, and has it down when they start", () => {
 });
 
 it("lowers music under captions, for people talking on camera", () => {
-  const gain = gains([
-    {
-      type: "clip.add",
-      trackId: "trk_captions",
-      clip: {
-        type: "caption",
-        id: "cap",
-        startMs: 12_000,
-        durationMs: 1000,
-        words: [{ text: "hello", startMs: 0, endMs: 900 }],
-      },
-    },
-  ]);
+  const gain = gains([...talker(), said("cap", 12_000)]);
   expect(gain("music", 12_500)).toBeCloseTo(10 ** (-14 / 20));
+});
+
+it("leaves music alone under captions where nobody is heard", () => {
+  const caption = said("cap", 12_000);
+  expect(gains([caption])("music", 12_500)).toBe(1);
+  expect(gains([...talker(false), caption])("music", 12_500)).toBe(1);
+  const muted = { type: "clip.update", clipId: "talker", patch: { muted: true } } as const;
+  expect(gains([...talker(), muted, caption])("music", 12_500)).toBe(1);
 });
 
 it("ignores a muted voice, and is silent for muted and finished clips", () => {
@@ -94,6 +108,7 @@ it("lowers music under the loudest need when many people speak, near and over ea
   });
   const words = [{ text: "hi", startMs: 0, endMs: 50 }];
   const gain = gains([
+    ...talker(),
     { type: "clip.remove", clipIds: ["voice"] },
     ...speech.map((at, i): OpInput => {
       const clip = { id: `c${i}`, ...at };
