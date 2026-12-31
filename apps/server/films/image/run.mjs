@@ -30,7 +30,8 @@ for (const name of ["home", "cache", "config", "fonts"])
 // It writes beside index.html, so it works on a copy.
 await cp("/in", work, { recursive: true });
 await mkdir(`${work}/lib`, { recursive: true });
-for (const name of ["film.js", "world.js"]) await cp(`/opt/films/${name}`, `${work}/lib/${name}`);
+for (const name of ["film.js", "world.js", "figures"])
+  await cp(`/opt/films/${name}`, `${work}/lib/${name}`, { recursive: true });
 await cp("/opt/films/node_modules/animejs/dist/bundles/anime.umd.min.js", `${work}/lib/anime.js`);
 
 if (what === "look") await appendFile(`${work}/lib/anime.js`, "\nwindow.__isLook = true;");

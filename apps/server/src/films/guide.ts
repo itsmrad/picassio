@@ -5,7 +5,7 @@ import { imageFile } from "./locked.ts";
 /** Pages of ours, and pages of the skills that come with HyperFrames, in the version that films. */
 const SKILLS = "node_modules/hyperframes/dist/skills/hyperframes/references";
 const PAGES = {
-  octopus: "world/octopus.js",
+  octopus: "world/figures/octopus.js",
   explainer: `${SKILLS}/types/explainer.md`,
   character: `${SKILLS}/types/character.md`,
   data: `${SKILLS}/types/data.md`,
@@ -16,10 +16,15 @@ const PAGES = {
 };
 /** Skills of others that lie here as they are, see NOTICES.md. */
 const COPIED = ["short-form", "ad", "text", "chart"] as const;
-export const GUIDES = ["3d", ...COPIED, ...(Object.keys(PAGES) as (keyof typeof PAGES)[])] as const;
+const OURS = ["3d", "figures"] as const;
+export const GUIDES = [
+  ...OURS,
+  ...COPIED,
+  ...(Object.keys(PAGES) as (keyof typeof PAGES)[]),
+] as const;
 
-const isCopied = (page: string): page is (typeof COPIED)[number] =>
-  (COPIED as readonly string[]).includes(page);
+const isOneOf = <T extends string>(pages: readonly T[], page: string): page is T =>
+  (pages as readonly string[]).includes(page);
 /** Their code is for another renderer, and so is what they say about handing over. */
 const withoutCode = (text: string) =>
   text
@@ -37,8 +42,8 @@ export async function guidePage(
 ): Promise<string> {
   const ours = (name: string) =>
     readFile(new URL(`../../films/guide/${name}.md`, import.meta.url), "utf8");
-  if (!page || page === "3d") return ours(page ?? "film");
-  if (isCopied(page)) return inOurWords(withoutCode(await ours(`copied/${page}`)));
+  if (!page || isOneOf(OURS, page)) return ours(page ?? "film");
+  if (isOneOf(COPIED, page)) return inOurWords(withoutCode(await ours(`copied/${page}`)));
   const text = await imageFile(services, PAGES[page]);
   return page === "octopus" ? text : inOurWords(text);
 }
