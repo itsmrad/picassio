@@ -134,5 +134,5 @@ export const linkedElsewhere = (name = "Claude Code") =>
   new AppError(
     403,
     "other_computer",
-    `${name} answers only on the computer that runs Picassio. Pick another model.`,
+    `${name} answers only on the computer that runs Picassio. If this is that computer, try again. If not, pick another model.`,
   );

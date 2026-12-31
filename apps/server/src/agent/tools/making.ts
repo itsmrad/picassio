@@ -220,7 +220,7 @@ export const generateMedia = defineTool({
       checkLimit(session, { kind: input.kind, count: 1, what: input.name, usd, model }, mostUsd);
     await limited();
     const spend = { ...{ ownerId, projectId, purpose: input.kind }, ...session.mediaSpend };
-    const asset = await generate.start(spend, request).catch(async (error) => {
+    const asset = await generate.start(spend, request, undefined, signal).catch(async (error) => {
       // Another order at the same moment took what was left.
       if (error instanceof AppError && error.code === "run_limit") await limited();
       throw error;

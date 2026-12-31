@@ -123,12 +123,21 @@ export async function priceOfCheck(ai: Ai, request: Words, ownerId?: string) {
   };
 }
 
-/** Refuses a request for a real person. When nobody can tell, it is refused too. */
-export async function refuseRealPeople(ai: Ai, context: SpendContext, request: Words) {
+/**
+ * Refuses a request for a real person. When nobody can tell, it is refused too. After a `stop` it
+ * throws, whatever the answer was, so that nothing is ordered any more.
+ */
+export async function refuseRealPeople(
+  ai: Ai,
+  context: SpendContext,
+  request: Words,
+  stop?: AbortSignal,
+) {
   const models = (await findCheckers(ai, context.ownerId)).map((m) => m.id);
   const verdict = models.length
-    ? await askModels(models, ai, context, request)
-    : await askLinked(ai, context.ownerId, request);
+    ? await askModels(models, ai, context, request, stop)
+    : await askLinked(ai, context.ownerId, request, stop);
+  stop?.throwIfAborted();
   if (!verdict) {
     const message = "We could not check this for real people. Try again, or change the words.";
     throw new AppError(502, "not_checked", message);
@@ -150,7 +159,9 @@ async function askModels(
   ai: Ai,
   context: SpendContext,
   request: Words,
+  stop?: AbortSignal,
 ) {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const answer = await ask(
     {
       ...{ ai, model: model!, fallbacks, effort: "low", rules: RULES },
@@ -158,7 +169,7 @@ async function askModels(
       request: wordsOf(request),
       schema: Verdict,
       maxOutputTokens: MAX_OUTPUT_TOKENS,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: stop ? AbortSignal.any([stop, timeout]) : timeout,
     },
     0,
   ).catch((error) => {
@@ -174,14 +185,14 @@ async function askModels(
  * written the words, so it never judges them. The code is new each time and no request can know it, so
  * an answer that was copied out of the request does not count.
  */
-async function askLinked(ai: Ai, ownerId: string, request: Words) {
+async function askLinked(ai: Ai, ownerId: string, request: Words, signal?: AbortSignal) {
   const { id: model } = ai.linked!.models.find((m) => m.tier === "fast")!;
   const code = randomBytes(8).toString("hex");
   const rules = `${RULES}
 
 Put this code in the answer too, or it does not count: {"code": "${code}", "realPerson": false, "who": ""}
 Write nothing before or after it.`;
-  const question = { model, rules, request: [wordsOf(request)], effort: "low" as const };
+  const question = { model, rules, request: [wordsOf(request)], effort: "low" as const, signal };
   const answer = await ai.askLinked(ownerId, question, TIMEOUT_MS).catch((error) => {
     // Such as a limit that was reached. Nothing is made then either, and the person hears why.
     if (error instanceof AppError) throw error;

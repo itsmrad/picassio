@@ -71,6 +71,9 @@ export interface Generation {
 /** The id that a new asset must have, chosen by whoever asks, and what they asked for. */
 export type Order = Pick<Generation, "asked"> & { id: string };
 
+/** `checked`: somebody has read it for real people. `signal`: nothing is ordered after it. */
+type How = { checked?: boolean; signal?: AbortSignal };
+
 /** fal keeps files for a day. Leave an hour to fetch them. */
 const TICKET_LASTS_MS = 23 * 3600_000;
 
@@ -186,27 +189,32 @@ export class Generate {
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
-  async start(context: SpendContext, input: GenerateRequest, order?: Order): Promise<Asset> {
+  async start(
+    context: SpendContext,
+    input: GenerateRequest,
+    order?: Order,
+    signal?: AbortSignal,
+  ): Promise<Asset> {
     // It has a job of its own, and goes on when the one that asked for it has ended.
-    return this.prepare({ ...context, jobId: undefined }, input, true, order);
+    return this.prepare({ ...context, jobId: undefined }, input, true, order, { signal });
   }
 
   /**
    * Like `start`, but waits for the provider. For quick things that the caller needs at once.
    * A caller that may be stopped chooses the `id` and writes it down first, and then finds with
-   * `pickUp` what became of it. Under that id, nothing is sent twice. `signal` ends only what is made
-   * on this server: anything else may be paid for once it is on its way.
+   * `pickUp` what became of it. Under that id, nothing is sent twice. `signal` keeps it from
+   * being ordered. After that it ends only what is made on this server: anything else may be paid for.
    */
   async makeNow(
     context: SpendContext,
     input: GenerateRequest,
     id?: string,
-    { checked = false, signal }: { checked?: boolean; signal?: AbortSignal } = {},
+    how: How = {},
   ): Promise<Asset> {
     return this.finish(
-      await this.prepare(context, input, false, id ? { id } : undefined, checked),
+      await this.prepare(context, input, false, id ? { id } : undefined, how),
       !!id,
-      signal,
+      how.signal,
     );
   }
 
@@ -338,12 +346,9 @@ export class Generate {
       const { request } = await this.check({ ...old.request, projectId }, ownerId);
       // The person asks for it now, so it is not held to the budget of the message or run before.
       const { purpose } = old.context;
-      const paid = await this.setAside(
-        { ownerId, projectId, purpose },
-        request,
-        tryId,
-        old.checked,
-      );
+      const paid = await this.setAside({ ownerId, projectId, purpose }, request, tryId, {
+        checked: old.checked,
+      });
       generation = { ...paid, context: { ...old.context, projectId }, asked: old.asked };
     }
     let claimed: Asset | null = null;
@@ -398,7 +403,7 @@ export class Generate {
     input: GenerateRequest,
     enqueue: boolean,
     order?: Order,
-    checked = false,
+    how?: How,
   ): Promise<Asset> {
     const { ownerId } = context;
     const projectId = input.projectId ?? context.projectId ?? undefined;
@@ -408,7 +413,7 @@ export class Generate {
     if (canvas && model.aspects && !input.aspect && !shapeFrom(request)) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
     }
-    return this.reserve({ ...context, projectId }, request, enqueue, order, checked);
+    return this.reserve({ ...context, projectId }, request, enqueue, order, how);
   }
 
   /** Checks the voice and the words of one try, and sets its money aside. */
@@ -416,7 +421,7 @@ export class Generate {
     context: SpendContext,
     request: FinalRequest,
     tryId: string,
-    checked = false,
+    { checked, signal }: How = {},
   ): Promise<Generation> {
     const { ai, assets, config, database, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
@@ -431,7 +436,7 @@ export class Generate {
       await this.checkVoice(model, request, ownerId);
       if (checked) return;
       const from = await this.startsFrom(request, ownerId);
-      await refuseRealPeople(ai, context, { ...request, from });
+      await refuseRealPeople(ai, context, { ...request, from }, signal);
     };
     await recordRefusal(database.db, ownerId, request, check());
     const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
@@ -452,11 +457,11 @@ export class Generate {
     request: FinalRequest,
     enqueue: boolean,
     { id, asked }: Order = { id: newId("ast") },
-    checked = false,
+    how?: How,
   ) {
     const { assets, database, spending } = this.deps;
     const generation = {
-      ...(await this.setAside(context, request, newId("tsk"), checked)),
+      ...(await this.setAside(context, request, newId("tsk"), how)),
       asked,
     };
     try {

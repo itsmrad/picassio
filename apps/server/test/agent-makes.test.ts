@@ -1234,6 +1234,29 @@ test(
 );
 
 test(
+  "a stop that a dead server left half done is finished by the next one",
+  {
+    timeout: 60_000,
+  },
+  () =>
+    fiveClips(async ({ chat, answer, messages }) => {
+      const { chats, spending } = server.services;
+      const broken = vi.spyOn(spending, "spentIn").mockRejectedValue(new Error("connection lost"));
+      try {
+        expect((await chat.act(answer.id, "stop")).status).toBe(500);
+        expect((await messages()).at(-1).context.stopping).toBeDefined();
+      } finally {
+        broken.mockRestore();
+      }
+      // As the next server does when it starts.
+      await chats.goOnForAll();
+      const { context, parts } = (await messages()).at(-1);
+      expect(context).toEqual({ stopped: true });
+      expect(parts.at(-1).text).toMatch(twoCancelled);
+    }),
+);
+
+test(
   "a stop that could not cancel the files has changed nothing, and can be pressed again",
   {
     timeout: 60_000,

@@ -496,7 +496,8 @@ sign-in of the computer.
 - Without a key for Anthropic, Claude Code also answers our own questions: scripts, translations, clips from
   long videos, texts to publish with, and what a style or recipe shows (`ai/linked.ts`). `Ai.standIn` picks
   its model of the same size, and `Ai.ready` says at once what is missing. Call one of them when the person
-  asks, and keep the answer in the job. It is a run without tools, two at a time, and free. Requests from
+  asks, and keep the answer in the job. It is a run without tools, two at a time, and free. The
+  check for real people has a third place, because an order waits for it, and ends when the order is stopped. Requests from
   other computers never use it, also not in work that is done later: jobs and runs remember `askedHere`, whoever
   tries a job again or continues a run sets it anew, and nobody knowing means no. `runProgram` refuses the rest.
 - It remembers nothing. Each message brings the conversation with it, so a chat can change models, and

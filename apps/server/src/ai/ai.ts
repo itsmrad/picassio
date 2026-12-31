@@ -84,6 +84,8 @@ export class Ai {
   /** Answers for people without a key. Undefined where this server runs no programs. */
   readonly linked?: Linked;
   private readonly turn = inLine(LINKED_AT_ONCE);
+  /** An order waits for its check, and the questions of a whole video can take minutes. */
+  private readonly checkTurn = inLine(1);
   private openrouter?: { until: number; models: Promise<LanguageModelInfo[]> };
 
   constructor(database: Database, config: Config, spending: Spending, linked?: Linked) {
@@ -149,13 +151,16 @@ export class Ai {
   }
 
   /**
-   * Asks the linked program, when it is this question's turn. `withinMs` counts from then on, and a
-   * question that came from another computer is refused.
+   * Asks the linked program, when it is this question's turn. `withinMs` is for the check of an
+   * order: it has a place of its own, and the time counts from its turn. A question that came from
+   * another computer is refused.
    */
   async askLinked(ownerId: string, question: LinkedQuestion, withinMs?: number): Promise<string> {
     if (!askedHere()) throw linkedElsewhere();
-    return this.turn(question.signal, () => {
-      const signal = withinMs ? AbortSignal.timeout(withinMs) : question.signal;
+    const turn = withinMs ? this.checkTurn : this.turn;
+    return turn(question.signal, () => {
+      const limits = [question.signal, withinMs && AbortSignal.timeout(withinMs)];
+      const signal = AbortSignal.any(limits.filter((limit) => !!limit));
       return this.linked!.answer(ownerId, { ...question, signal });
     });
   }
