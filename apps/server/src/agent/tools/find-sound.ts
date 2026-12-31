@@ -2,7 +2,7 @@ import { isSourced } from "@picassio/core";
 import { z } from "zod";
 import { Draft } from "../draft.ts";
 import { fetchSound } from "../free-sound.ts";
-import { cutsOf, readBeats, startOnBeat } from "../music.ts";
+import { cutsOf, readMusic, startOnBeat } from "../music.ts";
 import { Time } from "../time.ts";
 import { addMedia } from "./adding.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
@@ -37,7 +37,8 @@ export const findSound = defineTool({
     let from = 0;
     if (kind === "music") {
       const cuts = cutsOf(session.doc).flatMap((ms) => (ms > start ? [ms - start] : []));
-      from = startOnBeat(await readBeats(session, asset, signal), cuts) / 1000;
+      const { beats, fromMs } = await readMusic(session, asset, signal);
+      from = startOnBeat(beats, cuts, fromMs) / 1000;
     }
     if (old && isSourced(old.clip)) {
       const { assetId } = old.clip;
