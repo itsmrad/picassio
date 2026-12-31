@@ -15,6 +15,7 @@ import { readProject, readTranscript } from "./reading.ts";
 import { script } from "./script.ts";
 import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
+import { studyFile } from "./study.ts";
 import type { AgentTool } from "./tool.ts";
 
 /** What helpers can do for the request or job in progress. The order is fixed, because prompt caches depend on it. */
@@ -24,6 +25,7 @@ export function agentTools({ config }: Pick<Services, "config">): AgentTool[] {
     readTranscript,
     transcribe,
     look,
+    studyFile,
     cut,
     cleanUpSpeech,
     setLength,

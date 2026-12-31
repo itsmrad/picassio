@@ -350,6 +350,28 @@ test("cleans up before anyone can see that a job ended", async () => {
   ]);
 });
 
+test("a cancelled job whose cleaning up failed is cleaned up by the next worker", async () => {
+  const { jobs, database } = server.services;
+  const queue = worker();
+  let tries = 0;
+  const stopped = async () => {
+    if (++tries === 1) throw new Error("connection lost");
+  };
+  queue.handle("messy", async () => ({}), { stopped });
+  const { id } = await enqueue("messy");
+  expect((await queue.cancel(id, ana.userId)).status).toBe("running");
+  // Its lease ends.
+  await database.db
+    .update(rows)
+    .set({ leaseUntil: new Date(0) })
+    .where(eq(rows.id, id));
+  await queue.start(1);
+  await reach(id, "cancelled");
+  await queue.stop();
+  expect(tries).toBe(2);
+  expect((await jobs.get(id, ana.userId)).startedAt).not.toBeNull();
+});
+
 test("a job that this process cannot clean up after is ended by a worker", async () => {
   const { jobs } = server.services;
   const job = await enqueue("elsewhere");
