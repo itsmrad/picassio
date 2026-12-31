@@ -15,7 +15,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { Logger } from "pino";
-import { currentKeyId } from "../access/current.ts";
+import { askedHere, currentKeyId } from "../access/current.ts";
 import { inFamily, isThere, may, type Right, requireRight } from "../access/project.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import { type Database, lockOwner, type Tx } from "../db/client.ts";
@@ -41,6 +41,8 @@ import {
 export type Run = typeof runs.$inferSelect;
 export type RunTask = typeof runTasks.$inferSelect;
 type Data = Record<string, unknown>;
+/** Whoever continues a run answers for what it does from then on. */
+const askedNow = () => ({ keyId: currentKeyId() ?? null, askedHere: askedHere() });
 /** Whose limit refused a paid call: the codes of the errors with status 402. */
 type Limit = "run_limit" | "key_limit" | "platform_limit" | "no_credit";
 /** A task without what it was given and what it made, which can be large. */
@@ -199,7 +201,7 @@ export class Runs {
       if (!project) throw notFound("Project");
       const made = await tx
         .insert(runs)
-        .values({ id: newId("run"), keyId: currentKeyId(), ...row })
+        .values({ id: newId("run"), keyId: currentKeyId(), askedHere: askedHere(), ...row })
         .onConflictDoNothing()
         .returning();
       if (made[0]) {
@@ -400,7 +402,7 @@ export class Runs {
           .set({ input: withMore(input) })
           .where(unfinished(runId));
       return {
-        patch: { ...REOPENED, keyId: currentKeyId() ?? null, ...(budgetUsd && { budgetUsd }) },
+        patch: { ...REOPENED, ...askedNow(), ...(budgetUsd && { budgetUsd }) },
       };
     });
     return this.get(runId, ownerId);
@@ -473,7 +475,7 @@ export class Runs {
                 reviewSteps,
               }
             : REOPENED),
-          keyId: currentKeyId() ?? null,
+          ...askedNow(),
           ...(budgetUsd && { budgetUsd }),
         },
       };
@@ -502,7 +504,7 @@ export class Runs {
       return {
         patch: {
           ...REOPENED,
-          keyId: currentKeyId() ?? null,
+          ...askedNow(),
           ...(budgetUsd && { budgetUsd }),
           ...(plan && { plan }),
         },
@@ -666,6 +668,7 @@ export class Runs {
           ownerId: run.ownerId,
           projectId: run.projectId,
           keyId: run.keyId,
+          askedHere: run.askedHere,
           payload: { runId: run.id, key: task.key, title: task.title },
           maxAttempts: MAX_ATTEMPTS,
         },

@@ -167,6 +167,16 @@ test("without a key for the usual model, one that can answer is picked", async (
   await expect(page.getByRole("button", { name: /^Model: .*GPT/ })).toBeVisible();
 });
 
+test("a model kept from before gives way when its key is gone", async ({ page }) => {
+  const [kept] = (await (await page.request.get("/api/chats/models")).json()).models.filter(
+    (m: { id: string }) => m.id.startsWith("openai/"),
+  );
+  await page.evaluate((id) => localStorage.setItem("picassio.chat.model", id), kept.id);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Model: .*Haiku/ })).toBeVisible();
+  await expect(page.getByText("This model cannot answer now.")).toHaveCount(0);
+});
+
 const SEND = "**/api/chats/*/messages";
 const refuse = {
   status: 402,

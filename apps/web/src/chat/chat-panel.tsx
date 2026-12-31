@@ -114,10 +114,14 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const edits = useEdits();
   const editor = useEditorStore();
   const engines = useEngines();
-  const [chosen, setModel] = useKept("picassio.chat.model", "");
+  const [chosen, setModel] = useKept<string>("picassio.chat.model", "");
+  const [picked, setPicked] = useState("");
   const [mode, setMode] = useKept<Mode>("picassio.chat.mode", "edit");
   const field = useRef<HTMLTextAreaElement>(null);
-  const model = engines.models.some((e) => e.id === chosen) ? chosen : usualModel(engines);
+  const kept = engines.models.find((e) => e.id === chosen);
+  // A choice from an earlier visit whose key is gone. Picked just now, it says what it needs.
+  const lostKey = kept?.paidBy === "key" && kept.unavailable && picked !== chosen;
+  const model = kept && !lostKey ? chosen : usualModel(engines);
   const busy = turns.some(isActive);
   const priced = turns.findLastIndex(offerIn);
   const isEmpty = useEditor((s) => s.doc.tracks.every((track) => !track.clips.length));
@@ -235,7 +239,10 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
         engines={engines.models}
         hint={engines.hint}
         model={model}
-        onModel={setModel}
+        onModel={(id) => {
+          setPicked(id);
+          setModel(id);
+        }}
         mode={mode}
         onMode={setMode}
       />

@@ -5,6 +5,7 @@ import type { Ai } from "../ai/ai.ts";
 import type { SpendContext } from "../ai/spending.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { CutKind, FieldValue } from "./fields.ts";
+import { LOOK_MODEL } from "./measure/look.ts";
 import { clamp, round } from "./measure/numbers.ts";
 import type { VideoShape } from "./measure/scan.ts";
 import { grid, type Still, takeStills, thumbnails } from "./measure/stills.ts";
@@ -15,7 +16,6 @@ import { Layout, LONGEST_ID, Medium, NARRATOR, Recipe, type RecipeShot } from ".
  * pictures of every shot, and says only what they show and who seems to speak.
  */
 
-const MODEL = "anthropic/claude-sonnet-5-6";
 /** Recipes are for short videos. In a longer one, nobody could check every shot. */
 export const LONGEST_RECIPE_MS = 180_000;
 /** The model takes 100 pictures at once. */
@@ -121,7 +121,7 @@ export function numberShots(found: Array<Omit<MeasuredShot, "id">>): MeasuredSho
 
 /**
  * What describing the pictures of one video cost in real runs, without writing down its words.
- * shortcut: fitted to MODEL and its price on 2026-12-28, until either of them changes.
+ * shortcut: fitted to LOOK_MODEL and its price on 2026-12-28, until either of them changes.
  */
 const USD = { style: 0.012, start: 0.0185, shot: 0.00125, frame: 0.00067 };
 /** Real runs came this close to the sum. */
@@ -282,10 +282,11 @@ export async function lookAtShots(
   context: SpendContext,
   { facts, sheets }: RecipeMaterial,
   signal?: AbortSignal,
+  model = LOOK_MODEL,
 ): Promise<Seen> {
   const lines = splitLines(facts.words ?? [], facts.shots);
   const { output } = await generateText({
-    model: await ai.model(context, MODEL),
+    model: await ai.model(context, model),
     maxOutputTokens: Math.min(20_000, 4000 + 250 * facts.shots.length),
     maxRetries: 1,
     abortSignal: signal,

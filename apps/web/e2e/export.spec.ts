@@ -46,11 +46,22 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await dialog.getByRole("spinbutton", { name: "To" }).fill("3");
   await page.keyboard.press("Enter");
   await expect(dialog).toContainText("1280 x 720, 0:02, about");
+  // A problem of an earlier try is gone once a new one starts.
+  const exports = "**/api/projects/*/exports";
+  await page.route(exports, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 409, json: { error: { code: "busy", message: "Not now." } } })
+      : route.fallback(),
+  );
+  await start.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText("Not now.");
+  await page.unroute(exports);
   // Safari on a Mac gives a clicked button no focus.
   await start.press("Enter");
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
   await expect(dialog.getByRole("status").filter({ hasText: "Export started" })).toBeAttached();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(start).toBeFocused();
 
   // On a phone everything stays in one row, also during an export.
