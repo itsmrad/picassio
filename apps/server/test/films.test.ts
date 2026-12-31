@@ -131,6 +131,9 @@ test("a film gets from its lines to the timeline, with its shots in order and it
   const { run, shots, clips, session } = await message(projectId);
   const guide = (await run("film_guide")).text;
   expect(guide).toContain("# How to make a film");
+  // The words come first, and `script` knows how they are written.
+  expect(guide).toContain("Call `script` with the kind that fits");
+  expect(guide).toContain("that guide wins");
   // Each new film gets a direction by chance, so that two people get two films.
   expect(guide).toMatch(/- Made of: \w.*\n- Colours and light: \w.*\n- Way of telling: \w/);
 

@@ -75,6 +75,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       groupId: message.groupId!,
       jobId: job.id,
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,
+      asked: [...older, request!].flatMap((m) => (m.role === "user" ? [textOf(m)] : [])).join("\n"),
       propose: message.mode === "propose",
       isProgram: !!program,
       subscription: program?.name,
