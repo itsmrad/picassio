@@ -28,6 +28,14 @@ export interface Guide {
   text: string;
   /** Good ways to begin. One of them is named each time, or all videos of a person would begin alike. */
   openings?: string[];
+  /** What comes after the opening. The order is drawn too, but `price` always stands before `next`. */
+  points?: {
+    price: string;
+    next: string;
+    others: string[];
+    /** Openings that are one of the points already, which then does not come again. */
+    opened: Record<string, string>;
+  };
   limits: Limits;
 }
 
@@ -45,12 +53,29 @@ const ALWAYS = `FOR EVERY KIND
 Now write. Then call script with this kind, "said" (one entry a sentence), and "shown" (one entry a text), repair what it finds, and only then make the voice and the pictures.`;
 
 /** What a model reads once it chose the kind. */
-export function guideText(kind: Kind, by = Math.random()): string {
-  const { text, openings }: Guide = GUIDES[kind];
-  const opening = openings?.[Math.floor(by * openings.length)];
+export function guideText(kind: Kind, lot: () => number = Math.random): string {
+  const { text, openings, points }: Guide = GUIDES[kind];
+  const opening = openings?.[Math.floor(lot() * openings.length)];
   return [
     text,
-    `THE FIRST LINE belongs to a picture in which something already happens, and says what the picture does not. If it could only be shown as words on a background, write another.${opening ? ` This time, unless another suits much better: ${opening}.` : ""}`,
+    `THE FIRST LINE belongs to a picture in which something already happens, and says what the picture does not. If it could only be shown as words on a background, write another.${opening ? ` This time, unless ${points ? "it needs something that nobody told you" : "another suits much better"}: ${opening}.` : ""}`,
+    points &&
+      `THE ORDER THIS TIME, after the first line: ${drawOrder(points, lot)
+        .filter((point) => point !== points.opened[opening ?? ""])
+        .join(
+          ", then ",
+        )}. Keep to it, unless the user gave another. Nothing is said twice, also not in other words.`,
     ALWAYS,
-  ].join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function drawOrder({ price, next, others }: NonNullable<Guide["points"]>, lot: () => number) {
+  const left = [price, price, ...others];
+  const order: string[] = [];
+  while (left.length) order.push(...left.splice(Math.floor(lot() * left.length), 1));
+  // Both places of the price are drawn alike, and the second one is for what to do next.
+  order[order.lastIndexOf(price)] = next;
+  return order;
 }

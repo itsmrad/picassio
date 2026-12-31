@@ -17,9 +17,9 @@ test("each kind says how it opens and ends with a last test", () => {
 
 test("videos of one kind do not all begin alike", () => {
   const { openings } = GUIDES.explainer;
-  expect(guideText("explainer", 0)).toContain(openings![0]);
-  expect(guideText("explainer", 0.999)).toContain(openings!.at(-1));
-  expect(guideText("explainer", 0)).not.toContain(openings![1]);
+  expect(guideText("explainer", () => 0)).toContain(openings![0]);
+  expect(guideText("explainer", () => 0.999)).toContain(openings!.at(-1));
+  expect(guideText("explainer", () => 0)).not.toContain(openings![1]);
   expect(guideText("talk")).not.toContain("This time");
 });
 
@@ -67,9 +67,54 @@ test("a number of the user may be written in another way", () => {
   expect(check("ad", ["सिर्फ़ ₹३९९।"], { given: "साबुन, ₹२९९" })).toContain("The user gave no 399");
 });
 
-test("the guide for ads fixes no order and has no sentence to copy", () => {
+test("the order of an ad is drawn each time, with the price before what to do next", () => {
+  const orders = new Set<string>();
+  // Every lot that can be drawn.
+  for (let lot = 0; lot < 24; lot++) {
+    const drawn = [0, (lot % 4) / 4, (Math.floor(lot / 4) % 3) / 3, Math.floor(lot / 12) / 2, 0];
+    const order = guideText("ad", () => drawn.shift()!).match(/after the first line: (.*?)\./)![1]!;
+    expect(order.split(", then ").sort()).toEqual(
+      ["the one detail", "the price", "the promise", "what to do next"].sort(),
+    );
+    expect(order.indexOf("the price")).toBeLessThan(order.indexOf("what to do next"));
+    orders.add(order);
+  }
+  expect(orders.size).toBe(12);
+  expect(guideText("explainer")).not.toContain("THE ORDER THIS TIME");
+  // An ad that opens with the price does not come to it again.
+  const { openings, points } = GUIDES.ad;
+  const at = (openings!.indexOf(points!.price) + 0.5) / openings!.length;
+  const drawn = [at, 0, 0, 0, 0];
+  expect(guideText("ad", () => drawn.shift()!)).toContain(
+    "after the first line: what to do next, then the promise, then the one detail.",
+  );
+});
+
+test("a telephone number is known beside another number", () => {
+  const isFine = (given: string, line: string) => check("ad", [line], { given }) === "";
+  for (const given of [
+    "9876543210\n299 rupees",
+    "299 rupees\n9876543210",
+    "9876543210 299 rupees",
+    "soap 299 98765 43210",
+    "98765.43210",
+    "(98765) 43210 open 9-6",
+  ]) {
+    expect(isFine(given, "Call 98765 43210."), given).toBe(true);
+    expect(isFine(given, "Call +91 98765 43210."), given).toBe(true);
+    expect(isFine(given, "Call 98765 43211."), given).toBe(false);
+  }
+  expect(isFine("call 555.123.4567", "Call 555 123 4567.")).toBe(true);
+  expect(isFine("9876543210 299 rupees", "It is ₹299. Call 98765 43210 2 times.")).toBe(true);
+  // What stands beside it is still looked at.
+  expect(isFine("9876543210 299 rupees", "Call 98765 43210 399 rupees.")).toBe(false);
+  expect(isFine("call 022-2345-6789", "Call 022 2345 6789.")).toBe(true);
+  expect(isFine("call 022-2345-6789", "Call 044 2345 6789.")).toBe(false);
+  expect(isFine("call 9876543210", "Call 98765 4321.")).toBe(false);
+});
+
+test("the guide for ads has no sentence to copy", () => {
   const { text } = GUIDES.ad;
-  expect(text).not.toMatch(/^\d\. /m);
   expect(text).toContain("the price always comes before what to do next");
   for (const ready of ["Send me a message", "Come by", "One hundred twenty euros"])
     expect(text).not.toContain(ready);

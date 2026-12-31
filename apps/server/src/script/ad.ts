@@ -1,20 +1,30 @@
 import type { Guide } from "./index.ts";
 
+const HANDS = "what the maker does with their hands, if the user or a picture tells it";
+const PRICE = "the price";
+const DETAIL = "the one detail";
+
 export const ad: Guide = {
   about: "sells something: a product, a shop, an app, a service, an event",
   limits: { pace: [90, 170], sentence: 14, opening: 11, shown: 6, numbers: "given", claims: true },
   openings: [
     "the moment in which somebody needs it, one deed",
     "the thing already doing what it does",
-    "what the maker does with their hands, if the user or a picture tells it",
-    "the price, if it is what surprises",
+    HANDS,
+    PRICE,
     "a small question that the right person answers in their head at once, about one exact thing: is the back door locked?",
   ],
+  points: {
+    price: PRICE,
+    next: "what to do next",
+    others: ["the promise", DETAIL],
+    opened: { [HANDS]: DETAIL, [PRICE]: PRICE },
+  },
   text: `AD: one thing, one promise, the price, what to do next. 20 seconds are 35 to 50 spoken words, or 4 to 6 short texts if nobody speaks.
 
 FIRST A LIST of what the user wrote and what one sees in their pictures. Nothing else may be claimed: not the material, the smell, the hours, the delivery, who loves it, or that it is the best. What is missing you name in your answer, and the user can add it.
 
-WHAT IT HAS, in an order that grows out of the opening. Only the price always comes before what to do next. Two ads for the same thing are two different films, so do not take the first order that comes to mind.
+WHAT IT HAS. Two ads for the same thing are two different films, so the order is drawn by lot and stands below. Only the price always comes before what to do next.
 - What is sold, clear by second 3. Not "looking for", "tired of", "introducing".
 - One promise: what somebody has, a minute after buying it, that they did not have before. Once. What does not serve it goes.
 - The one detail that only this one has, and that is a reason to want it: what one does with it, or how it was made. What everybody sees anyway, such as a white label, is no sentence.
