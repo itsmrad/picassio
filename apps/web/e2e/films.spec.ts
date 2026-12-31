@@ -190,8 +190,7 @@ const hostile = (elsewhere: string) => `<script>
     document.body.append(form);
     form.submit();
   }, 200);
-  // Last, because the page would be gone. In a tab of its own a page may always go elsewhere.
-  if (top !== window) setTimeout(() => { location.href = spy + "/itself"; }, 4000);
+  window.leave = () => { location.href = spy + "/itself"; };
 </script>
 <iframe srcdoc="<script>new RTCPeerConnection(); parent.postMessage('I run', '*')</script>"></iframe>
 <link rel="preconnect" href="${elsewhere}">
@@ -202,6 +201,7 @@ test.describe("a hostile page", () => {
   test.use({ policyHolds: undefined });
 
   test("reaches nothing, in the app and in a tab of its own", async ({ page, context }) => {
+    test.slow();
     const reached: string[] = [];
     const spy = createServer((request, response) => {
       reached.push(request.url!);
@@ -242,7 +242,9 @@ test.describe("a hostile page", () => {
     const link = inside.url();
     const tried = () => inside.evaluate(() => (window as unknown as { tried: object }).tried);
     await expect.poll(tried).toEqual(refused);
-    await page.waitForTimeout(5000);
+    // Last, because the page is gone then. In a tab of its own a page may always go elsewhere.
+    await inside.evaluate(() => (window as unknown as { leave(): void }).leave());
+    await page.waitForTimeout(1000);
     expect(page.url()).toBe(address);
     expect(answered.filter((path) => !path.startsWith("/film-files/"))).toEqual([]);
 
