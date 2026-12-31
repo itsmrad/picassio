@@ -61,6 +61,9 @@ half as large as the thing. On houses and roofs stains 0.15, or a far street loo
 - **A large place is large because the air says so.** `lens.blur = 0`, or it looks like a model. Fog in the colour of the
   horizon, three depths of houses or trees, the eye 1.6 m above the ground or looking up, and something of known size:
   a person, a bird, a lit window, a bicycle.
+- **Streets and cities**: the subject keeps its full colour, and only what is far gets pale: in clear weather
+  `scene.fog.near` is three times as far as the subject, and `scene.fog.far` ten times. Houses on both sides, one near
+  enough to be cut by the edge. From above, look along the streets until the horizon and its sky are seen, never down.
 - **The ground in front is a third of an upright picture.** Lay something across it: the long shadow of a house or a
   tree that is outside, a kerb, leaves, a dog that sleeps. Or go so low and near that the subject covers it.
 - Turn boxes and houses 20 to 40 degrees, so that a light and a dark side are seen. No wall flat behind the subject.
