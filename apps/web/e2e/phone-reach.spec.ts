@@ -1,4 +1,5 @@
 import type { ClipOf } from "@picassio/core";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./setup.ts";
 
 // The height that a phone's browser leaves with its own bars on the screen.
@@ -16,6 +17,13 @@ const title = {
     durationMs: 1000,
   },
 };
+
+/** Where the picture is, once it has grown out of the small preview of an empty project. */
+async function pictureOn(page: Page) {
+  const box = () => page.getByTestId("picture").boundingBox();
+  await expect.poll(async () => (await box())?.height ?? 0).toBeGreaterThan(100);
+  return (await box())!;
+}
 
 test("on a phone a new project opens on the chat, with a small preview until there is a video", async ({
   page,
@@ -43,8 +51,7 @@ test("on a phone a finger beside a corner resizes what is on the picture", async
   await project.edit(title);
   const clip = async () =>
     (await project.doc()).tracks.flatMap((t) => t.clips)[0] as ClipOf<"text">;
-  const picture = page.getByTestId("picture");
-  const middle = (await picture.boundingBox())!;
+  const middle = await pictureOn(page);
   const tap = [middle.x + middle.width / 2, middle.y + middle.height / 2] as const;
   const frame = page.getByTestId("stage-frame");
   await expect(async () => {
@@ -75,7 +82,7 @@ test("on a phone a tap beside a chosen title goes to what is there", async ({ pa
       clip: { ...title.clip, id, transform: { x: 0.5, y } },
     })),
   );
-  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const picture = await pictureOn(page);
   const x = picture.x + picture.width / 2;
   const at = (part: number) => picture.y + picture.height * part;
   const tap = async (y: number) => {

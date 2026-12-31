@@ -186,7 +186,7 @@ test("when nobody can answer, the way is to link Claude, not to buy a key", asyn
       tier: "own",
       ...claude,
     };
-    await route.fulfill({ response, json: { ...body, models: [...models, own] } });
+    await route.fulfill({ response, json: { ...body, models: [...models, own], hint: null } });
   });
   await page.reload();
   const link = page.getByRole("button", { name: "Link your Claude" });
