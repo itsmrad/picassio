@@ -1230,6 +1230,101 @@ test("a stop ends the making of short clips, and says so", async () => {
   expect((await jobs.get(job.id, ownerId)).cancelRequested).toBe(true);
 });
 
+test("after a stop a small order does not start the work again, but continue does", {
+  timeout: 60_000,
+}, async () => {
+  try {
+    const { act, ask, ended, answer, messages, settled } = await agreedChat();
+    await act(answer.id, "stop");
+    const picture = (name: string) => ({ ...makeRice, input: { ...makeRice.input, name } });
+    steps = [[picture("Lake")], ["The lake is being made."]];
+    await ask("Only one of a lake, please");
+    expect((await ended()).waitsFor).toBeNull();
+    falIsSlow = false;
+    await settled();
+    await aMoment();
+    expect(await messages()).toHaveLength(6);
+    falIsSlow = true;
+    steps = [[picture("Three")], ["The third one is being made."]];
+    await ask("continue");
+    expect((await ended()).waitsFor).not.toBeNull();
+  } finally {
+    falIsSlow = false;
+  }
+});
+
+test("a finished film that the person cut is not called unfinished", {
+  timeout: 60_000,
+}, async () => {
+  const { assets, chats, projects } = server.services;
+  const { ask, ended, project } = await filmChat();
+  const make = [{ kind: "image", count: 1 }];
+  steps = [[{ ...planned, input: { ...planned.input, make } }], ["Press the button."]];
+  await ask("Make me a video about rice");
+  const { id, chatId, parts } = await ended();
+  const { offer, id: partId } = parts[0];
+  steps = [["The film is finished."]];
+  await ana("POST", `/api/chats/${chatId}/messages/${id}/offer`, {
+    ...{ accept: true, partId, upToUsd: offer.upToUsd },
+  });
+  await until(async () => (await chats.work(chatId, ownerId)).plan?.complete, 25_000);
+
+  const voice = await importFile("cut.wav", "audio/wav", ["-f", "lavfi", "-i", "sine=d=6"]);
+  await assets.update(voice.id, {
+    ...{ projectId: project.id, transcript: { language: "en", words: WORDS } },
+    generation: { request: { kind: "voice" } } as never,
+  });
+  const { doc } = await projects.get(project.id, ownerId);
+  const track = doc.tracks.find((t) => t.role === "voice")!;
+  const ops = [
+    { type: "asset.add", asset: Assets.ref(await assets.get(voice.id, ownerId)) },
+    {
+      ...{ type: "clip.add", trackId: track.id },
+      clip: {
+        ...{ type: "audio", id: "clip_voice1", assetId: voice.id },
+        ...{ startMs: 0, durationMs: 2000 },
+      },
+    },
+  ].map((op) => Op.parse(op));
+  await projects.commit({
+    ...{ projectId: project.id, ownerId, ops, label: "Only the first words", author: "user" },
+  });
+  steps = [["It is 6 seconds long."]];
+  await ask("How long is it?");
+  expect((await ended()).parts).toMatchObject([{ text: "It is 6 seconds long." }]);
+});
+
+test("a free plan goes on when its file is ready", { timeout: 60_000 }, async () => {
+  const { database, spending } = server.services;
+  // As when everything in the plan is made here: the sum is nothing, and nothing is spent.
+  const spent = vi.spyOn(spending, "budgetTotal").mockResolvedValue(0);
+  try {
+    const { answer, messages, settled } = await agreedChat();
+    const free = { limitUsd: 0 };
+    await database.db.update(budgets).set(free).where(eq(budgets.chatId, answer.chatId));
+    steps = [["I used both."]];
+    falIsSlow = false;
+    await settled();
+    await until(async () => (await messages()).length === 6, 15_000);
+  } finally {
+    spent.mockRestore();
+    falIsSlow = false;
+  }
+});
+
+test("a run that lost its job orders last, and the next one does not order the same", async () => {
+  const groupId = crypto.randomUUID();
+  const { use, project } = await filmProject({ groupId });
+  const next = await EditSession.open(server.services, {
+    ...{ ownerId, projectId: project.id, groupId },
+  });
+  await use("generate_media", makeRice.input);
+  const tool = agentTools(server.services).find((t) => t.name === "generate_media")!;
+  await expect(
+    tool.run(next, tool.input.parse(makeRice.input), new AbortController().signal),
+  ).rejects.toThrow('You ordered "Rice" before');
+});
+
 test("an answer that was interrupted cannot order the same again", async () => {
   const groupId = crypto.randomUUID();
   const { use, project } = await filmProject({ groupId });
@@ -1373,7 +1468,10 @@ test("without money left, or with nothing made, the chat does not go on", {
   };
   try {
     const poor = await agreedChat();
-    await database.db.update(budgets).set({ limitUsd: 0 }).where(eq(budgets.chatId, poor.chatId));
+    await database.db
+      .update(budgets)
+      .set({ limitUsd: 0.0001 })
+      .where(eq(budgets.chatId, poor.chatId));
     falIsSlow = false;
     await until(async () => (await poor.messages())[3].waitsFor === null, 25_000);
     expect(await lastText(poor)).toBe('It is ready. Say "go on", and I use it.');

@@ -546,11 +546,10 @@ export class Chats {
   /** Ends the spending after a stop, and says under the answer what became of the files. */
   private async closeWork(chat: Chat, message: ChatMessage) {
     const text = await stopMaking(this.services, chat, await this.groupsOf(chat));
-    if (text) {
-      return this.save(chat, message.id, { parts: [...message.parts, { type: "text", text }] });
-    }
-    await this.announce(chat, message);
-    return message;
+    return this.save(chat, message.id, {
+      context: { ...message.context, stopped: true },
+      ...(text && { parts: [...message.parts, { type: "text", text }] }),
+    });
   }
 
   /**
@@ -671,7 +670,10 @@ export class Chats {
     }
     const { plan, budget } = await this.work(chat.id, ownerId);
     const mayGoOn = budget && plan?.status !== "open";
-    if (!mayGoOn || (await spending.budgetTotal(budget.id)) >= budget.limitUsd) {
+    // A plan that is free has no money that could run out.
+    const isUsedUp = async ({ id, limitUsd }: NonNullable<typeof budget>) =>
+      limitUsd > 0 && (await spending.budgetTotal(id)) >= limitUsd;
+    if (!mayGoOn || (await isUsedUp(budget))) {
       return this.giveUp(chat, message, 'It is ready. Say "go on", and I use it.');
     }
     if (await this.wentOnTooOften(chat.id)) {

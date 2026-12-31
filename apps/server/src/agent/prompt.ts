@@ -143,7 +143,8 @@ export function turnMessages(
   const words = transcriptView(session);
   // A try again has them in <already_made>.
   const isRetry = !!session.options.earlierTries?.length;
-  const notPlaced = isRetry || !work?.limitUsd ? [] : session.mediaNotPlaced.map(stateOf(session));
+  const notPlaced =
+    isRetry || work?.limitUsd === undefined ? [] : session.mediaNotPlaced.map(stateOf(session));
   const pointed = pointedAt(session, request.context ?? {});
   const paid = [...session.mediaOfEarlierTries.map(stateOf(session)), ...clipsMade];
   const parts = [

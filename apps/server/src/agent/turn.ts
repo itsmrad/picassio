@@ -93,6 +93,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       ),
       seenBefore: older.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool" && p.file) || [])),
       isBuilding: isBuilding(services, plan, newestFirst),
+      isStopped: isStopped(newestFirst),
       waitsForYes: plan?.status === "open",
     });
     await answer.start();
@@ -144,11 +145,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     const isOver = budget && !waitsFor && !proposal;
     const missing = isOver ? whatIsMissing(session, plan?.has) : "";
     const goesOn =
-      missing &&
-      session.goesOnByItself &&
-      session.options.isBuilding &&
-      !job.keyId &&
-      timesGoneOn(newestFirst) < MOST_GOING_ON;
+      missing && session.goesOnByItself && !job.keyId && timesGoneOn(newestFirst) < MOST_GOING_ON;
     if (missing) {
       const byYou = session.goesOnByItself ? ' Say "continue", and I go on with it.' : "";
       answer.say(`This is not finished: ${missing}.${goesOn ? "" : byYou}`);
@@ -196,6 +193,16 @@ function timesGoneOn(messages: ChatMessage[]) {
 export const asksToGoOn = (text: string) =>
   /^\W*(please )?(continue|go on)( please)?\W*$/i.test(text);
 
+/** Whether a stop is the last word of the person on this work. `messages` are the newest first. */
+function isStopped(messages: ChatMessage[]) {
+  for (const m of messages) {
+    if (m.role === "assistant" && (m.status === "stopped" || m.context?.stopped)) return true;
+    const isWord = m.role === "user" && !isByItself(m.context);
+    if (isWord && (m.sentId?.startsWith(YES) || asksToGoOn(textOf(m)))) return false;
+  }
+  return false;
+}
+
 /** Until the person changes something, because then the plan may no longer be what they want. */
 function isBuilding(services: Services, plan: ChatOffer | undefined, messages: ChatMessage[]) {
   if (plan?.status !== "agreed" || plan.complete) return false;
@@ -214,13 +221,15 @@ function isBuilding(services: Services, plan: ChatOffer | undefined, messages: C
 /** Read from the timeline, and not from what the model says about it. */
 function whatIsMissing(session: EditSession, planned: PlanPart[] = []) {
   const { doc, options } = session;
+  // What the person changed since is as they want it.
+  if (!options.isBuilding) return "";
   const has: Record<PlanPart, boolean> = {
     voice: isUsed(doc, "voice"),
     captions: isUsed(doc, "captions"),
     music: isUsed(doc, "music"),
     "end card": endsWithCard(doc),
   };
-  const left = options.isBuilding ? planned.filter((part) => !has[part]) : [];
+  const left = planned.filter((part) => !has[part]);
   const dark = withoutPicture(session.doc).map(([from, to]) => `${clock(from)} to ${clock(to)}`);
   const unheard = session.unheard();
   return [

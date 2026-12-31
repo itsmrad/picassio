@@ -116,7 +116,8 @@ Of jobs with the same priority, first comes that of whoever was served longest a
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. One that
 waits for jobs it starts, such as an answer in the chat, says `waitsForJobs`: those have 16 places of
 their own, or they could hold the places their jobs need. The rest use this machine, so
-`WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
+`WORKER_CONCURRENCY` limits them. A handler with `places` runs that many at a time beside all others. One
+that returns `GoOnAs` leaves the rest of its job to the handler of another type. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -197,7 +198,9 @@ half of the memory. `scripts/install-ffmpeg` installs the version we test with. 
 uploads files made to do harm: add one there when you accept a new kind of file.
 
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
-is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
+is `ready` once the original and a thumbnail are stored. That takes seconds and has places of its own, so
+no upload waits for long work. The job then goes on as `asset.ingest.previews`, or for more than three
+minutes of film as `asset.ingest.film`, so that short files and exports do not wait for films. Films get half as many places as `WORKER_CONCURRENCY`. `proxy`, `strip`, and `peaks` follow, and each
 one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
@@ -208,6 +211,10 @@ its copy will, and has whole pictures often enough to step through it: `playsAsI
 the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
 An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
 preview says how far the copy is.
+
+While files are being prepared, the page asks `/api/ready` how the server is (`apps/web/src/lib/stuck.ts`).
+When it does not answer, has a problem, or nothing moves for 30 seconds, the library says so and what to do.
+A job has `canRetry` when it failed on its last try, and not because of the file.
 
 Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
 its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
