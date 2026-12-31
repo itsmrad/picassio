@@ -73,7 +73,11 @@ describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
 <script>
 film.paint("#ground", "vec3 paint(vec2 p){ return vec3(.1,.2,.4)*clouds(p*3.+more); }", (t) => ({ more: t }));
 film.canvas("#dots", (pen, t) => pen.fillRect(t * 99, 9, 99, 99));
-film.space("#sea", ({ octopus, bubbles }) => { const octo = octopus([0]); bubbles([0]); return (t) => octo.pose(t); }, { sea: true });
+film.space("#sea", ({ THREE, scene, flesh, limb, soft, eye, bubbles, puff }) => {
+  bubbles([0]); puff({ from: 0 }); scene.add(new THREE.HemisphereLight("#fff", "#234", 3));
+  const skin = flesh({ colour: "#c84" }), arm = limb(skin), body = soft(new THREE.SphereGeometry(1), skin), ball = eye();
+  return (t) => { skin.inside[0].set(0, 0, 0, t); arm.bend({ turn: (s) => [s * t, s] }); ball.position.copy(arm.at(1).point); body.shape((p) => { p.y *= 1 + t; }); };
+}, { sea: { colour: "#5a3d7a", walls: false } });
 film.timeline().add(".big", { opacity: [0, 1], duration: 200 }, film.at("hearts") * 1000);
 film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t, [[0, 0], [1, 540, "over"]]) + film.spring(t) + film.wander(t)));
 </script>`;
@@ -90,7 +94,7 @@ film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t
     expect(strip.length).toBeGreaterThan(10_000);
     const shares: number[] = [];
     const path = join(folder, "film.mp4");
-    const still = page.replace(/film\.space.*\n/, "");
+    const still = page.replace(/film\.space[\s\S]*?\n\}, .*\n/, "");
     const signal = new AbortController().signal;
     await filmShot(needs, shotOf(still), path, { signal, progress: (s) => shares.push(s) });
     expect(readFileSync(path).subarray(4, 8).toString()).toBe("ftyp");

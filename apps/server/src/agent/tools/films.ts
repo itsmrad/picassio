@@ -1,3 +1,4 @@
+import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   AssetRef,
@@ -31,6 +32,7 @@ import {
 import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
+import { quoted } from "../view.ts";
 import { LETTERS_A_SECOND } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { ASK_EVERY_MS, patienceMs } from "./waiting.ts";
@@ -46,6 +48,8 @@ const MOST_SHOTS = 40;
 const [BEFORE, AFTER, END] = [0.1, 0.18, 0.8];
 const LONGEST_SHOT = 30;
 const PICTURES = 6;
+/** Files of the person that are shown before a film is designed. */
+const MOST_OWN = 6;
 /** Shots that are looked at beside each other. */
 const LOOKS_AT_ONCE = 2;
 const MOST_PROBLEMS = 12;
@@ -68,10 +72,21 @@ export const filmGuide = defineTool({
     "How to make a film from nothing: moving pictures that you write as pages, and that this computer films for free. Read it before anything else when the user wants a new video, a scene, or an animation, or wants a shot of such a film changed. Without page, the order of the work and all that a shot can use. Then read the pages that fit the film.",
   input: z.object({ page: z.enum(GUIDES).optional() }),
   does: "read",
-  async run({ services }, { page }) {
+  async run(session, { page }) {
+    const { services, options } = session;
     await needFilms(services);
     const text = await guidePage(services, page);
-    return { text, said: page ? `Read the guide: ${page}` : "Read how films are made" };
+    if (page) return { text, said: `Read the guide: ${page}` };
+    // What the person brought decides how the film looks, and the model sees it nowhere else.
+    const own = session.library
+      .filter((a) => a.projectId === options.projectId && a.source === "upload" && a.files.thumb)
+      .slice(0, MOST_OWN);
+    const images = own.map(async (asset) => ({
+      mime: "image/jpeg",
+      data: await buffer(services.storage.read(asset.files.thumb!)),
+      caption: `The user's file ${session.assets.of(asset.id)} ${quoted(asset.name)}:`,
+    }));
+    return { text, said: "Read how films are made", images: await Promise.all(images) };
   },
 });
 
@@ -361,7 +376,7 @@ export const filmRender = defineTool({
         left.length
           ? `Still being filmed: ${list(left.map(({ shot }) => shot.id))}. They get onto the timeline only by film_render: call it again now, until all are there. Do not end your answer before, and do not place them with another tool.`
           : !failed.length &&
-            `All shots are there. Look at the film once with look, then add the sound as the guide says.${isSilent ? " Nobody speaks in it: tell the user that, and what they need for a voice." : ""}`,
+            `All shots are there. Look at the film once with look, then add the sound as the guide says.${isSilent ? ' Tell the user "This film has no voice yet", and what they need for one.' : ""}`,
       ]
         .filter(Boolean)
         .join("\n\n"),

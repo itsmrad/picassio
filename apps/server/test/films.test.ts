@@ -82,10 +82,44 @@ async function filmed() {
   return { projectId, ...first };
 }
 
+/** A file of the person, made by FFmpeg from `source`. */
+async function upload(
+  projectId: string,
+  file: { name: string; mime: string; kind: "audio" | "image" },
+  to: string,
+  source: string,
+) {
+  const { assets, ffmpeg, config } = server.services;
+  const path = join(config.DATA_DIR, to);
+  const one = file.kind === "image" ? ["-frames:v", "1"] : [];
+  await ffmpeg.run(["-f", "lavfi", "-i", source, ...one, path]);
+  const { id } = await assets.create({
+    ...{ ...file, ownerId, projectId, status: "uploading", source: "upload" },
+  });
+  await assets.ingest(await assets.get(id, ownerId), path);
+  await until(async () => (await assets.get(id, ownerId)).status === "ready", 30_000);
+  return id;
+}
+
+test("whoever designs a film sees the pictures of the person first, and only those of this project", async () => {
+  const projectId = await newProject();
+  const file = { name: "My candle", mime: "image/png", kind: "image" } as const;
+  await upload(projectId, file, "candle.png", "color=red:s=320x240");
+  const { images } = await (await message(projectId)).run("film_guide");
+  expect(images).toMatchObject([
+    { mime: "image/jpeg", caption: expect.stringMatching(/file \w+ "My candle":/) },
+  ]);
+  expect(images![0]!.data.subarray(0, 2).toString("hex")).toBe("ffd8");
+  expect((await (await message(await newProject())).run("film_guide")).images).toEqual([]);
+});
+
 test("a film gets from its lines to the timeline, with its shots in order and its words as captions", async () => {
   const projectId = await newProject();
   const { run, shots, clips, session } = await message(projectId);
-  expect((await run("film_guide")).text).toContain("# How to make a film");
+  const guide = (await run("film_guide")).text;
+  expect(guide).toContain("# How to make a film");
+  // Each new film gets a direction by chance, so that two people get two films.
+  expect(guide).toMatch(/- Made of: \w.*\n- Colours and light: \w.*\n- Way of telling: \w/);
 
   const lines = SHOTS.map(({ id, line }) => ({ id, line }));
   const { text } = await run("film_write", { shots: lines });
@@ -174,15 +208,8 @@ test("a longer line makes room for itself, and a new shot goes between its neigh
 
 test("a line that is spoken decides the length of its shot, and its voice lies under it", async () => {
   const projectId = await newProject();
-  const { assets, ffmpeg, config } = server.services;
-  const path = join(config.DATA_DIR, "line.wav");
-  await ffmpeg.run(["-f", "lavfi", "-i", "sine=d=2.5", path]);
   const file = { name: "Line", mime: "audio/wav", kind: "audio" } as const;
-  const { id } = await assets.create({
-    ...{ ...file, ownerId, projectId, status: "uploading", source: "upload" },
-  });
-  await assets.ingest(await assets.get(id, ownerId), path);
-  await until(async () => (await assets.get(id, ownerId)).status === "ready", 30_000);
+  const id = await upload(projectId, file, "line.wav", "sine=d=2.5");
 
   const { run, shots, clips, session } = await message(projectId);
   await run("film_write", {
