@@ -155,6 +155,7 @@ For each shot, answer yes or repair it:
 8. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
 
 More pages, when they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
+`places` (read it with `3d` for any thing, room, street, or landscape: light, size, what it is made of),
 `octopus` (the code of a whole animal, to copy how a creature is built), `explainer`, `character`, `data`,
 `vertical`, `story`, `motion`, `short-form`, `text` (a film of words), `chart`, `ad`, `launch`. Where a page speaks of
 another renderer, keep its idea and write it in the way of this page.

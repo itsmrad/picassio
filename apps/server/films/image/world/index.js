@@ -1,14 +1,35 @@
 // 3D for a shot, as `film.space`. Loaded after film.js.
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { bubbles } from "./bubbles.js";
+import { light, shadows } from "./light.js";
 import { makeOctopus } from "./octopus.js";
 import { makePost } from "./post.js";
+import { print } from "./print.js";
 import { puff } from "./puff.js";
 import { noiseTexture, seeded, smooth } from "./seeded.js";
+import { surface } from "./surface.js";
 import { snow, WATER, waterBackground } from "./water.js";
 
 const { film } = window;
 window.THREE = THREE;
+
+/** What a look says when a scene is heavy: all its triangles, and the things that have the most. */
+function weightOf(scene) {
+  const parts = [];
+  scene.traverseVisible((thing) => {
+    const { geometry: shape, count = 1, name, material } = thing;
+    if (!thing.isMesh || !shape) return;
+    const corners = shape.index?.count ?? shape.attributes.position.count;
+    const about = `${count > 1 ? `${count} times ` : ""}${name || `${shape.type} ${[material].flat()[0].color?.getHexString?.() ?? ""}`}`;
+    parts.push([(corners / 3) * count, about]);
+  });
+  parts.sort((a, b) => b[0] - a[0]);
+  const thousands = (n) => `${Math.round(n / 1000)},000`;
+  const all = parts.reduce((sum, [n]) => sum + n, 0);
+  const most = parts.slice(0, 4).map(([n, about]) => `${about}: ${thousands(n)}`);
+  return `film.js: ${thousands(all)} triangles in ${parts.length} things. The most: ${most.join("; ")}`;
+}
 
 /**
  * `start` builds the scene once, and gives back what moves it: a function of the second. One last pass
@@ -39,7 +60,10 @@ film.space = (place, start, { sea = false, glow = 1, sharp = 0.7 } = {}) => {
     scene.add(object);
     return made;
   };
+  const lens = { corner: 0, focus: 0, blur: 0 };
+  const prints = [];
   const move = start({
+    ...{ lens, print: (wide, high, draw) => print(prints, wide, high, draw) },
     ...{ THREE, scene, camera, uniforms, WATER, seeded, smooth },
     octopus: (jets) => {
       const made = makeOctopus(uniforms, jets);
@@ -47,12 +71,24 @@ film.space = (place, start, { sea = false, glow = 1, sharp = 0.7 } = {}) => {
     },
     bubbles: (jets, each) => add(bubbles(uniforms, jets, each)),
     puff: (options) => add(puff(uniforms, options)),
+    light: (options) => light({ scene, renderer, lens }, options),
+    surface: (options) => surface(uniforms, options),
+    box(wide, high, deep, round = Math.min(wide, high, deep) * 0.06) {
+      // A thin edge needs no more than one step, and there may be hundreds of bricks.
+      const steps = round > Math.max(wide, high, deep) * 0.05 ? 4 : 1;
+      return new RoundedBoxGeometry(wide, high, deep, steps, round);
+    },
   });
+  shadows(scene);
   const post = makePost(renderer, width, height, uniforms, { sea, bloom: glow });
+  let isTold = !window.__isLook;
   film.draw((t) => {
     uniforms.uT.value = t;
     move?.(t);
+    for (const renew of prints) renew(t);
     camera.updateMatrixWorld();
-    post.render(scene, camera, Math.round(t * 30));
+    post.render(scene, camera, Math.round(t * 30), lens);
+    if (!isTold) console.error(weightOf(scene));
+    isTold = true;
   });
 };

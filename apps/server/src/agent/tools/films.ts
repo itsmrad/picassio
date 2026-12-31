@@ -211,7 +211,7 @@ export const filmLook = defineTool({
             ...{ ...about, sheet },
             notes: [
               ...(missing.length ? [hole] : []),
-              ...(draws > HEAVY ? [tooHeavy(made.duration, draws)] : []),
+              ...(draws > HEAVY ? [tooHeavy(made.duration, draws, checked)] : []),
               ...problemsIn(checked),
             ],
           });
@@ -375,8 +375,8 @@ export const filmRender = defineTool({
 const filmingTime = (seconds: number, draws: number) =>
   (seconds * FPS * (draws + PER_PICTURE)) / BROWSERS;
 
-const tooHeavy = (seconds: number, draws: number) =>
-  `It takes ${draws.toFixed(1)} s to draw one picture, so filming this shot takes ${inWords(filmingTime(seconds, draws))}. Make it lighter before you film it, to less than ${HEAVY} s, as the guide says under "Light work".`;
+const tooHeavy = (seconds: number, draws: number, checked: string) =>
+  `It takes ${draws.toFixed(1)} s to draw one picture, so filming this shot takes ${inWords(filmingTime(seconds, draws))}. Make it lighter before you film it, to less than ${HEAVY} s, as the guide says under "Light work". ${WEIGHT.exec(checked)?.[1] ?? ""}`;
 
 /** So that nobody waits without knowing. While it films, there is a better guess. */
 function howLong(shots: (FilmShot & { seconds: number })[]) {
@@ -660,6 +660,7 @@ export function missingIn(checked: string): string[] {
   }
 }
 
+const WEIGHT = /film\.js: (\d[\d,]* triangles[^"\\]*)/;
 const DRAWN = /film\.js: drawn in (\d+) ms/;
 
 /** Seconds for drawing one picture of the film. A look has a quarter of its points. */
@@ -684,7 +685,7 @@ function problemsIn(checked: string): string[] {
     return (found.data?.findings ?? []).flatMap((one) => {
       const { data } = Finding.safeParse(one);
       if (!data || data.severity === "info" || isMissing(data)) return [];
-      if (DRAWN.test(data.message)) return [];
+      if (DRAWN.test(data.message) || WEIGHT.test(data.message)) return [];
       if (part === "lint" && !data.sourceFile?.endsWith("compositions/shot.html")) return [];
       const at = data.time ? ` (at ${data.time.toFixed(1)}s)` : "";
       const text = `${data.severity}: ${data.message} ${data.fixHint ?? ""}`;
