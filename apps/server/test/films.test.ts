@@ -140,7 +140,7 @@ test("a film gets from its lines to the timeline, with its shots in order and it
   await run("film_write", { shots: SHOTS.map(({ id, page }) => ({ id, page })) });
   await expect(run("film_render")).rejects.toThrow("You have not seen these as they are now");
   const seen = await run("film_look", { pages: true });
-  expect(seen.text).toContain(`<page shot="two">\n${page("green")}`);
+  expect(seen.text).toMatch(new RegExp(`<(page_\\w+) of="shot two">\n${page("green")}\n</\\1>`));
   expect(seen.text).toMatch(/Filming will take about \d+ (s|min) here/);
   // Each shot, and all of them beside each other.
   expect(seen.images).toHaveLength(4);
