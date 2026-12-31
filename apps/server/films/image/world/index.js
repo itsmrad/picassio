@@ -86,7 +86,7 @@ film.space = (place, start, { sea = false, glow = 1, sharp = 0.7 } = {}) => {
     surface: (options) => surface(uniforms, options),
     box(wide, high, deep, round = Math.min(wide, high, deep) * 0.06) {
       // A thin edge needs no more than one step, and there may be hundreds of bricks.
-      const steps = round > Math.max(wide, high, deep) * 0.05 ? 4 : 1;
+      const steps = round > Math.max(wide, high, deep) * 0.05 ? 2 : 1;
       return new RoundedBoxGeometry(wide, high, deep, steps, round);
     },
   });
