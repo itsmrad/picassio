@@ -15,7 +15,6 @@ import { finishVoice } from "../src/speech/finish.ts";
 import * as freeVoice from "../src/speech/free-voice.ts";
 import { FREE_VOICES } from "../src/speech/free-voices.ts";
 import { misheard, wordsFromLetters } from "../src/speech/letters.ts";
-import { timesOfWritten } from "../src/speech/reading.ts";
 import type { Said, Wish } from "../src/speech/voice-child.ts";
 import { testServer, until } from "./helpers.ts";
 import { findsNobody } from "./provider.ts";
@@ -183,28 +182,7 @@ describe("what was heard", () => {
     expect(misheard([], "Run!")).toBe(1);
     expect(misheard(heard("FORTY TWO"), "42")).toBe(0);
     expect(misheard([], "42")).toBe(1);
-    expect(
-      misheard(heard("DOCTOR LEE LIKES BREAD AND BUTTER"), "Dr. Lee likes bread & butter"),
-    ).toBe(0);
   });
-});
-
-test("a written word gets the time of all the words that are said for it", () => {
-  const said = ["about", "forty", "two", "cakes"].map((text, i) => {
-    return { text, startMs: i * 100, endMs: i * 100 + 90 };
-  });
-  const written = [
-    { text: "~", words: 0 },
-    { text: "about", words: 1 },
-    { text: "42", words: 2 },
-    { text: "cakes!", words: 1 },
-  ];
-  expect(timesOfWritten(said, { said: "", written })).toEqual([
-    { text: "~", startMs: 0, endMs: 0 },
-    { text: "about", startMs: 0, endMs: 90 },
-    { text: "42", startMs: 100, endMs: 290 },
-    { text: "cakes!", startMs: 300, endMs: 390 },
-  ]);
 });
 
 describe("a voice", () => {
@@ -212,7 +190,7 @@ describe("a voice", () => {
     const { made } = say("The *fox* ran, [laughs] all 9 of us!");
     const { source, transcript, mime, costUsd } = await made;
     expect([mime, costUsd]).toEqual(["audio/wav", 0]);
-    expect(wishes.map((w) => w.text)).toEqual(["The *fox* ran,   all 9 of us!"]);
+    expect(wishes.map((w) => w.text)).toEqual(["The *fox* ran,   all nine of us!"]);
     const samples = samplesOf(source as Uint8Array);
     // 5 moments of quiet before, and 60 ms of them stay.
     const words = transcript!.words.map((w) => w.text);
@@ -224,6 +202,23 @@ describe("a voice", () => {
     // Four times as loud as the model spoke, and with room below the limit.
     expect(loudest).toBeGreaterThan(4 * 0.02 * 32_767);
     expect(loudest).toBeLessThanOrEqual(0.85 * 32_768);
+  });
+
+  test("says signs and numbers in words, and gives their time to what is written", async () => {
+    const { transcript } = await say("Dr. Rao paid ₹1,499 on 28 Dec 🎉").made;
+    const spoken =
+      "Doctor Rao paid one thousand four hundred ninety-nine rupees on twenty-eighth December";
+    expect(wishes.map((w) => w.text)).toEqual([spoken]);
+    const words = transcript!.words;
+    const written = ["Dr.", "Rao", "paid", "₹1,499", "on", "28", "Dec", "🎉"];
+    expect(words.map((w) => w.text)).toEqual(written);
+    for (const [i, word] of words.entries()) {
+      expect(word.endMs).toBeGreaterThanOrEqual(word.startMs);
+      expect(word.startMs).toBeGreaterThanOrEqual(words[i - 1]?.endMs ?? 0);
+    }
+    // Six words are said for the price.
+    const [paid, price] = [words[2]!, words[3]!];
+    expect(price.endMs - price.startMs).toBeGreaterThan(8 * (paid.endMs - paid.startMs));
   });
 
   test("is made again after a slip, and the best try counts", async () => {

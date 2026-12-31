@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import type { TranscriptWord } from "@picassio/core";
+import { asWritten, type TranscriptWord } from "@picassio/core";
 import { AppError } from "../errors.ts";
 import type { Maker } from "../generate/maker.ts";
 import { line, withMemory } from "../generate/on-server.ts";
@@ -12,8 +12,8 @@ import { fetchFiles } from "./fetch-files.ts";
 import { finishVoice } from "./finish.ts";
 import { EAR_FILE, misheard, wordsFromLetters } from "./letters.ts";
 import { join as joinSounds, lengthMs, type Pcm } from "./pcm.ts";
-import { readingOf, timesOfWritten, wordsOf } from "./reading.ts";
 import type { Said, Wish } from "./voice-child.ts";
+import { saidBy } from "./voices.ts";
 import { alignScript, splitText } from "./words.ts";
 
 const CHILD = fileURLToPath(new URL("./voice-child.ts", import.meta.url));
@@ -62,8 +62,11 @@ export function voiceMaker(folder: string, ffmpeg: Ffmpeg, speaker?: Speaker): M
         const files = [EAR_FILE, ...engine.files(request.voice!)];
         await fetchFiles(folder, files, { what: "voice", signal, say: tell });
       };
+      // Its voices speak English, whatever the text looks like.
+      const { language = "en" } = request.params;
+      const reading = saidBy({ ...request, params: { language } });
       // It would read a direction such as [whispers] aloud.
-      const plain = withoutDirections(request.prompt);
+      const plain = withoutDirections(reading.text);
       const parts = splitText(plain, PART_LETTERS).filter((part) => /[\p{L}\p{N}]/u.test(part));
       if (!parts.length) throw new AppError(422, "not_possible", "There are no words to say.");
       const spoken: Spoken[] = [];
@@ -86,7 +89,7 @@ export function voiceMaker(folder: string, ffmpeg: Ffmpeg, speaker?: Speaker): M
       const { speed = 1 } = request.params;
       progress(0.9, "Finishing the sound");
       const source = await finishVoice(ffmpeg, whole.sound, speed, signal);
-      const words = whole.words.map(({ text, startMs, endMs }) => ({
+      const words = asWritten(reading, whole.words).map(({ text, startMs, endMs }) => ({
         ...{ text, startMs: Math.round(startMs / speed), endMs: Math.round(endMs / speed) },
       }));
       const transcript = { language: request.params.language ?? engine.languages[0]!, words };
@@ -106,17 +109,16 @@ async function sayWell(
   say: (wish: Pick<Wish, "text" | "seed">) => Promise<Said>,
   text: string,
 ): Promise<Spoken> {
-  const reading = readingOf(text);
-  const few = wordsOf(reading.said).length < (before?.under ?? 0);
+  const few = wordsOf(text).length < (before?.under ?? 0);
   const lead = few ? `${before!.text} ` : "";
   let best: { said: Sound; heard: TranscriptWord[]; wrong: number } | undefined;
   for (let seed = 1; seed <= TRIES && (best?.wrong ?? 1) > WRONG; seed++) {
-    const all = await say({ text: lead + reading.said, seed });
+    const all = await say({ text: lead + text, seed });
     const words = wordsFromLetters(all.letters, (all.samples.length / all.rate) * 1000);
     const { said, heard } = lead
-      ? withoutLead(all, words, lead, reading.said)
+      ? withoutLead(all, words, lead, text)
       : { said: all, heard: words };
-    const wrong = misheard(heard, reading.said);
+    const wrong = misheard(heard, text);
     if (!best || wrong < best.wrong) best = { said, heard, wrong };
   }
   const { said, heard, wrong } = best!;
@@ -128,11 +130,13 @@ async function sayWell(
   const { sound, fromMs } = tidy(said);
   const most = lengthMs(sound);
   const inside = (ms: number) => Math.min(most, Math.max(0, ms - fromMs));
-  const timed = alignScript(heard, reading.said).map((word) => ({
+  const timed = alignScript(heard, text).map((word) => ({
     ...{ text: word.text, startMs: inside(word.startMs), endMs: inside(word.endMs) },
   }));
-  return { sound, words: timesOfWritten(timed, reading) };
+  return { sound, words: timed };
 }
+
+const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
 
 type Sound = Pick<Said, "samples" | "rate">;
 

@@ -20,6 +20,8 @@ export interface FontFile {
   url: string;
   /** Set on fonts that fill in for scripts the picked font lacks. */
   script?: RegExp;
+  /** Set on Hindi fonts that go with some designs only. See `HINDI`. */
+  companion?: true;
   /** Set on the fonts that share Han letters. The text decides which of them is used. */
   region?: Region;
 }
@@ -36,6 +38,11 @@ const design = (family: string, capHeight: number, url: URL, name = family): Fon
 const script = (family: string, chars: RegExp, url: URL): FontFile => ({
   ...design(family, 0, url),
   script: chars,
+});
+const DEVANAGARI = /\p{Script=Devanagari}/u;
+const hindi = (family: string, url: URL): FontFile => ({
+  ...script(family, DEVANAGARI, url),
+  companion: true,
 });
 const east = (region: Region, url: URL): FontFile => ({
   ...script(`Noto Sans ${region.toUpperCase()}`, EAST, url),
@@ -92,8 +99,25 @@ export const FONTS: readonly FontFile[] = [
   design("Overpass Mono", 0.7, new URL("../fonts/overpass-mono.woff2", import.meta.url)),
   script(
     "Noto Sans Devanagari",
-    /\p{Script=Devanagari}/u,
+    DEVANAGARI,
     new URL("../fonts/noto-sans-devanagari.woff2", import.meta.url),
+  ),
+  // Made by scripts/hindi-fonts.py.
+  hindi("Noto Serif Devanagari", new URL("../fonts/noto-serif-devanagari.woff2", import.meta.url)),
+  hindi("Kalam Regular", new URL("../fonts/kalam-regular.woff2", import.meta.url)),
+  hindi("Kalam Bold", new URL("../fonts/kalam-bold.woff2", import.meta.url)),
+  hindi("Khand Bold", new URL("../fonts/khand-bold.woff2", import.meta.url)),
+  hindi(
+    "Poppins Devanagari Medium",
+    new URL("../fonts/poppins-devanagari-medium.woff2", import.meta.url),
+  ),
+  hindi(
+    "Poppins Devanagari Bold",
+    new URL("../fonts/poppins-devanagari-bold.woff2", import.meta.url),
+  ),
+  hindi(
+    "Poppins Devanagari Black",
+    new URL("../fonts/poppins-devanagari-black.woff2", import.meta.url),
   ),
   script(
     "Noto Sans Tamil",
@@ -178,6 +202,42 @@ export function designFont(name: string, weight: number): FontFile {
   return files[0] ?? FONTS[0]!;
 }
 
+/** Hindi letters of the same character as a design. The other designs get Noto Sans. */
+const HINDI: Record<string, string> = {
+  ...{ Besley: "Noto Serif Devanagari", Fraunces: "Noto Serif Devanagari" },
+  ...{ "Instrument Serif": "Noto Serif Devanagari", "Young Serif": "Noto Serif Devanagari" },
+  Gloock: "Noto Serif Devanagari",
+  ...{ Anton: "Khand Bold", "Bebas Neue": "Khand Bold", Oswald: "Khand Bold" },
+  ...{ Caveat: "Kalam Regular", "Caveat Brush": "Kalam Bold", "Patrick Hand": "Kalam Regular" },
+  ...{ Nunito: "Baloo 2", Grandstander: "Baloo 2", Bangers: "Baloo 2", "Baloo 2": "Baloo 2" },
+  "Poppins Medium": "Poppins Devanagari Medium",
+  "Poppins Bold": "Poppins Devanagari Bold",
+  "Poppins Black": "Poppins Devanagari Black",
+};
+/** Letters of old texts and small languages, which only the Noto fonts have. */
+const RARE_HINDI =
+  /[\u0900\u0904\u090e\u0912\u0929\u0934\u093a\u093b\u0946\u094a\u094e\u094f\u0951-\u0957\u095f\u0962\u0963\u0971\u0973-\u097f]/u;
+/** Designs without a rupee sign. That of Gloock was cut out: its lines are too thin to be seen. */
+const NO_RUPEE = new Set([
+  ...["Besley", "Instrument Serif", "JetBrains Mono", "Karla", "Martian Mono", "Patrick Hand"],
+  ...["Rethink Sans", "Young Serif", "Gloock"],
+]);
+
+function hindiFor(family: string, text: string): FontFile {
+  const wanted = RARE_HINDI.test(text) ? undefined : HINDI[family];
+  return FONTS.find((f) => f.family === (wanted ?? "Noto Sans Devanagari"))!;
+}
+
+/**
+ * How bold a design looks that comes in one weight only. What another font fills in has to look so
+ * too, whatever weight was asked for.
+ */
+const LOOKS: Record<string, number> = {
+  ...{ Anton: 900, "Bebas Neue": 800, Bangers: 800, "Young Serif": 600, Gloock: 700 },
+  ...{ "Caveat Brush": 800, "Patrick Hand": 500, "Instrument Serif": 400 },
+  ...{ "Poppins Medium": 500, "Poppins Bold": 700, "Poppins Black": 900 },
+};
+
 /** Signs, and anything past plain Western letters. Many designs lack these, and Inter has them. */
 const BEYOND_BASIC = /[\u00a0-\u00bf\u00d7\u00f7\u0100-\u02ff\u0370-\u052f\u1e00-\u2bff]/u;
 
@@ -191,12 +251,19 @@ export function fontNeeds(
   weight: number,
   region?: Region,
 ): [FontFile, string][] {
+  const { family } = designFont(name, weight);
   const needs = new Map<FontFile, string>([[designFont(name, weight), ""]]);
+  const hasHindi = DEVANAGARI.test(text);
+  // The rupee sign of a companion looks more like the design than that of Inter.
+  const signs = text.includes("₹") && NO_RUPEE.has(family) && family in HINDI;
+  if (hasHindi || signs) needs.set(hindiFor(family, text), "");
   if (BEYOND_BASIC.test(text)) needs.set(FONTS[0]!, "");
   for (const [r, letters] of lettersFor(text, region)) {
     needs.set(FONTS.find((f) => f.region === r)!, letters);
   }
-  for (const font of FONTS) if (!font.region && font.script?.test(text)) needs.set(font, "");
+  for (const font of FONTS) {
+    if (!font.region && font.script !== DEVANAGARI && font.script?.test(text)) needs.set(font, "");
+  }
   return [...needs];
 }
 
@@ -284,7 +351,12 @@ export const cssFont = (
   size: number,
   region?: Region,
 ) =>
-  `${weight} ${size}px ${fontNeeds(text, name, weight, region)
+  `${LOOKS[designFont(name, weight).family] ?? weight} ${size}px ${fontNeeds(
+    text,
+    name,
+    weight,
+    region,
+  )
     .map(([f]) => `"${f.family}"`)
     .join(", ")}, sans-serif`;
 

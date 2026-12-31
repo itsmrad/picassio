@@ -13,6 +13,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
 import { hasEastLetter, lettersFor, type Region } from "../src/east.ts";
+import { FONT_NAMES, fontNeeds } from "../src/fonts.ts";
 import {
   breakLines,
   type Ctx,
@@ -30,7 +31,7 @@ import {
   textOn,
 } from "../src/index.ts";
 import { layoutText, layoutWords } from "../src/layout.ts";
-import { wrapWords } from "../src/lines.ts";
+import { characters, wrapWords } from "../src/lines.ts";
 import { registerFonts } from "../src/node.ts";
 import { lettersIn } from "./font-letters.ts";
 import { render } from "./node.ts";
@@ -613,9 +614,71 @@ it("lists only the fonts a project needs", () => {
   ]);
   expect(fontsUsed(doc).map((f) => f.family)).toEqual([
     "Poppins Black",
-    "Noto Sans Devanagari",
+    "Poppins Devanagari Black",
     "Noto Color Emoji",
   ]);
+});
+
+describe("Hindi", () => {
+  const families = (content: string, font: string, weight = 700) =>
+    fontNeeds(content, font, weight).map(([f]) => f.family);
+
+  it("has letters of the same character as the design", () => {
+    expect(families("नमस्ते", "Besley")).toEqual(["Besley", "Noto Serif Devanagari"]);
+    expect(families("नमस्ते", "Anton")).toEqual(["Anton", "Khand Bold"]);
+    expect(families("नमस्ते", "Patrick Hand")).toEqual(["Patrick Hand", "Kalam Regular"]);
+    expect(families("नमस्ते", "Nunito")).toEqual(["Nunito", "Baloo 2"]);
+    expect(families("नमस्ते", "Baloo 2")).toEqual(["Baloo 2"]);
+    expect(families("नमस्ते", "Inter")).toEqual(["Inter", "Noto Sans Devanagari"]);
+    // Only the Noto fonts have the short vowels of other languages.
+    expect(families("ऎक", "Patrick Hand")).toEqual(["Patrick Hand", "Noto Sans Devanagari"]);
+  });
+
+  it("finds every letter and the rupee sign in some font, whatever the design", () => {
+    const has = new Map(FONTS.map((font) => [font.family, lettersIn(new URL(font.url))]));
+    const wrong: string[] = [];
+    for (const name of FONT_NAMES) {
+      for (const weight of [500, 700, 900]) {
+        for (let code = 0x900; code <= 0x97f; code++) {
+          const letter = String.fromCodePoint(code);
+          // The full stop of Hindi never stands in a text without Hindi letters.
+          const content = `क${letter}`;
+          if (!families(content, name, weight).some((f) => has.get(f)!.has(code)))
+            wrong.push(`${name} ${weight} ${letter}`);
+        }
+        // The first font with the sign is a design that goes with the figures, and not the last resort.
+        const rupee = families("₹499", name, weight).find((f) => has.get(f)!.has(0x20b9));
+        if (!rupee) wrong.push(`${name} ${weight} ₹`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    const first = (name: string) => families("₹499", name).find((f) => has.get(f)!.has(0x20b9));
+    expect(["Gloock", "Young Serif", "Patrick Hand", "Karla"].map(first)).toEqual([
+      "Noto Serif Devanagari",
+      "Noto Serif Devanagari",
+      "Kalam Regular",
+      "Inter",
+    ]);
+  });
+
+  it("is never cut inside a group of letters", () => {
+    expect(characters("क्षत्रिय")).toEqual(["क्ष", "त्रि", "य"]);
+    expect(characters("कीर्ति श्री")).toEqual(["की", "र्ति", " ", "श्री"]);
+    expect(characters("ज़िंदगी")).toEqual(["ज़िं", "द", "गी"]);
+    // The dot of Tamil joins nothing.
+    expect(characters("தமிழ்நாடு")).toEqual(["த", "மி", "ழ்", "நா", "டு"]);
+  });
+
+  it("keeps its words apart in a font for code, and by hand", () => {
+    const gap = (font: string) => {
+      const { words, size } = layoutWords(ctx, ["नहीं", "की"], TextStyle.parse({ font }), HD);
+      return (words[1]!.x - words[0]!.x - words[0]!.width) / size;
+    };
+    for (const font of ["JetBrains Mono", "Caveat Brush", "Inter"]) {
+      expect(gap(font)).toBeGreaterThan(0.24);
+      expect(gap(font)).toBeLessThan(0.33);
+    }
+  });
 });
 
 describe("graphics", () => {

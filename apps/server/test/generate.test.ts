@@ -990,6 +990,31 @@ test("a pause is cut into the sound, and no direction is in its words or its nam
   expect(durationMs).toBeLessThan(1920);
 });
 
+test("a line with a direction, a number, and a pause is sent and paid for as it is said", async () => {
+  const { ffmpeg, speech } = server.services;
+  const tone = ["-f", "lavfi", "-i", "sine=frequency=300:duration=6:sample_rate=44100"];
+  const mp3 = (await ffmpeg.run([...tone, "-f", "mp3", "pipe:1"])).stdout;
+  const sent = "[sad] It was four hundred fifty dollars. [happy] three hundred people paid.";
+  answers["POST https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps"] =
+    () =>
+      json({
+        audio_base64: mp3.toString("base64"),
+        alignment: {
+          characters: [...sent],
+          character_start_times_seconds: [...sent].map((_, i) => i / 20),
+          character_end_times_seconds: [...sent].map((_, i) => (i + 1) / 20),
+        },
+      });
+  const context = { ownerId: ana.userId, purpose: "voice" };
+  const text = "[sad] It was $450. [happy, pause 0.8] 300 people paid.";
+  const { words } = await speech.say(context, { text });
+  expect(JSON.parse(calls[0]!.body).text).toBe(sent);
+  expect(words.map((word) => word.text)).toEqual(["It", "was", "$450.", "300", "people", "paid."]);
+  // The silence lies between the two numbers.
+  const [, , price, count] = words;
+  expect(count!.startMs - price!.endMs).toBe(800);
+});
+
 test("a voice whose sound cannot be opened is kept as it came", async () => {
   const sent = "Rain.";
   answers["POST https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps"] =
@@ -1006,6 +1031,31 @@ test("a voice whose sound cannot be opened is kept as it came", async () => {
   const { asset } = await server.services.speech.say(context, { text: "[pause 0.8] Rain." });
   await until(async () => stored[asset.id]);
   expect(stored[asset.id]!.toString()).toBe("sound");
+});
+
+test("a voice is sent words for signs and numbers, and the captions keep what is written", async () => {
+  const spoken = "Only four hundred ninety-nine rupees now";
+  const url = "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps";
+  answers[`POST ${url}`] = () =>
+    json({
+      audio_base64: Buffer.from("sound").toString("base64"),
+      alignment: {
+        characters: [...spoken],
+        character_start_times_seconds: [...spoken].map((_, i) => i / 10),
+        character_end_times_seconds: [...spoken].map((_, i) => (i + 1) / 10),
+      },
+    });
+  const context = { ownerId: ana.userId, purpose: "voice" };
+  const { asset, words } = await server.services.speech.say(context, { text: "Only ₹499 now 🔥" });
+  expect(JSON.stringify(calls.find((c) => c.url.startsWith(url)))).toContain(spoken);
+  expect(words).toEqual([
+    { text: "Only", startMs: 0, endMs: 400 },
+    { text: "₹499", startMs: 500, endMs: 3600 },
+    { text: "now", startMs: 3700, endMs: 3925 },
+    { text: "🔥", startMs: 3925, endMs: 4000 },
+  ]);
+  // Paid for by what was sent.
+  expect((await booked(asset))!.units).toEqual({ characters: spoken.length });
 });
 
 test("refuses what a model cannot do, with its limits", async () => {

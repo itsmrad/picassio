@@ -1,4 +1,5 @@
 import { drawableText } from "@picassio/render/fonts";
+import { characters } from "@picassio/render/lines";
 import { z } from "zod";
 import type { Stage } from "./stage.ts";
 import type { Ground } from "./theme.ts";
@@ -82,7 +83,10 @@ export const Spot = z.strictObject({ x: z.number().min(0).max(1), y: z.number().
 
 /** The letter that stands for someone without a picture. */
 export const initial = (name: string): string =>
-  (/[\p{L}\p{N}]\p{M}*/u.exec(name)?.[0] ?? [...name.replaceAll("*", "")][0]!).toUpperCase();
+  (
+    characters(name).find((letter) => /[\p{L}\p{N}]/u.test(letter)) ??
+    characters(name.replaceAll("*", ""))[0]!
+  ).toUpperCase();
 
 /** Time to read everything in some content, at a calm pace. */
 export function readingMs(content: unknown): number {
