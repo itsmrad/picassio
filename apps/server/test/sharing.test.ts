@@ -6,12 +6,15 @@ import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { requireRight } from "../src/access/project.ts";
+import { EditSession } from "../src/agent/session.ts";
+import { madeOf } from "../src/agent/tools/films.ts";
 import { Assets } from "../src/assets/service.ts";
 import {
   assets as assetTable,
   chatMessages,
   comments,
   events as eventRows,
+  filmTakes,
   jobs as jobTable,
   projectAssets,
   projectInvites,
@@ -21,6 +24,8 @@ import {
   usage,
   user,
 } from "../src/db/schema.ts";
+import { hashOf } from "../src/films/index-page.ts";
+import { changeFilm, noteShot } from "../src/films/store.ts";
 import { ingest } from "../src/media/ingest.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
 import { openMailbox } from "./mailbox.ts";
@@ -113,6 +118,19 @@ const placeInside = (
   });
 const newProject = async (name = "Trip") =>
   (await ana("POST", "/api/projects", { name })).body.id as string;
+/** A film with one shot, which was looked at, and filmed into this file. */
+async function filmOf(projectId: string, assetId: string) {
+  const { services } = server;
+  const place = { ownerId: ana.userId, projectId };
+  const shot = { id: "one", line: "Three hearts beat.", page: "<b>Three hearts</b>" };
+  const film = await changeFilm(services, place, "Sea", async () => ({ shots: [shot] }));
+  const made = madeOf(await EditSession.open(services, { ...place, groupId: "films" }), film, shot);
+  const hash = hashOf(made);
+  await noteShot(services, place, "Sea", "one", { seen: hash });
+  const take = { id: newId("tak"), filmId: film.id, shotId: "one", assetId, hash, made };
+  await services.database.db.insert(filmTakes).values(take);
+  return { id: film.id, hash };
+}
 /** A project of Ana's with an editor and a viewer. */
 const sharedProject = async () => {
   const id = await newProject();
@@ -154,7 +172,7 @@ async function listen(person: Person, projectId: string, lastEventId?: number) {
 }
 
 // Every route about a project or a file in it. `needs` is the right that it takes.
-// PROJECT and ASSET in a body stand for those of the test.
+// PROJECT, ASSET, and HASH in a body stand for those of the test.
 const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }> = {
   "GET /projects/:id": { needs: "read" },
   "GET /projects/:id/changes": { needs: "read" },
@@ -178,6 +196,17 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "POST /projects/:id/captions/translate": {
     needs: "edit",
     body: { language: "hi", show: "both" },
+  },
+  "GET /projects/:id/films": { needs: "read" },
+  "POST /projects/:id/films/:filmId/shots/:shotId/play": { needs: "read", body: {} },
+  "POST /projects/:id/films/:filmId/shots/:shotId/change": {
+    needs: "edit",
+    body: { hash: "HASH", words: [{ at: 0, text: "Two hearts" }], colours: [] },
+  },
+  "POST /projects/:id/films/:filmId/shots/:shotId/film": { needs: "edit", body: {} },
+  "POST /projects/:id/films/:filmId/shots/:shotId/place": {
+    needs: "edit",
+    body: { assetId: "ASSET" },
   },
   "GET /assets/:id": { needs: "read" },
   "GET /assets/:id/jobs": { needs: "read" },
@@ -355,6 +384,7 @@ test("every route about a project gives each role what it may do, and outsiders 
     if (name === "DELETE /shares/:id") {
       share = (await ana("POST", "/api/shares", { assetId: asset.id, title: "Film" })).body.id;
     }
+    const film = name.includes("/films/") ? await filmOf(id, asset.id) : { id: "", hash: "" };
     let [series, episode] = ["", ""];
     if (name.includes(" /series/")) {
       series = (await ana("POST", `/api/projects/${id}/series`, { name: "Trips" })).body.id;
@@ -364,6 +394,8 @@ test("every route about a project gives each role what it may do, and outsiders 
     const [method, route] = name.split(" ") as [string, string];
     const path = route
       .replace("/shares/:id", `/shares/${share}`)
+      .replace(":filmId", film.id)
+      .replace(":shotId", "one")
       .replace("/series/:id", `/series/${series}`)
       .replace(":episodeId", episode)
       .replace("/sounds/:id", `/sounds/${SOUNDS[0]!.id}`)
@@ -384,7 +416,12 @@ test("every route about a project gives each role what it may do, and outsiders 
     const sent =
       wish instanceof Uint8Array || !wish
         ? wish
-        : JSON.parse(JSON.stringify(wish).replace("PROJECT", id).replace("ASSET", asset.id));
+        : JSON.parse(
+            JSON.stringify(wish)
+              .replace("PROJECT", id)
+              .replace("ASSET", asset.id)
+              .replace("HASH", film.hash),
+          );
     return async (person: Person) => {
       const at = path.replace(`/styles/${id}`, `/styles/${styles.get(person)}`);
       const { status, body } = await person(method, `/api${at}`, sent);

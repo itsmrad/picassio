@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { askedHere } from "../access/current.ts";
+import type { Right } from "../access/project.ts";
 import { requireScope } from "../access/scope.ts";
 import { Draft } from "../agent/draft.ts";
 import { EditSession } from "../agent/session.ts";
@@ -39,8 +40,9 @@ export const filmRoutes = (services: Services, sealed: SealedFilms) => {
     });
 
   /** One shot as it is now, with all that decides how it looks. */
-  async function shotAt(c: Context<AppEnv>) {
+  async function shotAt(c: Context<AppEnv>, right: Right) {
     const { id, filmId, shotId } = c.req.param() as Record<string, string>;
+    await services.projects.get(id!, c.get("userId"), right);
     if (!makesFilms(services.config) || !askedHere()) throw notFound("Film");
     const session = await open(c, id!);
     const saved = (await listFilms(services, session.options)).find(({ id }) => id === filmId);
@@ -86,7 +88,7 @@ export const filmRoutes = (services: Services, sealed: SealedFilms) => {
       return c.json(await Promise.all(shown));
     })
     .post(`${SHOT}/play`, requireScope("read", { param: "id" }), async (c) => {
-      const at = await shotAt(c);
+      const at = await shotAt(c, "read");
       mustBeSeen(at);
       return c.json({ url: await sealed.open(at.made) });
     })
@@ -99,7 +101,7 @@ export const filmRoutes = (services: Services, sealed: SealedFilms) => {
       ),
       async (c) => {
         const { hash: seen, ...change } = c.req.valid("json");
-        const at = await shotAt(c);
+        const at = await shotAt(c, "edit");
         let now = "";
         await changeShot(at, (shot, film) => {
           const made = madeOf(at.session, film, shot);
@@ -118,9 +120,8 @@ export const filmRoutes = (services: Services, sealed: SealedFilms) => {
       },
     )
     .post(`${SHOT}/film`, requireScope("edit", { param: "id" }), async (c) => {
-      const { session, film, takes, shot, made, hash } = await shotAt(c);
+      const { session, film, takes, shot, made, hash } = await shotAt(c, "edit");
       mustBeSeen({ shot, hash });
-      await services.projects.get(film.projectId, c.get("userId"), "edit");
       const isFilmed = takes.some(
         (take) => take.shotId === shot.id && take.hash === hash && isThere(session, take),
       );
@@ -141,7 +142,7 @@ export const filmRoutes = (services: Services, sealed: SealedFilms) => {
       ),
       async (c) => {
         const { assetId, back } = c.req.valid("json");
-        const at = await shotAt(c);
+        const at = await shotAt(c, "edit");
         const { session, film, takes, shot, hash } = at;
         const take = takes.find((one) => one.assetId === assetId && one.shotId === shot.id);
         const file = session.library.find((asset) => asset.id === assetId);

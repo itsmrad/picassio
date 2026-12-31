@@ -93,7 +93,7 @@ export function DraftStage({ film, shot }: Shown) {
       role="img"
       aria-label={`Draft of shot ${film.shots.indexOf(shot) + 1}`}
       data-testid="draft"
-      className="absolute inset-0 overflow-hidden bg-black"
+      className="absolute inset-0 overflow-hidden bg-[#000]"
     >
       {/* The page may not take the keyboard. */}
       <div ref={box} inert className="pointer-events-none absolute inset-0" />
