@@ -82,7 +82,14 @@ export interface Program {
   /** More to turn off, for what has no argument. */
   env?: NodeJS.ProcessEnv;
   /** Turns off its own tools, its settings, and its memory, so that it has only ours. */
-  args(toolsUrl: string | undefined, instructions: string, model?: string): string[];
+  args(
+    toolsUrl: string | undefined,
+    instructions: string,
+    model?: string,
+    withPictures?: boolean,
+  ): string[];
+  /** The request as it reads it, for one that can be given pictures without our tools. */
+  withPictures?(prompt: string, jpegs: Buffer[]): string;
   hear(printed: Printed): Heard | undefined;
 }
 
@@ -101,8 +108,9 @@ const PROGRAMS: Program[] = [
     tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
     // It reads files named "@/like/this" in a request, even without any tools.
     env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1", MCP_TOOL_TIMEOUT: `${TOOL_SECONDS}000` },
-    args: (url, instructions, model) => [
+    args: (url, instructions, model, withPictures) => [
       "-p",
+      ...(withPictures ? ["--input-format", "stream-json"] : []),
       ...(model ? ["--model", model] : []),
       ...["--output-format", "stream-json", "--verbose", "--include-partial-messages"],
       ...["--tools", "", "--allowedTools", "mcp__picassio", "--permission-mode", "dontAsk"],
@@ -116,6 +124,14 @@ const PROGRAMS: Program[] = [
           : {},
       }),
     ],
+    withPictures: (text, jpegs) => {
+      const images = jpegs.map((jpeg) => ({
+        type: "image",
+        source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") },
+      }));
+      const content = [...images, { type: "text", text }];
+      return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
+    },
     hear({ type, subtype, tools, event, is_error, api_error_status, result, rate_limit_info }) {
       if (type === "system" && subtype === "init") {
         const others = tools?.some((name) => !name.startsWith("mcp__picassio__"));
@@ -334,13 +350,15 @@ interface Task {
   own: OwnToken | null;
   instructions: string;
   prompt: string;
+  /** JPEG files, only for a program with `withPictures`. */
+  images?: Buffer[];
   signal: AbortSignal;
   say(text: string, starts: boolean): void;
 }
 
 /** Lets a program write one answer. Ends when it is done, and throws when it could not. */
 export async function runProgram(program: Program, config: Config, task: Task) {
-  const { tools, own, instructions, prompt, signal, say } = task;
+  const { tools, own, instructions, prompt, images, signal, say } = task;
   signal.throwIfAborted();
   const started = performance.now();
   // An empty folder, so that it finds nobody's files or instructions around it.
@@ -350,7 +368,7 @@ export async function runProgram(program: Program, config: Config, task: Task) {
     await mkdir(cwd);
     const child = spawn(
       config[program.path],
-      program.args(tools?.url, instructions, program.model),
+      program.args(tools?.url, instructions, program.model, !!images),
       {
         cwd,
         env: environment({
@@ -400,7 +418,10 @@ export async function runProgram(program: Program, config: Config, task: Task) {
         setTimeout(() => child.stdout.destroy(), CLOSE_WITHIN_MS).unref();
       });
     });
-    child.stdin.on("error", () => {}).end(harmless(prompt));
+    const request = harmless(prompt);
+    child.stdin
+      .on("error", () => {})
+      .end(images ? program.withPictures!(request, images) : request);
     createInterface({ input: child.stdout }).on("line", (line) => {
       if (!ended) silence.refresh();
       const heard = read(program, line);

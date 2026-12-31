@@ -1,9 +1,8 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { createCanvas, loadImage } from "@napi-rs/canvas";
+import { loadImage } from "@napi-rs/canvas";
 import { isSourced, type ProjectDoc, projectDurationMs } from "@picassio/core";
 import { soundRuns } from "@picassio/render";
-import { registerFonts } from "@picassio/render/node";
 import { fetchFiles } from "../media/export.ts";
 import { mixSound, type SourceFile } from "../media/mix.ts";
 import type { Size } from "../media/picture.ts";
@@ -11,6 +10,7 @@ import { renderParts } from "../media/render-pool.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
 import { type Fault, framesIn, heardFaults, pictureFaults, type Shot } from "./faults.ts";
+import { numbered } from "./sheet.ts";
 import { MEASURE, type Recording, recordingIn } from "./sound.ts";
 
 /** Watches and listens to a whole film as it lies on the timeline, and puts its shots on sheets. */
@@ -134,30 +134,17 @@ async function sheetsOf(
   await renderParts({ programs: programsOf(services), doc, files, size, fps, encoder: [] }, parts, {
     ...{ signal, threads: 1, onFrames: () => {} },
   });
-  registerFonts();
   const columns = size.height > size.width ? 6 : 4;
   const sheets = [];
   for (let first = 0; first < moments.length; first += A_SHEET) {
     const some = moments.slice(first, first + A_SHEET);
-    const [w, h] = [size.width + 6, size.height + 6];
-    const canvas = createCanvas(
-      Math.min(columns, some.length) * w,
-      Math.ceil(some.length / columns) * h,
+    const pictures = await Promise.all(
+      some.map(async (_, i) => loadImage(await readFile(parts[first + i]!.path))),
     );
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#808080";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    for (const i of some.keys()) {
-      const [x, y] = [(i % columns) * w, Math.floor(i / columns) * h];
-      ctx.drawImage(await loadImage(await readFile(parts[first + i]!.path)), x, y);
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(x, y, 36, 26);
-      ctx.fillStyle = "#000";
-      ctx.font = '20px "Inter"';
-      ctx.fillText(String(first + i + 1), x + 6, y + 20);
-    }
-    const pictures = some.map(({ id }, i) => `${first + i + 1} ${id}`);
-    sheets.push({ data: await canvas.encode("jpeg", 85), pictures });
+    sheets.push({
+      data: await numbered(pictures, { size, columns, first: first + 1 }),
+      pictures: some.map(({ id }, i) => `${first + i + 1} ${id}`),
+    });
   }
   return sheets;
 }

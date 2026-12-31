@@ -576,6 +576,23 @@ export const comments = pgTable(
 
 // Films ---------------------------------------------------------------------------------------
 
+/** What is in a shot, said before it is drawn, so that somebody else can count it afterwards. */
+export interface ShotPlan {
+  /** Where it is. Two shots in the same place have the same words here. */
+  place: string;
+  things: {
+    what: string;
+    count: number;
+    /** Where it is at the beginning, and how large. */
+    begins: string;
+    /** What moves it, and how. Left out when it stands still. */
+    moves?: string;
+    ends?: string;
+  }[];
+  /** What cannot happen in this world and is meant: the user asked for it, or it explains something true. */
+  wished?: string;
+}
+
 /** One shot of a film as it is being written. */
 export interface FilmShot {
   /** A short name, the same for every version of it. */
@@ -588,6 +605,7 @@ export interface FilmShot {
   seconds?: number;
   /** What is in the picture: styles, elements, and a script. */
   page: string;
+  plan?: ShotPlan;
   /** Which version of it the model has looked at, and one small picture of that, a JPEG in base64. */
   seen?: string;
   picture?: string;
@@ -641,7 +659,7 @@ export const filmTakes = pgTable(
     hash: text("hash").notNull(),
     made: jsonb("made")
       .$type<
-        Pick<FilmShot, "line" | "voice" | "seconds" | "page" | "closes"> & {
+        Pick<FilmShot, "line" | "voice" | "seconds" | "page" | "plan" | "closes"> & {
           shape: "9:16" | "16:9";
           shared: string;
           /** In seconds, as the times of the words are. */
