@@ -14,8 +14,12 @@ import { lookKey, PART_MS } from "./stored.ts";
 export interface Sight {
   /** Milliseconds from the start of the file. */
   atMs: number;
-  /** `talk` is how much the mouth moves, beyond how much the rest of the face does. */
-  faces: (Box & { talk: number })[];
+  /**
+   * `talk` is how much the mouth moves, beyond how much the rest of the face does. `eyes` is the
+   * brightness of the darkest part of the eyes, where 1 is the skin around them. It goes up by half
+   * when they shut.
+   */
+  faces: (Box & { talk: number; eyes: number })[];
   /** People and other things. Only looked for while there is no face. */
   things: Thing[];
   /** A drawing, title card, slide, or screen: mostly one colour, or nothing in it moves. */
@@ -138,7 +142,11 @@ export async function examine(
           lastShades = shades;
           sights.push({
             atMs: Math.round(startMs + n * EVERY_MS),
-            faces: now.map((seen) => ({ ...tidy(seen.face), talk: talking(seen, last) })),
+            faces: now.map((seen) => ({
+              ...tidy(seen.face),
+              talk: talking(seen, last),
+              eyes: round(eyeShade(picture, seen.face)),
+            })),
             things: things.map((t) => ({ ...tidy(t), person: t.person, animal: t.animal })),
             ...(!faces.length && plain && { plain: true }),
           });
@@ -227,26 +235,46 @@ function patches(picture: Picture, { points, w, h }: Face) {
   };
 }
 
-function patch({ data, width, height }: Picture, x: number, y: number, w: number, h: number) {
+/** Open eyes have a black pupil. Shut ones have only lashes, which are never as dark. */
+function eyeShade(picture: Picture, { points, w, h }: Face): number {
+  const shades = points.slice(0, 2).map(([x, y]) => {
+    const grey = shadesAround(picture, x, y, w * 0.2, h * 0.1).sort();
+    return (
+      grey[Math.floor(grey.length * 0.06)]! / Math.max(1, grey[Math.floor(grey.length * 0.85)]!)
+    );
+  });
+  return (shades[0]! + shades[1]!) / 2;
+}
+
+function patch(picture: Picture, x: number, y: number, w: number, h: number) {
+  const grey = shadesAround(picture, x, y, w, h);
+  // Without the average brightness, a change of light is not movement.
+  const mean = grey.reduce((sum, value) => sum + value, 0) / grey.length;
+  let spread = 0;
+  for (const value of grey) spread += Math.abs(value - mean);
+  spread = Math.max(4, spread / grey.length);
+  return grey.map((value) => (value - mean) / spread);
+}
+
+function shadesAround(
+  { data, width, height }: Picture,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) {
   const grey = new Float32Array(PATCH_W * PATCH_H);
-  let sum = 0;
   for (let row = 0; row < PATCH_H; row++) {
     const py = Math.round((y + ((row + 0.5) / PATCH_H - 0.5) * h) * height);
     for (let column = 0; column < PATCH_W; column++) {
       const px = Math.round((x + ((column + 0.5) / PATCH_W - 0.5) * w) * width);
       const at =
         Math.min(height - 1, Math.max(0, py)) * width + Math.min(width - 1, Math.max(0, px));
-      const value = (data[at * 3]! + data[at * 3 + 1]! * 2 + data[at * 3 + 2]!) / 4;
-      grey[row * PATCH_W + column] = value;
-      sum += value;
+      grey[row * PATCH_W + column] =
+        (data[at * 3]! + data[at * 3 + 1]! * 2 + data[at * 3 + 2]!) / 4;
     }
   }
-  // Without the average brightness, a change of light is not movement.
-  const mean = sum / grey.length;
-  let spread = 0;
-  for (const value of grey) spread += Math.abs(value - mean);
-  spread = Math.max(4, spread / grey.length);
-  return grey.map((value) => (value - mean) / spread);
+  return grey;
 }
 
 function talking(now: Seen, before: Seen[]): number {

@@ -119,13 +119,13 @@ test("the first and last seconds go, and everything stays in step", async () => 
   await expect(use("cut", { ranges: [{ from: 0, to: "end" }] })).rejects.toThrow("whole video");
 });
 
-test("what goes over the video is never under another picture", async () => {
+test("what goes over the video is never under another picture, and does not hide a title", async () => {
   const { session, use } = await talkingProject();
   await use("add_media", { file: "pan.mp4", how: "over", at: 9 });
-  // The title's track is free from 10 s, but the first one plays above it until 13 s.
+  // The first one plays until 13 s, so this one goes on the title's track, which lies over it.
   await use("add_media", { file: "pan.mp4", how: "over", at: 11 });
   const overlays = session.doc.tracks.filter((t) => t.role === "overlay");
-  expect(overlays.map((t) => t.clips.map((c) => c.startMs))).toEqual([[8000], [9000], [11_000]]);
+  expect(overlays.map((t) => t.clips.map((c) => c.startMs))).toEqual([[9000], [8000, 11_000]]);
 });
 
 test("what goes over the video is seen when tracks were moved or hidden", async () => {

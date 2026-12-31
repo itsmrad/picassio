@@ -403,6 +403,10 @@ because a whole answer can have a thousand. `chat.message` has the whole message
 - Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same limit.
+- `talking_video` (`agent/tools/talking.ts`) makes a reel from a recording of somebody who talks. The model
+  chooses what is said, the title, and the words that matter. Without a model, `agent/takes.ts` cuts by the
+  words and by how loud this recording is, `agent/closer.ts` brings the face closer, and `agent/cover.ts`
+  lists the stretches that pictures should cover.
 - `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same limit. Clips
   become projects of their own, so a key needs `generate` and `edit`, and may not be limited to one
   project. A long video takes many minutes, so an answer waits only briefly, and

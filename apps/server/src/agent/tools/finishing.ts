@@ -209,7 +209,7 @@ async function translate(
 const PROGRAM_SECONDS = 40;
 
 /** Replaces words inside captions and keeps the time they are shown. Returns how many places. */
-function fixWords(draft: Draft, trackId: string, find: string, write: string) {
+export function fixWords(draft: Draft, trackId: string, find: string, write: string) {
   const wanted = find.split(/\s+/).map(plain).filter(Boolean);
   const spelled = write.split(/\s+/).filter(Boolean);
   let count = 0;

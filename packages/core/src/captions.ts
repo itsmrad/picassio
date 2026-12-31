@@ -48,19 +48,24 @@ export function fittingParts(word: SpokenWord): SpokenWord[] {
 
 const endOf = (words: SpokenWord[]) => Math.max(...words.map((w) => w.endMs));
 
+/** Small words that belong to what comes after them: "the disk", never "of the". */
+const LEADS_ON = new Set(
+  "a an the and or but so of to in on at for from with by is are was were that which if as its my your our their".split(
+    " ",
+  ),
+);
+const leadsOn = ({ text }: SpokenWord) => LEADS_ON.has(text.toLowerCase());
+
 /** Groups what one person says, never over a pause, a sentence end, or a cut. */
 function groupsOf(words: SpokenWord[], wordsPerCue: number): SpokenWord[][] {
   const groups: SpokenWord[][] = [];
   for (const word of words.flatMap(fittingParts)) {
     const group = groups.at(-1);
     const last = group?.at(-1);
-    const joins =
-      group &&
-      last &&
-      group.length < wordsPerCue &&
-      word.startMs - last.endMs < 400 &&
-      !SENTENCE_END.test(last.text);
-    if (joins) group.push(word);
+    const goesOn =
+      group && last && word.startMs - last.endMs < 400 && !SENTENCE_END.test(last.text);
+    if (goesOn && group.length < wordsPerCue) group.push(word);
+    else if (goesOn && group.length > 2 && leadsOn(last)) groups.push([group.pop()!, word]);
     else groups.push([word]);
   }
   return groups;

@@ -422,7 +422,8 @@ function quietest(ms: number, from: number, to: number, peaks?: Uint8Array): num
   return best === undefined ? ms : Math.round(best * bucket);
 }
 
-async function loudness({ storage }: Services, asset: Asset, signal: AbortSignal) {
+/** The waveform of a file, when it has one. */
+export async function loudness({ storage }: Services, asset: Asset, signal: AbortSignal) {
   if (!asset.files.peaks) return undefined;
   const chunks: Buffer[] = [];
   for await (const chunk of storage.read(asset.files.peaks)) {
