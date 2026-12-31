@@ -472,7 +472,7 @@ describe("when something goes wrong with a call", () => {
   test("a prompt that is too long is refused before it is sent", async () => {
     const { ai } = server.services;
     const model = await ai.model({ ownerId: ana.userId, purpose: "test" }, CLAUDE);
-    const prompt = "word ".repeat(65_000);
+    const prompt = "word ".repeat(130_000);
     await expect(generateText({ model, prompt, maxRetries: 0 })).rejects.toMatchObject({
       code: "too_long",
     });
