@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Link } from "wouter";
+import { cutOf, lengthOf, type Moment } from "../clips/server.ts";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
@@ -23,14 +24,9 @@ import type { Job } from "./use-generated.ts";
 import { isActive } from "./use-smart-jobs.ts";
 import { useTranscriptOf } from "./use-transcripts.ts";
 
-interface Moment {
-  startMs: number;
-  endMs: number;
-  title: string;
-  reason: string;
-}
+type Found = Moment & { reason: string };
 interface Result {
-  highlights: Moment[];
+  highlights: Found[];
 }
 type Video = Pick<Asset, "id" | "name">;
 
@@ -226,7 +222,7 @@ function Found({
   moments,
   made,
   make,
-}: { video: Video; moments: Moment[] } & ReturnType<typeof useMade>) {
+}: { video: Video; moments: Found[] } & ReturnType<typeof useMade>) {
   const [chosen, setChosen] = useState<ReadonlySet<Moment>>(new Set());
   const [shape, setShape] = useState<Shape>("9:16");
   const [busy, setBusy] = useState(false);
@@ -297,7 +293,7 @@ function Found({
                     <span className="block font-medium">{moment.title}</span>
                     <span className="block text-sm text-text-2">{moment.reason}</span>
                     <span className="block text-sm text-text-3 tabular-nums">
-                      {clock(moment.endMs - moment.startMs)} long, from {clock(moment.startMs)}
+                      {clock(lengthOf(moment))} long, from {clock(moment.startMs)}
                     </span>
                   </span>
                 }
@@ -365,7 +361,7 @@ function useMade(assetId: string) {
   return {
     made,
     async make(moments: Moment[], shape: Shape) {
-      const clips = moments.map(({ startMs, endMs, title }) => ({ startMs, endMs, title }));
+      const clips = moments.map(cutOf);
       const jobs = await read(
         api.smart.highlights.projects.$post({ json: { assetId, aspect: shape, clips } }),
       );

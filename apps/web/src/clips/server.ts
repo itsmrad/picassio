@@ -24,11 +24,29 @@ export interface Scores {
   value: number;
   share: number;
 }
-export interface MadeClip {
+/** A part of a long video that works as a short clip. */
+export interface Moment {
   /** Where it plays in the long video. */
   startMs: number;
   endMs: number;
+  /** What is left out in between. */
+  without?: { startMs: number; endMs: number }[];
+  /** Words that were misheard, and what was said. */
+  fixes?: { heard: string; write: string }[];
   title: string;
+}
+/** What the server needs to make a project of it. Without `without`, what was left out comes back. */
+export const cutOf = ({ startMs, endMs, title, without, fixes }: Moment) => ({
+  ...{ startMs, endMs, title },
+  ...(without && { without }),
+  ...(fixes && { fixes }),
+});
+export const lengthOf = ({ startMs, endMs, without = [] }: Moment) =>
+  without.reduce((ms, gone) => ms - (gone.endMs - gone.startMs), endMs - startMs);
+
+export interface MadeClip extends Moment {
+  /** How long its project plays, once the pauses are out. */
+  lengthMs?: number;
   reason: string;
   score: number;
   scores?: Scores;

@@ -57,6 +57,7 @@ beforeEach(() => {
   }));
   vi.spyOn(ai, "model").mockResolvedValue(new MockLanguageModelV4({ doStream: model }));
   vi.spyOn(ai, "keyFor").mockResolvedValue({ key: "test", paidBy: "platform" });
+  vi.spyOn(ai, "hasKey").mockResolvedValue(true);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -149,7 +150,7 @@ test("clips are not made while the user reviews, or for more than a message may 
   const waiting = await longTalk({ waitsForYes: true });
   await expect(waiting.use("make_clips", { file: "talk.mp4" })).rejects.toThrow("waits for a yes");
   const real = speech.local;
-  vi.spyOn(ai, "hasKey").mockResolvedValue(false);
+  vi.spyOn(ai, "hasKey").mockImplementation(async (_, provider) => provider === "anthropic");
   speech.local = { model: "dear", usdPerMinute: 1, listen: vi.fn() };
   try {
     const { use, groupId, session } = await longTalk({}, false);
@@ -185,3 +186,54 @@ test("a key that may not make projects gets no clips, and no links to them", asy
   expect(model).toHaveBeenCalledTimes(calls);
   expect(await (await withKey(["read", "edit", "generate"])).progress()).toContain("/project/");
 }, 60_000);
+
+test("a linked program picks the clips itself, without a key and for free", async () => {
+  const { ai, projects } = server.services;
+  vi.mocked(ai.keyFor).mockRejectedValue(new Error("no key"));
+  const { use } = await longTalk({ isProgram: true });
+  const ask = { file: "talk.mp4", count: 2, length: "short" };
+  const read = await use("make_clips", ask);
+  expect(read.text).toContain("1 [0:30] word30 word31");
+  expect(read.text).toContain("up to 3 from different moments");
+
+  const wrong = { ...ask, picks: [{ ...pick(0, "Off", 90), lastLine: 9 }] };
+  await expect(use("make_clips", wrong)).rejects.toThrow("there are no lines 0 to 9");
+
+  const picks = [pick(1, "Second best", 60), pick(0, "The best", 90)];
+  const drafts = await use("make_clips", { ...ask, picks });
+  expect(drafts.text).toContain("Clip: The best, 23 s\n> 0 [0:00] word0");
+  expect(drafts.text).toContain("edited true");
+
+  const { text } = await use("make_clips", { ...ask, picks, edited: true });
+  expect(text).toContain("Picking and making them is free.");
+  expect(text.indexOf("[The best]")).toBeLessThan(text.indexOf("[Second best]"));
+  expect(model).not.toHaveBeenCalled();
+  const [, id] = text.match(/\/project\/(prj_\w+)\)/)!;
+  const { doc } = await projects.get(id!, ana.userId);
+  const title = doc.tracks.flatMap((t) => t.clips).find((c) => c.type === "text");
+  expect(title).toMatchObject({ text: "The best", startMs: 0 });
+}, 60_000);
+
+test("picks that lie over each other are sent back", async () => {
+  const { use } = await longTalk({ isProgram: true });
+  const picks = [pick(0, "One", 90), pick(0, "The same", 60)];
+  await expect(use("make_clips", { file: "talk.mp4", picks, edited: true })).rejects.toThrow(
+    '"The same": overlaps',
+  );
+});
+
+test("a video that has no parts to pick is refused in plain words", async () => {
+  const { session, talk, use } = await longTalk({ isProgram: true });
+  const { assets } = server.services;
+  await expect(use("make_clips", { file: "talk.mp4", part: 2 })).rejects.toThrow(
+    "The talk has only one part.",
+  );
+  const refusal = async (change: Parameters<typeof assets.update>[1]) => {
+    await assets.update(talk.id, change);
+    await session.reloadFiles();
+    return expect(use("make_clips", { file: "talk.mp4" })).rejects;
+  };
+  const silent = { transcript: { language: "en", words: [] } };
+  await (await refusal(silent)).toThrow("We found no part that works as a short clip.");
+  await (await refusal({ durationMs: 20_000, transcript: null })).toThrow("already short");
+});

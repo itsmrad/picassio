@@ -13,7 +13,7 @@ import { stretchOf } from "../../smart/stored.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
-import { clipsFrom, clipsState } from "./many-clips.ts";
+import { clipsFrom, clipsState, mayWait } from "./many-clips.ts";
 import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
@@ -99,10 +99,12 @@ export const transcribe = defineTool({
       await session.reloadFiles();
       return { text: `${name} has a transcript already.` };
     }
-    const { usd, seconds } = await speech.estimate(id, ownerId, { language });
+    const { usd, seconds } = await speech.estimate(id, ownerId, { language, guess: true });
     const what = `Write down what is said in ${name}`;
     await checkLimit(session, { kind: "other", count: 1, what, usd, model: "" });
-    const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...session.mediaSpend });
+    const { id: jobId } = await speech.transcribe(id, ownerId, {
+      ...{ language, guess: true, ...session.mediaSpend },
+    });
     const job = await waitFor(session, jobId, signal);
     await session.reloadFiles();
     const price = usd ? `It costs about ${dollars(usd)}.` : "It is free.";
@@ -305,15 +307,14 @@ export const progress = defineTool({
       const work = await Promise.all(
         ids.map((assetId) => services.jobs.unfinished({ type, ownerId, payload: { assetId } })),
       );
-      return ids.filter((_, i) => work[i]);
+      return new Map(ids.flatMap((id, i) => (work[i] ? [[id, work[i].progress]] : [])));
     };
     const clips = () => clipsFrom(session, ids);
     while (
       Date.now() < until &&
       ((await services.assets.getMany(ids, ownerId)).some(isBusy) ||
-        (await beingWritten()).length ||
-        // An answer in the chat would keep a place that others need, for as long as they take.
-        (actor && (await clips()).some(isUnfinished)))
+        (await beingWritten()).size ||
+        (mayWait(session) && (await clips()).some(isUnfinished)))
     ) {
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
@@ -329,7 +330,7 @@ export const progress = defineTool({
     const lines = [
       ...files.map(
         (a) =>
-          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a, writing.includes(a.id))}`,
+          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a, writing.get(a.id))}`,
       ),
       ...(await clips()).map((job) => clipsState(session, job)),
       ...exports.map((job) => `Export ${exportState(job, link)}`),
@@ -340,14 +341,16 @@ export const progress = defineTool({
 
 const fileState = (
   { status, error, durationMs, hasAudio, transcript }: Asset,
-  isBeingWritten: boolean,
+  /** How much of what is said is written down, while somebody is doing that. */
+  written: number | undefined,
 ) => {
   if (status === "ready") {
-    const words = isBeingWritten
-      ? ", what is said is still being written down"
-      : hasAudio && !transcript
-        ? ", no transcript"
-        : "";
+    const words =
+      written !== undefined
+        ? `, what is said is still being written down, ${Math.round(written * 100)}% done`
+        : hasAudio && !transcript
+          ? ", no transcript"
+          : "";
     return `ready${durationMs ? `, ${sec(durationMs)}s long` : ""}${words}`;
   }
   return status === "failed" ? `failed. ${error ?? ""}` : "still being made";

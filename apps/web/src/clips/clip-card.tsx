@@ -19,7 +19,7 @@ import { Checkbox } from "../ui/checkbox.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { Badge, ClipPlayer, type ClipProject, PlayMark } from "./clip-player.tsx";
-import { type MadeClip, type Scores, setRun, useVideo } from "./server.ts";
+import { cutOf, lengthOf, type MadeClip, type Scores, setRun, useVideo } from "./server.ts";
 
 interface Props {
   clip: MadeClip;
@@ -46,7 +46,7 @@ const PARTS: [keyof Scores, string][] = [
 /** A clip as it will look, why it was picked, and what can be done with it. */
 export function ClipCard(props: Props) {
   const { clip, aspect, assetId, project, missing, picture, open, onOpen } = props;
-  const { title, reason, score, scores, startMs, endMs } = clip;
+  const { title, reason, score, scores, startMs, lengthMs = lengthOf(clip) } = clip;
   const [dialog, setDialog] = useState<"export" | "text" | null>(null);
   const editor = useMemo(() => project && createEditor(project), [project]);
   const [width = 9, height = 16] = aspect.split(":").map(Number);
@@ -61,7 +61,7 @@ export function ClipCard(props: Props) {
     <span className="min-w-0 wrap-anywhere">
       <span className="block font-medium">{title}</span>
       <span className="block text-sm text-text-2 tabular-nums">
-        {clock(endMs - startMs)} long, from {clock(startMs)}
+        {clock(lengthMs)} long, from {clock(startMs)}
       </span>
     </span>
   );
@@ -254,22 +254,21 @@ function NotMade({ clip, aspect, assetId, runId }: Props) {
     enabled: !!trying,
     refetchInterval: ({ state }) => (!state.data || isActive(state.data)) && 1500,
   });
-  const projectId = (job?.result as { projectId?: string } | null)?.projectId;
+  const { projectId, lengthMs } = (job?.result ?? {}) as Partial<MadeClip>;
   useEffect(() => {
     if (!projectId) return;
     const run = queries.getQueryData<Job>(["clips", runId]);
     const made = run?.result as unknown as { clips: MadeClip[] } | undefined;
     if (!run || !made) return;
     const clips = made.clips.map((one) =>
-      one.startMs === clip.startMs ? { ...one, projectId, problem: undefined } : one,
+      one.startMs === clip.startMs ? { ...one, projectId, lengthMs, problem: undefined } : one,
     );
     void setRun(queries, { ...run, result: { ...made, clips } } as unknown as Job);
-  }, [queries, projectId, runId, clip.startMs]);
+  }, [queries, projectId, lengthMs, runId, clip.startMs]);
   const again = async () => {
     setProblem(null);
-    const { startMs, endMs, title } = clip;
     try {
-      const json = { assetId, aspect, clips: [{ startMs, endMs, title }] };
+      const json = { assetId, aspect, clips: [cutOf(clip)] };
       const [started] = await read(api.smart.highlights.projects.$post({ json }));
       setTrying(started!);
     } catch (error) {

@@ -14,7 +14,7 @@ import {
 import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
-import { localWhisper } from "../src/speech/whisper.ts";
+import { likeliest, localWhisper } from "../src/speech/whisper.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
 import { findsNobody } from "./provider.ts";
 
@@ -1638,6 +1638,12 @@ test("without a key, English is written down here for free, and other languages 
     expect(heard).toHaveLength(1);
     expect((await assets.get(id, ana.userId)).transcript).toEqual({ language: "en", words });
     expect(heard[0]![1].samples).toBe(16_000);
+    expect(heard[0]![2].language).toBe("en");
+    // The chat has nobody to choose a language, so the model that listens finds it out.
+    const wish = { guess: true, again: true };
+    const { id: guessed } = await speech.transcribe(id, ana.userId, wish);
+    await until(async () => (await jobs.get(guessed, ana.userId)).status === "succeeded");
+    expect(heard[1]![2].language).toBeUndefined();
     expect(await database.db.select().from(usage)).toHaveLength(0);
 
     speech.local = null;
@@ -1648,6 +1654,13 @@ test("without a key, English is written down here for free, and other languages 
     speech.local = local;
     Object.assign(config, { ELEVENLABS_API_KEY, SARVAM_API_KEY });
   }
+});
+
+test("the language is the one that fits all places in a recording best", () => {
+  const music = { en: 0.3, la: 0.4, hi: 0.3 };
+  expect(likeliest([music, { en: 0.9, hi: 0.1 }, { en: 0.8, es: 0.2 }])).toBe("en");
+  expect(likeliest([music, { hi: 0.7, en: 0.1 }])).toBe("hi");
+  expect(likeliest([])).toBeUndefined();
 });
 
 test("the free speech model is fetched when first needed, and only the right one is kept", async () => {

@@ -1,6 +1,16 @@
 import type { TranscriptWord } from "@picassio/core";
 import { describe, expect, it } from "vitest";
-import { chooseHighlights, sentences, Wishes } from "../src/smart/highlights.ts";
+import type { Asset } from "../src/assets/service.ts";
+import type { Services } from "../src/services.ts";
+import {
+  chooseHighlights,
+  mended,
+  parts,
+  problemsWith,
+  sentences,
+  Wishes,
+} from "../src/smart/highlights.ts";
+import { highlightsFrom } from "../src/smart/own-picks.ts";
 
 /** Each word takes 300 ms and is followed by 100 ms of quiet. A sentence is followed by 700 ms. */
 function said(text: string): TranscriptWord[] {
@@ -111,5 +121,77 @@ describe("choosing highlights", () => {
       text: w.text.replace(".", ""),
     }));
     expect(sentences(plain).map((l) => l.text)).toEqual(["one two", "three four", "five six"]);
+  });
+
+  it("cuts out lines in between, and counts the length without them", () => {
+    const wishes = Wishes.parse({ length: "short" });
+    const wandering = pick(1, 3, { firstWords: "Sentence1" });
+    expect(problemsWith(wandering, lines, wishes)[0]).toContain("Make it 15 to 28 seconds long");
+    const tight = { ...wandering, leaveOut: [2] };
+    expect(problemsWith(tight, lines, wishes)).toEqual([]);
+    const [clip] = chooseHighlights(lines, [tight], total, undefined, wishes);
+    const [gone] = clip!.without!;
+    expect(gone!.startMs).toBeGreaterThan(lines[1]!.endMs);
+    expect(gone!.endMs).toBeLessThan(lines[3]!.startMs);
+    expect(clip!.endMs).toBeGreaterThan(lines[3]!.endMs);
+    expect(problemsWith({ ...wandering, leaveOut: [1] }, lines, wishes)[0]).toContain(
+      "its own first",
+    );
+  });
+
+  it("counts the length without the pauses that will go", () => {
+    // Twelve words in 23 seconds, and nearly all of it is silence.
+    const slow = Array.from({ length: 12 }, (_, i) => ({
+      ...{ text: i === 11 ? "end." : `word${i}`, startMs: i * 2000, endMs: i * 2000 + 300 },
+    }));
+    const [line] = sentences(slow);
+    const wishes = Wishes.parse({ length: "short" });
+    const slowPick = pick(0, 0, { firstWords: "word0" });
+    expect(problemsWith(slowPick, [line!], wishes)[0]).toContain("is 7 seconds long");
+    expect(chooseHighlights([line!], [slowPick], 60_000, undefined, wishes)).toEqual([]);
+    // Loud pauses stay, so they count.
+    const loud = new Uint8Array(6000).fill(200);
+    expect(chooseHighlights([line!], [slowPick], 60_000, loud, wishes)).toHaveLength(1);
+  });
+
+  it("splits a talk by how much a model has to read, not by letters", () => {
+    const hindi = Array.from({ length: 40 }, () => sentences(said("नमस्ते दुनिया।"))[0]!);
+    const letters = parts(hindi, 1000);
+    const bytes = parts(hindi, 1000, Buffer.byteLength);
+    expect(bytes.length).toBeGreaterThan(letters.length);
+    expect(bytes.every((part) => Buffer.byteLength(part) <= 1000)).toBe(true);
+    expect(bytes.join("")).toBe(letters.join(""));
+  });
+
+  it("takes the best of more good picks than anybody needs", async () => {
+    const words = said(Array.from({ length: 10 }, (_, n) => sentence(`Line${n}`)).join(" "));
+    const durationMs = words.at(-1)!.endMs + 1000;
+    const video = { kind: "video", status: "ready", durationMs, files: {} };
+    const asset = { ...video, transcript: { language: "en", words } } as unknown as Asset;
+    const picks = words
+      .filter(({ text }) => text.startsWith("Line"))
+      .map(({ text }, n) => pick(n, n, { firstWords: text, title: text, scores: even(n * 10) }));
+    const { signal } = new AbortController();
+    const wishes = Wishes.parse({});
+    const found = await highlightsFrom({} as Services, asset, wishes, picks, signal);
+    expect(found.map(({ title }) => title)).toEqual(
+      [9, 8, 7, 6, 5, 4, 3, 2].map((n) => `Line${n}`),
+    );
+  });
+
+  it("puts right what was misheard, in the time of the words it replaces", () => {
+    const heard = said("leave low -orth orbit. Then Jud spoke. Jud left.");
+    const right = mended(heard, [
+      { heard: "low -orth orbit", write: "low Earth orbit" },
+      { heard: "Jud", write: "Judd" },
+      { heard: "never said", write: "nothing" },
+    ]);
+    expect(right.map((w) => w.text).join(" ")).toBe(
+      "leave low Earth orbit. Then Judd spoke. Judd left.",
+    );
+    expect(right[1]!.startMs).toBe(heard[1]!.startMs);
+    expect(right[3]!.endMs).toBe(heard[3]!.endMs);
+    const joined = mended(said("we re -plan now."), [{ heard: "re -plan", write: "replan" }]);
+    expect(joined.map((w) => w.text)).toEqual(["we", "replan", "now."]);
   });
 });

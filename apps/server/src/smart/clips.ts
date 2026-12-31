@@ -9,12 +9,10 @@ import { allUnlessFinished, type Job, type JobContext, PermanentError } from "..
 import type { Services } from "../services.ts";
 import {
   Cut,
-  checkLength,
   findHighlights,
   type Highlight,
   highlightsEstimate,
-  mustBeVideo,
-  NOTHING_FOUND,
+  mustHaveParts,
   Wishes,
 } from "./highlights.ts";
 import { ASPECTS, type Aspect } from "./reframe.ts";
@@ -39,7 +37,13 @@ export const ClipsRequest = Wishes.extend({
 });
 export type ClipsRequest = z.output<typeof ClipsRequest>;
 
-export type Clip = Highlight & { projectId?: string; note?: string; problem?: string };
+export type Clip = Highlight & {
+  projectId?: string;
+  /** How long it plays, once the pauses are out. */
+  lengthMs?: number;
+  note?: string;
+  problem?: string;
+};
 
 interface Work extends ClipsRequest, SpendLimit {
   /** What is done or on its way, so that a worker that takes over does not pay for it again. */
@@ -63,14 +67,10 @@ export async function estimateClips(services: Services, ownerId: string, request
 async function check({ assets, speech }: Services, ownerId: string, request: ClipsRequest) {
   const { assetId, language } = request;
   const asset = await assets.get(assetId, ownerId);
-  mustBeVideo(asset);
-  checkLength(asset);
-  if (asset.transcript && !asset.transcript.words.length) {
-    throw new AppError(422, "no_words", NOTHING_FOUND);
-  }
+  mustHaveParts(asset);
   const listening = asset.transcript
     ? undefined
-    : await speech.estimate(assetId, ownerId, { language: language ?? undefined });
+    : await speech.estimate(assetId, ownerId, { language: language ?? undefined, guess: true });
   return { asset, listening };
 }
 
@@ -80,16 +80,18 @@ export async function startClips(
   ownerId: string,
   request: ClipsRequest,
   run?: SpendLimit,
+  /** Picked already, so that no model is paid to do it. */
+  found?: Highlight[],
 ): Promise<Job> {
   const { ai, assets } = services;
   // First, so that a viewer is not told what else is missing.
   const projectId = await assets.placeToEdit(await assets.get(request.assetId, ownerId), ownerId);
   await check(services, ownerId, request);
-  await ai.keyFor(ownerId, "anthropic");
+  if (!found) await ai.keyFor(ownerId, "anthropic");
   return startOnce(
     services,
     {
-      ...{ type: CLIPS_JOB, ownerId, projectId, payload: { ...request } },
+      ...{ type: CLIPS_JOB, ownerId, projectId, payload: { ...request, ...(found && { found }) } },
       maxAttempts: 3,
     },
     { ...run },
@@ -140,7 +142,7 @@ async function listen(services: Services, { job, signal, progress }: JobContext)
   const started =
     known ??
     (await speech.transcribe(assetId, ownerId, {
-      language: language ?? undefined,
+      ...{ language: language ?? undefined, guess: true },
       ...{ runId, runLimitUsd, budgetId },
     }));
   if (!known) await remember(services, job, { listening: started.id });
@@ -175,11 +177,14 @@ async function makeProjects(services: Services, { job, signal, progress }: JobCo
       );
     say(0);
     const { status, result, error } = await ended(services, one, signal, say);
-    const { projectId, note } = (result ?? {}) as Pick<Clip, "projectId" | "note">;
+    const { projectId, lengthMs, note } = (result ?? {}) as Pick<
+      Clip,
+      "projectId" | "lengthMs" | "note"
+    >;
     clips.push({
       ...found[i]!,
       ...(status === "succeeded"
-        ? { projectId, ...(note && { note }) }
+        ? { projectId, lengthMs, ...(note && { note }) }
         : { problem: error ?? "Making this clip was stopped." }),
     });
   }

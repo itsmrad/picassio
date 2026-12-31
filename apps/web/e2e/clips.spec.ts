@@ -72,10 +72,13 @@ test("a long video becomes a page of finished clips with one press", async ({
 
   // One that did not work leaves the others alone, and can be made again.
   await expect(clips.nth(2)).toContainText("could not be read");
+  const again = page.waitForRequest(/\/smart\/highlights\/projects$/);
   await clips
     .nth(2)
     .getByRole("button", { name: /^Try again: / })
     .click();
+  // What was left out stays out.
+  expect((await again).postDataJSON().clips[0].without).toHaveLength(1);
   await expect(clips.nth(2).getByRole("link", { name: /^Edit / })).toBeVisible({
     timeout: 60_000,
   });
