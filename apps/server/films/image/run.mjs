@@ -2,7 +2,7 @@
 // can write to. The answer goes to stdout: the video, or one JSON object with what is wrong and pictures.
 // All else goes to stderr.
 import { spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { createReadStream, readdirSync, readFileSync } from "node:fs";
 import { appendFile, cp, mkdir, readdir, readFile } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 
@@ -24,6 +24,26 @@ const run = (program, args) =>
     child.on("close", (code) => resolve({ code, said }));
   });
 const hyperframes = (...args) => run(process.execPath, [HYPERFRAMES, ...args]);
+
+/** What each thread in here got of the processor, and how long it waited for it. */
+const threads = new Map();
+function countThreads() {
+  for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+    try {
+      for (const id of readdirSync(`/proc/${pid}/task`)) {
+        const text = readFileSync(`/proc/${pid}/task/${id}/schedstat`, "utf8");
+        threads.set(id, text.split(" ").slice(0, 2).map(Number));
+      }
+    } catch {
+      // It has ended.
+    }
+  }
+}
+/** The part of the wanted time that was given, from 0 to 1. Others on this computer took the rest. */
+function shareOfProcessor() {
+  const sum = (at) => [...threads.values()].reduce((total, one) => total + one[at], 0);
+  return sum(0) / (sum(0) + sum(1)) || 1;
+}
 
 /** Whether something in here was ended because it took all the memory. */
 const isFull = async () =>
@@ -92,10 +112,12 @@ if (what === "film") {
   await pipeline(createReadStream("/tmp/film.mp4"), process.stdout);
 } else {
   const at = moments.join(",");
+  const counting = setInterval(countThreads, 500);
   const [checked, seen] = await Promise.all([
     hyperframes("check", ".", "--json", drawer, "--no-craft", "--at", at),
     hyperframes("snapshot", ".", "--at", at, "--no-end", drawer, "-o", "/tmp/look"),
   ]);
+  clearInterval(counting);
   process.stderr.write(seen.said);
   if (await isFull()) process.exit(137);
   // One picture from after the middle, to see it beside the other shots.
@@ -104,7 +126,7 @@ if (what === "film") {
   const [sheet, small] = await Promise.all(
     ["contact-sheet", "small"].map((name) => readFile(`/tmp/look/${name}.jpg`, "base64")),
   );
-  const answer = { checked: cut(checked.said), sheet, small };
+  const answer = { checked: cut(checked.said), sheet, small, share: shareOfProcessor() };
   await pipeline([JSON.stringify(answer)], process.stdout);
 }
 process.exit(0);

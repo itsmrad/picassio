@@ -97,9 +97,10 @@ describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
 
   test("a page is looked at and filmed, with all that the guide promises", async () => {
     const page = `<style>.big{position:absolute;left:200px;top:400px;font:900 190px "Archivo Black";color:#fff}</style>
-<div id="ground"></div><div id="sea"></div><svg width="1080" height="1920" style="position:absolute"><circle r="99"/></svg><div id="dots"></div><div class="big">3</div>
+<div id="ground"></div><div id="still"></div><div id="sea"></div><svg width="1080" height="1920" style="position:absolute"><circle r="99"/></svg><div id="dots"></div><div class="big">3</div>
 <script>
 film.paint("#ground", "vec3 paint(vec2 p){ return vec3(.1,.2,.4)*clouds(p*3.+more); }", (t) => ({ more: t }));
+film.paint("#still", "vec4 paint(vec2 p){ return vec4(.1); }", null, 0.4);
 film.canvas("#dots", (pen, t) => pen.fillRect(t * 99, 9, 99, 99));
 film.space("#sea", ({ THREE, scene, flesh, limb, soft, eye, bubbles, puff }) => {
   bubbles([0]); puff({ from: 0 }); scene.add(new THREE.HemisphereLight("#fff", "#234", 3));
@@ -109,12 +110,15 @@ film.space("#sea", ({ THREE, scene, flesh, limb, soft, eye, bubbles, puff }) => 
 film.timeline().add(".big", { opacity: [0, 1], duration: 200 }, film.at("hearts") * 1000);
 film.draw((t) => document.querySelector("circle").setAttribute("cx", film.keys(t, [[0, 0], [1, 540, "over"]]) + film.spring(t) + film.wander(t)));
 </script>`;
-    const { checked, sheet, small } = await lookAt(page);
+    const { checked, sheet, small, share } = await lookAt(page);
     const said = JSON.parse(checked).runtime.findings.map(
       (one: { message: string }) => one.message,
     );
     expect(said.filter((text: string) => !text.startsWith("film.js: drawn in"))).toEqual([]);
     expect(drawingTime(checked)).toBeGreaterThan(0.02);
+    // Read from the threads: a browser always waits a little, and 1 would mean that nothing was read.
+    expect(share).toBeGreaterThan(0);
+    expect(share).toBeLessThan(1);
     expect(missingIn(checked)).toEqual([]);
     expect(sheet.length).toBeGreaterThan(50_000);
     const both = folderOf({ "001.jpg": small, "002.jpg": small });

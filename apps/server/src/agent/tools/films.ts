@@ -280,7 +280,7 @@ async function lookAt(
       const { shot, made } = one;
       const about = { id: shot.id, seconds: made.duration, page: shot.page };
       try {
-        const { checked, sheet, small } = await inFolder(
+        const { checked, sheet, small, share } = await inFolder(
           services,
           options,
           filesOf(made),
@@ -288,12 +288,15 @@ async function lookAt(
         );
         const missing = missingIn(checked);
         const draws = drawingTime(checked);
+        // A picture is not made poorer because others use this computer. Threads of the shot that wait for
+        // each other's place count too, so this judges mildly.
+        const alone = draws * share;
         const hole = `The film would have a hole: ${missing.join(", ")} is not there. There is no internet and there are no files, so draw it. Before that, this shot cannot be filmed.`;
         looks.push({
           ...{ ...about, sheet },
           notes: [
             ...(missing.length ? [hole] : []),
-            ...(draws > HEAVY ? [tooHeavy(made.duration, draws)] : []),
+            ...(alone > HEAVY ? [tooHeavy(made.duration, alone)] : []),
             ...problemsIn(checked),
           ],
         });

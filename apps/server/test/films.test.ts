@@ -306,7 +306,9 @@ test("a shot that takes minutes to draw is sent back, and the wait is told from 
   );
   expect(text).not.toContain("film.js: drawn in");
   expect(text).toMatch(/Filming will take about \d+ min here/);
-  await run("film_write", { shots: [{ ...SHOTS[0], page: page("red") }] });
+  // The same time, but others had the processor: that is no reason to make the picture poorer.
+  const busy = `${page("red")}<!-- heavy: 3000 share: 0.05 -->`;
+  await run("film_write", { shots: [{ ...SHOTS[0], page: busy }] });
   expect((await run("film_look")).text).not.toContain("Make it lighter");
 });
 
