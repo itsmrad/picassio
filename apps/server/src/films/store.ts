@@ -1,7 +1,7 @@
 import { newId } from "@picassio/core";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { may, requireRight } from "../access/project.ts";
-import { films, filmTakes } from "../db/schema.ts";
+import { type FilmShot, films, filmTakes } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { hashOf, type Made, SIZES } from "./index-page.ts";
 
@@ -26,7 +26,7 @@ export const listFilms = ({ database }: Needs, { ownerId, projectId }: Place): P
 // shortcut: two answers that write the same film at once keep the shots of the last one, until films
 // are edited by several people. Then save shot by shot.
 export const saveFilm = (
-  { database }: Needs,
+  { database, events }: Pick<Services, "database" | "events">,
   { ownerId, projectId }: Place,
   { name, shape, shared, shots }: Pick<Film, "name" | "shape" | "shared" | "shots">,
 ): Promise<Film> =>
@@ -40,7 +40,31 @@ export const saveFilm = (
         set: { shape, shared, shots, updatedAt: new Date() },
       })
       .returning();
+    await events.publish({ ownerId, projectId, type: "films", data: {} }, tx);
     return saved!;
+  });
+
+/**
+ * Keeps what looking at shots or placing them found out. That takes minutes, and somebody may have changed
+ * the film meanwhile, so nothing else of it is written, and nothing about a page that is another one now.
+ */
+export const noteShots = (
+  { database, events }: Pick<Services, "database" | "events">,
+  { ownerId, projectId }: Place,
+  { id }: Film,
+  shots: FilmShot[],
+): Promise<void> =>
+  database.db.transaction(async (tx) => {
+    await requireRight(tx, ownerId, projectId, "edit");
+    const [now] = await tx.select().from(films).where(eq(films.id, id)).for("update");
+    const noted = now?.shots.map((shot) => {
+      const news = shots.find((one) => one.id === shot.id && one.page === shot.page);
+      if (!news) return shot;
+      const { seen, picture, draws, placed } = news;
+      return { ...shot, seen, picture, draws, placed };
+    });
+    await tx.update(films).set({ shots: noted, updatedAt: new Date() }).where(eq(films.id, id));
+    await events.publish({ ownerId, projectId, type: "films", data: {} }, tx);
   });
 
 /** Every version of the shots of a film that was filmed, the oldest first. */

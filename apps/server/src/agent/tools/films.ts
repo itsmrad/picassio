@@ -23,6 +23,7 @@ import {
   type Film,
   filming,
   listFilms,
+  noteShots,
   saveFilm,
   startTake,
   type Take,
@@ -226,7 +227,8 @@ export const filmLook = defineTool({
     };
     await Promise.all(Array.from({ length: LOOKS_AT_ONCE }, look));
     const shots = film.shots.map((shot) => ({ ...shot, ...seen.get(shot.id) }));
-    if (seen.size) await saveFilm(services, options, { ...film, shots });
+    const looked = shots.filter(({ id }) => seen.has(id));
+    if (looked.length) await noteShots(services, options, film, looked);
     const strip = await stripOf(session, film, shots, signal);
     const place = new Map(film.shots.map(({ id }, i) => [id, i]));
     looks.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
@@ -337,7 +339,8 @@ export const filmRender = defineTool({
           shot.placed = hash;
           placed.push(shot.id);
         }
-        await saveFilm(services, options, film);
+        const there = ready.map(({ shot }) => shot);
+        await noteShots(services, options, film, there);
       }
       left = left.filter((one) => fileOf(one)?.status === "processing");
       if (!left.length || Date.now() > until) break;
@@ -418,7 +421,7 @@ async function stripOf(session: EditSession, film: Film, shots: FilmShot[], sign
 }
 
 /** Where a version of a shot is on the timeline. It can be cut into several clips. */
-function clipsOf(doc: ProjectDoc, takes: Take[], shotId: string) {
+export function clipsOf(doc: ProjectDoc, takes: Take[], shotId: string) {
   const files = new Set(takes.filter((t) => t.shotId === shotId).map((t) => t.assetId));
   return doc.tracks.flatMap((track) =>
     track.clips.flatMap((clip) =>
@@ -428,7 +431,13 @@ function clipsOf(doc: ProjectDoc, takes: Take[], shotId: string) {
 }
 
 /** Puts a shot on the timeline: in the place of its last version, or between its neighbours. */
-function place(session: EditSession, draft: Draft, names: string[], takes: Take[], take: Take) {
+export function place(
+  session: EditSession,
+  draft: Draft,
+  names: string[],
+  takes: Take[],
+  take: Take,
+) {
   const { shotId, made } = take;
   const file = session.library.find(({ id }) => id === take.assetId)!;
   const voice = session.library.find(({ id }) => id === made.voice);
@@ -440,8 +449,9 @@ function place(session: EditSession, draft: Draft, names: string[], takes: Take[
   const oldTake = takes.find(({ assetId }) => assetId === old[0]?.clip.assetId);
   if (oldTake) {
     // A shorter line first makes room, and a longer one gets it.
+    const isSpoken = voice && oldTake.made.voice !== made.voice;
     const spoken =
-      voice && oldTake.made.voice ? voiceClip(draft.doc, oldTake.made.voice) : undefined;
+      isSpoken && oldTake.made.voice ? voiceClip(draft.doc, oldTake.made.voice) : undefined;
     const length = voice ? Math.floor(voice.durationMs!) : 0;
     const speak = (durationMs: number) =>
       spoken &&
@@ -455,7 +465,7 @@ function place(session: EditSession, draft: Draft, names: string[], takes: Take[
     speak(length);
     const first = clipsOf(draft.doc, takes, shotId)[0]?.clip;
     if (!first) return;
-    if (!spoken && voice) addVoice(draft, made, shotId, length, first.startMs);
+    if (isSpoken && !spoken) addVoice(draft, made, shotId, length, first.startMs);
     if (JSON.stringify(oldTake.made.words) !== JSON.stringify(made.words)) {
       removeCaptions(draft, first.startMs, clipEnd(clipsOf(draft.doc, takes, shotId).at(-1)!.clip));
       if (!voice) addCaptions(draft, made, first);
@@ -582,7 +592,7 @@ function replaced(
 }
 
 /** All that decides how a shot looks. It is as long as its line, in whole pictures. */
-function madeOf(session: EditSession, film: Film, shot: FilmShot): Made {
+export function madeOf(session: EditSession, film: Film, shot: FilmShot): Made {
   const { id, page, line, seconds, voice } = shot;
   const file = voice ? session.library.find((asset) => asset.id === voice) : undefined;
   if (voice && (file?.status !== "ready" || !file.durationMs)) {
@@ -710,7 +720,7 @@ function told(session: EditSession, film: Film, shot: FilmShot, i: number) {
  * A film with its shots as the person sees them: where undo brought back an older version, the work
  * goes on from that one. A draft that is not filmed yet is newer than what is on the timeline.
  */
-async function findFilm(session: EditSession, name: string) {
+export async function findFilm(session: EditSession, name: string) {
   const found = (await listFilms(session.services, session.options)).find((f) => f.name === name);
   if (!found) return undefined;
   const takes = await takesOf(session.services, found);
@@ -730,7 +740,7 @@ async function findFilm(session: EditSession, name: string) {
   return { film: { ...found, shared, shots }, takes };
 }
 
-function hashNow(session: EditSession, film: Film, shot: FilmShot) {
+export function hashNow(session: EditSession, film: Film, shot: FilmShot) {
   try {
     return hashOf(madeOf(session, film, shot));
   } catch (error) {
