@@ -26,6 +26,7 @@ import {
 import { holdsZero } from "../../text.ts";
 import { Draft } from "../draft.ts";
 import { moveEffects } from "../film-effects.ts";
+import { followStory, sayMusic } from "../film-music.ts";
 import { type EditSession, mediaRun } from "../session.ts";
 import { sec } from "../time.ts";
 import { quoted } from "../view.ts";
@@ -464,6 +465,9 @@ export const filmRender = defineTool({
     const lost = withSounds.length
       ? await moveEffects(session, await filmCalled(session, input.film), withSounds)
       : [];
+    const music = withSounds.length
+      ? await followStory(session, await filmCalled(session, input.film), signal)
+      : [];
 
     // What is on the timeline is read there, because a person or another chat may have changed it.
     await session.reload();
@@ -485,6 +489,7 @@ export const filmRender = defineTool({
         placed.length && `On the timeline now: ${placed.join(", ")}.`,
         lost.length &&
           `These sounds are gone. Make them again with film_sound:\n${lost.join("\n")}`,
+        music.length && `The music fits the new length:\n${sayMusic(music)}`,
         failed.length &&
           `These could not be filmed. Make their pages simpler, look again, and film again:\n${failed.join("\n")}`,
         stopped.length &&
@@ -768,7 +773,8 @@ async function asShown(session: EditSession, film: Film, db: Db | Tx): Promise<F
     shared = made.shared;
     shots.push({
       shot: {
-        ...{ id: shot.id, line, voice, seconds, page, closes, effects: shot.effects },
+        ...{ id: shot.id, line, voice, seconds, page, closes },
+        ...{ effects: shot.effects, music: shot.music },
         ...{ seen: hash, placed: hash },
       },
       at,
@@ -789,6 +795,13 @@ function madeNow(session: EditSession, film: Film, shot: FilmShot) {
     if (error instanceof AppError) return undefined;
     throw error;
   }
+}
+
+/** A sound of the project that a film can use. */
+export async function usableSound(session: EditSession, file: string) {
+  const asset = await session.file(file);
+  if (asset.status === "ready" && asset.hasAudio && asset.durationMs) return asset;
+  throw new AppError(422, "no_sound", "This file has no sound, or is not ready yet.");
 }
 
 export async function filmCalled(session: EditSession, name: string, { withRemoved = false } = {}) {

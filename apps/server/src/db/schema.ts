@@ -596,6 +596,8 @@ export interface FilmShot {
   /** Which version of it was put on the timeline last. Empty again when it is written anew. */
   placed?: string;
   effects?: FilmEffect[];
+  /** The parts of the music that begin in it. */
+  music?: FilmPhase[];
   /** The film ends with it, so it stays a moment longer. */
   closes?: boolean;
   /** Taken out of the film. Its clips are still to be removed, or it is done and only undo brings it back. */
@@ -618,6 +620,26 @@ export interface FilmEffect extends FilmMoment {
   hitMs: number;
   /** Where it is on the timeline. It keeps this when it moves, and with it what a person changed. */
   clipId: string;
+}
+
+/** A part of the music, from a moment of a shot until the next part begins. */
+export interface FilmPhase extends FilmMoment {
+  /** What the story does here, such as "problem". */
+  part: string;
+  feeling: string;
+  bpm: number;
+  /** How much is playing, from 0, silence, to 10, everything. */
+  fullness: number;
+  /** Seconds of silence before it. */
+  pause?: number;
+  /** The words that its piece was found with, and the piece. None where it is silent. */
+  find?: string;
+  assetId?: string;
+  /** Where it was put, how loud, and from when to when. */
+  clipIds?: string[];
+  gainDb?: number;
+  fromMs?: number;
+  toMs?: number;
 }
 
 /** Films whose shots are pages that a model writes. Here is the draft, and on the timeline the videos. */

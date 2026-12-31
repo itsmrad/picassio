@@ -15,7 +15,7 @@ import { fetchSound, whenReady } from "../free-sound.ts";
 import { setLevel } from "../level.ts";
 import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
-import { FilmName, filmCalled, ShotId, waitingOf } from "./films.ts";
+import { FilmName, filmCalled, ShotId, usableSound, waitingOf } from "./films.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { patienceMs } from "./waiting.ts";
 
@@ -50,7 +50,7 @@ export const filmSound = defineTool({
   name: "film_sound",
   title: "Adding the sounds of the film",
   description:
-    "Give a film the sounds of its deeds, when its shots are on the timeline. Read film_guide page sound first. Each belongs to a shot and a word, is loudest exactly then, stays under every voice, and follows when the shot is filmed again. Send only what is new or different: the same name with new code takes the place of the old sound, and without code, find, or file only its moment changes. Music comes from find_sound. You cannot hear it, so do not say how it sounds.",
+    "Give a film the sounds of its deeds, when its shots are on the timeline. Read film_guide page sound first. Each belongs to a shot and a word, is loudest exactly then, stays under every voice, and follows when the shot is filmed again. Send only what is new or different: the same name with new code takes the place of the old sound, and without code, find, or file only its moment changes. Music comes from film_music. You cannot hear it, so do not say how it sounds.",
   input: z.object({ film: FilmName, effects: z.array(Effect).min(1).max(12) }),
   does: "edit",
   async run(session, input, signal = new AbortController().signal) {
@@ -184,7 +184,7 @@ async function soundsOf(
         if (typeof wav === "string") throw new AppError(422, "wrong_code", wav);
         files.push({ asset: await keep(session, name, wav, signal) });
       } else if (find) files.push(await fetchSound(session, find, "effect", signal));
-      else if (file) files.push({ asset: await usable(session, file) });
+      else if (file) files.push({ asset: await usableSound(session, file) });
       else files.push(undefined);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
@@ -193,12 +193,6 @@ async function soundsOf(
     }
   }
   return files;
-}
-
-async function usable(session: EditSession, file: string) {
-  const asset = await session.file(file);
-  if (asset.status === "ready" && asset.hasAudio && asset.durationMs) return asset;
-  throw new AppError(422, "no_sound", "This file has no sound, or is not ready yet.");
 }
 
 /** Puts a new sound among the project's files, as if it had been uploaded. */

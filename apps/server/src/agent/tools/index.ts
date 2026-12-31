@@ -4,6 +4,7 @@ import type { Services } from "../../services.ts";
 import { addMedia, text } from "./adding.ts";
 import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
+import { filmMusic } from "./film-music.ts";
 import { filmSound } from "./film-sound.ts";
 import { filmGuide, filmLook, filmRender, filmWrite } from "./films.ts";
 import { findSound } from "./find-sound.ts";
@@ -50,7 +51,7 @@ export function agentTools({ config }: Pick<Services, "config">): AgentTool[] {
     showPlan,
     generateMedia,
     ...(makesFilms(config) && askedHere()
-      ? [filmGuide, filmWrite, filmLook, filmRender, filmSound]
+      ? [filmGuide, filmWrite, filmLook, filmRender, filmSound, filmMusic]
       : []),
     makeClips,
     progress,

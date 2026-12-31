@@ -35,12 +35,19 @@ export function thoseThatFit(items: StockItem[], kind: SoundKind, had: Set<strin
   return (free.length < ENOUGH_WITHOUT_CREDIT ? fit : free).slice(0, GOOD_ONES);
 }
 
-/** Copies a sound into the project that fits these words, and waits until it can be used. */
+/** From here on, no other sound is tried. */
+const GOOD_FIT = 0.8;
+
+/**
+ * Copies a sound into the project that fits these words, and waits until it can be used. `fitOf` says
+ * how well one fits, from 0 to 1: then the best of a few is taken.
+ */
 export async function fetchSound(
   session: EditSession,
   words: string,
   kind: SoundKind,
   signal: AbortSignal,
+  fitOf?: (asset: Asset) => Promise<number>,
 ): Promise<{ asset: Asset; credit: string }> {
   const { services, options } = session;
   const { ownerId, projectId } = options;
@@ -49,7 +56,14 @@ export async function fetchSound(
     .search(ownerId, { query: words, kind: "audio" })
     .catch(refuseKindly);
   const had = new Set(session.library.flatMap(({ attribution }) => attribution?.id ?? []));
+  // Two videos of one person do not get the same music by chance.
+  if (kind === "music") for (const id of await services.stock.taken(ownerId)) had.add(id);
   const left = thoseThatFit(items, kind, had);
+  let best: { asset: Asset; credit: string; fit: number } | undefined;
+  const drop = async (id: string) => {
+    await services.assets.remove(id, ownerId);
+    await session.reloadFiles();
+  };
   for (let tries = 0; left.length && tries < TRIES; tries++) {
     const [item] = left.splice(Math.floor(Math.random() * left.length), 1);
     const { source, id } = item!;
@@ -58,12 +72,21 @@ export async function fetchSound(
     });
     const asset = await whenReady(session, assetId, until, signal);
     if (!asset) continue;
-    if (kind !== "music" || !(await isNoisy(session, asset, signal))) {
-      return { asset, credit: creditOf(item!) };
+    const fit = kind === "music" && (await isNoisy(session, asset, signal)) ? -1 : 1;
+    const one = {
+      asset,
+      credit: creditOf(item!),
+      fit: fit > 0 && fitOf ? await fitOf(asset) : fit,
+    };
+    if (one.fit <= (best?.fit ?? -1)) {
+      await drop(assetId);
+      continue;
     }
-    await services.assets.remove(assetId, ownerId);
-    await session.reloadFiles();
+    if (best) await drop(best.asset.id);
+    best = one;
+    if (best.fit >= GOOD_FIT) break;
   }
+  if (best) return best;
   const text = `No free sound fits "${words}". Try once more with fewer or other words. If nothing fits then, leave it out and tell the user in one line: silence is better than a wrong sound.`;
   throw new AppError(404, "not_found", text);
 }

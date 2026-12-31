@@ -210,7 +210,7 @@ export function sayOnBeat({ cuts, on, spoken }: OnBeat): string {
 }
 
 /** Where the pictures, texts, and voices end. */
-const filmEnd = (doc: ProjectDoc) =>
+export const filmEnd = (doc: ProjectDoc) =>
   Math.max(
     0,
     ...doc.tracks

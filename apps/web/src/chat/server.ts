@@ -149,7 +149,7 @@ const FILMS: Record<string, Phase> = {
   film_look: "Pictures",
   film_render: "Filming",
 };
-const SOUNDS = ["library_sound", "find_sound", "film_sound"];
+const SOUNDS = ["library_sound", "find_sound", "film_sound", "film_music"];
 /** A new film begins with its guide and its lines. After that, whatever is written is its pictures. */
 function phasesOf(parts: Message["parts"]) {
   const phases = new Map<string, Phase>();

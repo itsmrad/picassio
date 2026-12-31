@@ -5,7 +5,7 @@ import { clamp, mean, median, quantile } from "./numbers.ts";
 
 /** Speech rhythm, music tempo, and levels. */
 
-const RATE = 22_050;
+export const RATE = 22_050;
 /** What is so many dB under the loudest moment is a pause. */
 const PAUSE_UNDER = 35;
 const LONGEST_SECONDS = 600;
@@ -265,7 +265,7 @@ export async function onsetCurve(samples: Float32Array): Promise<Float32Array> {
 }
 
 /** In-place fast Fourier transform. The length must be a power of two. */
-function transform(re: Float32Array, im: Float32Array) {
+export function transform(re: Float32Array, im: Float32Array) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;

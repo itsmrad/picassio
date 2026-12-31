@@ -1,10 +1,12 @@
 import { mkdir, open, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { AssetKind } from "@picassio/core";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS } from "../ai/providers.ts";
 import { ACCEPTED_TYPES, type Asset, type Assets } from "../assets/service.ts";
 import { type Database, lockOwner } from "../db/client.ts";
+import { assets as assetTable } from "../db/schema.ts";
 import { saveTo } from "../download.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound, PlainError } from "../errors.ts";
@@ -21,6 +23,8 @@ import {
 
 const DAY_MS = 24 * 3600_000;
 const MOST_REMEMBERED = 500;
+/** So many of the last sounds of a person are not offered to them again by chance. */
+const LAST_TAKEN = 200;
 /** What one person may ask of a source in a day with a key that everybody shares. */
 const SHARE = { search: 100, file: 100 };
 /** Openverse answers ten searches a day in all when it does not know us. */
@@ -116,6 +120,22 @@ export class Stock {
       await jobs.enqueue({ type: "asset.stock", ownerId, projectId, payload, priority: 5 }, tx);
       return asset;
     });
+  }
+
+  /** What a person took last from the free sources, by its name there. */
+  async taken(ownerId: string): Promise<string[]> {
+    const rows = await this.deps.database.db
+      .select({ from: assetTable.attribution })
+      .from(assetTable)
+      .where(
+        and(
+          ...[eq(assetTable.ownerId, ownerId), eq(assetTable.kind, "audio")],
+          ...[eq(assetTable.source, "stock"), isNull(assetTable.deletedAt)],
+        ),
+      )
+      .orderBy(desc(assetTable.createdAt))
+      .limit(LAST_TAKEN);
+    return rows.flatMap(({ from }) => from?.id ?? []);
   }
 
   private seen(source: StockSource, kind: AssetKind, id: string): StockFile | undefined {
