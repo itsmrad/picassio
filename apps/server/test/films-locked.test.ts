@@ -23,6 +23,23 @@ test("the film image gets only what was chosen, and no GSAP", () => {
   expect(lock).not.toMatch(/^ {4}"(@gsap\/.*|gsap|remotion|@remotion\/.*)":/m);
 });
 
+/** Each package by name, with the licence that somebody read. A new one is added here by hand. */
+const LICENCES: Record<string, string> = JSON.parse(
+  readFileSync(join(import.meta.dirname, "fixtures/film-packages.json"), "utf8"),
+);
+/** Whoever gets the image may use, change, and hand on all of it. */
+const FREE = /^(MIT|Apache-2\.0|ISC|BSD-[23]-Clause|0BSD|CC0-1\.0|LGPL-3\.0-or-later)$/;
+
+test("every package that the film image can get is on the list of licences", () => {
+  const lock = readFileSync(join(IMAGE, "bun.lock"), "utf8");
+  const names = [...lock.matchAll(/^ {4}"[^"]+": \["(@?[^@"]+)@/gm)].map(([, name]) => name!);
+  expect(names.length).toBeGreaterThan(100);
+  expect(names.filter((name) => !LICENCES[name])).toEqual([]);
+  const parts = Object.values(LICENCES).flatMap((licence) => licence.split(" AND "));
+  expect(parts.filter((licence) => !FREE.test(licence))).toEqual([]);
+  expect(Object.keys(LICENCES).filter((name) => /gsap|greensock|remotion/i.test(name))).toEqual([]);
+});
+
 /** With the real container: scripts/install-films, then FILMS=1. */
 describe.runIf(process.env.FILMS === "1")("in the locked container", () => {
   vi.setConfig({ testTimeout: 200_000 });
@@ -175,26 +192,31 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
     expect(await imageFile(needs, "../../proc/net/dev")).not.toMatch(/eth|ens/);
   });
 
-  test("everything in the image may be handed on, and GSAP is not there", async () => {
+  test("everything in the image is on the list of licences, and GSAP is not there", async () => {
+    // Every package.json of a package on the whole disk, also of those that nobody meant to bring.
     const list = `const fs = require("fs"), all = [];
-const walk = (dir) => { for (const name of fs.readdirSync(dir)) {
-  const at = dir + "/" + name;
-  if (name.startsWith("@")) walk(at);
-  else if (fs.existsSync(at + "/package.json")) {
-    const { name, license } = JSON.parse(fs.readFileSync(at + "/package.json"));
-    all.push([name, license]);
-    if (fs.existsSync(at + "/node_modules")) walk(at + "/node_modules");
+const walk = (dir) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  const at = dir + entry.name;
+  if (entry.isDirectory() && !["/proc", "/sys", "/dev", "/tmp"].includes(at)) walk(at + "/");
+  else if (entry.name === "package.json" && /node_modules\\/(@[^/]+\\/)?[^/]+\\/package.json$/.test(at)) {
+    const { name, license } = JSON.parse(fs.readFileSync(at));
+    all.push([name, license, at]);
   } } };
-walk("/opt/films/node_modules"); console.log(JSON.stringify(all));`;
+walk("/"); console.log(JSON.stringify(all));`;
     const inImage = (program: string, ...args: string[]) =>
-      docker("run", "--rm", "--network", "none", "--entrypoint", program, NAME, ...args);
-    const packages: [string, string][] = JSON.parse(await inImage("node", "-e", list));
+      docker(
+        ...["run", "--rm", "--network", "none", "--user", "0"],
+        "--entrypoint",
+        program,
+        NAME,
+        ...args,
+      );
+    const packages: [string, string, string][] = JSON.parse(await inImage("node", "-e", list));
     expect(packages.length).toBeGreaterThan(50);
-    const free = ["MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "CC0-1.0"];
-    // Read as it is, as a library of its own.
-    const known = ["@img/sharp-libvips-linux-x64", "@img/sharp-libvips-linux-arm64"];
-    const others = packages.filter(([n, l]) => !free.includes(l) && !known.includes(n));
-    expect(others).toEqual([]);
+    expect(packages.filter(([name, licence]) => LICENCES[name] !== licence)).toEqual([]);
+    // Debian's "main" has only free software. Nothing may come from another part of it.
+    const sources = await inImage("sh", "-c", "cat /etc/apt/sources.list.d/* | grep ^Components");
+    expect(new Set(sources.trim().split("\n"))).toEqual(new Set(["Components: main"]));
     const find = `find / -xdev \\( -iname 'gsap*.min.js' -o -iname 'gsap@*' -o -iname 'gsap' -o -iname 'MotionPathPlugin*' -o -iname 'CustomEase*' -o -path '*hyperframes/dist/studio' \\) 2>/dev/null
 grep -rlE 'Copyright.{0,40}GreenSock' /opt/films 2>/dev/null; true`;
     expect(await inImage("sh", "-c", find)).toBe("");

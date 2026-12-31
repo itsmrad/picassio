@@ -230,6 +230,8 @@ test("each route takes only the scope it was given, and none without one", async
     // Only a person can agree to a price.
     "POST /api/chats/:id/messages/:messageId/offer",
     "POST /api/live/jobs",
+    // Only whoever is at this computer.
+    "POST /api/films/setup",
     "GET /api/account",
     "POST /api/account/delete",
     "GET /api/connections",
@@ -261,7 +263,7 @@ test("another account reaches nothing of ours through any route, signed in or wi
   const { key } = (await bob("POST", "/api/api-keys", { name: "k", scopes: everything })).body;
   // Lists without an id show only what is theirs. These need no id of ours to answer.
   const own =
-    /\/(sounds|providers|usage|api-keys|connections|webhooks|styles|smart|imports|models|estimate|removed)|^(GET|POST) \/api\/projects$|^GET \/api\/(account|assets|runs|shares)$|\/import$|\/jobs$/;
+    /\/(sounds|providers|usage|api-keys|connections|webhooks|styles|smart|imports|models|estimate|removed|films)|^(GET|POST) \/api\/projects$|^GET \/api\/(account|assets|runs|shares)$|\/import$|\/jobs$/;
   for (const [name, { method, path, takes }] of routes(ids)) {
     for (const send of [bob, withKey(key)]) {
       const { status, body } = await send(method, path, bodyFor(method, takes, ids));
@@ -290,8 +292,10 @@ test("a key for one project cannot reach another through any route", async () =>
     const answer = await key(method, path, bodyFor(method, takes, ids));
     if (name === "GET /api/projects") {
       expect(answer.body.map((p: { id: string }) => p.id)).toEqual([mine]);
-    } else if (["GET /api/generate/models", "GET /api/chats/models"].includes(name)) {
-      // They name models, and nothing of any project.
+    } else if (
+      ["GET /api/generate/models", "GET /api/chats/models", "GET /api/films/setup"].includes(name)
+    ) {
+      // They say what this server can make, and nothing of any project.
       expect(answer.status).toBe(200);
     } else if (name === "GET /api/stock") {
       // Open to every key, and it holds nothing of anybody's. Here it is asked for nothing.

@@ -6,6 +6,7 @@ import { freePort, serverEnv } from "./e2e/server.ts";
 process.env.E2E_PORT ??= String(await freePort());
 /** Stands in for Claude Code and Codex. */
 const program = fileURLToPath(new URL("../server/test/fixtures/fake-program.mjs", import.meta.url));
+const docker = fileURLToPath(new URL("../server/test/fake-docker.mjs", import.meta.url));
 const env = serverEnv(process.env.E2E_PORT, "node_modules/.e2e");
 process.env.SCRIPTED_PORT ??= String(await freePort());
 const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
@@ -69,6 +70,7 @@ export default defineConfig({
       env: {
         ...{ ...env, FAL_KEY: "stand-in", ANTHROPIC_API_KEY: "stand-in" },
         ...{ LOCAL_AGENTS: "true", CLAUDE_PATH: program, CODEX_PATH: program },
+        FILMS_DOCKER: docker,
       },
     },
     {

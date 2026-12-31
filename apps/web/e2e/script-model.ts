@@ -79,6 +79,13 @@ SCRIPT.push({
     ["To make this clip, add a key for fal in [Settings](/settings/your-keys#fal)."],
   ],
 });
+SCRIPT.push(
+  {
+    when: /octopus/,
+    steps: [[{ tool: "film_guide", input: {} }], ["Films have to be set up first."]],
+  },
+  { when: /^Go on/, steps: [[{ tool: "film_guide", input: {} }], ["Now I write the shots."]] },
+);
 const PLAN = {
   lines: [
     { label: "First line", text: "My wheel left without me." },

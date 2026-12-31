@@ -40,6 +40,8 @@ export async function testServer(
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
     MODELS_DIR: process.env.MODELS_DIR,
+    // Or a test that calls every route would build the film image on this computer.
+    FILMS_DOCKER: "no-docker-in-tests",
     ...settings,
   });
   const services = await createServices(config, {

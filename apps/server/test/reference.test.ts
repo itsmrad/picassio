@@ -232,6 +232,7 @@ test("real answers match what the reference says", async () => {
   );
   const wish = { kind: "image", prompt: "A cup", projectId: id };
   await matches("GET /generate/models", "/generate/models");
+  await matches("GET /films/setup", "/films/setup");
   await matches("POST /generate/estimate", "/generate/estimate", wish);
   const made = await matches("POST /generate", "/generate", wish);
   await matches("POST /generate/:assetId/vary", `/generate/${made.id}/vary`, { prompt: "Two" });

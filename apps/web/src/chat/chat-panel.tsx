@@ -15,21 +15,23 @@ import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { menuSurface } from "../ui/menu-items.tsx";
+import { part } from "../ui/part.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { Composer } from "./composer.tsx";
 import { useEdits } from "./edits.ts";
-import { FilmSetup, type Films, useFilms, waitsForFilms } from "./films.tsx";
 import { menuRow } from "./picker.tsx";
 import { serverChat, toTurns, useEngines } from "./server.ts";
 import { type ChatStore, createChat } from "./store.ts";
 import { suggestions } from "./suggestions.ts";
 import { offerIn, type TurnActions, TurnView } from "./turn.tsx";
 import { type Chat, type Edit, isActive, type Mode, type Turn } from "./types.ts";
+import { type Films, useFilms, waitsForFilms } from "./use-films.ts";
 
 /** Loaded when it is first opened. Most visits only need the conversation. */
 const MakeVideo = lazy(async () => ({
   default: (await import("../runs/make-video.tsx")).MakeVideo,
 }));
+const FilmSetup = part(async () => (await import("./films.tsx")).FilmSetup, null);
 const NO_EDITS: Edit[] = [];
 
 /** The conversation about the open project. */
@@ -118,10 +120,11 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const model = engines.models.some((e) => e.id === chosen) ? chosen : usualModel(engines);
   const busy = turns.some(isActive);
   const priced = turns.findLastIndex(offerIn);
-  const films = useFilms();
   const isEmpty = useEditor((s) => s.doc.tracks.every((track) => !track.clips.length));
-  const waits = !busy && waitsForFilms(turns.at(-1));
-  const showFilms = films?.ready ? waits : films?.building || waits || (isEmpty && !busy);
+  const waits = waitsForFilms(turns.at(-1));
+  // Whoever edits footage is not asked about films.
+  const films = useFilms(waits || (isEmpty && !busy));
+  const showFilms = !films?.ready || waits;
   const queries = useQueryClient();
   useEffect(() => {
     // An answer can use up a subscription, or show that it works again.

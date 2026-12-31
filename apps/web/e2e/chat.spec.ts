@@ -391,3 +391,32 @@ test("a link in a message becomes a video on the timeline", async ({ page }) => 
   });
   expect(await seconds(page)).toBe(86);
 });
+
+test("a new person is told how to get films, does it with one press, and the chat goes on", async ({
+  page,
+  baseURL,
+}) => {
+  const headers = { origin: baseURL! };
+  const films = page.getByRole("region", { name: "Films" });
+  // Whoever edits footage is not asked about films.
+  await expect(message(page)).toBeVisible();
+  await expect(films).toHaveCount(0);
+  const { id } = await (
+    await page.request.post("/api/projects", { headers, data: { name: "Sea" } })
+  ).json();
+  await page.goto(`/project/${id}`);
+  await expect(films).toContainText("Films have to be set up once.");
+  await say(page, "A film about an octopus");
+  await expect(turn(page, "done").getByText('Press "Set up films" in the chat')).toBeVisible();
+
+  await films.getByRole("button", { name: "Set up films" }).click();
+  await expect(films).toContainText("Films can be made now.");
+  await films.getByRole("button", { name: "Go on" }).click();
+  await expect(page.getByText("Now I write the shots.")).toBeVisible();
+  await expect(films).toHaveCount(0);
+
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.getByText(/30 seconds of film take about \d+ minutes here/)).toBeVisible();
+  await page.getByRole("button", { name: /octopus has three hearts/ }).click();
+  await expect(message(page)).toHaveValue(/octopus/);
+});

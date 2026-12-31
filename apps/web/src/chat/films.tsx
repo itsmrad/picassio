@@ -1,31 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, read } from "../lib/api.ts";
+import { read } from "../lib/api.ts";
 import { CopyText, TextLink } from "../settings/parts.tsx";
 import { Button } from "../ui/button.tsx";
 import { Progress } from "../ui/progress.tsx";
-import type { Turn } from "./types.ts";
-
-const { setup } = api.films;
-const KEY = ["film-setup"];
-/** What a person does outside, such as opening Docker, shows here without a reload. */
-const [WHILE_BUILDING, WHILE_MISSING] = [1500, 5000];
-
-/** Whether films can be made on this computer. Undefined where they are not offered. */
-export function useFilms() {
-  const { data } = useQuery({
-    queryKey: KEY,
-    queryFn: () => read(setup.$get()),
-    refetchInterval: ({ state: { data } }) =>
-      data?.offered && !data.ready && (data.building ? WHILE_BUILDING : WHILE_MISSING),
-  });
-  return data?.offered ? data : undefined;
-}
-export type Films = NonNullable<ReturnType<typeof useFilms>>;
-
-/** The last answer ended because films could not be made: all such reasons of the server end so. */
-export const waitsForFilms = (turn: Turn | undefined) =>
-  !!turn?.parts.some((part) => part.type === "step" && part.why?.endsWith("Then say go on."));
+import { type Films, KEY, setup } from "./use-films.ts";
 
 interface Props {
   films: Films;
