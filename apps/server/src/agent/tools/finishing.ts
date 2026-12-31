@@ -177,7 +177,8 @@ async function translate(
     throw new AppError(403, "missing_scope", text);
   }
   const show = both ? ("both" as const) : ("replace" as const);
-  const input = { language, model: TRANSLATE_MODEL, show };
+  const model = await services.ai.ready(ownerId, TRANSLATE_MODEL);
+  const input = { language, model, show };
   const { track, cues } = captionsToTranslate(doc);
   refuseIfLocked(track, show);
   const { usd, mostUsd, seconds } = await estimateTranslation(services, ownerId, doc, input);
