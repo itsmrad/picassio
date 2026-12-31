@@ -1,5 +1,6 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import type { Asset } from "../assets/service.ts";
 import { PlainError } from "../errors.ts";
@@ -151,6 +152,32 @@ export async function examine(
     .map((cut) => startMs - before + cut)
     .filter((cut) => cut >= startMs && cut < startMs + durationMs);
   return { sights, cuts };
+}
+
+/** Faces, and everything else, in one photo. Slow: call it through `smartThread`. */
+export async function seePhoto(
+  { ffmpeg, models }: Pick<Services, "ffmpeg" | "models">,
+  jpeg: Uint8Array,
+  signal?: AbortSignal,
+): Promise<{ faces: Box[]; things: Thing[] }> {
+  const path = join(await mkdtemp(join(tmpdir(), "picassio-photo-")), "photo.jpg");
+  try {
+    await writeFile(path, jpeg);
+    const { video } = await ffmpeg.probe(path, { signal });
+    if (!video) throw new PlainError("This file has no picture to look at.");
+    const { width, height } = video;
+    const raw = ["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"];
+    const { stdout } = await ffmpeg.run(["-i", path, ...raw], { signal });
+    const picture = { data: stdout, width, height };
+    const faces = await findFaces(models, picture);
+    const things = await findThings(models, picture);
+    return {
+      faces: faces.map(tidy),
+      things: things.map((t) => ({ ...tidy(t), person: t.person, animal: t.animal })),
+    };
+  } finally {
+    await rm(dirname(path), { recursive: true, force: true });
+  }
 }
 
 /** The brightness of a few thousand places in the picture. */
