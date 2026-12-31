@@ -13,6 +13,7 @@ import { Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import { Draft } from "../draft.ts";
 import { setLevel } from "../level.ts";
+import { beatsOf, cutsOnBeat, sayOnBeat } from "../music.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
@@ -95,5 +96,30 @@ export const librarySound = defineTool({
     return {
       text: `Added ${quoted(sound.name)}, ${sound.group} ${isMusic ? "music" : "sound"}, at ${span(at, end)}${pieces.length > 1 ? `, repeated to fill ${sec(lengthMs)}s` : ""}. ${change}${level}${both}`,
     };
+  },
+});
+
+export const cutsToMusic = defineTool({
+  name: "cuts_on_beat",
+  title: "Putting cuts on the beat",
+  description:
+    "Move the cuts onto the beats of the music that is on the timeline, also the user's own. Each cut moves by less than half a second, and the video stays as long as it is. Cuts where somebody speaks stay. Use it after the order and length of the clips are final.",
+  input: z.object({}),
+  does: "edit",
+  async run(session, _input, signal = new AbortController().signal) {
+    const beats = await beatsOf(session, session.doc, signal);
+    if (!beats.length) {
+      throw new AppError(
+        422,
+        "no_beat",
+        "There is no music with a clear beat on the timeline. Add some first.",
+      );
+    }
+    const draft = new Draft(session.doc);
+    const fits = cutsOnBeat(session, draft, beats);
+    if (!fits.cuts) return { text: "There are no cuts between main clips." };
+    if (!fits.moved) return { text: `Nothing changed. ${sayOnBeat(fits)}` };
+    const change = await session.edit("Put cuts on the beat", draft.ops);
+    return { text: `${sayOnBeat(fits)} ${change}` };
   },
 });

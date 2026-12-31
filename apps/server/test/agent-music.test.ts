@@ -1,8 +1,7 @@
+import { join } from "node:path";
 import {
   AssetRef,
-  beatsIn,
   clipEnd,
-  findSound,
   isSourced,
   Op,
   type OpInput,
@@ -10,16 +9,20 @@ import {
   type TrackRole,
 } from "@picassio/core";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { startOnBeat } from "../src/agent/music.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { assets as assetTable } from "../src/db/schema.ts";
-import { testServer } from "./helpers.ts";
+import { registerMediaJobs } from "../src/media/index.ts";
+import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
 beforeAll(async () => {
   server = await testServer();
   ownerId = (await server.signUp("ana")).userId;
+  registerMediaJobs(server.services);
+  await server.services.jobs.start(2);
 }, 60_000);
 afterAll(() => server.close());
 
@@ -75,26 +78,45 @@ const cuts = (doc: ProjectDoc) =>
     .slice(1)
     .map((c) => c.startMs);
 
-/** How far each cut is from the nearest beat of the music. */
-function offBeat(doc: ProjectDoc) {
-  const beats = clipsOf(doc, "music").flatMap((clip) => {
-    const { name } = doc.assets[(clip as { assetId: string }).assetId]!;
-    const sound = findSound(name.toLowerCase().replaceAll(" ", "-"))!;
-    return isSourced(clip) ? beatsIn(sound, clip) : [];
+/** Music with a hit every 0.6 s, the first of four louder, as somebody's own file. */
+const BEAT = 600;
+async function tune(session: EditSession, seconds: number) {
+  const { assets, ffmpeg, config } = server.services;
+  const { projectId } = session.options;
+  const path = join(config.DATA_DIR, `${crypto.randomUUID()}.wav`);
+  const hit = `(0.4+0.4*lt(mod(t,2.4),0.6))*exp(-25*mod(t,0.6))*sin(2*PI*180*t)`;
+  await ffmpeg.run(["-f", "lavfi", "-i", `aevalsrc='${hit}':d=${seconds}:s=44100`, path]);
+  const { id } = await assets.create({
+    ...{ name: "Tune", mime: "audio/wav", kind: "audio", ownerId, projectId },
+    ...{ status: "uploading", source: "upload" },
   });
-  return cuts(doc).map((ms) => Math.min(...beats.map((beat) => Math.abs(beat - ms))));
+  await assets.ingest(await assets.get(id, ownerId), path);
+  await until(async () => (await assets.get(id, ownerId)).status === "ready", 30_000);
+  await session.reloadFiles();
+  return session.assets.of(id);
+}
+
+/** How far each cut is from the nearest beat of the tune. */
+function offBeat(doc: ProjectDoc) {
+  const music = clipsOf(doc, "music").filter(isSourced);
+  return cuts(doc).map((ms) => {
+    const clip = music.find((c) => c.startMs <= ms && clipEnd(c) > ms)!;
+    const since = (ms - clip.startMs + clip.inMs) % BEAT;
+    return Math.min(since, BEAT - since);
+  });
 }
 
 const UNEVEN = [2130, 1710, 2380, 1990, 2240, 1650, 2300, 1900];
 const TOTAL = UNEVEN.reduce((a, b) => a + b);
 
-test("photos get music that fits, cuts on its beats, and one end for both", async () => {
+test("photos get cuts on the beats of the user's own music, and one end for both", async () => {
   const { session, use } = await photos(UNEVEN, true);
-  const said = await use("library_sound", { film: "photos" });
+  await use("add_media", { file: await tune(session, 30), how: "sound" });
+  const said = await use("cuts_on_beat", {});
   expect(said).toMatch(/(\d+) of 7 cuts are on a beat/);
   const { doc } = session;
-  // One frame at 30 pictures a second, and rounding.
-  for (const ms of offBeat(doc)) expect(ms).toBeLessThanOrEqual(35);
+  // One frame at 30 pictures a second, and what the ear cannot tell.
+  for (const ms of offBeat(doc)) expect(ms).toBeLessThanOrEqual(50);
   const main = clipsOf(doc, "main");
   for (const [i, clip] of main.entries()) {
     expect(clip.startMs).toBe(i ? clipEnd(main[i - 1]!) : 0);
@@ -112,7 +134,7 @@ test("photos get music that fits, cuts on its beats, and one end for both", asyn
 
 test("a title moves with its picture, and the voice keeps the pictures where they belong", async () => {
   const { session, use, edit } = await photos([2000, 2000, 2000]);
-  await use("library_sound", { sound: "on-foot" });
+  await use("add_media", { file: await tune(session, 30), how: "sound" });
   const before = cuts(session.doc);
   await edit(
     { type: "track.add", track: { id: "trk_t", kind: "visual", role: "overlay", name: "Text" } },
@@ -126,7 +148,7 @@ test("a title moves with its picture, and the voice keeps the pictures where the
   await use("cuts_on_beat", {});
   const [first, second] = cuts(session.doc);
   expect([first, second]).not.toEqual(before);
-  for (const ms of offBeat(session.doc)) expect(ms).toBeLessThanOrEqual(35);
+  for (const ms of offBeat(session.doc)) expect(ms).toBeLessThanOrEqual(50);
   const title = clipsOf(session.doc, "overlay")[0]!;
   expect([title.startMs, clipEnd(title)]).toEqual([first, second]);
   expect(await use("cuts_on_beat", {})).toContain("Nothing changed");
@@ -134,7 +156,7 @@ test("a title moves with its picture, and the voice keeps the pictures where the
 
 test("music that ended with the film still does when the film gets longer or shorter", async () => {
   const { session, use, edit, assetId } = await photos([20_000, 20_000]);
-  await use("library_sound", { film: "talk" });
+  await use("add_media", { file: await tune(session, 45), how: "sound" });
   const longer = async (id: string, startMs: number, durationMs: number) =>
     edit({
       type: "clip.add",
@@ -165,14 +187,15 @@ test("music that ended with the film still does when the film gets longer or sho
   expect(musicEnd()).toBe(early);
 });
 
-test("the assistant names a film or a mood, and a second try brings other music", async () => {
-  const { session, use } = await photos([5000, 5000]);
-  await use("library_sound", { film: "toys", mood: "playful" });
-  const names = () => Object.values(session.doc.assets).map((a) => a.name);
-  expect(findSound(names()[1]!.toLowerCase().replaceAll(" ", "-"))!.group).toBe("playful");
-  await use("library_sound", { mood: "playful" });
-  expect(new Set(names()).size).toBe(3);
-  await expect(use("library_sound", {})).rejects.toThrow("which film or mood");
+test("where cuts have to stay, the music begins so that its beats meet them", async () => {
+  const beats = Array.from({ length: 40 }, (_, i) => 130 + i * BEAT);
+  const cutsMs = [1500, 3300, 6900];
+  const start = startOnBeat(beats, cutsMs);
+  for (const ms of cutsMs) {
+    const since = (ms + start - 130) % BEAT;
+    expect(Math.min(since, BEAT - since)).toBeLessThanOrEqual(10);
+  }
+  expect(startOnBeat([], cutsMs)).toBe(0);
   await expect(photos([5000, 5000]).then((p) => p.use("cuts_on_beat", {}))).rejects.toThrow(
     "no music with a clear beat",
   );

@@ -2,17 +2,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  beatsIn,
   type Clip,
   clipEnd,
   frameMs,
   isSourced,
   maxDurationMs,
-  musicClips,
   newId,
   type OpInput,
   type ProjectDoc,
   SOUNDS,
+  type SourcedClip,
   snapToFrame,
 } from "@picassio/core";
 import { type Asset, soundFiles } from "../assets/service.ts";
@@ -40,9 +39,12 @@ export interface OnBeat {
   spoken: number;
 }
 
-/** The piece of the app's music that a file is, if it is one. */
-const pieceOf = (asset: Pick<Asset, "files"> | undefined) =>
-  SOUNDS.find((s) => s.kind === "music" && soundFiles(s).original === asset?.files.original);
+/** Where a file goes round when it repeats: some of the app's music says it, any other is played whole. */
+const loopOf = (asset: Pick<Asset, "files"> | undefined, endMs: number) =>
+  SOUNDS.find((s) => soundFiles(s).original === asset?.files.original)?.loop ?? {
+    startMs: 0,
+    endMs,
+  };
 
 /** Beats of all music that is heard, on the timeline, in order. */
 export async function beatsOf(
@@ -55,12 +57,7 @@ export async function beatsOf(
   const music = doc.tracks.filter((t) => t.role === "music" && !t.muted).flatMap((t) => t.clips);
   for (const clip of music.filter(isSourced)) {
     const asset = session.library.find((a) => a.id === clip.assetId);
-    const piece = pieceOf(asset);
     if (clip.muted || !asset) continue;
-    if (piece) {
-      beats.push(...beatsIn(piece, clip));
-      continue;
-    }
     if (!read.has(asset.id)) read.set(asset.id, await readBeats(session, asset, signal));
     const toMs = clip.inMs + clip.durationMs * clip.speed;
     const heard = read.get(asset.id)!.filter((ms) => ms >= clip.inMs && ms < toMs);
@@ -69,7 +66,11 @@ export async function beatsOf(
   return beats.sort((a, b) => a - b);
 }
 
-async function readBeats({ services }: EditSession, asset: Asset, signal: AbortSignal) {
+export async function readBeats(
+  { services }: EditSession,
+  asset: Asset,
+  signal: AbortSignal,
+): Promise<number[]> {
   const { assets, ffmpeg, storage } = services;
   if (!asset.files.original) return [];
   const folder = await mkdtemp(join(tmpdir(), "picassio-beats-"));
@@ -80,6 +81,20 @@ async function readBeats({ services }: EditSession, asset: Asset, signal: AbortS
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+}
+
+/** Where in its file music should begin, so that beats fall on the cuts, which stay where they are. */
+export function startOnBeat(beats: number[], cutsMs: number[]): number {
+  if (beats.length < 2) return 0;
+  const away = (ms: number) => Math.min(...beats.map((beat) => Math.abs(beat - ms)));
+  const moments = [0, ...cutsMs];
+  let best = { startMs: 0, off: Number.POSITIVE_INFINITY };
+  // Later than one bar, the same places come again.
+  for (let startMs = 0; startMs <= beats[Math.min(4, beats.length - 1)]!; startMs += 10) {
+    const off = moments.reduce((sum, ms) => sum + away(ms + startMs), 0);
+    if (off < best.off - 0.001) best = { startMs, off };
+  }
+  return best.startMs;
 }
 
 /** Where one main clip ends and the next begins. */
@@ -232,13 +247,13 @@ export function followFilm(
     if (clipEnd(clip) !== clipEnd(was) || clipEnd(clip) === endMs) return [];
     const wanted = endMs - clip.startMs;
     if (wanted < SHORTEST_MS) return [];
-    const piece =
-      clip.speed === 1 ? pieceOf(library.find((a) => a.id === clip.assetId)) : undefined;
-    const isInLoop = piece?.loop && clip.inMs < piece.loop.endMs;
-    const most = maxDurationMs(clip, after.assets[clip.assetId]);
-    const [first, ...more] = isInLoop
-      ? musicClips(piece, wanted, clip.inMs)
-      : [{ startMs: 0, inMs: clip.inMs, durationMs: Math.min(wanted, most) }];
+    const asset = library.find((a) => a.id === clip.assetId);
+    const [first, ...more] = goingRound(
+      clip,
+      wanted,
+      after.assets[clip.assetId]?.durationMs,
+      asset,
+    );
     if (first!.durationMs === clip.durationMs && !more.length) return [];
     const fadeOutMs = clip.fadeOutMs;
     return [
@@ -253,4 +268,28 @@ export function followFilm(
       })),
     ];
   });
+}
+
+/** The parts of a file that play it from where a clip begins, again and again, for so long. */
+function goingRound(
+  { inMs, speed }: SourcedClip,
+  wantedMs: number,
+  fileMs: number | null | undefined,
+  asset: Asset | undefined,
+) {
+  const end = fileMs ?? inMs + wantedMs * speed;
+  const loop = loopOf(asset, end);
+  const parts: { startMs: number; inMs: number; durationMs: number }[] = [];
+  let from = inMs;
+  for (let startMs = 0; startMs < wantedMs; from = loop.startMs) {
+    const left = wantedMs - startMs;
+    // The last round may use the ending after the loop.
+    const rest = (end - from) / speed;
+    const isLast = left <= rest || from >= loop.endMs;
+    const durationMs = Math.floor(Math.min(left, isLast ? rest : (loop.endMs - from) / speed));
+    if (durationMs < 1) break;
+    parts.push({ startMs, inMs: from, durationMs });
+    startMs += durationMs;
+  }
+  return parts;
 }
