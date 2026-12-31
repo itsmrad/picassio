@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
@@ -33,9 +34,12 @@ const LOCKED = [
 const LOOK = { seconds: 90, maxBytes: 30_000_000 };
 const FILM = { seconds: 15 * 60, maxBytes: 500_000_000 };
 const PAGE = { seconds: 30, maxBytes: 200_000 };
+const SOUNDS = { seconds: 45, maxBytes: 60_000_000 };
 /** For the container to end by itself, before it is ended from here. */
 const GRACE_SECONDS = 10;
 const KEPT_LOG = 4000;
+
+const SOUND_MAKER = new URL("../../films/sound.mjs", import.meta.url);
 
 /** On every container: which server started it, so that this one can tidy up after a crash. */
 export const labelOf = ({ DATA_DIR }: Needs["config"]) =>
@@ -266,6 +270,30 @@ export async function besideEachOther(
     ...{ args: [...args, "-frames:v", "1", "-f", "mjpeg", "-"], to: collect(chunks) },
   });
   return jpeg(Buffer.concat(chunks).toString("base64"));
+}
+
+/**
+ * Makes the sounds that a model wrote as code in `sounds.json` of the folder. Each is a WAV file, or what
+ * is wrong with it.
+ */
+export async function makeSounds(
+  needs: Needs,
+  folder: string,
+  waiting: Waiting = {},
+): Promise<(Buffer | string)[]> {
+  const chunks: Buffer[] = [];
+  const script = await readFile(SOUND_MAKER, "utf8");
+  const args = ["--input-type=module", "-e", script, String(SOUNDS.seconds)];
+  await inContainer(needs, {
+    ...{ folder, args, entrypoint: "node", ...SOUNDS, to: collect(chunks), ...waiting },
+  }).catch((error) => {
+    if (!(error instanceof PlainError)) throw error;
+    throw new PlainError("These sounds could not be made. Write them shorter and simpler.");
+  });
+  const made: { wav?: string; error?: string }[] = JSON.parse(Buffer.concat(chunks).toString());
+  return made.map(({ wav, error }) =>
+    wav ? Buffer.from(wav, "base64") : String(error ?? "It could not be made."),
+  );
 }
 
 /** A file of the image, such as a page of the skills that come with HyperFrames. */

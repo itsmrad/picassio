@@ -6,6 +6,8 @@ import { clamp, mean, median, quantile } from "./numbers.ts";
 /** Speech rhythm, music tempo, and levels. */
 
 const RATE = 22_050;
+/** What is so many dB under the loudest moment is a pause. */
+const PAUSE_UNDER = 35;
 const LONGEST_SECONDS = 600;
 const HOP = 256;
 const WINDOW = 1024;
@@ -90,6 +92,18 @@ export async function decode(
   );
   const { buffer, byteOffset, length } = stdout;
   return new Float32Array(buffer.slice(byteOffset, byteOffset + (length & ~3)));
+}
+
+/** Many files begin with a pause. The millisecond at which something is heard. */
+export function heardFrom(samples: Float32Array): number {
+  const level = levels(samples);
+  const loudest = level.reduce((a, b) => Math.max(a, b), -Infinity);
+  return (
+    Math.max(
+      0,
+      level.findIndex((db) => db > loudest - PAUSE_UNDER),
+    ) * STEP_MS
+  );
 }
 
 /** Level in dB, every 20 ms. */

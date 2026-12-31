@@ -35,13 +35,8 @@ colours, the light, and the way of telling for this request.
    two shots in one call: the user watches, and sees nothing while you write.
 5. **`film_look`** at every shot. Be hard, repair, look again. Nobody gets the first try right.
 6. **`film_render`** when each shot has passed the questions at the end. Then `look` at the film once.
-7. **Sound**, unless the user wants none or it is there already, with `library_sound`. Add the voice first, then
-   music, then rain or wind, then hits: each one is set under the one before. Music has to fit the mood of this film;
-   if none fits, add none, and never `open-question` or `on-the-move`, which hum and hiss. Rain, wind, or sea only where
-   the picture shows it, only for that shot, and with `change_clips` at `volume_db` -26. A hit or a chime belongs to one
-   thing that is seen to happen, on its second; three in a film are plenty. If a tool answers that a sound is noise,
-   delete it. A film without music or without a voice is fine: say so in one line at the end. Silence is better than
-   noise.
+7. **Sound**, unless the user wants none or it is there already. Read page `sound` first: `find_sound` for music
+   that fits this film, `film_sound` for what hits, opens, or rushes by. Silence is better than noise.
 
 This is free, so do not call `show_plan` and do not ask first. "Shot 3 again, but darker": `film_look` with
 that shot and `pages`, then `film_write` with `change`, `film_look`, `film_render`. Change nothing else.
@@ -175,7 +170,7 @@ For each shot, answer yes or repair it:
 7. Beside the other shots: is each figure the same one, and does each neighbour look different?
 8. Would someone stop scrolling at the first picture? Does it look made by a studio, not like clip art?
 
-More pages, when they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
+More pages: `sound`, before step 7. When they fit: `3d` (for animals, bodies, things, places: nearly always the best looking),
 `explainer`, `character`, `data`,
 `vertical`, `story`, `motion`, `short-form`, `text` (a film of words), `chart`, `ad`, `launch`. Where a page speaks of
 another renderer, keep its idea and write it in the way of this page.

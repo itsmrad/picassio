@@ -509,10 +509,12 @@ test("a film shows people its words, pictures, filming, and sound", () => {
     phases(
       ...["film_guide", "film_guide", "film_write", "film_write", "film_guide", "film_look"],
       ...["film_render", "film_look", "film_render", "look", "library_sound"],
+      ...["film_guide", "find_sound", "film_sound"],
     ),
   ).toEqual([
     ...["Words", "Words", "Words", "Pictures", undefined, "Pictures"],
     ...["Filming", "Pictures", "Filming", undefined, "Sound"],
+    ...[undefined, "Sound", "Sound"],
   ]);
   // One shot of a film that is there already has no new words.
   expect(phases("film_guide", "film_look", "film_write", "film_render")).toEqual([

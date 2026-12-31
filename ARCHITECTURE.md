@@ -97,12 +97,22 @@ shown as plain text.
 that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
 the video needs.
 
+The assistant can also look for a sound on the internet: `find_sound` asks `services.stock` for free
+recordings, takes one of the best by chance, and copies it into the project with its licence and credit.
+Music that turns out to be noise is thrown away and another is tried. `agent/music.ts` finds the beats of
+any tune, starts it so that they meet the cuts, and ends it with the video.
+
 When the assistant adds a sound, `agent/level.ts` measures it and the voice it plays with, then sets the
-volume of the clip, with a fade at both ends. Music and ambience end up at least 16 LU under the voice.
-Music is also at least 10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU under
-while someone speaks. Short effects are at least 8 LU under. New captions switch ducking on for a person on
-camera; the answer then names the music to delete and add again, unless a person chose its volume.
-The sounds in `SET_ASIDE` are never chosen for someone, but people can add them.
+volume of the clip, with a fade at both ends. Music ends up at least 20 LU under the voice, and at least
+10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU under while someone speaks.
+Short effects are at least 8 LU under. Ambience, such as rain, is 20 LU under the voice, or under the
+music when nobody speaks. `media/noise.ts` measures whether a file is noise, so rain counts as rain
+wherever it comes from, and the answer says so when noise was added as music.
+
+New captions switch ducking on for a person on camera; the answer then names the music to delete and add
+again, unless a person chose its volume. The sounds in `SET_ASIDE` are never chosen for someone, but
+people can add them. An export brings the sound to -14 LUFS only when more than effects is heard: rain
+alone stays quiet.
 
 ## Jobs
 
@@ -514,6 +524,10 @@ picture by picture on the user's own computer, and the video becomes an ordinary
 - A shot is as long as its voice, or as its line takes to read. The page asks `film.at("word")` for the second
   of a word. `films/image/film.js` is all that a page has ready. Pictures are made out of order, so each may
   depend on its second only.
+- `film_sound` gives a shot the sounds of its deeds (`agent/film-effects.ts`). An effect belongs to a word, and its
+  loudest moment is put there. It moves when its shot is filmed again. The film keeps no ready sounds: the
+  model writes one as code, which `films/sound.mjs` plays into a file in the locked container, or it is
+  found for this film, or it is a file of the project.
 - `films/locked.ts` is the only way to run a page: a container without network, rights, or a place to write,
   which can read the folder of one shot. The video comes out through stdout, with a largest size and a time
   limit. There is no other way when Docker is missing: the tools say what to do before anything is written.

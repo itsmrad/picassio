@@ -61,7 +61,7 @@ export const noteShot = (needs: Needs, place: Place, film: string, id: string, n
   changeFilm(needs, place, film, async ({ shots }) => ({
     shots: shots.map((shot) => (shot.id === id ? { ...shot, ...note } : shot)),
   }));
-type Note = Partial<Pick<FilmShot, "seen" | "picture" | "draws" | "placed">>;
+type Note = Partial<Pick<FilmShot, "seen" | "picture" | "draws" | "placed" | "effects">>;
 
 /** Every version of the shots of a film that was filmed, the oldest first. */
 export const takesOf = (db: Db | Tx, film: Film): Promise<Take[]> =>

@@ -15,6 +15,7 @@ import {
   imageFile,
   labelOf,
   lookAtShot,
+  makeSounds,
   removeLeft,
 } from "../src/films/locked.ts";
 import { drawingTime, missingIn, problemsIn } from "../src/films/report.ts";
@@ -164,6 +165,38 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
     expect(told(checked).length).toBeGreaterThan(0);
     expect(told(checked).join("\n")).not.toContain("READ");
     expect(reached).toEqual([]);
+  });
+
+  test("sounds are made from code, as the guide shows, and what is wrong with one stops no other", async () => {
+    const guide = readFileSync(join(IMAGE, "../guide/sound.md"), "utf8");
+    const fromGuide = guide.match(/```js\n([\s\S]*?)```/)![1]!;
+    const make = (...codes: string[]) => {
+      const sounds = codes.map((code) => ({ code, seconds: 0.5 }));
+      const folder = folderOf({ "sounds.json": JSON.stringify(sounds) });
+      return makeSounds(needs, folder);
+    };
+    const reach = `await fetch("http://${bridge}:${port}/sound");`;
+    const [snap, broken, silent, away, last] = await make(
+      ...[fromGuide, "nope(", "", reach, "noise(0.1).connect(out);"],
+    );
+    // Half a second of two channels, with its loudest moment at the start and nothing at the end.
+    const wav = snap as Buffer;
+    expect([wav.toString("latin1", 0, 4), wav.length]).toEqual(["RIFF", 44 + 24_000 * 4]);
+    const loudest = (from: number, to: number) => {
+      let most = 0;
+      for (let at = from; at < to; at++)
+        most = Math.max(most, Math.abs(wav.readInt16LE(44 + at * 4)));
+      return most;
+    };
+    expect(loudest(900, 3000)).toBeGreaterThan(20_000);
+    expect(loudest(0, 900)).toBeLessThan(200);
+    expect(loudest(20_000, 24_000)).toBeLessThan(200);
+    expect(broken).toMatch(/Unexpected|missing/);
+    expect(silent).toBe("It is silent.");
+    expect(away).toContain("Failed to fetch");
+    expect(reached).toEqual([]);
+    expect(last).toBeInstanceOf(Buffer);
+    await expect(make("for (;;);")).rejects.toThrow("Write them shorter and simpler");
   });
 
   test("a page that asks for what is not there is caught, with the whole address", async () => {

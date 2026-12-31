@@ -595,10 +595,29 @@ export interface FilmShot {
   draws?: number;
   /** Which version of it was put on the timeline last. Empty again when it is written anew. */
   placed?: string;
+  effects?: FilmEffect[];
   /** The film ends with it, so it stays a moment longer. */
   closes?: boolean;
   /** Taken out of the film. Its clips are still to be removed, or it is done and only undo brings it back. */
   removed?: "wanted" | "done";
+}
+
+/** A moment of a shot: a word of its line, or its beginning. */
+export interface FilmMoment {
+  word?: string;
+  /** Which one, if the word is said several times. */
+  nth?: number;
+  /** Seconds after that. */
+  after?: number;
+}
+
+/** A sound that belongs to something that happens in a shot. */
+export interface FilmEffect extends FilmMoment {
+  name: string;
+  /** Where in its file it is loudest. This moment meets the deed. */
+  hitMs: number;
+  /** Where it is on the timeline. It keeps this when it moves, and with it what a person changed. */
+  clipId: string;
 }
 
 /** Films whose shots are pages that a model writes. Here is the draft, and on the timeline the videos. */

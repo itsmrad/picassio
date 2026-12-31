@@ -39,7 +39,20 @@ if (args[0] === "info") {
       ...["-f", "mjpeg", "-"],
     );
   if (args.includes("ffmpeg")) answer(picture("gray", "320x180"));
-  else if (args.includes("cat")) answer(`The file ${what[0]}`);
+  else if (args.includes("node")) {
+    // Sounds that a model wrote: silence with one beep in the middle.
+    const sounds = JSON.parse(readFileSync(join(folder, "sounds.json"), "utf8"));
+    const made = sounds.map(({ code, seconds }) => {
+      if (code.includes("wrong")) return { error: "wrong is not defined" };
+      const beep = `if(between(t,${seconds / 2},${seconds / 2 + 0.1}),0.7*sin(4000*t),0)`;
+      const path = join(tmpdir(), `picassio-test-docker-${process.pid}.wav`);
+      film("-f", "lavfi", "-i", `aevalsrc='${beep}':d=${seconds}:s=48000`, path);
+      const wav = readFileSync(path).toString("base64");
+      rmSync(path);
+      return { wav };
+    });
+    answer(JSON.stringify(made));
+  } else if (args.includes("cat")) answer(`The file ${what[0]}`);
   else {
     const page = readFileSync(join(folder, "compositions/shot.html"), "utf8");
     const colour = page.match(/class="(\w+)"/)?.[1] ?? "gray";

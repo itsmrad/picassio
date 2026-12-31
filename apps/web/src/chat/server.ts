@@ -149,6 +149,7 @@ const FILMS: Record<string, Phase> = {
   film_look: "Pictures",
   film_render: "Filming",
 };
+const SOUNDS = ["library_sound", "find_sound", "film_sound"];
 /** A new film begins with its guide and its lines. After that, whatever is written is its pictures. */
 function phasesOf(parts: Message["parts"]) {
   const phases = new Map<string, Phase>();
@@ -157,7 +158,7 @@ function phasesOf(parts: Message["parts"]) {
   for (const part of parts) {
     if (part.type === "text") continue;
     const { id, name, status } = part;
-    let phase = name === "library_sound" && now ? "Sound" : FILMS[name];
+    let phase = SOUNDS.includes(name) && now ? "Sound" : FILMS[name];
     if (name === "film_write" && now === "Words" && !hasLines) {
       phase = "Words";
       hasLines = status === "done";

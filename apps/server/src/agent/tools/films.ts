@@ -25,6 +25,7 @@ import {
 } from "../../films/store.ts";
 import { holdsZero } from "../../text.ts";
 import { Draft } from "../draft.ts";
+import { moveEffects } from "../film-effects.ts";
 import { type EditSession, mediaRun } from "../session.ts";
 import { sec } from "../time.ts";
 import { quoted } from "../view.ts";
@@ -53,13 +54,13 @@ const LOOKS_AT_ONCE = 2;
 /** The pictures of the shots are there already, so nobody waits long for all beside each other. */
 const STRIP_WAITS_MS = 10_000;
 
-const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
+export const FilmName = z.string().trim().min(1).max(80).default("film").describe("Which film");
 const Change = z
   .array(z.object({ find: z.string().min(1), replace: z.string() }))
   .max(30)
   .optional()
   .describe("Text that is there once, and what to put there");
-const ShotId = z
+export const ShotId = z
   .string()
   .regex(/^[a-z0-9-]{1,40}$/, "Small letters, numbers, and - only")
   .describe('Short, such as "snap"');
@@ -458,6 +459,12 @@ export const filmRender = defineTool({
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
 
+    // Words of a new version may come at other times, and shots that change places take their sounds along.
+    const withSounds = changes[0] ? film.shots.map(({ id }) => id) : placed;
+    const lost = withSounds.length
+      ? await moveEffects(session, await filmCalled(session, input.film), withSounds)
+      : [];
+
     // What is on the timeline is read there, because a person or another chat may have changed it.
     await session.reload();
     const newest = await takesOf(db, film);
@@ -476,6 +483,8 @@ export const filmRender = defineTool({
       text: [
         changes.filter(Boolean).join(" "),
         placed.length && `On the timeline now: ${placed.join(", ")}.`,
+        lost.length &&
+          `These sounds are gone. Make them again with film_sound:\n${lost.join("\n")}`,
         failed.length &&
           `These could not be filmed. Make their pages simpler, look again, and film again:\n${failed.join("\n")}`,
         stopped.length &&
@@ -581,7 +590,7 @@ async function mayFilm({ services, options }: EditSession) {
 }
 
 /** A program that waits too long gets nothing at all. */
-const waitingOf = ({ options, tell }: EditSession, signal = NEVER) => ({
+export const waitingOf = ({ options, tell }: EditSession, signal = NEVER) => ({
   signal,
   patience: AbortSignal.timeout(patienceMs(options) / 2),
   waits: () => tell?.(WAITS),
@@ -758,7 +767,10 @@ async function asShown(session: EditSession, film: Film, db: Db | Tx): Promise<F
     // Undo brings back all shots that a change of the figures filmed again.
     shared = made.shared;
     shots.push({
-      shot: { id: shot.id, line, voice, seconds, page, closes, seen: hash, placed: hash },
+      shot: {
+        ...{ id: shot.id, line, voice, seconds, page, closes, effects: shot.effects },
+        ...{ seen: hash, placed: hash },
+      },
       at,
     });
   }
@@ -779,7 +791,7 @@ function madeNow(session: EditSession, film: Film, shot: FilmShot) {
   }
 }
 
-async function filmCalled(session: EditSession, name: string, { withRemoved = false } = {}) {
+export async function filmCalled(session: EditSession, name: string, { withRemoved = false } = {}) {
   const { database } = session.services;
   const all = await listFilms(session.services, session.options);
   const found = all.find((film) => film.name === name);
