@@ -424,6 +424,10 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
   the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
   calls it goes on to its end, and what was found is kept for the next time. Each person has one at a time.
+- `script` answers with how the words of one kind of video are written (`apps/server/src/script`, a file for each
+  kind), so that the prompt does not hold them all. Given the words, it counts what code can count: how the first
+  sentence opens, words for the length, worn phrases, figures and promises that the user did not give, and sentences
+  that nobody says in the recording. It knows the user's messages from `SessionOptions.asked`.
 - What a tool `does` is the scope that a key needs for it.
 
 ## Pages
