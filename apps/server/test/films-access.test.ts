@@ -98,7 +98,10 @@ test("a shot that somebody elsewhere ordered is not filmed", async () => {
     ...{ shape: "9:16" as const, shared: "", page: SHOTS[0]!.page, duration: 1, words: [] },
   };
   // Nobody in this test asks from a request on this computer.
-  const { assetId } = await startTake(server.services, place, await film(), "one", made);
+  const { assetId } = await startTake(server.services, place, await film(), {
+    shotId: "one",
+    made,
+  });
   const file = await until(async () => {
     const asset = await server.services.assets.get(assetId, ana.userId);
     return asset.status !== "processing" && asset;
