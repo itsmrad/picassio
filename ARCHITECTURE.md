@@ -119,7 +119,8 @@ Of jobs with the same priority, first comes that of whoever was served longest a
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. One that
 waits for jobs it starts, such as an answer in the chat, says `waitsForJobs`: those have 16 places of
 their own, or they could hold the places their jobs need. The rest use this machine, so
-`WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
+`WORKER_CONCURRENCY` limits them. A handler with `places` runs that many at a time beside all others. One
+that returns `GoOnAs` leaves the rest of its job to the handler of another type. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -200,7 +201,9 @@ half of the memory. `scripts/install-ffmpeg` installs the version we test with. 
 uploads files made to do harm: add one there when you accept a new kind of file.
 
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
-is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
+is `ready` once the original and a thumbnail are stored. That takes seconds and has places of its own, so
+no upload waits for long work. The job then goes on as `asset.ingest.previews`, or for more than three
+minutes of film as `asset.ingest.film`, so that short files and exports do not wait for films. Films get half as many places as `WORKER_CONCURRENCY`. `proxy`, `strip`, and `peaks` follow, and each
 one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
@@ -211,6 +214,10 @@ its copy will, and has whole pictures often enough to step through it: `playsAsI
 the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
 An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
 preview says how far the copy is.
+
+While files are being prepared, the page asks `/api/ready` how the server is (`apps/web/src/lib/stuck.ts`).
+When it does not answer, has a problem, or nothing moves for 30 seconds, the library says so and what to do.
+A job has `canRetry` when it failed on its last try, and not because of the file.
 
 Clean voice and remove background make a changed copy of a file, in `smart/copies.ts`: once, in a job of
 its own, as an asset with the source `edited`. `generation` names the file it came from, the edit, and,
@@ -362,7 +369,8 @@ counted in full as `unknown`, so spending is never shown too low.
 ## The chat agent
 
 `apps/server/src/agent`. A message starts a `chat.turn` job, so the answer goes on when the browser
-closes. Text arrives as `chat.typing` events; every step is saved and sent as `chat.message`.
+closes. Text arrives as `chat.typing` events. Every step is saved, and sent as `chat.step`: only that step,
+because a whole answer can have a thousand. `chat.message` has the whole message, when it begins and ends.
 
 - Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
@@ -386,9 +394,19 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- What can be made depends on the keys of the person, so `generate/ready.ts` looks it up for each message
+  (`<can_make>`) and for each call. When nothing can make a kind, `generate_media` refuses before any other
+  work, with one message that names the one thing to do. The chat shows it under the step (`why`).
+- For more than that $1, `show_plan` works out the price from what can be made now, and the chat shows it
+  with a button. Pressing it (`chats.agree`, closed to API keys) saves a row in `budgets` together with the
+  message that goes on. From then on that sum is the limit of the work, over all answers of the chat, for a
+  day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing that
+  costs money is started (`checkLimit` in `tools/plan.ts`, for every tool that does). A no ends the
+  sums that were agreed before in this chat. At a limit the answer orders nothing more, and shows one button for the rest.
+- Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
-  costs counts towards the same $1.
-- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same $1. Clips
+  costs counts towards the same limit.
+- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same limit. Clips
   become projects of their own, so a key needs `generate` and `edit`, and may not be limited to one
   project. A long video takes many minutes, so an answer waits only briefly, and
   gives the links when it is asked again. A connected program can wait with `progress`.
