@@ -117,6 +117,9 @@ test("a first video, from signing up to the finished file", async ({ page }, inf
   });
 
   await test.step("ask for an edit, undo it, and redo it", async () => {
+    // The usual model here is Claude Code, and its stand-in only follows lists of steps.
+    await page.getByRole("button", { name: /^Model:/ }).click();
+    await page.getByRole("menuitemradio", { name: /^Claude Haiku/ }).click();
     const box = page.getByPlaceholder("Describe a change");
     await box.fill("Cut the first two seconds");
     await box.press("Enter");

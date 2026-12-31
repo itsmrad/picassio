@@ -91,8 +91,8 @@ scripts/install-pictures
 
 It downloads 5.5 GB, and says what to add to `.env.local`. One picture takes about 3 minutes on 8 processor
 cores, and 13 GB of free memory. The next one waits. Each person can make 20 in 24 hours: change that with
-`LOCAL_PICTURES_A_DAY`. The check for real people still needs a key for Anthropic, OpenAI, or Google Gemini,
-and costs less than a cent. This does not work in the Docker image yet.
+`LOCAL_PICTURES_A_DAY`. The check for real people needs a key for Anthropic, OpenAI, or Google Gemini, and costs
+less than a cent, or your own Claude Code, which does it for free. This does not work in the Docker image yet.
 
 ## More workers
 

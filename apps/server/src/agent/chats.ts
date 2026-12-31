@@ -194,7 +194,14 @@ export class Chats {
 
   /** Refuses a model that this person does not have, or a program that is not offered here. */
   private async checkModel(ownerId: string, id: string) {
-    if (!findProgram(this.services.config, id)) await this.services.ai.describe(ownerId, id);
+    const { ai, config } = this.services;
+    if (findProgram(config, id)) return;
+    await ai.describe(ownerId, id);
+    if (await ai.canUse(ownerId, id)) return;
+    // Nobody is sent for a key while the program they linked can answer.
+    if ((await ai.linkedProblem(ownerId)) !== null) return;
+    const message = "This model is not connected, but Claude Code is. Pick Claude Code instead.";
+    throw new AppError(422, "not_connected", message);
   }
 
   private chatsOf(ownerId: string) {
@@ -450,7 +457,7 @@ export class Chats {
       throw new AppError(409, "not_last", "Only the last answer can be tried again.");
     }
     if (BUSY.some((s) => s === message.status)) throw stillWriting();
-    if (model) await this.checkModel(ownerId, model);
+    await this.checkModel(ownerId, model ?? message.model!);
     const { projects, jobs: queue } = this.services;
     await this.closeAbandoned(ownerId);
     // Asked first, so that a refusal leaves the project alone.
@@ -479,6 +486,7 @@ export class Chats {
           proposal: null,
           waitsFor: null,
           costUsd: null,
+          durationMs: null,
           groupId: newId("run"),
           ...(model && { model }),
         })
@@ -656,13 +664,16 @@ export class Chats {
   }
 
   /** After an answer: what it could not do itself, because a stop can come until its job is over. */
-  async answered({ id, type, status, ownerId, payload, result, cancelRequested }: Job) {
+  async answered(job: Job) {
+    const { id, type, status, ownerId, payload, result, cancelRequested, askedHere } = job;
     const missing = result?.missing as string | undefined;
     if (type !== TURN_JOB || status !== "succeeded" || !(cancelRequested || missing)) return;
     const { chatId, messageId } = payload as Record<string, string>;
     const chat = await this.get(chatId!, ownerId);
     const message = await this.message(chatId!, messageId!, ownerId);
-    if (!cancelRequested) return this.goOnUnfinished(chat, message, missing!);
+    if (!cancelRequested) {
+      return actAs(null, () => this.goOnUnfinished(chat, message, missing!), askedHere);
+    }
     const { stopping } = await this.beginStop(chat, message, { isOver: true, ofJob: id });
     await this.finishStop(chat, stopping);
   }
@@ -732,11 +743,13 @@ export class Chats {
       .where(and(eq(chats.ownerId, ownerId), isNotNull(chatMessages.waitsFor), isNewest));
     for (const { chat, message, job } of waiting) {
       // Whoever ended the last job, also an API key, does not ask for this answer.
-      await actAs(null, () => this.goOnWith(chat, message, job)).catch(async (error) => {
-        if (!(error instanceof AppError)) throw error;
-        // Asked again when one of the other answers ends.
-        if (error.code !== "too_many_answers") await this.giveUp(chat, message, error.message);
-      });
+      await actAs(null, () => this.goOnWith(chat, message, job), !!job?.askedHere).catch(
+        async (error) => {
+          if (!(error instanceof AppError)) throw error;
+          // Asked again when one of the other answers ends.
+          if (error.code !== "too_many_answers") await this.giveUp(chat, message, error.message);
+        },
+      );
     }
   }
 

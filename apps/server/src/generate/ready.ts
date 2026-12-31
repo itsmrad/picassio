@@ -1,7 +1,7 @@
 import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import type { MediaModel } from "./catalog.ts";
-import { CHECKING_PROVIDERS } from "./people.ts";
+import { CHECKING_PROVIDERS, whyUnchecked } from "./people.ts";
 import { MediaKind } from "./request.ts";
 import type { Generate } from "./service.ts";
 
@@ -28,6 +28,11 @@ export const MADE: Record<MediaKind, string> = {
 const SILENT =
   "The free ElevenLabs plan makes no music. The music that comes with Picassio is free.";
 const anyOf = new Intl.ListFormat("en", { type: "disjunction" });
+/** The services that make these, such as "fal, OpenAI, or Google Gemini", to add a key for. */
+export const makersOf = (models: MediaModel[]) =>
+  named(
+    [...new Set(models.filter((m) => !m.old).map((m) => m.provider))].filter((p) => p !== "server"),
+  );
 const named = (providers: ProviderId[]) => anyOf.format(providers.map((p) => PROVIDERS[p].label));
 
 /** Never remembered: a key can come or go between two messages. */
@@ -40,8 +45,8 @@ export async function whatIsReady(
   // Its models are only offered when it can make them.
   connected.add("server");
   const cannotSing = connected.has("elevenlabs") && !(await ai.keys.maySing(ownerId));
-  const isChecked =
-    CHECKING_PROVIDERS.some((p) => connected.has(p)) || (await generate.checksForFree(ownerId));
+  const unchecked = await whyUnchecked(ai, ownerId);
+  const isChecked = !unchecked;
   const of = (kind: MediaKind): Ready => {
     const models = generate
       .models(kind)
@@ -62,7 +67,7 @@ export async function whatIsReady(
       return { models, problem: SILENT, start: "elevenlabs" };
     }
     if (isMade) {
-      const problem = `${cannot} Everything is checked first, so that no real person is imitated. Add a key for ${checkers} in Settings for this check.`;
+      const problem = `${cannot} ${unchecked}`;
       return { models, problem, start: CHECKING_PROVIDERS[0] };
     }
     if (isChecked || both.length) {

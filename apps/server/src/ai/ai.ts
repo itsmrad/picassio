@@ -14,6 +14,7 @@ import {
 } from "ai";
 import { eq } from "drizzle-orm";
 import { type Asker, lockAsker } from "../access/asker.ts";
+import { askedHere } from "../access/current.ts";
 import type { Database } from "../db/client.ts";
 import { aiSettings } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -34,6 +35,13 @@ import {
   wasFree,
 } from "./http.ts";
 import { type FoundKey, ProviderKeys } from "./keys.ts";
+import {
+  inLine,
+  type Linked,
+  type LinkedQuestion,
+  linkedElsewhere,
+  linkedModel,
+} from "./linked.ts";
 import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
@@ -64,6 +72,8 @@ const UNREADABLE = [
   JSONParseError,
   TypeValidationError,
 ];
+/** Each is a program of its own on this computer, and takes a few hundred megabytes. */
+const LINKED_AT_ONCE = 2;
 const OPENROUTER = "https://openrouter.ai/api/v1";
 
 /** Language models for the rest of the app. Every call is priced, limited, and recorded. */
@@ -71,12 +81,16 @@ export class Ai {
   readonly keys: ProviderKeys;
   private readonly database: Database;
   private readonly spending: Spending;
+  /** Answers for people without a key. Undefined where this server runs no programs. */
+  readonly linked?: Linked;
+  private readonly turn = inLine(LINKED_AT_ONCE);
   private openrouter?: { until: number; models: Promise<LanguageModelInfo[]> };
 
-  constructor(database: Database, config: Config, spending: Spending) {
+  constructor(database: Database, config: Config, spending: Spending, linked?: Linked) {
     this.database = database;
     this.keys = new ProviderKeys(database, config);
     this.spending = spending;
+    this.linked = linked;
   }
 
   /** A model from our own list. For models from OpenRouter or a user's own service: `describe`. */
@@ -85,7 +99,9 @@ export class Ai {
   }
 
   async describe(ownerId: string, modelId: string): Promise<LanguageModelInfo> {
-    const known = LANGUAGE_MODELS.find((m) => m.id === modelId);
+    const linked = this.linkedInfo(modelId);
+    if (linked && !askedHere()) throw linkedElsewhere();
+    const known = linked ?? LANGUAGE_MODELS.find((m) => m.id === modelId);
     if (known) return known;
     const { provider } = split(modelId);
     const more = provider === "openrouter" ? await this.openrouterModels() : [];
@@ -123,6 +139,57 @@ export class Ai {
 
   async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
     return this.keys.has(ownerId, provider);
+  }
+
+  private linkedInfo = (modelId: string) => this.linked?.models.find((m) => m.id === modelId);
+
+  /** As `Linked.problem`. A subscription is for one person, so it is not there for other computers. */
+  async linkedProblem(ownerId: string): Promise<string | null | undefined> {
+    return askedHere() ? this.linked?.problem(ownerId) : undefined;
+  }
+
+  /**
+   * Asks the linked program, when it is this question's turn. `withinMs` counts from then on, and a
+   * question that came from another computer is refused.
+   */
+  async askLinked(ownerId: string, question: LinkedQuestion, withinMs?: number): Promise<string> {
+    if (!askedHere()) throw linkedElsewhere();
+    return this.turn(question.signal, () => {
+      const signal = withinMs ? AbortSignal.timeout(withinMs) : question.signal;
+      return this.linked!.answer(ownerId, { ...question, signal });
+    });
+  }
+
+  /**
+   * The model that answers a question of ours: this one, or without a key for it the same size of the
+   * program that the person linked. Never for a person's own message, because it has no tools.
+   */
+  async standIn(ownerId: string, modelId: string): Promise<string> {
+    const info = LANGUAGE_MODELS.find((m) => m.id === modelId);
+    if (!info || split(modelId).provider !== "anthropic") return modelId;
+    if (await this.hasKey(ownerId, "anthropic")) return modelId;
+    if ((await this.linkedProblem(ownerId)) !== null) return modelId;
+    return this.linked?.models.find((m) => m.tier === info.tier)?.id ?? modelId;
+  }
+
+  /** Whether there is a key for this model, or the linked program has it. */
+  async canUse(ownerId: string, modelId: string): Promise<boolean> {
+    return !!this.linkedInfo(modelId) || this.hasKey(ownerId, split(modelId).provider);
+  }
+
+  /** The same as `standIn`, but says at once what is missing, instead of in a failed job. */
+  async ready(ownerId: string, modelId: string): Promise<string> {
+    const id = await this.standIn(ownerId, modelId);
+    const isLinked = !!this.linkedInfo(id);
+    if (!isLinked && (await this.hasKey(ownerId, split(id).provider))) return id;
+    const problem = await this.linkedProblem(ownerId);
+    if (isLinked && problem === null) return id;
+    if (isLinked && problem === undefined) throw linkedElsewhere();
+    if (problem && (isLinked || split(id).provider === "anthropic")) {
+      throw new AppError(422, "no_key", problem);
+    }
+    await this.keyFor(ownerId, split(id).provider);
+    return id;
   }
 
   /** The keys this server shares with everybody, and how much of each one's limit is used. */
@@ -213,6 +280,20 @@ export class Ai {
 
   private async single(context: SpendContext, modelId: string): Promise<Connected> {
     const info = await this.describe(context.ownerId, modelId);
+    const refuseTooLong = (params: CallOptions) => {
+      if (estimateTokens(params) <= info.contextTokens) return;
+      const message = `This is too long for ${info.label}. Make it shorter, or choose another model.`;
+      throw new AppError(422, "too_long", message);
+    };
+    if (this.linkedInfo(modelId)) {
+      const model = linkedModel(modelId, (question) => this.askLinked(context.ownerId, question));
+      const transformParams = async ({ params }: { params: CallOptions }) => {
+        refuseTooLong(params);
+        return params;
+      };
+      const middleware = { specificationVersion: "v4" as const, transformParams };
+      return { model: wrapLanguageModel({ model, middleware }), paidBy: "user" };
+    }
     const { provider, name } = split(modelId);
     const found = await this.keyFor(context.ownerId, provider);
     const reserve = async (params: CallOptions) => {
@@ -220,10 +301,7 @@ export class Ai {
       if (now.key !== found.key || now.baseUrl !== found.baseUrl) {
         throw new AppError(409, "key_changed", "The key for this model changed. Try again.");
       }
-      if (estimateTokens(params) > info.contextTokens) {
-        const message = `This is too long for ${info.label}. Make it shorter, or choose another model.`;
-        throw new AppError(422, "too_long", message);
-      }
+      refuseTooLong(params);
       return this.spending.reserve(context, {
         provider,
         model: name,

@@ -1,6 +1,6 @@
 import { type Plan, WORDS_PER_MINUTE } from "@picassio/server/plan";
 import { expect, test } from "vitest";
-import { FIRST, limitOf, toRequest } from "../src/runs/brief.ts";
+import { FIRST, limitOf, toRequest, withOffered } from "../src/runs/brief.ts";
 import { applyJob, applyRun, type RunEvent, runTitle, sceneState } from "../src/runs/live.ts";
 import {
   isRewritten,
@@ -145,4 +145,13 @@ test("the limit follows the length until the person sets one, and is always sent
   const request = toRequest({ ...FIRST, text: " Tea ", narrator: false, captions: false }, "prj_1");
   expect(request).toMatchObject({ brief: "Tea", budgetUsd: 2, voice: "none", captions: true });
   expect(request.justMakeIt).toBe(false);
+});
+
+test("a model that was kept is dropped only when the list is there and does not have it", () => {
+  const kept = { ...FIRST, mode: "single" as const, model: "local/claude-code" };
+  const opus = { id: "local/claude-code/opus" };
+  expect(withOffered(kept, [])).toBe(kept);
+  expect(toRequest(withOffered(kept, [opus]), "prj_1").models).toBeUndefined();
+  const good = { ...kept, model: opus.id };
+  expect(toRequest(withOffered(good, [opus]), "prj_1").models).toEqual({ lead: opus.id });
 });
