@@ -1,41 +1,59 @@
-# Connect your own program
+# Connect Claude Code or Codex
 
-Claude Code or Codex can edit your videos for you. You see every change at once in the browser. Picassio
-charges nothing for these edits; your program has its own costs.
+A program in your terminal can make and edit videos in Picassio for you. It works with what is on your
+computer, such as FFmpeg or code that it writes, and puts the films, sounds, and pictures it makes into
+your project. You see every change at once in the browser. Picassio needs no other AI service for this;
+your program has its own costs.
 
-## 1. Connect
+## Three steps
 
-Open **Settings**, then **Claude Code and Codex**, and choose **Connect** beside your program. You get a
-line to paste in a terminal. It holds a new key that can read and edit, and cannot spend money. The key
-is shown only now.
+1. In Picassio, open **Settings**, then **Claude Code and Codex**. Choose **Connect** beside your
+   program, then **Show the steps**. Copy the line and paste it in a terminal. It holds a new key that is
+   shown only now.
+2. In the folder with your files, type `claude` or `codex`. **Codex:** put the `export` line in your
+   shell's startup file too, because Codex reads the key each time it starts.
+3. Type what you want. For example:
 
-**Codex:** put the `export` line in your shell's startup file too. Codex reads the key each time it
-starts.
+   > Make a 10-second title film with sound on this computer, and put it in a new Picassio project.
 
-## 2. Try it
+## What it may do
 
-Ask: "List my Picassio projects."
+Everything the chat in the editor can: read projects and transcripts, cut, add text, graphics, captions,
+and sounds, film shots from nothing, look at the picture, export, and undo. It cannot share or delete a project.
 
-To let a program work in one project only, and see only the files of that project, make the key yourself under **Settings**, **API keys**, and
-put it in place of the key in the line.
+To let it do less, or work in one project only, make the key yourself under **Settings**, **API keys**,
+and put it in place of the key in the line.
 
-## 3. What it may do
+## Files
 
-With `read`, it may list your projects and files, and read a project and its transcript. **Edit** also
-lets it make projects, cut, clean up speech, add a file from your library, library sounds, text, captions, and transitions, change
-clips, sound, markers, and project settings, and undo. It cannot upload a file from your computer,
-export, share, delete a project, make media with AI, or make a transcript.
+- **From your computer:** the program asks Picassio for an address and sends one file to it. Files can
+  have up to 1 GB. For larger ones, use the editor.
+- **To your computer:** it asks for an address of a file or a finished export, and saves it where you say.
 
-## 4. Undo what it did
+Each address works once, for 15 minutes, and only while the key works. Picassio never sees where a file
+is on your computer. Whoever has the address can use it once, so do not pass it on.
+
+Your program decides which files it sends. Read what it wants to run before you allow it.
+
+## Money
+
+You choose the most it may spend in a month. It starts at 0: then it uses only what is free, such as
+what it makes on your computer, filming shots, and exports.
+
+With a higher limit, a paid step first answers only with its price. The program is told to ask you, and
+the step starts only when it comes back with that price. One step can cost up to $1. The program itself
+tells Picassio that you agreed, so the monthly limit is what protects you.
+
+## Undo what it did
 
 - Ask the program to undo. It takes back its own edits only.
 - Or in the editor, open **History**. **Changes** lists them. **Versions** has one named such as
   **Before edits by Claude Code**: choose **Restore**. This also takes back what you changed after it.
 
-## 5. Take the key back
+## Take the key back
 
 In **Settings**, **API keys**, choose **Revoke** beside the key. It has the program's name. The program
-is refused from then on.
+is refused from then on, and so are the addresses it asked for.
 
 ## Your own program in the chat
 

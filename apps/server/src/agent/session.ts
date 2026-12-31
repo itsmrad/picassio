@@ -32,6 +32,8 @@ export interface SessionOptions {
   actor?: string;
   /** Used by a program, whose tools have to answer within a minute. */
   isProgram?: boolean;
+  /** The price that the user said yes to, as a program from outside tells it. */
+  agreedUsd?: number;
   /** Whose subscription pays for the thinking, such as "Claude Code". */
   subscription?: string;
   /** Lets it use the owner's files from outside the project too, when it asks for one. */
