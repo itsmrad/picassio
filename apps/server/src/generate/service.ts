@@ -6,12 +6,13 @@ import { dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { newId } from "@picassio/core";
+import { asWritten, newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
 import { lockAsker } from "../access/asker.ts";
 import { currentAsker } from "../access/current.ts";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
+import { isMadeHere } from "../ai/providers.ts";
 import { checkJob, type SpendContext, type Spending } from "../ai/spending.ts";
 import { type Asset, type Assets, hashOf } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
@@ -24,8 +25,11 @@ import { convert, isSeeThrough } from "../media/convert.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
+import { isNotEnglish } from "../speech/english.ts";
+import { voiceMaker } from "../speech/free-voice.ts";
 import { sarvamVoice } from "../speech/sarvam.ts";
 import type { Voicer } from "../speech/types.ts";
+import { saidBy } from "../speech/voices.ts";
 import type { Storage } from "../storage.ts";
 import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
@@ -102,12 +106,18 @@ export class Generate {
 
   constructor(deps: Generate["deps"]) {
     this.deps = deps;
-    this.makers = { ...MAKERS, server: serverMaker(deps.config) };
-    deps.jobs.handle("generate.server", (job) => this.runJob(job), {
-      inLine: true,
-      perPerson: 4,
-      stopped: (job) => this.jobStopped(job),
-    });
+    this.makers = {
+      ...MAKERS,
+      server: serverMaker(deps.config),
+      "server-voice": voiceMaker(join(deps.config.MODELS_DIR, "voice"), deps.ffmpeg),
+    };
+    for (const type of ["generate.server", "generate.server-voice"]) {
+      deps.jobs.handle(type, (job) => this.runJob(job), {
+        inLine: true,
+        perPerson: 4,
+        stopped: (job) => this.jobStopped(job),
+      });
+    }
     deps.jobs.handle("generate", (job) => this.runJob(job), {
       waits: true,
       // Half of those that wait at once. Videos take minutes, and other people's files wait here too.
@@ -122,9 +132,9 @@ export class Generate {
   }
 
   private offered(kind?: MediaKind) {
-    const here = !!this.deps.config.LOCAL_PICTURES;
+    const { keys } = this.deps.ai;
     return MEDIA_MODELS.filter(
-      (m) => (!kind || m.kind === kind) && (m.provider !== "server" || here),
+      (m) => (!kind || m.kind === kind) && (!isMadeHere(m.provider) || keys.shared(m.provider)),
     );
   }
 
@@ -205,7 +215,7 @@ export class Generate {
   }
 
   private async finish(asset: Asset, keepPaid: boolean, stop?: AbortSignal): Promise<Asset> {
-    const isHere = findModel(generationOf(asset).request.model).provider === "server";
+    const isHere = isMadeHere(findModel(generationOf(asset).request.model).provider);
     const signal = (isHere && stop) || new AbortController().signal;
     try {
       return await this.make(asset, signal, () => {});
@@ -429,12 +439,17 @@ export class Generate {
     };
     await recordRefusal(database.db, ownerId, request, check());
     const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
+    const aDay: Partial<Record<string, number>> = {
+      server: config.LOCAL_PICTURES_A_DAY,
+      "server-voice": config.LOCAL_VOICE_LETTERS_A_DAY,
+    };
     const { id: usageId } = await spending.reserve(context, {
       provider: model.provider,
       model: nameOf(model),
       paidBy,
       maxUsd: mostUsd,
-      mostPerDay: model.provider === "server" ? config.LOCAL_PICTURES_A_DAY : undefined,
+      mostPerDay: aDay[model.provider],
+      ...(model.provider === "server-voice" && { letters: unitsOf(request).characters }),
     });
     const about = { request, ...(checked && { checked }), context: rest };
     return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
@@ -490,7 +505,7 @@ export class Generate {
     const { provider } = findModel(generationOf(asset).request.model);
     return this.deps.jobs.enqueue(
       {
-        type: provider === "server" ? "generate.server" : "generate",
+        type: isMadeHere(provider) ? `generate.${provider}` : "generate",
         ownerId: asset.ownerId,
         projectId: asset.projectId,
         payload: { assetId: asset.id, tryId: generationOf(asset).tryId },
@@ -569,6 +584,7 @@ export class Generate {
     try {
       const sending = { ...request, prompt: fullPrompt(request) };
       const making = {
+        ownerId: asset.ownerId,
         key,
         request: sending,
         seconds: model.seconds,
@@ -721,11 +737,20 @@ export class Generate {
     const params = { ...input.params };
     const request: FinalRequest = { ...input, model: model.id, referenceAssetIds: ids, params };
 
-    if (fullPrompt(request).length > model.maxPrompt) {
+    const sent = model.kind === "voice" ? saidBy(request).text : fullPrompt(request);
+    if (sent.length > model.maxPrompt) {
       refuse(`${label} takes up to ${model.maxPrompt.toLocaleString("en")} characters.`);
+    }
+    if (model.kind === "voice" && !/[\p{L}\p{N}]/u.test(sent.replace(/\[[^\]]*\]/g, " "))) {
+      refuse("There are no words to say.");
     }
     const problem = problemWithRoles(model, input);
     if (problem) refuse(problem);
+    if (!speaks(model, input)) {
+      refuse(
+        `${label} speak English only. Choose another voice service for this language. If it is English, choose English as its language.`,
+      );
+    }
     const roles = input.references ?? [];
     const cast = ownerId
       ? await this.references(
@@ -851,7 +876,7 @@ export class Generate {
     const fitting = this.offered(input.kind).filter((m) => {
       const { min, max } = m.references?.image ?? { min: 0, max: 0 };
       const fits = !!m.references?.video === video && images >= min && images <= max;
-      return !m.old && fits && !problemWithRoles(m, input);
+      return !m.old && fits && !problemWithRoles(m, input) && speaks(m, input);
     });
     if (!fitting.length) {
       // One that takes this many pictures says what else is wrong, or the one that takes the most.
@@ -988,9 +1013,19 @@ function problemWithRoles(
   return undefined;
 }
 
+/** Whether a voice model can read the language of a text. Without `language`, that is a guess. */
+const speaks = ({ languages }: MediaModel, { prompt, params = {} }: GenerateRequest) => {
+  if (!languages) return true;
+  const asked = params.language?.split("-")[0];
+  if (asked && !languages.includes(asked)) return false;
+  // One such letter is a sign, as in "5 μm".
+  const otherLetters = /[^\P{L}\p{Script=Latin}]{2}/u.test(prompt);
+  return `${languages}` !== "en" || !(otherLetters || (!asked && isNotEnglish(prompt)));
+};
+
 async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promise<Made> {
   // It is free, so there is nothing to remember: after a stop it is simply made again.
-  if (model.provider === "server") return maker!.make(making);
+  if (isMadeHere(model.provider)) return maker!.make(making);
   // Sent, but with no address to ask about it, so a second try could pay twice.
   if (making.sent && !making.sent.status) {
     const message = "The server stopped while making this. Try again.";
@@ -1005,13 +1040,17 @@ async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promi
   if (model.kind !== "voice") return maker!.make(making);
 
   const { key, request } = making;
-  const { bytes, mime, requestId, ...transcript } = await VOICERS[model.provider]!.speak(key, {
-    text: request.prompt,
+  const said = saidBy(request);
+  const { bytes, mime, requestId, ...heard } = await VOICERS[model.provider]!.speak(key, {
+    // Nothing but emojis is left to the voice.
+    text: said.text || request.prompt,
     voice: request.voice!,
     model: nameOf(model),
     language: request.params.language,
     speed: request.params.speed,
   });
+  // Captions show what is written, at the times at which it is said.
+  const transcript = { ...heard, words: asWritten(said, heard.words) };
   return { mime, source: bytes, transcript, requestId };
 }
 
@@ -1083,9 +1122,7 @@ export const nearestAspect = (aspects: string[], wanted: number) => {
 
 const shorten = (text: string) => (text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text);
 
-const unitsOf = ({ kind, prompt, durationMs }: FinalRequest): Record<string, number> =>
-  kind === "voice"
-    ? { characters: prompt.length }
-    : durationMs
-      ? { seconds: durationMs / 1000 }
-      : { count: 1 };
+const unitsOf = (request: FinalRequest): Record<string, number> => {
+  if (request.kind === "voice") return { characters: saidBy(request).text.length };
+  return request.durationMs ? { seconds: request.durationMs / 1000 } : { count: 1 };
+};

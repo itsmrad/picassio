@@ -9,6 +9,7 @@ export interface Reference {
 }
 
 export interface Making {
+  ownerId: string;
   key: string;
   request: FinalRequest;
   /** How long this usually takes. */

@@ -1,4 +1,4 @@
-import { cssFont, drawableText } from "@picassio/render/fonts";
+import { cssFont, drawableText, fontNeeds } from "@picassio/render/fonts";
 import { spaceBetween, visualOrder } from "@picassio/render/layout";
 import {
   characters,
@@ -64,6 +64,10 @@ export interface TextLayout {
   lines: { x: number; width: number }[];
   size: number;
   lineHeight: number;
+  /** From the middle of a line down to where its letters stand, as a part of the size. */
+  drop: number;
+  /** Marks reach far above and below the line, as in Hindi. */
+  tall: boolean;
   /** A word had to be cut in two. */
   broken: boolean;
   /** Exactly around the text. */
@@ -128,7 +132,11 @@ export function layout(s: Stage, value: string, room: Box, options: TextOptions)
 function fit(s: Stage, text: string, room: Box, options: TextOptions, font: FontStyle): TextLayout {
   const { ctx } = s;
   const role = ROLES[options.role];
-  if (isJoinedScript(text)) Object.assign(font, { tracking: 0, uppercase: false });
+  const tall = isJoinedScript(text);
+  if (tall) Object.assign(font, { tracking: 0, uppercase: false });
+  // Hindi written by hand swings out further than printed Hindi.
+  const swings =
+    tall && fontNeeds(text, font.family, font.weight).some(([f]) => /^Kalam/.test(f.family));
   const words = readWords(font.uppercase ? text.toUpperCase() : text);
   ctx.save();
   ctx.font = cssFont(text, font.family, font.weight, MEASURE, s.region);
@@ -143,8 +151,10 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
     }
     return width;
   };
-  const space = measure("a b") - measure("ab");
-  const lineScale = isJoinedScript(text) ? Math.max(1.3, role.line) : role.line;
+  const gap = measure("a b") - measure("ab");
+  // Hindi in a font for code would get gaps as wide as a letter, and by hand its words would touch.
+  const space = tall ? Math.min(Math.max(gap, 0.25 * MEASURE), 0.32 * MEASURE) : gap;
+  const lineScale = tall ? Math.max(swings ? 1.5 : 1.3, role.line) : role.line;
   const maxLines = options.maxLines ?? 99;
   const width = room.w * 0.985;
   const widest = Math.max(1, ...words.map((word) => measure(word.text))) / MEASURE;
@@ -205,6 +215,8 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
     lines,
     size,
     lineHeight,
+    drop: swings ? 0.3 : 0.35,
+    tall,
     broken: placed.length > words.length,
     box: { x: left, y, w: right - left, h: height },
     room,
@@ -216,7 +228,7 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
 
 /** Where line `index` sits. Capitals are centred in the line box. */
 const baseline = (l: TextLayout, index: number) =>
-  l.box.y + l.lineHeight * index + l.lineHeight / 2 + l.size * 0.35;
+  l.box.y + l.lineHeight * index + l.lineHeight / 2 + l.size * l.drop;
 
 /** Where the line under a figure may start. In some typefaces 3, 4, 5, 7, and 9 hang below their line. */
 export function under(s: Stage, l: TextLayout): number {
@@ -356,12 +368,12 @@ function drawWord(
       const settle = 1 - s.arrive(start, length);
       const quick = clamp01(p * 2.5);
       if (enter === "mask") {
-        dy = l.lineHeight * 1.05 * (1 - EASE.out(p));
+        dy = (l.lineHeight * 1.05 + (l.tall ? l.size * 0.3 : 0)) * (1 - EASE.out(p));
         clipTo = {
           x: word.x - l.size,
-          y: y - l.size,
+          y: y - l.size * (l.tall ? 1.15 : 1),
           w: word.width + l.size * 2,
-          h: l.size * 1.34,
+          h: l.size * (l.tall ? 1.7 : 1.34),
         };
       } else if (enter === "slide") {
         x -= 90 * s.u * settle;
@@ -379,9 +391,9 @@ function drawWord(
         const edge = line.width * 1.04 * EASE.inOut(p);
         clipTo = {
           x: line.x - l.size * 0.1,
-          y: y - l.size * 1.1,
+          y: y - l.size * 1.15,
           w: edge + l.size * 0.1,
-          h: l.size * 1.6,
+          h: l.size * 1.7,
         };
       }
     }
@@ -480,13 +492,15 @@ function drawEmphasis(
   for (const run of runs) {
     const y = baseline(l, run.line);
     const width = run.right - run.x;
+    // Room for the marks above and below Hindi.
+    const [above, below] = l.tall ? [l.size * 0.12, l.size * 0.1] : [0, 0];
     if (style === "underline") {
       line(
         s,
         [
-          { x: run.x, y: y + l.size * 0.17 },
-          { x: run.x + width * 0.5, y: y + l.size * 0.13 },
-          { x: run.right, y: y + l.size * 0.16 },
+          { x: run.x, y: y + l.size * 0.17 + below },
+          { x: run.x + width * 0.5, y: y + l.size * 0.13 + below },
+          { x: run.right, y: y + l.size * 0.16 + below },
         ],
         {
           color: alpha(colors.accent, opacity),
@@ -498,8 +512,8 @@ function drawEmphasis(
       ctx.fillStyle = alpha(colors.accent, opacity * p);
       const gap = l.size * (0.1 + 0.2 * (1 - p));
       const thick = Math.max(2 * s.u, l.size * 0.055);
-      const top = y - l.size * 0.84;
-      const tall = l.size * 1.06;
+      const top = y - l.size * 0.84 - above;
+      const tall = l.size * 1.06 + above + below;
       for (const [x, way] of [
         [run.x - gap, 1],
         [run.right + gap, -1],
@@ -512,9 +526,9 @@ function drawEmphasis(
       const pad = l.size * (style === "plate" ? 0.13 : 0.08);
       const box = {
         x: run.x - pad,
-        y: y - l.size * (style === "plate" ? 0.84 : 0.7),
+        y: y - l.size * (style === "plate" ? 0.84 : l.tall ? 0.78 : 0.7) - above,
         w: (width + pad * 2) * p,
-        h: l.size * (style === "plate" ? 1.1 : 0.84),
+        h: l.size * (style === "plate" ? 1.1 : l.tall ? 0.92 : 0.84) + above + below,
       };
       ctx.fillStyle = alpha(style === "plate" ? colors.accent : markerColor(s), opacity);
       if (style === "plate")

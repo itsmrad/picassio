@@ -218,11 +218,20 @@ export class Filming {
   }
 
   /** Without a key for one, the captions carry the words. A person who chose one hears of it. */
-  private async voiceModel({ voice }: StudioRequest, ownerId: string): Promise<string | null> {
-    const models = this.deps.generate.models("voice");
+  private async voiceModel(
+    { voice, language }: StudioRequest,
+    ownerId: string,
+  ): Promise<string | null> {
+    const all = this.deps.generate.models("voice");
+    const models = all.filter((m) => !m.languages || m.languages.includes(language.split("-")[0]!));
     const id = voice !== "none" && voice?.model;
     if (!id) return this.withKey(models, ownerId);
     const found = models.filter((m) => m.id === id);
+    const other = !found.length && all.find((m) => m.id === id);
+    if (other) {
+      const text = `${other.label} cannot speak the language of this film. Choose another voice service.`;
+      throw new AppError(422, "not_possible", text);
+    }
     if (!found.length)
       throw new AppError(422, "unknown_model", `There is no voice model called ${id}.`);
     const usable = await this.withKey(found, ownerId);
@@ -738,7 +747,8 @@ export class Filming {
         name: `${parts[0]!.scene} ${text}`.slice(0, 300),
       };
       const checked = ctx.task.input.checked === true;
-      return (await this.deps.speech.say(ctx.spend("voice"), spoken, id, checked)).asset;
+      const options = { checked, signal: ctx.signal };
+      return (await this.deps.speech.say(ctx.spend("voice"), spoken, id, options)).asset;
     });
     const heard = asset.transcript?.words ?? [];
     const durationMs = asset.durationMs!;

@@ -95,7 +95,7 @@ export class Speech {
     deps.jobs.handle("asset.transcribe.local", (job) => this.runJob(job), { alone: true });
   }
 
-  /** Says a text aloud. Returns once the voice is made. For `id`, see `Generate.makeNow`. */
+  /** Says a text aloud. Returns once the voice is made. For the rest, see `Generate.makeNow`. */
   async say(
     context: SpendContext,
     input: {
@@ -107,11 +107,11 @@ export class Speech {
       speed?: number;
     },
     id?: string,
-    checked?: boolean,
+    { checked, signal }: { checked?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
     const { text, language, speed, ...rest } = input;
     const request = { kind: "voice" as const, prompt: text, params: { language, speed }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request, id, { checked });
+    const asset = await this.deps.generate.makeNow(context, request, id, { checked, signal });
     return { asset, words: asset.transcript?.words ?? [] };
   }
 

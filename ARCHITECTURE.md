@@ -63,6 +63,9 @@ picture at the playhead as a PNG.
 
 Fonts are files in `packages/render/fonts`, each with its licence. The browser fetches only those that
 `fontsUsed(doc)` names; the server and the Docker image have them all, so neither needs a network.
+Hindi letters look like the design they stand beside, serif, narrow, or by hand: `HINDI` in `src/fonts.ts`
+says which font goes with which, and `scripts/hindi-fonts.py` makes their files. A one-weight font says in
+`LOOKS` how bold it looks, so that what another font fills in is as bold.
 Simplified Chinese (2.4 MB), Traditional Chinese (3.9 MB), Japanese (2.1 MB), and Korean (1.3 MB)
 have one file each, made by `scripts/east-fonts.py`. `src/east.ts` picks the one that fits the clip,
 or the project when the clip could be either, because the same letter looks different in each region.
@@ -514,11 +517,31 @@ kept, more reports are written down but do not hide it. A new public page that s
 plays a sound needs this link too. The page of a shared style shows only its name and values.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
+`asSaid` in `packages/core/src/said.ts` puts "₹1,499", "28 Dec", or "24/7" in words first, in English,
+Hindi, or Hindi with Latin letters, and `asWritten` gives the times back to the words as they are
+written, which is what captions show. A new voice goes through both, and is paid for by the spoken text.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
 base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
 file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
+
+Without a key for a voice, the server speaks English itself (provider `server-voice`). Each engine in
+`speech/engines.ts` only speaks. Another one is one file such as `speech/phonon.ts` and one entry there.
+Everything else is the same for all: few engines tell when they say a word, so a second model writes down the
+letters that it hears, every 20 ms (`speech/voice-child.ts`). From these come the times of the words, and a line
+of which too much was heard wrong is said again, up to four times (`speech/free-voice.ts`). If the best try is
+hardly the line at all, it is refused. What was heard cannot tell the language, so `speech/english.ts` guesses it
+from common words when nobody names it.
+`speech/finish.ts` then treats it as a studio does: no rumble, softer peaks and sharp sounds, and each line as
+loud as the others. Both models run in one process of their own, one line at a time for the whole server, with a
+limit on memory. People take turns, and a long text takes a turn for each part (`generate/on-server.ts`). The
+process ends after a minute without work. The models are downloaded to `MODELS_DIR/voice` when first
+needed, about 160 MB, and each voice when it first speaks. Every file has a fixed checksum. Words are
+checked for real people as for every other voice.
+
+What a spoken line gives, whoever spoke it, is an asset: its file, `durationMs`, and `transcript.words`, each word
+as it is written with `startMs` and `endMs` from the start of that file.
 
 `smart/translate.ts` translates captions. It asks for whole sentences, because words change places
 between languages, and then shares the translation out over the captions the sentence was in, so the

@@ -1,6 +1,7 @@
 import type { ProviderId } from "../ai/providers.ts";
+import { ENGINES } from "../speech/engines.ts";
 import { USD_PER_RUPEE } from "../speech/rupees.ts";
-import { VOICES, type Voice } from "../speech/voices.ts";
+import { saidBy, VOICES, type Voice } from "../speech/voices.ts";
 import { type FinalRequest, keptPictures, type MediaKind } from "./request.ts";
 
 /** What a person can choose, and what it costs. Safe to send to a browser. */
@@ -37,6 +38,8 @@ export interface MediaModel {
   /** Can sing given words. */
   lyrics?: boolean;
   voices?: Voice[];
+  /** The languages that a voice model speaks. Left out: many. */
+  languages?: string[];
   /** For people: "$0.05 a second". */
   price: string;
   /** How long it usually takes. */
@@ -59,7 +62,7 @@ interface PricedModel extends MediaModel {
 
 const seconds = ({ durationMs }: FinalRequest) => (durationMs ?? 0) / 1000;
 const minutes = (request: FinalRequest) => seconds(request) / 60;
-const thousandCharacters = ({ prompt }: FinalRequest) => prompt.length / 1000;
+const thousandCharacters = (request: FinalRequest) => saidBy(request).text.length / 1000;
 const pick = (prices: Record<string, number>, { resolution }: FinalRequest) => prices[resolution!]!;
 
 /** How many pictures a picture is made from. */
@@ -434,6 +437,14 @@ export const MEDIA_MODELS: PricedModel[] = [
     // Two rupees for the voice, and half a rupee a minute to find when each word is said.
     cost: (r) => (2 + 0.49 * 1.5) * USD_PER_RUPEE * thousandCharacters(r),
   },
+  // Last, so that nobody with a key gets it without choosing it.
+  ...Object.entries(ENGINES).map(
+    ([id, { label, note, voices, languages }]): PricedModel => ({
+      ...{ id: `server-voice/${id}`, kind: "voice", provider: "server-voice" },
+      ...{ label, note, voices, languages, maxPrompt: 10_000 },
+      ...{ price: "Free", seconds: 10, atOnce: 1, cost: () => 0 },
+    }),
+  ),
   // Music and sounds -----------------------------------------------------------------------------
   {
     id: "elevenlabs/music_v2_5",

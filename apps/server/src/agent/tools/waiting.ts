@@ -6,6 +6,9 @@ import type { EditSession, SessionOptions } from "../session.ts";
 export const patienceMs = ({ isProgram }: SessionOptions) => (isProgram ? 45_000 : 100_000);
 export const ASK_EVERY_MS = 1000;
 export const dollars = (usd: number) => (usd < 0.01 ? "less than $0.01" : `$${usd.toFixed(2)}`);
+/** After what is made, such as "Making 3 voices". */
+export const forPrice = (usd: number) =>
+  usd ? `for ${usd < 0.01 ? "" : "about "}${dollars(usd)}` : "for free";
 
 /** The job when it ended, or as it is when a tool has to answer. */
 export async function waitFor(

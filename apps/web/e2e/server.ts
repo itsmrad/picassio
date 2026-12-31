@@ -19,4 +19,6 @@ export const serverEnv = (port: number | string, data: string) => ({
   LOG_LEVEL: "warn",
   // The tests receive webhooks on this machine.
   WEBHOOK_ALLOW_PRIVATE: "true",
+  // The tests meet a missing key, and nothing is downloaded.
+  LOCAL_VOICES: "false",
 });

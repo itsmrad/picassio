@@ -1,5 +1,5 @@
 import type { Ai } from "../ai/ai.ts";
-import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
+import { isMadeHere, PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import type { MediaModel } from "./catalog.ts";
 import { CHECKING_PROVIDERS } from "./people.ts";
 import { MediaKind } from "./request.ts";
@@ -33,8 +33,8 @@ export async function whatIsReady(
 ): Promise<Record<MediaKind, Ready>> {
   const keys = await ai.keys.list(ownerId);
   const connected = new Set<ProviderId>(keys.filter((k) => k.saved || k.shared).map((k) => k.id));
-  // Its models are only offered when it can make them.
-  connected.add("server");
+  // Their models are only offered when this server can make them.
+  connected.add("server").add("server-voice");
   const isChecked = CHECKING_PROVIDERS.some((p) => connected.has(p));
   const of = (kind: MediaKind): Ready => {
     const models = generate
@@ -44,7 +44,7 @@ export async function whatIsReady(
       .sort((a, b) => Number(b.ready) - Number(a.ready));
     const isMade = models.some((m) => m.ready);
     if (isMade && isChecked) return { models };
-    const makers = [...new Set(models.map((m) => m.provider))].filter((p) => p !== "server");
+    const makers = [...new Set(models.map((m) => m.provider))].filter((p) => !isMadeHere(p));
     const both = makers.filter((p) => CHECKING_PROVIDERS.includes(p));
     const checkers = named(CHECKING_PROVIDERS);
     const cannot = `Nothing here can make ${MADE[kind]} yet.`;
