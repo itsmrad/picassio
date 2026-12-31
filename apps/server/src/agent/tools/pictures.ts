@@ -21,6 +21,7 @@ const MAX_SHOTS = 24;
 /** Rows on one sheet. More would make each picture too small for a model to see. */
 const ROWS = 4;
 const STILL_MS = 4000;
+const SHORTEST_MS = 300;
 /** People with a search under way, which keeps the sources busy for half a minute. */
 const searching = new Set<string>();
 
@@ -150,6 +151,11 @@ export const placePictures = defineTool({
           kind: z.enum(["image", "video"]).default("image"),
           at: Time.describe("When its sentence begins"),
           seconds: z.number().min(0.3).max(600).optional().describe("4 if not given"),
+          file_from: z
+            .number()
+            .min(0)
+            .optional()
+            .describe("Clips: start at this second of the file. Its middle if not given"),
           focus: z
             .number()
             .min(0)
@@ -203,7 +209,7 @@ export const placePictures = defineTool({
     const placed: string[] = [];
     const credits: string[] = [];
     const late: string[] = [];
-    for (const { picture, at, seconds, focus } of pictures) {
+    for (const { picture, at, seconds, file_from, focus } of pictures) {
       const asset = now.find((a) => a.id === files.get(picture)?.id);
       if (!asset) continue;
       if (asset.status !== "ready") {
@@ -211,12 +217,19 @@ export const placePictures = defineTool({
         else late.push(picture);
         continue;
       }
+      const startMs = toMs(at, session.durationMs);
+      const wanted = seconds === undefined ? STILL_MS : Math.round(seconds * 1000);
+      const length = asset.durationMs ?? wanted;
+      // The sheet showed its middle, and many begin with a title.
+      const inMs = file_from === undefined ? Math.max(0, length - wanted) / 2 : file_from * 1000;
+      const durationMs = Math.min(wanted, Math.floor(length - inMs));
+      if (durationMs < SHORTEST_MS) {
+        failed.push(`${picture}: it is only ${sec(length)}s long, so start it earlier.`);
+        continue;
+      }
       if (!draft.doc.assets[asset.id]) {
         draft.do({ type: "asset.add", asset: AssetRef.parse(Assets.ref(asset)) });
       }
-      const startMs = toMs(at, session.durationMs);
-      const wanted = seconds === undefined ? STILL_MS : Math.round(seconds * 1000);
-      const durationMs = Math.min(wanted, asset.durationMs ?? wanted);
       const base = { id: newId("clip"), name: asset.name, startMs, durationMs, assetId: asset.id };
       const transform = {
         fit: "cover" as const,
@@ -224,7 +237,7 @@ export const placePictures = defineTool({
       };
       const clip: ClipInput =
         asset.kind === "video"
-          ? { type: "video", ...base, muted: true, transform }
+          ? { type: "video", ...base, inMs, muted: true, transform }
           : { type: "image", ...base, transform };
       const main = draft.doc.tracks.find((t) => t.role === "main")!;
       const track =
@@ -242,7 +255,8 @@ export const placePictures = defineTool({
       : "Nothing was placed.";
     const parts = [
       change,
-      failed.length && `These could not be had, so choose others:\n${failed.join("\n")}`,
+      failed.length &&
+        `These could not be put in, so mend them or choose others:\n${failed.join("\n")}`,
       late.length && `Still being copied: ${late.join(", ")}. Call this again with only those.`,
       credits.length &&
         `The licence asks to name these authors where the film is published. Give the user this text:\n${credits.map((line) => cutTo(line, 500)).join("\n")}`,

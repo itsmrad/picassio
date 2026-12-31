@@ -164,6 +164,15 @@ test("when the search is too busy, the pictures of the articles about it are use
   ]);
 });
 
+test("a search that was too busy is not taken for one that found nothing", async () => {
+  isBusy = true;
+  files.wren = [{ id: 16, name: "Wren" }];
+  expect((await search("wren")).error.message).toContain("Try again in a minute");
+  isBusy = false;
+  server.services.stock["sources"].commons = stockSources(server.services.config).commons;
+  expect((await search("wren")).items).toHaveLength(1);
+});
+
 test("when they ask to wait, nothing is asked meanwhile", async () => {
   files.owl = [{ id: 15, name: "Owl" }];
   refusals = 1;
@@ -208,6 +217,8 @@ test("ranking: words, shape, and size", () => {
   expect(tall).toBeGreaterThan(wide);
   expect(wide).toBeGreaterThan(other);
   expect(suits({ title: "Shark", width: 1600, height: 900 }, at)).toBeUndefined();
+  // Clips are rarely larger than this.
+  expect(suits({ title: "Shark", width: 1920, height: 1080 }, at)).toBeDefined();
 });
 
 test("the frame goes to where the thing is, and a smaller copy is the same picture", () => {
@@ -282,4 +293,43 @@ test("a whole script: one search, sheets to look at, one edit, and no picture tw
   // What the film has is not offered again.
   const again = await use("find_pictures", { shots: [{ see: ["white shark"] }] });
   expect(again.text).not.toContain("commons-21");
+}, 60_000);
+
+test("a clip starts where the sheet showed it, unless another second is named", async () => {
+  const { ffmpeg, projects, stock } = server.services;
+  const { stdout } = await ffmpeg.run(
+    "-f lavfi -i testsrc=s=320x180:r=10:d=10 -c:v libvpx -deadline realtime -f webm pipe:1".split(
+      " ",
+    ),
+  );
+  const { fetch } = stock;
+  const url = "https://upload.wikimedia.org/clip.webm";
+  stock.fetch = (async (input, init) =>
+    String(input) === url
+      ? new Response(new Uint8Array(stdout), { headers: { "content-type": "video/webm" } })
+      : fetch(input, init)) as typeof fetch;
+  const clip = page({ id: 41, name: "Bee", size: [1920, 1080] });
+  Object.assign(clip.videoinfo[0]!, {
+    ...{ mime: "video/webm", duration: 10 },
+    derivatives: [{ src: url, type: "video/webm", width: 1920, height: 1080 }],
+  });
+  const all = vi.spyOn(server.services.stock["sources"].commons, "get");
+  const known = stockSources(server.services.config).commons;
+  vi.stubGlobal("fetch", async () => Response.json({ query: { pages: [clip] } }));
+  all.mockImplementation((...asked) => known.get(...asked));
+
+  const { id: projectId } = await projects.create(ana.userId, "Clips");
+  const place = async (more: object) => {
+    const session = await EditSession.open(server.services, {
+      ...{ ownerId: ana.userId, projectId, groupId: crypto.randomUUID() },
+    });
+    const tool = agentTools(server.services).find((t) => t.name === "place_pictures")!;
+    const pictures = [{ picture: "commons-41", kind: "video", at: 0, seconds: 4, ...more }];
+    const { text } = await tool.run(session, tool.input.parse({ pictures }));
+    return { text, clips: session.doc.tracks.find((t) => t.role === "main")!.clips };
+  };
+  expect((await place({ file_from: 9.9 })).text).toContain("start it earlier");
+  const { clips } = await place({});
+  expect(clips).toMatchObject([{ type: "video", durationMs: 4000, muted: true }]);
+  expect(clips[0]!.type === "video" && clips[0]!.inMs).toBeCloseTo(3000, -2);
 }, 60_000);

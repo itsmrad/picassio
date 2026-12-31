@@ -5,8 +5,8 @@ import type { StockFile } from "./sources.ts";
 /** Which pictures suit a film, decided by code. Whether one shows what is said takes eyes. */
 
 type Shape = Pick<Canvas, "width" | "height">;
-/** Larger than this, and a picture looks soft. */
-const MOST_ENLARGED = 1.6;
+/** Larger than this, and a picture looks soft. A wide Full HD clip fills a tall frame at 1.78. */
+const MOST_ENLARGED = 1.8;
 const SMALL_WORDS = new Set(["a", "an", "the", "of", "in", "on", "at", "and", "with", "for", "to"]);
 
 const wordsOf = (text: string) =>

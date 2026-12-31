@@ -54,6 +54,8 @@ export interface Source {
 export interface Page {
   items: StockFile[];
   more: boolean;
+  /** The source was too busy to say all it has, so ask again soon. */
+  isPart?: boolean;
 }
 
 /** Wikimedia answers twenty times as often when a program says how to reach its owner. */
@@ -612,10 +614,12 @@ function commons(config: Config): Source {
       const found = await files(query, kind, page);
       if (page > 1 || (found && found.items.length >= FEW)) return found ?? NOTHING;
       const more = await inArticles(query, kind);
+      if (!found && !more.length) throw noAnswer();
       const ids = new Set(found?.items.map((item) => item.id));
       return {
         items: [...(found?.items ?? []), ...more.filter((item) => !ids.has(item.id))],
         more: found?.more ?? false,
+        isPart: !found,
       };
     },
     async get(_key, id, kind) {

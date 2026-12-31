@@ -24,6 +24,7 @@ import {
 } from "./sources.ts";
 
 const DAY_MS = 24 * 3600_000;
+const MINUTE_MS = 60_000;
 const MOST_REMEMBERED = 500;
 /** What one person may ask of a source in a day with a key that everybody shares. */
 const SHARE = { search: 100, file: 100 };
@@ -111,7 +112,7 @@ export class Stock {
       if (shared) this.count(ownerId, source, "search");
       const answer = await this.sources[source].search(key, query, kind, page);
       // Pixabay asks for this, and the others count every search.
-      found = { page: answer, until: Date.now() + DAY_MS };
+      found = { page: answer, until: Date.now() + (answer.isPart ? MINUTE_MS : DAY_MS) };
       this.remembered.delete(name);
       this.remembered.set(name, found);
       if (this.remembered.size > MOST_REMEMBERED) {
