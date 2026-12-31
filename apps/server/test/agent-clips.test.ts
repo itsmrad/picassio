@@ -147,13 +147,15 @@ test("clips are not made while the user reviews, or for more than a message may 
   const { speech, ai, jobs } = server.services;
   const reviewing = await longTalk({ propose: true });
   await expect(reviewing.use("make_clips", { file: "talk.mp4" })).rejects.toThrow("review first");
+  const waiting = await longTalk({ waitsForYes: true });
+  await expect(waiting.use("make_clips", { file: "talk.mp4" })).rejects.toThrow("waits for a yes");
   const real = speech.local;
   vi.spyOn(ai, "hasKey").mockImplementation(async (_, provider) => provider === "anthropic");
   speech.local = { model: "dear", usdPerMinute: 1, listen: vi.fn() };
   try {
     const { use, groupId, session } = await longTalk({}, false);
     const asked = use("make_clips", { file: "talk.mp4", language: "en" });
-    await expect(asked).rejects.toThrow('use "Make clips from a long video"');
+    await expect(asked).rejects.toThrow("Stopped at the limit of $1.00");
     expect(await clipsPaidIn(session, [groupId])).toEqual([]);
     expect(await jobs.newest(ana.userId, "asset.transcribe", 1)).toEqual([]);
   } finally {

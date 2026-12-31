@@ -17,10 +17,11 @@ import {
   picksToEdit,
   startClips,
 } from "../../smart/index.ts";
-import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
+import { type EditSession, mediaRun } from "../session.ts";
 import { clock } from "../time.ts";
 import { quoted, spoken } from "../view.ts";
 import { transcribe } from "./making.ts";
+import { checkLimit } from "./plan.ts";
 import { defineTool } from "./tool.ts";
 import { dollars, isUnfinished, waitFor } from "./waiting.ts";
 
@@ -93,10 +94,8 @@ export const makeClips = defineTool({
       return begun(session, name, 0, signal, request, found);
     }
     const { usd } = await estimateClips(session.services, ownerId, request);
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to use "Make clips from a long video" on the projects page.`;
-      throw new AppError(402, "too_expensive", text);
-    }
+    const what = `Clips from ${name}`;
+    await checkLimit(session, { kind: "other", count: 1, what, usd, model: "" });
     return begun(session, name, usd, signal, request);
   },
 });
@@ -110,9 +109,8 @@ async function begun(
   request: ClipsRequest,
   found?: Highlight[],
 ) {
-  const { ownerId, groupId } = session.options;
-  const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
-  const { id } = await startClips(session.services, ownerId, request, run, found);
+  const { ownerId } = session.options;
+  const { id } = await startClips(session.services, ownerId, request, session.mediaSpend, found);
   const job = await waitFor(session, id, signal);
   await session.reloadFiles();
   // Writing down the words may have cost something. Its own answer told that.
