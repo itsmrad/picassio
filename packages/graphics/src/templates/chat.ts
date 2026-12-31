@@ -43,7 +43,7 @@ function phone(s: Stage, c: Content) {
   backdrop(s, wide ? { x: s.w * 0.62, y: s.h * 0.1, w: s.w * 0.36, h: s.h * 0.85 } : undefined);
   const p = s.arrive(0, 700);
   // Wide frames show the top of a large phone: the bottom runs out of the picture.
-  const w = s.pick(760, 900, 780) * u;
+  const w = (s.phone ? 820 : s.pick(760, 900, 780)) * u;
   const x = (s.w - w) / 2;
   const top = (s.shape === "tall" ? safe.y - 40 * u : 60 * u) + (1 - p) * s.h * 0.7;
   const h = s.shape === "tall" ? safe.h + 120 * u : s.h + 200 * u;

@@ -76,6 +76,9 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
   ].map((t) => [t.id, t]),
 );
 
+/** How new graphics are laid out. Saved ones without it look as they did on the day they were made. */
+export const LAYOUT = 2;
+
 export interface GraphicSpec {
   template: string;
   variant?: string;
@@ -88,6 +91,8 @@ export interface GraphicSpec {
   seed?: number;
   /** Which of the theme's backgrounds it has. The first one if not given. Count up from scene to scene. */
   look?: number;
+  /** `LAYOUT` in a new graphic. Without it, a graphic keeps the places and sizes that it was made with. */
+  layout?: number;
   /** `none` is transparent, for graphics over footage. */
   ground?: Ground;
   /** Keeps the caption area free, for drawing and lint on their own. In a video its captions decide. */
@@ -104,6 +109,7 @@ const Spec = z.strictObject({
   beats: z.array(z.number().min(0)).max(60).optional(),
   seed: z.number().int().min(0).optional(),
   look: z.number().int().min(0).optional(),
+  layout: z.number().int().min(1).optional(),
   ground: z.enum(["base", "alt", "accent", "none"]).optional(),
   captions: z.boolean().optional(),
   speech: z
@@ -298,6 +304,7 @@ function drawInto(
     height: options.height,
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
     look: spec.look ?? 0,
+    fitted: (spec.layout ?? 1) >= 2,
     variant: chooseVariant(template, spec),
     captions: options.captions ?? spec.captions ?? false,
     rtl: readsRightToLeft(spec.content),

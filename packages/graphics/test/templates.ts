@@ -6,6 +6,7 @@ import {
   drawGraphic,
   type GraphicSpec,
   isOpaque,
+  LAYOUT,
   lintGraphic,
   parseGraphic,
   TEMPLATES,
@@ -24,6 +25,8 @@ export const SHAPES = [
   [270, 270],
 ] as const;
 const themes = Object.keys(THEMES);
+/** New graphics are laid out in the latest way, and saved ones without `layout` as they always were. */
+const LAYOUTS = [LAYOUT, undefined];
 export const context = (width: number, height: number) => {
   const canvas = createCanvas(width, height);
   return { canvas, ctx: canvas.getContext("2d") as unknown as CanvasRenderingContext2D };
@@ -40,6 +43,7 @@ function valid(template: string, variant: string, seed: number): GraphicSpec {
       ground: (["base", "alt", "accent", "none"] as const)[seed % 4],
       seed,
       look: seed,
+      layout: LAYOUTS[Math.floor(seed / 2) % 2],
     });
     if (parsed.ok) return parsed.spec;
   }
@@ -80,14 +84,15 @@ export function checkTemplates(part: number, parts: number) {
     }, 20_000);
 
     test("words stay above the captions", () => {
-      for (const variant of variants)
-        for (const [width, height] of SHAPES) {
-          const spec = { template: id, variant, theme: "riso", ...SAMPLES[id]![0]! };
-          const { ctx } = context(width, height);
-          const options = { localMs: 2900, durationMs: 4000, width, height, captions: true };
-          for (const { ink, text } of textsIn(ctx, spec, options))
-            expect(ink.y + ink.h, `${variant}: ${text}`).toBeLessThan(height * 0.772);
-        }
+      for (const layout of LAYOUTS)
+        for (const variant of variants)
+          for (const [width, height] of SHAPES) {
+            const spec = { template: id, variant, theme: "riso", layout, ...SAMPLES[id]![0]! };
+            const { ctx } = context(width, height);
+            const options = { localMs: 2900, durationMs: 4000, width, height, captions: true };
+            for (const { ink, text } of textsIn(ctx, spec, options))
+              expect(ink.y + ink.h, `${variant}: ${text}`).toBeLessThan(height * 0.772);
+          }
     });
 
     test("no part of the frame is see-through unless its ground is", () => {
@@ -123,7 +128,14 @@ export function checkTemplates(part: number, parts: number) {
       for (const sample of SAMPLES[id]!)
         for (const variant of sample.variant ? [sample.variant] : variants)
           for (const [width, height] of SHAPES.slice(0, 2)) {
-            const spec = { template: id, variant, theme: "signal", seed: 1, ...sample };
+            const spec = {
+              template: id,
+              variant,
+              theme: "signal",
+              seed: 1,
+              layout: LAYOUT,
+              ...sample,
+            };
             const { ctx } = context(width, height);
             const options = { durationMs: 7000, width, height, image: picture };
             const frames = Array.from({ length: 200 }, (_, i) => {
@@ -153,7 +165,15 @@ export function checkTemplates(part: number, parts: number) {
           for (const theme of themes) {
             const count = items?.(sample.content as never).length ?? 0;
             const beats = Array.from({ length: count }, (_, i) => 5000 + i * 2000);
-            const spec = { template: id, variant, theme, seed: 1, ...sample, beats };
+            const spec = {
+              template: id,
+              variant,
+              theme,
+              seed: 1,
+              layout: LAYOUT,
+              ...sample,
+              beats,
+            };
             const size = { width: 480, height: 270, durationMs: 20_000 };
             expect(lintGraphic(spec, size).join(), `${variant} ${theme}`).not.toMatch(/empty/);
           }
@@ -164,13 +184,15 @@ export function checkTemplates(part: number, parts: number) {
       for (const sample of SAMPLES[id]!)
         for (const variant of sample.variant ? [sample.variant] : variants)
           for (const theme of themes)
-            for (const [width, height] of SHAPES) {
-              const spec = { template: id, variant, theme, seed: 1, ...sample };
-              const parsed = parseGraphic(spec);
-              if (!parsed.ok) throw new Error(parsed.problems.join("\n"));
-              const problems = lintGraphic(parsed.spec, { width, height });
-              expect(problems, `${variant} ${theme} ${width}x${height}`).toEqual([]);
-            }
+            for (const [width, height] of SHAPES)
+              for (const layout of LAYOUTS) {
+                const spec = { template: id, variant, theme, seed: 1, layout, ...sample };
+                const parsed = parseGraphic(spec);
+                if (!parsed.ok) throw new Error(parsed.problems.join("\n"));
+                const problems = lintGraphic(parsed.spec, { width, height });
+                const where = `${variant} ${theme} ${width}x${height} layout ${layout}`;
+                expect(problems, where).toEqual([]);
+              }
     });
   });
 }

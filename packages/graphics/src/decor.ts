@@ -808,7 +808,13 @@ const ridges: Art = (s, area, quiet) => {
   const { x } = middle(area);
   if (!quiet) {
     stars(s, 0.6, colors.ink);
-    disc(s, x, h * s.pick(0.66, 0.62, 0.7), h * 0.1 * s.grow(200, 1700), colors.accent);
+    disc(
+      s,
+      x,
+      h * s.pick(0.66, s.phone ? 0.77 : 0.62, s.fitted ? 0.8 : 0.7),
+      h * 0.1 * s.grow(200, 1700),
+      colors.accent,
+    );
   }
   const rows = quiet ? 2 : 4;
   for (let row = 0; row < rows; row++) {
@@ -1304,6 +1310,9 @@ const doodles: Art = (s, area, quiet) => {
     }
   }
 };
+
+/** Runs along the whole bottom of the frame, also under words that stand beside it. */
+export const LANDSCAPES = new Set<Art>([ridges, paperSea, woods, village]);
 
 /** More artwork for each look, next to its first one in art.ts. */
 export const MORE: Record<Theme["art"], Art[]> = {

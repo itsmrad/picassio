@@ -86,7 +86,7 @@ function ring(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   const wide = s.shape === "wide";
   const [chart, names] = wide
     ? split(room, "columns", [1, 1.15], 90 * u)
-    : split(room, "rows", [1.25, 1], 40 * u);
+    : split(room, "rows", s.fitted ? (count > 3 ? [0.85, 1.2] : [1.1, 1]) : [1.25, 1], 40 * u);
   const size = Math.min(chart!.w, chart!.h);
   const cx = chart!.x + chart!.w / 2;
   const cy = chart!.y + chart!.h / 2;
@@ -192,7 +192,7 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   // Labels keep their distance from each other even when the parts are thin.
   const need = wide ? room.w / count : room.h / count;
   const places = parts.map((part, i) => ({ i, at: part.from }));
-  const least = Math.min(need, wide ? 250 * u : 122 * u);
+  const least = Math.min(need, (wide ? 250 : s.fitted ? 146 : 122) * u);
   for (let k = 1; k < count; k++)
     places[k]!.at = Math.max(places[k]!.at, places[k - 1]!.at + least);
   let limit = origin + long;
@@ -222,7 +222,7 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
       s,
       part.label,
       label!,
-      { role: "label", max: 40, min: 24, maxLines: 2, color },
+      { role: "label", max: s.fitted ? 56 : 40, min: 24, maxLines: 2, color },
       { at: Math.min(start + s.after(140), s.place(i)), enter: "fade" },
     );
     if (p <= 0) return;
@@ -232,7 +232,7 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
       figure!,
       {
         role: "title",
-        max: 92,
+        max: s.fitted && wide ? 120 : 92,
         min: 28,
         maxLines: 1,
         valign: "bottom",

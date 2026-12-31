@@ -6,7 +6,7 @@ import { clamp01, EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
 import { cue, figure, readingMs, template, words } from "../template.ts";
-import { layout, text } from "../text.ts";
+import { drawLayout, layout, type Motion, movedTo, type TextLayout, text, under } from "../text.ts";
 
 const Content = z.strictObject({
   value: figure,
@@ -35,7 +35,14 @@ const labelAt = (s: Stage, c: Content, landsAt: number) =>
   c.context ? Math.max(s.after(320), landsAt - countMs(landsAt)) : 120;
 
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
-function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
+function countUp(
+  s: Stage,
+  c: Content,
+  room: Box,
+  align: "left" | "center",
+  landsAt: number,
+  max = 420,
+): Box {
   const show = writerOf(c);
   // A time such as "12 h 25 min" stands still: "3 h 25 min" was never true.
   const start = c.from ?? (/\d/.test(c.suffix ?? "") ? c.value : 0);
@@ -44,7 +51,7 @@ function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", land
   const eased = EASE.out(p);
   const value = p >= 1 ? c.value : lerp(start, c.value, eased);
   const longest = [show(c.value), show(start)].sort((a, b) => b.length - a.length)[0]!;
-  const options = { role: "hero", align, valign: "middle", max: 420, maxLines: 1 } as const;
+  const options = { role: "hero", align, valign: "middle", max, maxLines: 1 } as const;
   const final = text(s, longest, room, options, { at: Number.POSITIVE_INFINITY });
   // Until the count begins there is nothing true to show, unless an old value is known.
   if (p <= 0 && c.from === undefined) return final.box;
@@ -108,7 +115,7 @@ export const number = template({
           : undefined,
     );
     const landsAt = landing(s);
-    const sourceHeight = c.source ? 44 * u : 0;
+    const sourceHeight = c.source ? (s.fitted ? 62 : 44) * u : 0;
     const safe = { ...s.safe, h: s.safe.h - sourceHeight };
     let words = beside
       ? { ...safe, w: safe.w * 0.62 }
@@ -132,12 +139,16 @@ export const number = template({
         {
           ...words,
           y: (dots ? safe.y + safe.h : words.y + words.h) + 8 * u,
-          h: 36 * u,
+          h: (s.fitted ? 48 : 36) * u,
         },
         { role: "caption", align, color: colors.muted, maxLines: 1 },
         { at: landsAt + s.after(500), enter: "fade" },
       );
 
+    if (s.fitted) {
+      gathered(s, c, words, align, landsAt);
+      return;
+    }
     const context = c.context ? 1 : 0;
     const old = s.variant === "change" && c.from !== undefined;
     const [top, big, label, below] = split(
@@ -189,6 +200,75 @@ export const number = template({
       );
   },
 });
+
+/** The figure as large as it can be, with everything said about it close by, as one block in the middle. */
+function gathered(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number) {
+  const { u, colors, ctx } = s;
+  // A unit in words stands under its figure, or it would make the figure small.
+  const unit = /^\s*\p{L}\D{3,}$/u.test(c.suffix ?? "") ? c.suffix!.trim() : undefined;
+  const plain = unit ? { ...c, suffix: undefined } : c;
+  const show = writerOf(plain);
+  const line1 = { align, maxLines: 1 } as const;
+  const gap = 26 * u;
+  const rule = 9 * u;
+  const count = [unit, c.from, c.context].filter((part) => part !== undefined).length + 2;
+  const share = (part: number) => ({ ...room, h: (room.h - rule - gap * count) * part });
+  const before =
+    s.variant === "change" && c.from !== undefined
+      ? layout(s, show(c.from), share(0.14), { ...line1, role: "title", color: colors.muted })
+      : null;
+  const named = unit ? layout(s, unit, share(0.1), { ...line1, role: "heading", max: 96 }) : null;
+  const label = layout(s, c.label, share(0.3), {
+    role: "heading",
+    align,
+    maxLines: 3,
+    max: s.pick(110, 100, 92),
+  });
+  const context = c.context
+    ? layout(s, c.context, share(0.18), { role: "body", align, maxLines: 3, color: colors.muted })
+    : null;
+  const others = [before, named, label, context].filter((l) => l !== null);
+  const taken = others.reduce((sum, l) => sum + l.box.h + gap, rule + gap);
+  const longest =
+    c.from !== undefined && show(c.from).length > show(c.value).length ? c.from : c.value;
+  const big = layout(
+    s,
+    show(longest),
+    { ...room, h: room.h - taken },
+    { ...line1, role: "hero", max: 560 },
+  );
+  let y = room.y + Math.max(0, room.h - taken - big.box.h) / 2;
+  const place = (l: TextLayout, motion: Motion) => {
+    const { box } = drawLayout(s, movedTo(l, y), motion);
+    y += box.h + gap;
+    return box;
+  };
+  if (before) {
+    const box = place(before, { at: 60 });
+    line(
+      s,
+      [
+        { x: box.x - 16 * u, y: box.y + box.h * 0.6 },
+        { x: box.x + box.w + 16 * u, y: box.y + box.h * 0.44 },
+      ],
+      { color: colors.accent, width: 11 * u, progress: s.grow(landsAt - 700, 300) },
+    );
+  }
+  const box = countUp(s, plain, { ...room, y, h: big.box.h }, align, landsAt, big.size / u);
+  y = under(s, movedTo(big, y)) + (named ? 34 : 20) * u;
+  if (named) place(named, { at: landsAt, enter: "fade" });
+  // A pale rule holds the place of the figure, and turns dark as it lands.
+  for (const [p, color] of [
+    [s.grow(120, 520), mix(colors.bg, colors.ink, 0.2)],
+    [s.grow(landsAt - 40, 520), colors.ink],
+  ] as const) {
+    const x = box.x + (align === "center" ? (box.w * (1 - p)) / 2 : 0);
+    fillBox(ctx, { x, y, w: box.w * p, h: rule }, color);
+  }
+  y = Math.max(y + rule + gap, box.y + box.h);
+  place(label, { at: labelAt(s, c, landsAt), enter: "mask" });
+  if (context) place(context, { at: 120, enter: "fade" });
+}
 
 /** When the count is done: with its word, and early enough to be read. */
 const landing = (s: Stage) =>

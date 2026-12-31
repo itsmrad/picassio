@@ -10,6 +10,7 @@ import {
   cuesOf,
   describeTemplates,
   type GraphicSpec,
+  LAYOUT,
   lintGraphic,
   parseGraphic,
   TEMPLATES,
@@ -94,7 +95,8 @@ export const graphic = defineTool({
     const template = known(id);
     const files = new Map<string, Asset>();
     const captions = doc.tracks.some((t) => t.role === "captions" && t.clips.length > 0);
-    const { beats, ...kept } = before?.template === id ? before : ({} as Partial<GraphicSpec>);
+    const { beats, ...kept } =
+      before?.template === id ? before : ({ layout: LAYOUT } as Partial<GraphicSpec>);
     const parsed = parseGraphic({
       ...kept,
       template: id,

@@ -53,7 +53,7 @@ function tag(
     role: "heading",
     max: 68,
     min: 34,
-    maxLines: 1,
+    maxLines: s.fitted && s.shape !== "wide" ? 2 : 1,
     align: side,
     keepAlign: true,
     valign: "middle",
@@ -96,7 +96,10 @@ function wipe(s: Stage, c: Content) {
     ctx.restore();
   }
   const row = { ...safe, y: safe.y + safe.h - 110 * u, h: 110 * u };
-  if (finish < 0.6) tag(s, c.before.label, row, "right", s.after(250), false);
+  // Two long names have no room beside each other in a narrow frame, so the first stands above.
+  const long = c.before.label.length + c.after.label.length > 20;
+  const above = s.fitted && s.shape !== "wide" && long ? { ...row, y: row.y - 124 * u } : row;
+  if (finish < 0.6) tag(s, c.before.label, above, "right", s.after(250), false);
   if (p > 0.55) tag(s, c.after.label, row, "left", from + first * 0.57, true);
   if (p > 0 && x < s.w) {
     line(

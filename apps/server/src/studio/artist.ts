@@ -2,6 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import {
   describeTemplates,
   type GraphicSpec,
+  LAYOUT,
   lintGraphic,
   parseGraphic,
   type SpokenWord,
@@ -289,6 +290,7 @@ export function plainTitle(
     theme: drawing.theme,
     content: { title: scene.headline },
     captions: drawing.captions,
+    layout: LAYOUT,
   };
 }
 
@@ -312,6 +314,7 @@ function checkScene(
       language,
     ),
     captions,
+    layout: LAYOUT,
     seed: plan.scenes.indexOf(scene),
   });
   if (!parsed.ok) return { wrong: parsed.problems, small: [] };

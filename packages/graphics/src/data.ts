@@ -105,20 +105,28 @@ export function partColors(s: Stage, count: number): string[] {
 /** The sentence a chart proves, and where its numbers come from. Returns the space left for marks. */
 export function chartFrame(s: Stage, title: string, source: string | undefined): Box {
   const { safe, u, colors } = s;
-  const head = safe.h * s.pick(0.2, 0.19, 0.2);
-  const foot = source ? 50 * u : 0;
-  text(
+  const room = { ...safe, h: safe.h * s.pick(0.2, s.fitted ? 0.24 : 0.19, s.fitted ? 0.24 : 0.2) };
+  const foot = source ? (s.fitted ? 60 : 50) * u : 0;
+  const drawn = text(
     s,
     title,
-    { ...safe, h: head },
-    { role: "title", max: s.pick(84, 84, 70), min: 40, maxLines: s.pick(2, 3, 3), valign: "top" },
+    room,
+    {
+      role: "title",
+      max: s.fitted ? s.pick(100, 92, 88) : s.pick(84, 84, 70),
+      min: 40,
+      maxLines: s.pick(2, 3, 3),
+      valign: "top",
+    },
     { at: 60 },
   );
+  // A short finding leaves its room to the chart.
+  const head = s.fitted ? drawn.box.h : room.h;
   if (source)
     text(
       s,
       source,
-      { ...safe, y: safe.y + safe.h - 40 * u, h: 40 * u },
+      { ...safe, y: safe.y + safe.h - 40 * u, h: (s.fitted ? 46 : 40) * u },
       {
         role: "caption",
         maxLines: 1,
@@ -128,7 +136,7 @@ export function chartFrame(s: Stage, title: string, source: string | undefined):
       },
       { at: s.after(700), enter: "fade" },
     );
-  const top = safe.y + head + 34 * u;
+  const top = safe.y + head + (s.fitted ? 48 : 34) * u;
   return { x: safe.x, y: top, w: safe.w, h: safe.y + safe.h - foot - top };
 }
 

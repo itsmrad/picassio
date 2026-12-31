@@ -5,7 +5,7 @@ import { EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line } from "../shapes.ts";
 import { inset, type Stage, split } from "../stage.ts";
 import { readingMs, template, words } from "../template.ts";
-import { text } from "../text.ts";
+import { drawLayout, layout, type Motion, stacked, type TextLayout, text } from "../text.ts";
 
 const Content = z
   .strictObject({
@@ -51,7 +51,7 @@ function shutter(s: Stage, c: Content) {
   const { safe, u, ctx } = s;
   backdrop(s);
   const lift = EASE.inOut(s.progress(680, 620));
-  const strip = s.pick(0.3, 0.32, 0.32) * s.h;
+  const strip = s.pick(0.3, s.phone ? 0.34 : 0.32, 0.32) * s.h;
   const height = lerp(s.h, strip, lift);
   const front = s.on(s.ground === "accent" ? "base" : "accent");
   const words = { x: safe.x, y: strip + 50 * u, w: safe.w, h: safe.y + safe.h - strip - 50 * u };
@@ -62,7 +62,7 @@ function shutter(s: Stage, c: Content) {
     head!,
     {
       role: "hero",
-      max: s.pick(190, 170, 150),
+      max: s.fitted ? s.pick(260, 230, 210) : s.pick(190, 170, 150),
       min: 72,
       maxLines: 4,
       valign: c.note ? "bottom" : "middle",
@@ -80,12 +80,14 @@ function shutter(s: Stage, c: Content) {
   fillBox(ctx, { x: 0, y: 0, w: s.w, h: height }, front.colors.bg);
   // The number shrinks with the shutter and ends at its left.
   const pad = lerp(safe.y, 34 * u, lift);
-  const digits = {
-    x: safe.x,
-    y: s.shape === "tall" ? lerp(safe.y, strip * 0.3, lift) : pad,
-    w: safe.w,
-    h: s.shape === "tall" ? lerp(safe.h, strip * 0.62, lift) : height - pad * 2,
-  };
+  const digits = s.phone
+    ? { ...safe, h: lerp(safe.h, strip - safe.y - 24 * u, lift) }
+    : {
+        x: safe.x,
+        y: s.shape === "tall" ? lerp(safe.y, strip * 0.3, lift) : pad,
+        w: safe.w,
+        h: s.shape === "tall" ? lerp(safe.h, strip * 0.62, lift) : height - pad * 2,
+      };
   ctx.save();
   text(
     front,
@@ -103,11 +105,12 @@ function shutter(s: Stage, c: Content) {
   ctx.restore();
   // The other chapters, as marks on the right of the strip.
   const count = c.of ?? 0;
+  const apart = s.phone ? Math.min(44 * u, (safe.w * 0.56) / count) : 44 * u;
   for (let i = 0; i < count; i++) {
     const shown = s.arrive(s.after(1150 + i * 50), 360);
     const color =
       i === c.number - 1 ? front.colors.ink : mix(front.colors.bg, front.colors.ink, 0.28);
-    const x = safe.x + safe.w - (count - i - 0.5) * 44 * u;
+    const x = safe.x + safe.w - (count - i - 0.5) * apart;
     fillBox(
       ctx,
       { x: x - 9 * u, y: digits.y + digits.h / 2 - 34 * u * shown, w: 18 * u, h: 68 * u * shown },
@@ -122,7 +125,7 @@ function beside(s: Stage, c: Content) {
   const front = s.on(s.ground === "accent" ? "alt" : "accent");
   const wide = s.shape === "wide";
   const slide = s.grow(0, 720);
-  const size = wide ? s.w * 0.4 : s.h * 0.4;
+  const size = wide ? s.w * 0.4 : s.h * (s.phone ? 0.34 : 0.4);
   const block = wide
     ? { x: 0, y: s.h * (1 - slide), w: size, h: s.h }
     : { x: -s.w * (1 - slide), y: 0, w: s.w, h: size };
@@ -131,7 +134,11 @@ function beside(s: Stage, c: Content) {
     front,
     String(c.number),
     wide
-      ? inset({ x: 0, y: 0, w: size, h: s.captions ? safe.y + safe.h : s.h }, 50 * u)
+      ? inset(
+          { x: 0, y: 0, w: size, h: s.captions ? safe.y + safe.h : s.h },
+          s.fitted ? safe.x : 50 * u,
+          50 * u,
+        )
       : { x: safe.x, y: safe.y, w: safe.w, h: size - safe.y },
     {
       role: "hero",
@@ -153,7 +160,7 @@ function beside(s: Stage, c: Content) {
     head!,
     {
       role: "title",
-      max: s.pick(140, 150, 120),
+      max: s.fitted ? s.pick(190, 190, 170) : s.pick(140, 150, 120),
       maxLines: 4,
       valign: wide && c.note ? "bottom" : wide ? "middle" : "top",
     },
@@ -227,6 +234,40 @@ function track(s: Stage, c: Content, count: number) {
   // The words set off while the line is still moving: the frame is not to stand empty.
   const land = s.after(560);
   const [label, title, note] = split(body!, "rows", [0.17, 1, c.note ? 0.4 : 0.001], 20 * u);
+  if (s.fitted) {
+    const words: [TextLayout, Motion][] = [
+      [
+        layout(s, `${c.number} / ${count}`, label!, {
+          role: "heading",
+          maxLines: 1,
+          color: colors.accentText,
+        }),
+        { at: land, enter: "mask" },
+      ],
+      [
+        layout(s, c.title, title!, {
+          role: "hero",
+          max: s.pick(260, 230, 210),
+          min: 72,
+          maxLines: 4,
+        }),
+        { at: land + s.after(120) },
+      ],
+    ];
+    if (c.note)
+      words.push([
+        layout(s, c.note, note!, { role: "body", maxLines: 3, color: colors.muted }),
+        { at: land + s.after(520), enter: "fade" },
+      ]);
+    stacked(
+      words.map(([l]) => l),
+      body!,
+      24 * u,
+    ).forEach((l, i) => {
+      drawLayout(s, l, words[i]![1]);
+    });
+    return;
+  }
   text(
     s,
     `${c.number} / ${count}`,

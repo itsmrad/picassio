@@ -91,12 +91,15 @@ export const title = template({
     const { safe, u } = s;
     if (s.variant === "poster" && !s.overlay) {
       backdrop(s);
-      const block = stack(s, c, safe, "center", s.pick(250, 230, 220));
+      const block = stack(s, c, safe, "center", s.fitted ? 400 : s.pick(250, 230, 220));
       drawStack(s, block, safe.y + (safe.h - block.height) / 2, true);
       return;
     }
     if (s.variant === "plate" || s.overlay) {
-      const art = { x: s.w * 0.1, y: s.h * 0.04, w: s.w * 0.8, h: s.h * s.pick(0.96, 0.62, 0.7) };
+      const art = {
+        ...{ x: s.w * 0.1, y: s.h * 0.04, w: s.w * 0.8 },
+        h: s.h * s.pick(0.96, s.phone ? 0.44 : 0.62, 0.7),
+      };
       backdrop(s, art, s.image(c.image));
       // Over its own artwork the block takes the other ground, so that its edge shows.
       const front = s.overlay || c.image ? s : s.on(s.ground === "alt" ? "base" : "alt");
@@ -105,31 +108,32 @@ export const title = template({
       const block = stack(
         front,
         c,
-        inset({ ...room, h: safe.h * 0.62 }, pad),
+        inset({ ...room, h: safe.h * (s.phone ? 0.8 : 0.62) }, pad),
         "left",
-        s.pick(120, 118),
+        s.fitted ? 210 : s.pick(120, 118),
       );
       const top = safe.y + safe.h - block.height - pad * 2;
-      plate(front, room.x + room.w, top, safe.y + safe.h);
+      plate(front, room.x + room.w, top, safe.y + safe.h, s.fitted && !s.overlay && !c.image);
       drawStack(front, block, top + pad, false);
       return;
     }
     const wide = s.shape === "wide";
     const text = wide
       ? { ...safe, w: safe.w * 0.56 }
-      : { ...safe, h: safe.h * s.pick(1, 0.6, 0.5) };
+      : { ...safe, h: safe.h * (s.phone ? 1 : s.pick(1, 0.6, s.fitted ? 0.62 : 0.5)) };
     backdrop(
       s,
       wide
         ? { x: s.w * 0.62, y: s.h * 0.14, w: s.w * 0.36, h: s.h * 0.86 }
         : {
             x: s.w * 0.08,
-            y: s.h * s.pick(0, 0.58, 0.66),
+            y: s.h * s.pick(0, s.phone ? 0.68 : 0.58, 0.66),
             w: s.w * 0.84,
-            h: s.h * s.pick(0, 0.42, 0.34),
+            h: s.h * s.pick(0, s.phone ? 0.32 : 0.42, 0.34),
           },
     );
-    const block = stack(s, c, text, "left", s.pick(150, 150, 130));
-    drawStack(s, block, wide ? text.y + (text.h - block.height) / 2 : text.y + 30 * u, true);
+    const block = stack(s, c, text, "left", s.fitted ? 290 : s.pick(150, 150, 130));
+    const middle = text.y + (text.h - block.height) / 2;
+    drawStack(s, block, wide || s.fitted ? middle : text.y + 30 * u, true);
   },
 });

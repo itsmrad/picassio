@@ -93,17 +93,20 @@ function stack(s: Stage, c: Content) {
     role: "hero",
     max: 460,
     min: 60,
-    maxLines: s.pick(1, 2, 1),
+    maxLines: s.fitted && s.shape !== "wide" ? (count > 3 ? 1 : 2) : s.pick(1, 2, 1),
     align: "left",
   } as const;
   const natural = c.phrases.map((phrase) =>
     layout(s, phrase.text, { ...safe, h: safe.h * s.pick(0.62, 0.4, 0.5) }, options),
   );
-  const total = natural.reduce((sum, l) => sum + l.box.h, 0) + gap * (count - 1);
+  // The tail of a "p" stays clear of the band under the last piece.
+  const tail = s.fitted && count > 1 ? (natural.at(-2)!.size ?? 0) * 0.14 : 0;
+  const total = natural.reduce((sum, l) => sum + l.box.h, 0) + gap * (count - 1) + tail;
   const shrink = Math.min(1, safe.h / total);
   let y = safe.y + (safe.h - total * shrink) / 2;
   natural.forEach((l, i) => {
     const h = l.box.h * shrink;
+    if (i === count - 1) y += tail * shrink;
     const box = { x: safe.x, y, w: safe.w, h };
     y += h + gap * shrink;
     const at = s.beat(i, count, 0);
@@ -114,7 +117,12 @@ function stack(s: Stage, c: Content) {
     if (plate)
       fillBox(
         s.ctx,
-        { x: 0, y: box.y - gap / 2, w: s.w * s.grow(at, 340), h: h * 1.08 + gap },
+        {
+          x: 0,
+          y: box.y - gap / 2,
+          w: s.w * s.grow(at, 340),
+          h: h * (s.fitted ? 1.14 : 1.08) + gap,
+        },
         colors.accent,
       );
     drawLayout(

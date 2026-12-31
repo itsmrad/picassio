@@ -9,6 +9,7 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
+    "shapes": "tsx scripts/every-shape.ts",
     "sheets": "tsx scripts/sheets.ts",
     "speed": "tsx scripts/speed.ts"
   },

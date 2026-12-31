@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { mix } from "../color.ts";
+import { commonSize } from "../data.ts";
 import { badge, Icon } from "../icons.ts";
 import { curvePoints, line, panel } from "../shapes.ts";
 import { inset, type Stage, split } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
-import { text } from "../text.ts";
+import { type TextOptions, text } from "../text.ts";
 
 const Content = z.strictObject({
   center: z.strictObject({ text: words(40), icon: Icon.optional(), cue }),
@@ -63,6 +64,25 @@ function lines(s: Stage, c: Content) {
   const hub = wide
     ? { x: inward ? center.x : center.x + center.w, y: center.y + center.h / 2 }
     : { x: center.x + center.w / 2, y: inward ? center.y : center.y + center.h };
+  const iconRadius = Math.min(rows[0]!.h * 0.32, 66 * u);
+  const cardWidth = wide ? parts.w : parts.w * 0.94;
+  const lead = (i: number) => (c.parts[i]!.icon ? 28 * u + iconRadius * 2 + 28 * u : 34 * u);
+  const said: TextOptions = {
+    role: "body",
+    max: s.pick(56, 54, 48),
+    weight: 600,
+    valign: "middle",
+    maxLines: 3,
+  };
+  if (s.fitted)
+    said.max = commonSize(
+      s,
+      c.parts.map((part, i) => [
+        part.text,
+        { ...rows[i]!, w: cardWidth - lead(i) - 24 * u, h: rows[i]!.h - 20 * u },
+      ]),
+      { ...said, max: s.pick(110, 96, 84) },
+    );
   rows.forEach((row, i) => {
     const at = s.beat(i, beats);
     // In tall frames cards step sideways, which leaves the lines a clear way down.
@@ -108,31 +128,24 @@ function lines(s: Stage, c: Content) {
     });
     if (s.t < at) return;
     const focus = s.attention(i, beats);
-    const width = wide ? row.w : row.w * 0.94;
+    const width = cardWidth;
     const grown = s.arrive(at, 440);
     const from = wide === inward ? -1 : 1;
     const card = { x: row.x + from * (1 - grown) * 70 * u, y: row.y, w: width, h: row.h };
     panel(s, card, colors.surface);
     const part = c.parts[i]!;
-    const radius = Math.min(row.h * 0.32, 66 * u);
-    let left = 34 * u;
-    if (part.icon) {
-      badge(s, part.icon, { x: card.x + 28 * u + radius, y: row.y + row.h / 2 }, radius, {
+    const left = lead(i);
+    if (part.icon)
+      badge(s, part.icon, { x: card.x + 28 * u + iconRadius, y: row.y + row.h / 2 }, iconRadius, {
         from: at + 60,
         fill: mix(colors.muted, colors.accent, focus),
       });
-      left = 28 * u + radius * 2 + 28 * u;
-    }
     text(
       s,
       part.text,
       { x: card.x + left, y: row.y + 10 * u, w: width - left - 24 * u, h: row.h - 20 * u },
       {
-        role: "body",
-        max: s.pick(56, 54, 48),
-        weight: 600,
-        valign: "middle",
-        maxLines: 3,
+        ...said,
         color: mix(colors.muted, colors.ink, focus),
         on: colors.surface,
       },
@@ -174,7 +187,7 @@ function lines(s: Stage, c: Content) {
     words,
     {
       role: "title",
-      max: s.pick(116, 104, 80),
+      max: s.fitted ? s.pick(200, 150, 130) : s.pick(116, 104, 80),
       min: 44,
       maxLines: 4,
       valign: "middle",
