@@ -38,6 +38,7 @@ export function agentTools(_services: Services): AgentTool[] {
     cleanVoice,
     projectSettings,
     reframe,
+    talkingVideo,
     markers,
     showPlan,
     generateMedia,
@@ -45,7 +46,6 @@ export function agentTools(_services: Services): AgentTool[] {
     progress,
     exportVideo,
     undo,
-    talkingVideo,
   ];
 }
 

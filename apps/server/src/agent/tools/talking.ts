@@ -18,7 +18,7 @@ import {
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../../errors.ts";
-import { loudnessOf } from "../../smart/highlights.ts";
+import { loudness } from "../../smart/highlights.ts";
 import { SMART_EDITS } from "../../smart/index.ts";
 import { lookAt, SIGHTS_PER_SECOND } from "../../smart/look.ts";
 import { sourceRange } from "../../smart/reframe.ts";
@@ -171,14 +171,14 @@ export const talkingVideo = defineTool({
 });
 
 async function listen(session: EditSession, signal = new AbortController().signal) {
-  const loudness: Loudness = new Map();
+  const heard: Loudness = new Map();
   for (const clip of mainTrack(session)) {
-    if (!("assetId" in clip) || loudness.has(clip.assetId)) continue;
+    if (!("assetId" in clip) || heard.has(clip.assetId)) continue;
     const asset = session.library.find((a) => a.id === clip.assetId);
-    const peaks = asset && (await loudnessOf(session.services, asset, signal));
-    if (peaks) loudness.set(clip.assetId, peaks);
+    const peaks = asset && (await loudness(session.services, asset, signal));
+    if (peaks) heard.set(clip.assetId, peaks);
   }
-  return loudness;
+  return heard;
 }
 
 /** Where the face usually is in each recording. `reframe` has looked already, so this is quick. */

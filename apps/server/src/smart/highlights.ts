@@ -231,7 +231,7 @@ export async function findHighlights(
   const durationMs = asset.durationMs!;
   // Not the project of the file, which may be one that this person cannot see.
   const { ownerId, projectId, id: jobId, workerId } = job;
-  const peaks = await loudnessOf(services, asset, signal);
+  const peaks = await loudness(services, asset, signal);
   const lines = sentences(asset.transcript!.words);
   if (!lines.length) throw new PermanentError(NOTHING_FOUND);
   const { about } = wishes;
@@ -423,7 +423,7 @@ function quietest(ms: number, from: number, to: number, peaks?: Uint8Array): num
 }
 
 /** The waveform of a file, when it has one. */
-export async function loudnessOf({ storage }: Services, asset: Asset, signal: AbortSignal) {
+export async function loudness({ storage }: Services, asset: Asset, signal: AbortSignal) {
   if (!asset.files.peaks) return undefined;
   const chunks: Buffer[] = [];
   for await (const chunk of storage.read(asset.files.peaks)) {
