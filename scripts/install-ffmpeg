@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Installs the FFmpeg that Picassio is tested with: scripts/install-ffmpeg [folder]
+# Installs the FFmpeg that Picassio is tested with: scripts/install-ffmpeg [folder] [shared]
+#
+# shared: both programs use the same libraries, in <folder>/../lib. It takes half the space (Linux only).
 #
 # FFmpeg 9.1 from https://github.com/BtbN/FFmpeg-Builds. Builds from the last day of a month are kept
 # for two years. This build includes x264, so it is GPL-3.0. Picassio only runs it as a separate
@@ -7,15 +9,22 @@
 set -euo pipefail
 
 folder="${1:-$HOME/.cache/picassio/bin}"
+kind="gpl${2:+-$2}"
 tag=autobuild-2026-11-30-12-45
 version=n9.1-7-gb19b76de55
-case "$(uname -s)-$(uname -m)" in
+case "$(uname -s)-$(uname -m)${2:+-$2}" in
   Linux-x86_64)
     platform=linux64
     sha256=1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173 ;;
   Linux-aarch64)
     platform=linuxarm64
     sha256=4d1269102e02fc809d6564c8c914b955e8210c7cda4a0ae6abaa8601a6388c0f ;;
+  Linux-x86_64-shared)
+    platform=linux64
+    sha256=85073619134aceab23f39b27e60fc7fed27a59e15b40ad12555b172bf4b595a5 ;;
+  Linux-aarch64-shared)
+    platform=linuxarm64
+    sha256=f7eafbd3f87f37ebf07e4185c1e69132476eb9f9640d36873f999307ad0be32a ;;
   Darwin-*)
     # No published macOS build has rubberband, so this one is Homebrew's: it checks the download, but
     # the version is the newest it has. The plain "ffmpeg" there lacks zimg and rubberband.
@@ -37,7 +46,7 @@ case "$(uname -s)-$(uname -m)" in
     exit 1 ;;
 esac
 
-name="ffmpeg-$version-$platform-gpl-9.1"
+name="ffmpeg-$version-$platform-$kind-9.1"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 curl --fail --location --silent --show-error -o "$work/ffmpeg.tar.xz" \
@@ -45,6 +54,7 @@ curl --fail --location --silent --show-error -o "$work/ffmpeg.tar.xz" \
 echo "$sha256  $work/ffmpeg.tar.xz" | sha256sum --check --quiet
 tar -xf "$work/ffmpeg.tar.xz" -C "$work"
 mkdir -p "$folder"
+[ -z "${2:-}" ] || cp -P "$work/$name"/lib/*.so.* "$folder/../lib/"
 for program in ffmpeg ffprobe; do
   # Moved into place, so a program that is running now keeps its old file.
   cp "$work/$name/bin/$program" "$folder/$program.new"
