@@ -57,6 +57,8 @@ export interface HandlerOptions {
    * the new status only afterwards, so use the job given here, not the row in the database.
    */
   stopped?: (job: Job) => Promise<void>;
+  /** Runs when someone lets a job run again, before any worker can take it. */
+  retried?: (job: Job, tx: Tx) => Promise<void>;
 }
 
 export interface EnqueueInput {
@@ -350,7 +352,7 @@ export class Jobs {
     const [job] = await this.db.transaction(async (tx) => {
       await this.checkAsker(type, tx);
       if (projectId) await requireRight(tx, ownerId, projectId, "edit");
-      return tx
+      const rows = await tx
         .update(jobs)
         .set({
           status: "queued",
@@ -365,6 +367,8 @@ export class Jobs {
         })
         .where(and(eq(jobs.id, jobId), sql`${jobs.status} in ('failed', 'cancelled')`))
         .returning();
+      if (rows[0]) await this.handlers.get(type)?.retried?.(rows[0], tx);
+      return rows;
     });
     if (!job)
       throw new AppError(409, "not_failed", "Only failed or cancelled jobs can be retried.");

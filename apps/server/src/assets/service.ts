@@ -183,8 +183,8 @@ export class Assets {
   }
 
   /** For the queue, which tidies up after a person who may have left the project meanwhile. */
-  async forCleanUp(assetId: string): Promise<Asset | undefined> {
-    const [asset] = await this.db.select().from(assets).where(eq(assets.id, assetId));
+  async forCleanUp(assetId: string, db: Db | Tx = this.db): Promise<Asset | undefined> {
+    const [asset] = await db.select().from(assets).where(eq(assets.id, assetId));
     return asset;
   }
 

@@ -1,11 +1,12 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fetchLink, LINK_JOB, linkStopped } from "../assets/from-link.ts";
+import type { Tx } from "../db/client.ts";
 import { GoOnAs, type Job, type JobContext } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { exportStopped, forgetSnapshots, forgetUnasked, runExport } from "./export.ts";
 import { findChip } from "./hardware.ts";
-import { FILM_MS, ingestStopped, makePreviews, makeReady } from "./ingest.ts";
+import { FILM_MS, ingestAgain, ingestStopped, makePreviews, makeReady } from "./ingest.ts";
 
 const PREVIEWS = "asset.ingest.previews";
 const FILM = "asset.ingest.film";
@@ -15,7 +16,10 @@ export function registerMediaJobs(services: Services) {
   const { jobs, config, log, ffmpeg } = services;
   const chip = findChip(ffmpeg, config.HARDWARE_ENCODING);
   chip.then((encoder) => log.info({ encoder }, "hardware video encoder"));
-  const stopped = (job: Job) => ingestStopped(services, job);
+  const ends = {
+    stopped: (job: Job) => ingestStopped(services, job),
+    retried: (job: Job, tx: Tx) => ingestAgain(services, job, tx),
+  };
   const resultOf = ({ job }: JobContext) => ({ assetId: job.payload.assetId });
   const previews = async (context: JobContext) => {
     const { limitMs } = context.job.payload as { limitMs: number };
@@ -30,13 +34,13 @@ export function registerMediaJobs(services: Services) {
       return new GoOnAs(durationMs > FILM_MS ? FILM : PREVIEWS, { limitMs });
     },
     // Takes seconds, and people wait for it before they can begin.
-    { places: 4, perPerson: 2, stopped },
+    { places: 4, perPerson: 2, ...ends },
   );
-  jobs.handle(PREVIEWS, previews, { perPerson: 2, stopped });
+  jobs.handle(PREVIEWS, previews, { perPerson: 2, ...ends });
   // These take many minutes. A short file, or an export, must not wait behind them, and gets the
   // larger share of the machine.
   const films = Math.ceil(config.WORKER_CONCURRENCY / 2);
-  jobs.handle(FILM, previews, { places: films, perPerson: 2, stopped });
+  jobs.handle(FILM, previews, { places: films, perPerson: 2, ...ends });
   jobs.handle(LINK_JOB, (context) => fetchLink(services, context), {
     ...{ waits: true, perPerson: 2 },
     stopped: (job) => linkStopped(services, job),
