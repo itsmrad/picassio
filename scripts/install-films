@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Builds the locked container that films are made in: scripts/install-films
 #
-# It takes about 5 minutes and 1.5 GB, once for each version of apps/server/films/image. Everything in it
+# It takes about 5 minutes and 1.5 GB, again when apps/server/films/image changes. Everything in it
 # is downloaded here, so nobody hands out FFmpeg or the browser. Needs Docker, or FILMS_DOCKER.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 docker=${FILMS_DOCKER:-docker}
 command -v "$docker" >/dev/null || { echo "Install Docker first: https://docs.docker.com/get-docker/" >&2; exit 1; }
-version=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' apps/server/films/image/package.json)
-"$docker" build --file apps/server/films/image/Dockerfile --tag "picassio-films:$version" .
+name=$(node -e 'import("./apps/server/src/films/image-name.ts").then(async (m) => console.log(await m.imageName()))')
+"$docker" build --file apps/server/films/image/Dockerfile --tag "$name" .
 echo "Films can be made now."

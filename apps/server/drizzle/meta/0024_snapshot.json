@@ -1,5 +1,5 @@
 {
-  "id": "73022539-4e9d-44a2-ae6b-93034f10929c",
+  "id": "f60db2d8-9378-4a0b-87cc-d2c78425094a",
   "prevId": "7bfd9db7-c3af-4b32-8009-e4aeb96edeec",
   "version": "7",
   "dialect": "postgresql",
@@ -1362,6 +1362,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "moved": {
+          "name": "moved",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",

@@ -7,13 +7,21 @@ import { promisify } from "node:util";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { loadConfig } from "../src/env.ts";
+import { imageName } from "../src/films/image-name.ts";
 import { filesOf } from "../src/films/index-page.ts";
-import { besideEachOther, filmShot, imageFile, lookAtShot } from "../src/films/locked.ts";
+import {
+  besideEachOther,
+  filmShot,
+  imageFile,
+  labelOf,
+  lookAtShot,
+  removeLeft,
+} from "../src/films/locked.ts";
 import { drawingTime, missingIn, problemsIn } from "../src/films/report.ts";
 import { until } from "./helpers.ts";
 
 const IMAGE = join(import.meta.dirname, "../films/image");
-const NAME = `picassio-films:${JSON.parse(readFileSync(join(IMAGE, "package.json"), "utf8")).version}`;
+const NAME = await imageName();
 
 test("the film image gets only what was chosen, and no GSAP", () => {
   const lock = readFileSync(join(IMAGE, "bun.lock"), "utf8");
@@ -232,6 +240,23 @@ fetch(url).then((r) => r.text()).then((x) => console.error("PROBE " + (/root:|HO
     expect(await imageFile(needs, "../../proc/net/dev")).not.toMatch(/eth|ens/);
   });
 
+  test("a container of a server that crashed is removed when the server starts again", async () => {
+    const asCrashed = [
+      "--detach",
+      "--rm",
+      "--label",
+      labelOf(config),
+      "--name",
+      `${folder.split("/").at(-1)}`,
+    ];
+    await docker("run", ...asCrashed, "--network", "none", "--entrypoint", "sleep", NAME, "60");
+    const here = async () =>
+      (await docker("ps", "--filter", `label=${labelOf(config)}`, "--format", "{{.Names}}")).trim();
+    expect(await here()).not.toBe("");
+    await removeLeft(needs);
+    expect(await here()).toBe("");
+  });
+
   test("everything in the image is on the list of licences, and GSAP is not there", async () => {
     // Every package.json of a package on the whole disk, also of those that nobody meant to bring.
     const list = `const fs = require("fs"), all = [];
@@ -260,6 +285,9 @@ walk("/"); console.log(JSON.stringify(all));`;
     const find = `find / -xdev \\( -iname 'gsap*.min.js' -o -iname 'gsap@*' -o -iname 'gsap' -o -iname 'MotionPathPlugin*' -o -iname 'CustomEase*' -o -path '*hyperframes/dist/studio' \\) 2>/dev/null
 grep -rlE 'Copyright.{0,40}GreenSock' /opt/films 2>/dev/null; true`;
     expect(await inImage("sh", "-c", find)).toBe("");
+    // No program there gives anybody more rights.
+    const more = "find / -xdev -type f -perm /6000 2>/dev/null; true";
+    expect(await inImage("sh", "-c", more)).toBe("");
   });
 
   test("a shot that nobody waits for any more is stopped", async () => {

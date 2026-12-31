@@ -1,7 +1,7 @@
 {
   "name": "picassio-films",
   "private": true,
-  "version": "1.0.0-first-run",
+  "version": "1.0.0",
   "dependencies": {
     "animejs": "5.1.0",
     "hyperframes": "0.10.84",

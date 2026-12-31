@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Clip, clipEnd } from "@picassio/core";
@@ -7,6 +7,8 @@ import { actAs } from "../src/access/current.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools, type ToolResult } from "../src/agent/tools/index.ts";
 import { registerFilmJobs } from "../src/films/job.ts";
+import { labelOf, removeLeft } from "../src/films/locked.ts";
+import { listFilms } from "../src/films/store.ts";
 import { secondsLeft, timeToFilm } from "../src/films/time.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
@@ -19,6 +21,8 @@ let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
 const folder = mkdtempSync(join(tmpdir(), "picassio-test-docker-"));
 const log = join(folder, "log");
+/** While this file is there, nothing in a container gets done. */
+const hold = join(folder, "hold");
 
 beforeAll(async () => {
   server = await testServer({ FILMS_DOCKER: DOCKER });
@@ -30,7 +34,9 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.unstubAllEnvs();
   vi.stubEnv("FAKE_DOCKER_LOG", log);
+  vi.stubEnv("FAKE_DOCKER_HOLD", hold);
   rmSync(log, { force: true });
+  rmSync(hold, { force: true });
   server.services.config.FILMS_DOCKER = DOCKER;
 });
 afterAll(async () => {
@@ -40,10 +46,13 @@ afterAll(async () => {
 });
 
 /** How many shots were filmed since the test began. */
-const timesFilmed = () =>
-  readFileSync(log, "utf8")
-    .split("\n")
-    .filter((line) => line.includes('"film"')).length;
+const timesFilmed = () => used('"film"');
+const used = (what: string) =>
+  existsSync(log)
+    ? readFileSync(log, "utf8")
+        .split("\n")
+        .filter((line) => line.includes(what)).length
+    : 0;
 
 const newProject = async () => (await server.services.projects.create(ownerId, "Sea")).id;
 
@@ -132,7 +141,7 @@ test("a film gets from its lines to the timeline, with its shots in order and it
   await run("film_write", { shots: SHOTS.map(({ id, page }) => ({ id, page })) });
   await expect(run("film_render")).rejects.toThrow("You have not seen these as they are now");
   const seen = await run("film_look", { pages: true });
-  expect(seen.text).toContain(`<page shot="two">\n${page("green")}`);
+  expect(seen.text).toMatch(new RegExp(`<(page_\\w+) of="shot two">\n${page("green")}\n</\\1>`));
   expect(seen.text).toMatch(/Filming will take about \d+ (s|min) here/);
   // Each shot, and all of them beside each other.
   expect(seen.images).toHaveLength(4);
@@ -184,7 +193,32 @@ test("a changed shot is filmed alone, and keeps its place, cuts, and effects; un
   expect(text).toContain(page("green"));
   rmSync(log);
   await back.run("film_render");
-  expect(() => timesFilmed()).toThrow();
+  expect(timesFilmed()).toBe(0);
+});
+
+test("what another chat writes while shots are looked at or filmed is not lost", async () => {
+  const { projectId } = await filmed();
+  const pageOf = async (id: string) => {
+    const [film] = await listFilms(server.services, { ownerId, projectId });
+    return film!.shots.find((shot) => shot.id === id)!.page;
+  };
+  const one = await message(projectId);
+  await one.run("film_write", { shots: [{ id: "one", page: page("black") }] });
+  for (const [tool, colour] of [
+    ["film_look", "yellow"],
+    ["film_render", "pink"],
+  ] as const) {
+    rmSync(log, { force: true });
+    writeFileSync(hold, "");
+    const working = one.run(tool, { shots: ["one"] });
+    await until(async () => used("begins") > 0);
+    const other = await message(projectId);
+    await other.run("film_write", { shots: [{ id: "two", page: page(colour) }] });
+    rmSync(hold);
+    await working;
+    expect(await pageOf("two")).toBe(page(colour));
+  }
+  expect(await pageOf("one")).toBe(page("black"));
 });
 
 test("a longer line makes room for itself, and a new shot goes between its neighbours", async () => {
@@ -293,6 +327,33 @@ test("a person who looks many times at once gets one container after the other",
   expect(most).toBe(1);
 });
 
+test("an answer that no look gives is told in plain words, and nothing of it is kept", async () => {
+  const projectId = await newProject();
+  const { run } = await message(projectId);
+  const shots = ["null", "Hello", "big"].map((forged) => ({
+    ...{ id: forged.toLowerCase(), seconds: 1, page: `forged: ${forged} ` },
+  }));
+  await run("film_write", { shots });
+  const { text } = await run("film_look");
+  expect(text.match(/could not be looked at/g)).toHaveLength(3);
+  const [film] = await listFilms(server.services, { ownerId, projectId });
+  expect(film!.shots.some(({ seen, picture }) => seen || picture)).toBe(false);
+});
+
+test("the server removes the containers that an earlier run left, and only those", async () => {
+  const { config } = server.services;
+  // One of this run, whose name begins as all of this run do.
+  const { run } = await message(await newProject());
+  await run("film_guide", { page: "motion" });
+  const [, mine] = /"(picassio-film-\w+-\w+)"/.exec(readFileSync(log, "utf8"))!;
+  rmSync(log);
+  vi.stubEnv("FAKE_DOCKER_LEFT", `picassio-film-0-1\n${mine}\npicassio-film-0-2\n`);
+  await removeLeft(server.services);
+  const [asked, removed] = readFileSync(log, "utf8").trim().split("\n");
+  expect(asked).toContain(`"--filter","label=${labelOf(config)}"`);
+  expect(removed).toBe('["rm","--force","picassio-film-0-1","picassio-film-0-2"]');
+});
+
 test("without Docker, nobody writes a word before they are told what to do", async () => {
   const { run } = await message(await newProject());
   vi.stubEnv("FAKE_DOCKER", "no image");
@@ -301,6 +362,9 @@ test("without Docker, nobody writes a word before they are told what to do", asy
   );
   vi.stubEnv("FAKE_DOCKER", "stopped");
   await expect(run("film_guide")).rejects.toThrow("it is not running. Open it");
+  // Docker answers, but it cannot start anything. That is no mistake of a page.
+  vi.stubEnv("FAKE_DOCKER", "cannot start");
+  await expect(run("film_guide", { page: "motion" })).rejects.toThrow("Start Docker again");
   server.services.config.FILMS_DOCKER = "no-such-program";
   await expect(run("film_guide")).rejects.toThrow("Films need Docker, which is free. Install it");
   await expect(run("film_write", { shots: SHOTS })).rejects.toThrow("Films need Docker");

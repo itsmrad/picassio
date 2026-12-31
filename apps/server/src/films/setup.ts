@@ -1,8 +1,9 @@
 import { execFile, spawn } from "node:child_process";
-import { readFile, statfs } from "node:fs/promises";
+import { statfs } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { imageName } from "./image-name.ts";
 
 /** What a person has to do before films can be made here, and the one button that does it. */
 export interface Missing {
@@ -26,13 +27,7 @@ const ANSWER_WITHIN_MS = 10_000;
 const KEPT_LOG = 8000;
 const TAKES = "It takes about 5 minutes and 1.5 GB";
 
-const PACKAGE = fileURLToPath(new URL("../../films/image/package.json", import.meta.url));
 const INSTALL = fileURLToPath(new URL("../../../../scripts/install-films", import.meta.url));
-let image: Promise<string> | undefined;
-export const imageName = () => {
-  image ??= readFile(PACKAGE, "utf8").then((text) => `picassio-films:${JSON.parse(text).version}`);
-  return image;
-};
 
 /** Never throws. `code` is undefined when there is no such program. */
 const ask = (docker: string, ...args: string[]) =>

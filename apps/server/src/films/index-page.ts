@@ -12,10 +12,13 @@ export const SIZES = {
   "16:9": { width: 1920, height: 1080 },
 };
 
-/** Changes when the shot would look or sound different. */
-export const hashOf = ({ shape, duration, words, shared, page, voice }: Made) =>
+/**
+ * Changes when the shot would look or sound different. The times of its words are left out: they are
+ * known better once the voice was written down, and nobody asked for another film then.
+ */
+export const hashOf = ({ shape, duration, line, shared, page, voice }: Made) =>
   createHash("sha256")
-    .update(JSON.stringify([shape, duration, words, shared, page, voice]))
+    .update(JSON.stringify([shape, duration, line, shared, page, voice]))
     .digest("hex")
     .slice(0, 24);
 

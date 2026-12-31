@@ -78,10 +78,13 @@ export class Line {
 /** All containers of this server: films, and one place more, so that a look does not wait for them. */
 export const containers = new Line(AT_ONCE + 1);
 
-const lookers = new Map<string, Line>();
-/** One look of a person after the other, also when a program asks for many at once. */
-export const looksOf = (ownerId: string) => {
-  const line = lookers.get(ownerId) ?? new Line(1);
-  lookers.set(ownerId, line);
+const lines = new Map<string, Line>();
+/**
+ * For what may only happen one after the other, such as the looks of one person.
+ * shortcut: within this process, until films are made by several servers. Then lock in the database.
+ */
+export const oneAtATime = (what: string) => {
+  const line = lines.get(what) ?? new Line(1);
+  lines.set(what, line);
   return line;
 };
