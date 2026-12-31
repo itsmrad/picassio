@@ -63,8 +63,7 @@ const SMALLEST_LETTER = 0.014;
 const LARGEST_LETTER = 0.2;
 
 export function readText(rgb: Uint8Array, size: Size): TextBlock[] {
-  const kinds = classify(rgb, size);
-  const shapes = findShapes(rgb, kinds, size).filter((s) => looksLikeLetter(s, size));
+  const shapes = findLetters(rgb, classify(rgb, size), size);
   if (shapes.length < 2) return [];
   const lines = [
     ...findLines(shapes.filter((s) => !s.dark)),
@@ -91,20 +90,13 @@ function classify(rgb: Uint8Array, { width, height }: Size): Uint8Array {
   return kinds;
 }
 
-/** Groups touching pixels of the same kind and nearly the same colour. */
-function findShapes(rgb: Uint8Array, kinds: Uint8Array, { width, height }: Size): Shape[] {
-  const labels = new Int32Array(width * height);
-  const parent: number[] = [0];
-  const find = (x: number) => {
-    while (parent[x] !== x) {
-      parent[x] = parent[parent[x]!]!;
-      x = parent[x]!;
-    }
-    return x;
-  };
-  const same = (i: number, j: number) => {
-    if (kinds[i] !== kinds[j]) return false;
-    if (kinds[i] !== STRONG) return true;
+/**
+ * Shapes of touching pixels of the same kind and nearly the same colour that could be letters.
+ * Works on runs: pixels next to each other in one row that belong together.
+ */
+function findLetters(rgb: Uint8Array, kinds: Uint8Array, size: Size): Shape[] {
+  const { width } = size;
+  const near = (i: number, j: number) => {
     const [a, b] = [i * 3, j * 3];
     const change =
       Math.abs(rgb[a]! - rgb[b]!) +
@@ -112,93 +104,159 @@ function findShapes(rgb: Uint8Array, kinds: Uint8Array, { width, height }: Size)
       Math.abs(rgb[a + 2]! - rgb[b + 2]!);
     return change < 70;
   };
-  for (let y = 0, i = 0; y < height; y++) {
-    for (let x = 0; x < width; x++, i++) {
-      if (kinds[i] === NONE) continue;
-      const left = x > 0 && same(i, i - 1) ? find(labels[i - 1]!) : 0;
-      const up = y > 0 && same(i, i - width) ? find(labels[i - width]!) : 0;
-      if (left && up) {
-        labels[i] = Math.min(left, up);
-        parent[Math.max(left, up)] = Math.min(left, up);
-      } else if (left || up) labels[i] = left || up;
-      else {
-        labels[i] = parent.length;
-        parent.push(parent.length);
-      }
+  /** For each label a smaller one of the same shape, or itself. Label 0 means no shape. */
+  const parent = [0];
+  const find = (x: number) => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]!]!;
+      x = parent[x]!;
     }
-  }
-  const shapes = new Map<number, Shape & { inner: number; sides: number; purest: number }>();
-  for (let y = 0, i = 0; y < height; y++) {
-    for (let x = 0; x < width; x++, i++) {
-      if (!labels[i]) continue;
-      const root = find(labels[i]!);
-      let s = shapes.get(root);
-      if (!s) {
-        const dark = kinds[i] === DARK;
-        s = {
-          ...{ x0: x, x1: x, y0: y, y1: y, area: 0, edge: 0, contrast: 0 },
-          ...{ color: [0, 0, 0], dark, inner: 0, sides: 0, purest: i },
-        };
-        shapes.set(root, s);
+    return x;
+  };
+  const touches = (start: number, end: number, up: number) => {
+    const kind = kinds[start]!;
+    if (kinds[starts[up]!] !== kind) return false;
+    if (kind !== STRONG) return true;
+    const last = Math.min(end, ends[up]! + width);
+    for (let i = Math.max(start, starts[up]! + width); i < last; i++)
+      if (near(i, i - width)) return true;
+    return false;
+  };
+  const starts: number[] = [];
+  const ends: number[] = [];
+  const labelOf: number[] = [];
+  let above = 0;
+  for (let row = 0; row < kinds.length; row += width) {
+    const first = starts.length;
+    const rowEnd = row + width;
+    for (let at = row; at < rowEnd; ) {
+      const start = at;
+      const kind = kinds[at++]!;
+      if (kind === STRONG) while (at < rowEnd && kinds[at] === kind && near(at, at - 1)) at++;
+      else while (at < rowEnd && kinds[at] === kind) at++;
+      if (kind === NONE) continue;
+      while (above < first && ends[above]! + width <= start) above++;
+      let label = 0;
+      for (let up = above; up < first && starts[up]! + width < at; up++) {
+        if (!touches(start, at, up)) continue;
+        const other = find(labelOf[up]!);
+        if (label && label !== other) parent[Math.max(label, other)] = Math.min(label, other);
+        label = label ? Math.min(label, other) : other;
       }
-      if (x < s.x0) s.x0 = x;
-      if (x > s.x1) s.x1 = x;
-      s.y1 = y;
-      s.area++;
-      if (purity(rgb, kinds, i) > purity(rgb, kinds, s.purest)) s.purest = i;
+      if (!label) {
+        label = parent.length;
+        parent.push(label);
+      }
+      starts.push(start);
+      ends.push(at);
+      labelOf.push(label);
+    }
+    above = first;
+  }
+  // A parent is always smaller, so one pass brings every label to the smallest of its shape.
+  for (let label = 1; label < parent.length; label++) parent[label] = parent[parent[label]!]!;
+
+  const labels = new Int32Array(kinds.length);
+  const areas = new Map<number, Pick<Shape, "x0" | "y0" | "x1" | "y1" | "area">>();
+  for (let run = 0; run < starts.length; run++) {
+    const [start, end, root] = [starts[run]!, ends[run]!, parent[labelOf[run]!]!];
+    for (let i = start; i < end; i++) labels[i] = root;
+    const y = Math.floor(start / width);
+    const [x0, x1] = [start - y * width, end - 1 - y * width];
+    const area = areas.get(root);
+    if (!area) {
+      areas.set(root, { x0, y0: y, x1, y1: y, area: end - start });
+      continue;
+    }
+    if (x0 < area.x0) area.x0 = x0;
+    if (x1 > area.x1) area.x1 = x1;
+    area.y1 = y;
+    area.area += end - start;
+  }
+  const shapes: Shape[] = [];
+  for (const [root, area] of areas) {
+    if (!hasSizeOfLetter(area, size)) continue;
+    const letter = { ...area, ...lookOf(rgb, kinds, labels, root, area, size) };
+    if (hasStrokes(letter)) shapes.push(letter);
+  }
+  return shapes;
+}
+
+/** The colour of a shape, how long its rim is, and how much it stands out. */
+function lookOf(
+  rgb: Uint8Array,
+  kinds: Uint8Array,
+  labels: Int32Array,
+  root: number,
+  { x0, y0, x1, y1 }: Pick<Shape, "x0" | "y0" | "x1" | "y1">,
+  { width, height }: Size,
+): Pick<Shape, "edge" | "contrast" | "color" | "dark"> {
+  let [edge, contrast, inner, sides] = [0, 0, 0, 0];
+  let [red, green, blue] = [0, 0, 0];
+  let [purest, purity] = [0, Number.NEGATIVE_INFINITY];
+  let kind = NONE;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0, i = y * width + x0; x <= x1; x++, i++) {
+      if (labels[i] !== root) continue;
+      kind = kinds[i]!;
+      const [r, g, b] = [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!];
+      // How far a pixel is from being mixed with something else: brightest, darkest, or strongest.
+      const pure =
+        kind === STRONG
+          ? Math.max(r, g, b) - Math.min(r, g, b)
+          : kind === DARK
+            ? -(r + g + b)
+            : r + g + b;
+      if (pure > purity) [purest, purity] = [i, pure];
       const inside =
         x > 0 &&
         y > 0 &&
         x < width - 1 &&
         y < height - 1 &&
-        kinds[i - 1] === kinds[i] &&
-        kinds[i + 1] === kinds[i] &&
-        kinds[i - width] === kinds[i] &&
-        kinds[i + width] === kinds[i];
+        kinds[i - 1] === kind &&
+        kinds[i + 1] === kind &&
+        kinds[i - width] === kind &&
+        kinds[i + width] === kind;
       if (inside) {
-        s.inner++;
-        for (let c = 0; c < 3; c++) s.color[c]! += rgb[i * 3 + c]!;
+        inner++;
+        red += r;
+        green += g;
+        blue += b;
         continue;
       }
-      s.edge++;
-      for (const side of [i - 2, i + 2]) {
-        if (labels[side] && find(labels[side]!) === root) continue;
-        s.sides++;
-        for (let c = 0; c < 3; c++) {
-          s.contrast += Math.abs((rgb[side * 3 + c] ?? 0) - rgb[i * 3 + c]!) / 3;
-        }
+      edge++;
+      for (let side = i - 2; side <= i + 2; side += 4) {
+        if (labels[side] === root) continue;
+        sides++;
+        const to = side * 3;
+        contrast += Math.abs((rgb[to] ?? 0) - r) / 3;
+        contrast += Math.abs((rgb[to + 1] ?? 0) - g) / 3;
+        contrast += Math.abs((rgb[to + 2] ?? 0) - b) / 3;
       }
     }
   }
-  return [...shapes.values()].map((s) => {
-    // Pixels on the rim are mixed with the background, so the colour comes from the inside. Thin
-    // letters have no inside, only one pixel that is mixed the least.
-    const thin = rgb.subarray(s.purest * 3, s.purest * 3 + 3);
-    const color = s.inner ? s.color.map((c) => c / s.inner) : [...thin];
-    return { ...s, contrast: s.contrast / Math.max(1, s.sides), color: color as Rgb };
-  });
-}
-
-/** How far a pixel is from being mixed with something else: brightest, darkest, or strongest. */
-function purity(rgb: Uint8Array, kinds: Uint8Array, i: number): number {
-  const [r, g, b] = [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!];
-  if (kinds[i] === STRONG) return Math.max(r, g, b) - Math.min(r, g, b);
-  return kinds[i] === DARK ? -(r + g + b) : r + g + b;
+  // Pixels on the rim are mixed with the background, so the colour comes from the inside. Thin
+  // letters have no inside, only one pixel that is mixed the least.
+  const color: Rgb = inner
+    ? [red / inner, green / inner, blue / inner]
+    : [rgb[purest * 3]!, rgb[purest * 3 + 1]!, rgb[purest * 3 + 2]!];
+  return { edge, contrast: contrast / Math.max(1, sides), color, dark: kind === DARK };
 }
 
 const heightOf = (s: { y0: number; y1: number }) => s.y1 - s.y0 + 1;
 const widthOf = (s: { x0: number; x1: number }) => s.x1 - s.x0 + 1;
 
-function looksLikeLetter(s: Shape, { width, height }: Size): boolean {
+function hasSizeOfLetter(s: Omit<Shape, "edge" | "contrast" | "color" | "dark">, size: Size) {
   const [w, h] = [widthOf(s), heightOf(s)];
-  if (h < Math.max(4, height * SMALLEST_LETTER) || h > height * LARGEST_LETTER) return false;
-  if (w > h * 7 || w > width * 0.8 || w < h * 0.08) return false;
-  if (s.contrast < 45) return false;
+  if (h < Math.max(4, size.height * SMALLEST_LETTER) || h > size.height * LARGEST_LETTER)
+    return false;
+  if (w > h * 7 || w > size.width * 0.8 || w < h * 0.08) return false;
   const filled = s.area / (w * h);
-  if (filled < 0.14 || (filled > 0.92 && w > h * 0.55)) return false;
-  // Letters are made of strokes that are thin next to their height.
-  return (2 * s.area) / s.edge < h * 0.5;
+  return filled >= 0.14 && (filled <= 0.92 || w <= h * 0.55);
 }
+
+/** Letters stand out, and are made of strokes that are thin next to their height. */
+const hasStrokes = (s: Shape) => s.contrast >= 45 && (2 * s.area) / s.edge < heightOf(s) * 0.5;
 
 function findLines(shapes: Shape[]): Line[] {
   const sorted = [...shapes].sort((a, b) => a.x0 - b.x0);
